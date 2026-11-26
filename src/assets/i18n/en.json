@@ -166,9 +166,7 @@
             "lang_en": "English"
         },
         "email": {
-            "title": "Email Configuration (Type.VN & SMTP)",
-            "admin_token": "Type.VN Admin Token",
-            "enter_token": "Enter Token",
+            "title": "Email Configuration (SMTP)",
             "smtp_host": "SMTP Host (Ex: smtp.gmail.com)",
             "smtp_port": "SMTP Port (Ex: 587)",
             "smtp_email": "SMTP Email",

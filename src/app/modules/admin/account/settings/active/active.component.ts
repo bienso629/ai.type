@@ -28,6 +28,11 @@ import { ToastrService } from 'ngx-toastr';
 import { Subject, takeUntil } from 'rxjs';
 import { MultiAccountService } from 'app/_services/multi-account.service';
 import { TranslocoService } from '@jsverse/transloco';
+import {
+    buildVietQrPayload,
+    DEFAULT_DIRECT_BANK_CONFIG,
+    DirectBankPaymentConfig,
+} from 'app/_utils/vietqr.util';
 
 @Component({
     selector: 'settings-active',
@@ -509,17 +514,24 @@ export class SettingsActiveComponent implements OnInit, OnDestroy {
                 `${this.activeForm.value['licensekey1']}-${this.activeForm.value['licensekey2']}-${this.activeForm.value['licensekey3']}-${this.activeForm.value['licensekey4']}-${this.activeForm.value['licensekey5']}-${this.activeForm.value['licensekey6']}`.toUpperCase();
         }
 
+        const serverKey = this.user?.server || 'vn.s3';
+        const resolvedApiUrl =
+            this.config?.settings?.api?.[serverKey] ||
+            this.config?.settings?.api?.['vn.s3'] ||
+            'https://apiv3.type.vn/v1';
+
         const dialogRef = this.dialog.open(MomoQrDialog, {
             data: {
                 user: this.user,
-                apiUrl: this.config.settings.api[this.user.server],
+                apiUrl: resolvedApiUrl,
                 licenseKey:
                     this.activeInfo?.user?.licenseKey ||
                     this.activeInfo?.licenseKey ||
                     (formKey.length > 30 ? formKey : null),
-                isActivated: !!(this.activeInfo && this.activeInfo.user),
+                isActivated: !!(this.activeInfo && this.activeInfo.user && !this.isFreeLicense),
             },
-            width: '700px',
+            width: '740px',
+            maxWidth: '95vw',
             disableClose: false,
         });
 
@@ -645,21 +657,26 @@ export class SettingsActiveComponent implements OnInit, OnDestroy {
     template: `
         <div class="flex flex-col">
             <!-- Header -->
-            <div class="flex items-center justify-between">
+            <div class="flex items-center justify-between pb-3 border-b">
                 <div class="flex items-center">
                     <div
-                        class="flex items-center justify-center w-10 h-10 rounded-full text-blue-600 bg-blue-100 mr-3"
+                        class="flex items-center justify-center w-10 h-10 rounded-full text-emerald-700 bg-emerald-100 mr-3 shrink-0"
                     >
                         <mat-icon
                             class="text-current"
                             [svgIcon]="'heroicons_outline:qrcode'"
                         ></mat-icon>
                     </div>
-                    <h2 class="m-0 text-xl font-medium">
-                        {{ 'app.bank_transfer' | transloco }}
-                    </h2>
+                    <div>
+                        <h2 class="m-0 text-xl font-semibold leading-tight">
+                            Chuyển khoản trực tiếp {{ bankConfig.bankName }}
+                        </h2>
+                        <div class="text-sm text-secondary mt-0.5">
+                            VietQR chuẩn NAPAS 247 tạo nội bộ · Xác nhận trực tiếp qua SMS ngân hàng
+                        </div>
+                    </div>
                 </div>
-                <button mat-icon-button [matDialogClose]="undefined">
+                <button mat-icon-button [matDialogClose]="undefined" aria-label="Đóng">
                     <mat-icon
                         class="text-secondary"
                         [svgIcon]="'heroicons_outline:x'"
@@ -668,97 +685,152 @@ export class SettingsActiveComponent implements OnInit, OnDestroy {
             </div>
 
             <!-- Content Horizontal Layout -->
-            <div class="flex flex-col sm:flex-row gap-6 mt-4">
-                <!-- Left Side -->
-                <div class="flex flex-col w-full sm:w-1/2 py-6">
+            <div class="flex flex-col sm:flex-row gap-6 mt-5">
+                <!-- Left Side: Gói & Thông tin chuyển khoản -->
+                <div class="flex flex-col w-full sm:w-1/2 space-y-4">
                     <mat-form-field
-                        class="fuse-mat-dense w-full mb-4"
+                        class="fuse-mat-dense w-full"
                         appearance="outline"
                         subscriptSizing="dynamic"
                     >
                         <mat-label>{{
                             'app.select_duration' | transloco
                         }}</mat-label>
-                        <mat-select [(value)]="selectedMonths">
-                            <mat-option [value]="1"
-                                >1 {{ 'app.months' | transloco }} (145.000{{
-                                    'app.currency' | transloco
-                                }})</mat-option
-                            >
-                            <mat-option [value]="3"
-                                >3 {{ 'app.months' | transloco }} (435.000{{
-                                    'app.currency' | transloco
-                                }})</mat-option
-                            >
-                            <mat-option [value]="6"
-                                >6 {{ 'app.months' | transloco }} (870.000{{
-                                    'app.currency' | transloco
-                                }})</mat-option
-                            >
-                            <mat-option [value]="12"
-                                >1 {{ 'app.year' | transloco }} (1.740.000{{
-                                    'app.currency' | transloco
-                                }})</mat-option
-                            >
+                        <mat-select
+                            [(value)]="selectedMonths"
+                            (selectionChange)="rebuildQr()"
+                        >
+                            <mat-option [value]="1">
+                                1 {{ 'app.months' | transloco }} ({{
+                                    (1 * bankConfig.pricePerMonth).toLocaleString('vi-VN')
+                                }}{{ 'app.currency' | transloco }})
+                            </mat-option>
+                            <mat-option [value]="3">
+                                3 {{ 'app.months' | transloco }} ({{
+                                    (3 * bankConfig.pricePerMonth).toLocaleString('vi-VN')
+                                }}{{ 'app.currency' | transloco }})
+                            </mat-option>
+                            <mat-option [value]="6">
+                                6 {{ 'app.months' | transloco }} ({{
+                                    (6 * bankConfig.pricePerMonth).toLocaleString('vi-VN')
+                                }}{{ 'app.currency' | transloco }})
+                            </mat-option>
+                            <mat-option [value]="12">
+                                1 {{ 'app.year' | transloco }} ({{
+                                    (12 * bankConfig.pricePerMonth).toLocaleString('vi-VN')
+                                }}{{ 'app.currency' | transloco }})
+                            </mat-option>
                         </mat-select>
                     </mat-form-field>
 
-                    <div class="text-secondary text-sm">
-                        {{ 'app.scan_qr_to_pay' | transloco }}
-                        <b
-                            >{{
-                                (selectedMonths * 145000).toLocaleString(
-                                    'vi-VN'
-                                )
-                            }}{{ 'app.currency' | transloco }}</b
-                        >.<br />
-                        <div
-                            class="flex flex-col items-center gap-1 mt-6 px-4 py-4 border border-dashed border-primary rounded-lg font-medium w-full"
-                        >
-                            <div
-                                class="flex items-center gap-2 text-base text-red-500"
-                            >
-                                <span>⚠️</span>
-                                <span>{{
-                                    'app.payment_code_required' | transloco
-                                }}</span>
-                            </div>
-                            <div
-                                class="flex flex-col items-center gap-3 w-full"
-                            >
-                                <b
-                                    class="text-primary text-2xl tracking-wider"
-                                    >{{ orderCode }}</b
+                    <!-- Thông tin tài khoản ngân hàng trực tiếp -->
+                    <div class="rounded-lg border bg-gray-50/80 dark:bg-gray-900/40 p-3.5 space-y-2.5 text-base">
+                        <div class="flex items-center justify-between gap-2">
+                            <span class="text-secondary">Ngân hàng</span>
+                            <span class="font-semibold">{{ bankConfig.bankName }}</span>
+                        </div>
+                        <div class="flex items-center justify-between gap-2">
+                            <span class="text-secondary">Chủ tài khoản</span>
+                            <span class="font-semibold text-right">{{ bankConfig.accountHolder }}</span>
+                        </div>
+                        <div class="flex items-center justify-between gap-2">
+                            <span class="text-secondary">Số tài khoản</span>
+                            <div class="flex items-center gap-1.5">
+                                <span class="font-mono font-semibold text-primary">{{ bankConfig.accountNumber }}</span>
+                                <button
+                                    type="button"
+                                    class="inline-flex items-center justify-center p-1 rounded hover:bg-gray-200/70 dark:hover:bg-gray-800 bg-transparent border-0 cursor-pointer"
+                                    (click)="copyText(bankConfig.accountNumber, 'Đã sao chép số tài khoản!')"
+                                    matTooltip="Sao chép số tài khoản"
                                 >
+                                    <mat-icon class="icon-size-4 text-secondary" [svgIcon]="'feather:copy'"></mat-icon>
+                                </button>
                             </div>
                         </div>
-                        @if (!data?.isActivated) {
-                            <div class="text-center w-full mt-2">
-                                <span class="text-secondary mr-1">hoặc</span>
-                                <a
-                                    class="text-sm font-medium text-primary cursor-pointer hover:underline"
-                                    [matDialogClose]="'restore'"
-                                    >Khôi phục gói đăng ký</a
+                        <div class="flex items-center justify-between gap-2">
+                            <span class="text-secondary">Số tiền</span>
+                            <div class="flex items-center gap-1.5">
+                                <span class="font-semibold text-red-600 dark:text-red-400">
+                                    {{ totalAmount.toLocaleString('vi-VN') }}{{ 'app.currency' | transloco }}
+                                </span>
+                                <button
+                                    type="button"
+                                    class="inline-flex items-center justify-center p-1 rounded hover:bg-gray-200/70 dark:hover:bg-gray-800 bg-transparent border-0 cursor-pointer"
+                                    (click)="copyText(totalAmount.toString(), 'Đã sao chép số tiền!')"
+                                    matTooltip="Sao chép số tiền"
                                 >
+                                    <mat-icon class="icon-size-4 text-secondary" [svgIcon]="'feather:copy'"></mat-icon>
+                                </button>
                             </div>
-                        }
+                        </div>
                     </div>
+
+                    <!-- Nội dung chuyển khoản bắt buộc -->
+                    <div
+                        class="flex flex-col items-center gap-1.5 px-4 py-3.5 border border-dashed border-primary rounded-lg w-full bg-primary/5"
+                    >
+                        <div class="text-sm font-medium text-red-600 dark:text-red-400 text-center">
+                            {{ 'app.payment_code_required' | transloco }}
+                        </div>
+                        <div class="flex items-center justify-center gap-2">
+                            <b class="text-primary text-2xl tracking-wider font-mono">{{ orderCode }}</b>
+                            <button
+                                type="button"
+                                class="inline-flex items-center justify-center p-1.5 rounded hover:bg-primary/10 bg-transparent border-0 cursor-pointer"
+                                (click)="copyCode()"
+                                matTooltip="Sao chép nội dung chuyển khoản"
+                            >
+                                <mat-icon class="icon-size-4 text-primary" [svgIcon]="'feather:copy'"></mat-icon>
+                            </button>
+                        </div>
+                    </div>
+
+                    @if (!data?.isActivated) {
+                        <div class="text-center w-full text-sm">
+                            <span class="text-secondary mr-1">Đã thanh toán trước đó?</span>
+                            <a
+                                class="font-medium text-primary cursor-pointer hover:underline"
+                                [matDialogClose]="'restore'"
+                            >
+                                Khôi phục tài khoản
+                            </a>
+                        </div>
+                    }
                 </div>
 
-                <!-- Right Side -->
+                <!-- Right Side: Offline VietQR (NAPAS 247) -->
                 <div
-                    class="flex flex-col items-center justify-center w-full sm:w-1/2"
+                    class="flex flex-col items-center justify-center w-full sm:w-1/2 space-y-3"
                 >
-                    <img
-                        [src]="
-                            'https://vietqr.app/img?bank=MBBank&acc=0938414436&template=compact&amount=' +
-                            selectedMonths * 145000 +
-                            '&showinfo=true&holder=NGUYEN%20NGOC%20THANH%20VY&store=AI%20Type&des=' +
-                            orderCode
-                        "
-                        class="w-64 rounded"
-                        [alt]="'app.qr_code' | transloco"
-                    />
+                    <div class="p-3.5 rounded-xl bg-white border shadow-sm flex flex-col items-center">
+                        <div class="text-xs font-semibold tracking-wide text-emerald-700 uppercase mb-2">
+                            {{ bankConfig.bankName }} · NAPAS 247
+                        </div>
+                        <qrcode
+                            [qrdata]="vietQrData"
+                            [width]="228"
+                            [margin]="1"
+                            [errorCorrectionLevel]="'M'"
+                            [elementType]="'canvas'"
+                        ></qrcode>
+                        <div class="mt-2 text-xs text-gray-600 font-medium text-center">
+                            {{ bankConfig.accountHolder }} · {{ bankConfig.accountNumber }}
+                        </div>
+                    </div>
+
+                    <div class="text-xs text-secondary text-center leading-relaxed px-2">
+                        Mở ứng dụng ngân hàng bất kỳ, quét mã QR trên và giữ nguyên nội dung
+                        <strong class="text-primary">{{ orderCode }}</strong>.
+                        Hệ thống sẽ tự động kích hoạt ngay khi nhận SMS biến động số dư.
+                    </div>
+
+                    <div class="inline-flex items-center gap-2 text-xs text-emerald-700 dark:text-emerald-400 font-medium">
+                        <span class="relative flex h-2 w-2">
+                            <span class="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
+                            <span class="relative inline-flex rounded-full h-2 w-2 bg-emerald-500"></span>
+                        </span>
+                        <span>Đang tự động chờ xác nhận giao dịch...</span>
+                    </div>
                 </div>
             </div>
         </div>
@@ -768,8 +840,15 @@ export class SettingsActiveComponent implements OnInit, OnDestroy {
 })
 export class MomoQrDialog implements OnInit, OnDestroy {
     private pollInterval: any;
+    private isPolling: boolean = false;
     public orderCode: string = '';
     public selectedMonths: number = 1;
+    public bankConfig: DirectBankPaymentConfig = { ...DEFAULT_DIRECT_BANK_CONFIG };
+    public vietQrData: string = '';
+
+    get totalAmount(): number {
+        return this.selectedMonths * (this.bankConfig.pricePerMonth || 499000);
+    }
 
     constructor(
         public dialogRef: MatDialogRef<MomoQrDialog>,
@@ -784,36 +863,77 @@ export class MomoQrDialog implements OnInit, OnDestroy {
         private toastr: ToastrService,
     ) {
         this.orderCode = this.generateOrderCode(this.data.user?.email || '');
+        this.rebuildQr();
     }
 
-    copyCode() {
-        this.clipboard.copy(this.orderCode);
-        this.toastr.success('Đã sao chép mã thanh toán!');
+    rebuildQr(): void {
+        this.vietQrData = buildVietQrPayload({
+            bankBin: this.bankConfig.bankBin,
+            accountNumber: this.bankConfig.accountNumber,
+            amount: this.totalAmount,
+            description: this.orderCode,
+        });
     }
 
-    private generateOrderCode(email: string): string {
+    copyCode(): void {
+        this.copyText(this.orderCode, 'Đã sao chép nội dung chuyển khoản!');
+    }
+
+    copyText(value: string, message: string): void {
+        if (!value) return;
+        this.clipboard.copy(value);
+        this.toastr.success(message);
+    }
+
+    private generateOrderCode(_email: string): string {
         const randomStr = Math.floor(
             100000 + Math.random() * 900000,
         ).toString();
         return 'AITYP' + randomStr;
     }
 
-    ngOnInit() {
-        // Bắt đầu tự động kiểm tra giao dịch mỗi 3 giây
+    async loadBankConfig(): Promise<void> {
+        try {
+            const response = await fetch(`${this.data.apiUrl}/payment/config`, {
+                method: 'GET',
+                headers: { 'Content-Type': 'application/json' },
+            });
+            const res = await response.json();
+            if (res?.success && res.data?.accountNumber && res.data?.bankBin) {
+                this.bankConfig = {
+                    bankCode: res.data.bankCode || this.bankConfig.bankCode,
+                    bankBin: res.data.bankBin || this.bankConfig.bankBin,
+                    bankName: res.data.bankName || this.bankConfig.bankName,
+                    accountNumber: res.data.accountNumber || this.bankConfig.accountNumber,
+                    accountHolder: res.data.accountHolder || this.bankConfig.accountHolder,
+                    pricePerMonth: Number(res.data.pricePerMonth) || this.bankConfig.pricePerMonth,
+                };
+                this.rebuildQr();
+            }
+        } catch (_) {}
+    }
+
+    ngOnInit(): void {
+        // 1. Nạp cấu hình ngân hàng mới nhất từ máy chủ (nếu Admin có thay đổi)
+        this.loadBankConfig();
+        // 2. Đăng ký ngay ánh xạ orderCode -> email trên máy chủ trước khi khách quét QR
+        this.checkPayment();
+        // 3. Tự động kiểm tra xác nhận giao dịch mỗi 3 giây
         this.pollInterval = setInterval(() => {
             this.checkPayment();
         }, 3000);
     }
 
-    ngOnDestroy() {
+    ngOnDestroy(): void {
         if (this.pollInterval) {
             clearInterval(this.pollInterval);
         }
     }
 
-    async checkPayment() {
+    async checkPayment(): Promise<void> {
+        if (this.isPolling) return;
+        this.isPolling = true;
         try {
-            // Thay vì gọi SePay trực tiếp, ta gọi API backend của mình
             let url = `${this.data.apiUrl}/payment/check?orderCode=${this.orderCode}&username=${encodeURIComponent(this.data.user?.email || '')}`;
             if (this.data.licenseKey) {
                 url += `&licenseKey=${encodeURIComponent(this.data.licenseKey)}`;
@@ -827,16 +947,18 @@ export class MomoQrDialog implements OnInit, OnDestroy {
             const resData = await response.json();
 
             if (resData && resData.success && resData.licenseKey) {
-                // Đóng popup quét QR và chuyển sang popup thông báo thành công cùng với license key
                 this.dialogRef.close({
                     status: 'confirmed',
                     licenseKey: resData.licenseKey,
                     months: resData.months,
                     transaction: resData.transaction,
                 });
+                return;
             }
         } catch (error) {
             console.error('Lỗi khi kiểm tra giao dịch từ backend', error);
+        } finally {
+            this.isPolling = false;
         }
     }
 }

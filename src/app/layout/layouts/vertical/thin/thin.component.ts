@@ -161,8 +161,6 @@ export class BugReportDialogComponent {
 
         const settings = this.data.settings || {};
         const emailConfig = {
-            nodebbUrl: settings.emailConfig_nodebbUrl || 'https://type.vn',
-            nodebbToken: settings.emailConfig_nodebbToken || '',
             smtpHost: settings.emailConfig_smtpHost || 'smtp.gmail.com',
             smtpPort: parseInt(settings.emailConfig_smtpPort || '587', 10),
             smtpUser: settings.emailConfig_smtpUser || '',

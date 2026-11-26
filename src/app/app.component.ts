@@ -110,6 +110,20 @@ export class AppComponent implements OnInit, OnDestroy, AfterViewInit {
         }
     }
 
+    private applyMinimizedWebviewStyles(popupEl: HTMLElement) {
+        const minWidth = this.isShopeeAffiliateTool
+            ? 460
+            : this.isGoogleTool
+              ? 420
+              : 380;
+        popupEl.style.transform = 'none';
+        popupEl.style.height = '40px';
+        popupEl.style.minHeight = '40px';
+        popupEl.style.width = `${minWidth}px`;
+        popupEl.style.top = 'calc(100vh - 54px)';
+        popupEl.style.left = `calc(100vw - ${minWidth + 20}px)`;
+    }
+
     // Thu nhỏ / Khôi phục khung Popup WebTools xuống góc dưới bên phải màn hình
     toggleMinimizeWebview() {
         this.isWebviewMinimized = !this.isWebviewMinimized;
@@ -117,12 +131,7 @@ export class AppComponent implements OnInit, OnDestroy, AfterViewInit {
         if (!popupEl) return;
 
         if (this.isWebviewMinimized) {
-            popupEl.style.transform = 'none';
-            popupEl.style.height = '40px';
-            popupEl.style.minHeight = '40px';
-            popupEl.style.width = '340px';
-            popupEl.style.top = 'calc(100vh - 54px)';
-            popupEl.style.left = 'calc(100vw - 360px)';
+            this.applyMinimizedWebviewStyles(popupEl);
         } else if (this.isWebviewMaximized) {
             this.applyMaximizedWebviewStyles(popupEl, true);
         } else {
@@ -412,12 +421,7 @@ export class AppComponent implements OnInit, OnDestroy, AfterViewInit {
         this.isWebviewMinimized = true;
         const popupEl = document.querySelector('.gemini-popup') as HTMLElement;
         if (popupEl) {
-            popupEl.style.transform = 'none';
-            popupEl.style.height = '40px';
-            popupEl.style.minHeight = '40px';
-            popupEl.style.width = '340px';
-            popupEl.style.top = 'calc(100vh - 54px)';
-            popupEl.style.left = 'calc(100vw - 360px)';
+            this.applyMinimizedWebviewStyles(popupEl);
         }
         this.router.navigate(['/settings'], {
             queryParams: { tab: 'affiliate' },

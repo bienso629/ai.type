@@ -59,6 +59,7 @@ export class SettingsAccountComponent implements OnInit {
     showN8N: boolean = false;
     showFigmaToken: boolean = false;
     showFigmaMcp: boolean = false;
+    showSmtpPass: boolean = false;
     private _unsubscribeAll: Subject<any> = new Subject<any>();
 
     /**
@@ -99,6 +100,8 @@ export class SettingsAccountComponent implements OnInit {
                 ...currentSettings,
                 ...this.accountForm.value
             };
+            delete settings.emailConfig_nodebbUrl;
+            delete settings.emailConfig_nodebbToken;
             const editor = this.multiAccountService.getItem('editor');
             const following_users = this.multiAccountService.getItem('following_users');
 
@@ -165,8 +168,6 @@ export class SettingsAccountComponent implements OnInit {
                 proccessing: this.accountForm.value['proccessing'],
                 language: this.accountForm.value['language'],
                 port: this.accountForm.value['port'],
-                emailConfig_nodebbUrl: this.accountForm.value['emailConfig_nodebbUrl'],
-                emailConfig_nodebbToken: this.accountForm.value['emailConfig_nodebbToken'],
                 emailConfig_smtpHost: this.accountForm.value['emailConfig_smtpHost'],
                 emailConfig_smtpPort: this.accountForm.value['emailConfig_smtpPort'],
                 emailConfig_smtpUser: this.accountForm.value['emailConfig_smtpUser'],
@@ -351,8 +352,6 @@ export class SettingsAccountComponent implements OnInit {
 
         // Khởi tạo đồng bộ accountForm ngay lập tức để tránh lỗi NG01052 khi template render lần đầu
         this.accountForm = this._formBuilder.group({
-            emailConfig_nodebbUrl: [initialSettings.emailConfig_nodebbUrl || ''],
-            emailConfig_nodebbToken: [initialSettings.emailConfig_nodebbToken || ''],
             emailConfig_smtpHost: [initialSettings.emailConfig_smtpHost || ''],
             emailConfig_smtpPort: [initialSettings.emailConfig_smtpPort || ''],
             emailConfig_smtpUser: [initialSettings.emailConfig_smtpUser || ''],
@@ -450,8 +449,6 @@ export class SettingsAccountComponent implements OnInit {
         if (!this.accountForm) return;
         settings = settings || {};
         this.accountForm.reset({
-            emailConfig_nodebbUrl: settings.emailConfig_nodebbUrl || '',
-            emailConfig_nodebbToken: settings.emailConfig_nodebbToken || '',
             emailConfig_smtpHost: settings.emailConfig_smtpHost || '',
             emailConfig_smtpPort: settings.emailConfig_smtpPort || '',
             emailConfig_smtpUser: settings.emailConfig_smtpUser || '',

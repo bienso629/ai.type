@@ -102,26 +102,16 @@ export class SettingsComponent implements OnInit, OnDestroy {
         const affiliateIdx = this.panels.findIndex(p => p.id === 'affiliate');
         if (allowAffiliate && affiliateIdx === -1) {
             const activeIdx = this.panels.findIndex(p => p.id === 'active');
-            const adminIdxBefore = this.panels.findIndex(p => p.id === 'admin');
-            const insertAt = activeIdx >= 0
-                ? activeIdx + 1
-                : (adminIdxBefore >= 0 ? adminIdxBefore : this.panels.length);
+            const insertAt = activeIdx >= 0 ? activeIdx + 1 : this.panels.length;
             this.panels.splice(insertAt, 0, this._affiliatePanel);
         } else if (!allowAffiliate && affiliateIdx !== -1) {
             this.panels.splice(affiliateIdx, 1);
         }
 
-        const allowAdmin = !!(user && user.reputation >= 100000000 && user.name === 'admin');
-        const adminIdx = this.panels.findIndex(p => p.id === 'admin');
-        if (allowAdmin && adminIdx === -1) {
-            this.panels.push({
-                id: 'admin',
-                icon: 'feather:unlock',
-                title: 'app.admin',
-                description: 'app.private_management'
-            });
-        } else if (!allowAdmin && adminIdx !== -1) {
-            this.panels.splice(adminIdx, 1);
+        // Bảng quản trị (Admin) đã được tách hoàn toàn sang công cụ nội bộ Agent Coder
+        if (this._requestedTab === 'admin' || this.selectedPanel === 'admin') {
+            this.selectedPanel = 'account';
+            this._requestedTab = 'account';
         }
 
         if (this._requestedTab === 'plugins') {
@@ -179,6 +169,9 @@ export class SettingsComponent implements OnInit, OnDestroy {
      * @param panel
      */
     goToPanel(panel: string): void {
+        if (panel === 'admin') {
+            panel = 'account';
+        }
         if (panel === 'plugins' && !this.canUsePlugins) {
             this._rejectPluginsAccess();
             this._changeDetectorRef.markForCheck();
@@ -274,6 +267,9 @@ export class SettingsComponent implements OnInit, OnDestroy {
                                 this._rejectAffiliateAccess();
                             }
                         }
+                    } else if (params.tab === 'admin') {
+                        this.selectedPanel = 'account';
+                        this._requestedTab = 'account';
                     } else {
                         this.selectedPanel = params.tab;
                     }

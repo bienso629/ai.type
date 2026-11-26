@@ -35,15 +35,11 @@ import { SettingsComponent } from 'app/modules/admin/account/settings/settings.c
 import { SettingsAccountComponent } from 'app/modules/admin/account/settings/account/account.component';
 import { SettingsStyleComponent } from 'app/modules/admin/account/settings/style/style.component';
 // import { SettingsSecurityComponent } from 'app/modules/admin/me/settings/security/security.component';
-import { SettingsAdminComponent } from 'app/modules/admin/account/settings/admin/admin.component';
 import { SettingsMoneyComponent } from 'app/modules/admin/account/settings/money/money.component';
 import { SettingsActiveComponent } from 'app/modules/admin/account/settings/active/active.component';
-import { SettingsLicenseKeysComponent } from 'app/modules/admin/account/settings/admin/license-keys/license-keys.component';
-import { SettingsCreateLicenseKeyComponent } from 'app/modules/admin/account/settings/admin/license-keys/create/create.component';
 import { SettingsDomainComponent } from 'app/modules/admin/account/settings/domain/domain.component';
 import { SettingsTeamComponent } from 'app/modules/admin/account/settings/team/team.component';
 import { AddStyleDialog } from 'app/modules/admin/account/settings/style/dialogs/add-dialog';
-import { EmailDialogComponent } from 'app/modules/admin/account/settings/admin/dialogs/email-dialog/email-dialog.component';
 import { settingsRoutes } from 'app/modules/admin/account/settings/settings.routing';
 import { QRCodeModule } from 'angularx-qrcode';
 import { MomoQrDialog } from 'app/modules/admin/account/settings/active/active.component';
@@ -64,14 +60,10 @@ import { TimeagoModule } from 'ngx-timeago';
         SettingsActiveComponent,
         SettingsAffiliateComponent,
         AffiliateLivestreamDialogComponent,
-        SettingsLicenseKeysComponent,
-        SettingsCreateLicenseKeyComponent,
-        SettingsAdminComponent,
         SettingsPluginsComponent,
         SettingsDomainComponent,
         SettingsFontComponent,
         AddStyleDialog,
-        EmailDialogComponent,
         SettingsTeamComponent,
         MomoQrDialog
     ],
@@ -110,10 +102,7 @@ import { TimeagoModule } from 'ngx-timeago';
         QRCodeModule,
         TimeagoModule.forChild()
     ],
-    exports: [
-        SettingsLicenseKeysComponent,
-        SettingsCreateLicenseKeyComponent
-    ]
+    exports: []
 })
 export class SettingsModule {
 }

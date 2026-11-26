@@ -177,9 +177,21 @@
                 </mat-grid-list>
                 <!-- Divider -->
                 <div class="mt-8 border-t"></div>
-                <div class="mt-4 flex flex-col items-start gap-3 sm:flex-row sm:items-center sm:gap-4">
+                <div class="mt-4 flex flex-wrap items-center gap-3 sm:gap-4">
                     <button mat-flat-button type="submit" [color]="'primary'">
                         {{ "app.activate_software" | transloco }}
+                    </button>
+                    <button
+                        mat-stroked-button
+                        type="button"
+                        [color]="'primary'"
+                        (click)="openMomoPayment()"
+                    >
+                        <mat-icon
+                            class="icon-size-5"
+                            [svgIcon]="'heroicons_outline:qrcode'"
+                        ></mat-icon>
+                        <span class="ml-2">Thanh toán kích hoạt</span>
                     </button>
                     <a
                         class="text-sm font-medium text-primary hover:underline cursor-pointer flex items-center"

@@ -176,40 +176,22 @@
                                     }
                                 </div>
 
-                                <!-- Thông tin -->
-                                <div class="min-w-0 flex-1">
+                                <!-- Thông tin (tối đa 2 dòng: tên và mô tả) -->
+                                <div class="min-w-0 flex-1 flex flex-col gap-0.5">
                                     <div
-                                        class="text-sm font-medium truncate"
+                                        class="text-sm font-medium leading-tight truncate"
                                         [title]="preset.name"
                                     >
                                         {{ preset.name }}
                                     </div>
                                     @if (preset.description) {
                                         <div
-                                            class="text-xs text-gray-500 truncate"
+                                            class="text-xs text-gray-500 leading-tight truncate"
                                             [title]="preset.description"
                                         >
                                             {{ preset.description }}
                                         </div>
                                     }
-                                    <div class="text-[11px] text-gray-400 truncate">
-                                        {{ preset.propCount || 0 }} đồ vật
-                                        @if (preset.camKeyframeCount && preset.camKeyframeCount > 0) {
-                                            · <span class="design-preset-video-badge">{{ preset.camKeyframeCount }} góc máy</span>
-                                        }
-                                        @if (preset.videoCount && preset.videoCount > 0) {
-                                            · <span class="design-preset-video-badge">{{ preset.videoCount }} video</span>
-                                        } @else if (preset.hasVideoSetup && !(preset.camKeyframeCount && preset.camKeyframeCount > 0)) {
-                                            · <span class="design-preset-video-badge">có cấu hình video</span>
-                                        }
-                                        @if (preset.updatedAt) {
-                                            ·
-                                            {{
-                                                preset.updatedAt
-                                                    | date: 'dd/MM HH:mm'
-                                            }}
-                                        }
-                                    </div>
                                 </div>
 
                                 <!-- Menu hành động gọn (1 nút 3 chấm) -->

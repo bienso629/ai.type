@@ -297,20 +297,23 @@
                                             }
                                         </div>
                                     </div>
-                                    <div class="flex items-center gap-1.5 shrink-0">
+                                    <div class="flex items-center gap-1 shrink-0">
                                         <button
                                             type="button"
-                                            mat-stroked-button
-                                            [color]="'primary'"
+                                            mat-icon-button
+                                            class="relative"
                                             (click)="openLivestreamScriptDialog(item)"
-                                            matTooltip="Tạo kịch bản và kiểm thử Livestream cho sản phẩm này"
+                                            [matTooltip]="
+                                                hasLivestreamDraft(item)
+                                                    ? 'Livestream (Đã có kịch bản nháp · Bấm để mở)'
+                                                    : 'Tạo kịch bản và kiểm thử Livestream cho sản phẩm này'
+                                            "
+                                            aria-label="Livestream"
                                         >
-                                            <mat-icon class="icon-size-4" [svgIcon]="'feather:radio'"></mat-icon>
-                                            <span class="ml-2">Livestream</span>
+                                            <mat-icon class="icon-size-4 text-primary" [svgIcon]="'feather:radio'"></mat-icon>
                                             @if (hasLivestreamDraft(item)) {
                                                 <span
-                                                    class="ml-1.5 inline-block w-2 h-2 rounded-full bg-emerald-500"
-                                                    title="Đã có kịch bản nháp"
+                                                    class="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-emerald-500 pointer-events-none"
                                                 ></span>
                                             }
                                         </button>

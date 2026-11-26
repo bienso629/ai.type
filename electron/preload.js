@@ -16,7 +16,7 @@ const isInternalAppOrigin = (() => {
 
 // Danh sách trắng (allowlist) các kênh IPC được phép gọi qua invoke/on từ Renderer
 const ALLOWED_INVOKE_CHANNELS = new Set([
-    'add-forum-users-to-groups', 'add-local-gologin-token', 'add-local-link', 'ads:keywordIdeas',
+    'add-local-gologin-token', 'add-local-link', 'ads:keywordIdeas',
     'ai-agent:cancel-cli', 'ai-agent:clear-sessions', 'ai-agent:detect-clis', 'ai-agent:run-cli',
     'ai:fetch-html', 'analyze-video-local', 'animations:delete', 'animations:list', 'animations:update',
     'animations:upload', 'app:check-for-updates', 'app:open-download-drive', 'apply-rvc',
@@ -36,8 +36,8 @@ const ALLOWED_INVOKE_CHANNELS = new Set([
     'export-local-article-dialog', 'export-project', 'export-subtitles', 'exports:convert-webm-to-mp4',
     'exports:open-folder', 'exports:save-ai-video', 'exports:save-frame', 'exports:save-video',
     'extract-audio', 'extract-last-frame', 'extract-last-frame-old', 'extract-online-video-stream',
-    'extract-video-frames', 'fetch-domain-metadata', 'fetch-forum-groups', 'fetch-forum-user-groups',
-    'fetch-forum-users', 'fetch-shopee-product-images', 'find-latest-analyzed-video', 'fonts:delete-file', 'fonts:delete-folder',
+    'extract-video-frames', 'fetch-domain-metadata',
+    'fetch-shopee-product-images', 'find-latest-analyzed-video', 'fonts:delete-file', 'fonts:delete-folder',
     'fonts:get-dir', 'fonts:import-file', 'fonts:import-zip', 'fonts:list', 'fonts:open-dir',
     'ga:report', 'generate-shopee-affiliate-links', 'get-ai-agent-context', 'get-app-version', 'get-colab-auth-status', 'get-colab-voices',
     'get-local-chat-total', 'get-local-chatbot-history', 'get-local-deleted-chatbot-threads',
@@ -60,7 +60,7 @@ const ALLOWED_INVOKE_CHANNELS = new Set([
     'project-store:list-created-videos', 'project-store:load', 'project-store:migrate',
     'project-store:save', 'props:delete', 'props:list', 'props:read-texture', 'props:save',
     'props:save-texture', 'props:upload', 'read-file-base64', 'read-file-buffer', 'read-local-article',
-    'read-text-file', 'register-license', 'remove-colab-account', 'remove-forum-users-from-groups',
+    'read-text-file', 'register-license', 'remove-colab-account',
     'remove-from-local-collection', 'render-custom-video', 'render-final-composition',
     'render-video-with-frame', 'render-video-with-subtitles', 'room:get', 'room:save',
     'run-pdf-analysis', 'run-pdf-analysis-mcp', 'run-pdf-analysis-openai', 'save-base64',
@@ -392,13 +392,8 @@ if (isInternalAppOrigin) contextBridge.exposeInMainWorld('electron', {
 
 // ... (Phần DREAMINA AUTO-DOWNLOAD giữ nguyên) ...
 
-/** ====== CẤU HÌNH NODEBB EMAIL ====== */
+/** ====== CẤU HÌNH EMAIL SMTP & AI AGENT ====== */
 contextBridge.exposeInMainWorld('electronAPI', {
-    fetchForumUsers: (config) => ipcRenderer.invoke('fetch-forum-users', config),
-    fetchForumGroups: (config) => ipcRenderer.invoke('fetch-forum-groups', config),
-    addForumUsersToGroups: (data) => ipcRenderer.invoke('add-forum-users-to-groups', data),
-    removeForumUsersFromGroups: (data) => ipcRenderer.invoke('remove-forum-users-from-groups', data),
-    fetchForumUserGroups: (data) => ipcRenderer.invoke('fetch-forum-user-groups', data),
     sendMassEmails: (data) => ipcRenderer.invoke('send-mass-emails', data),
     onEmailProgress: (callback) => {
         const listener = (_event, data) => callback(data);

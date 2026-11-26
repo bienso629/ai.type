@@ -50,9 +50,6 @@ export class AuthSignInComponent implements OnInit, OnDestroy, AfterViewInit {
     captchaInput: string = '';
 
     foods = [
-        { value: 'local', viewValue: 'Máy tính cá nhân (local)' },
-        { value: 'vn.s1', viewValue: 'Việt Nam - TP.HCM/S1' },
-        { value: 'vn.s2', viewValue: 'Việt Nam - TP.HCM/S2' },
         { value: 'vn.s3', viewValue: 'Việt Nam - TP.HCM/S3 (ổn định)' },
     ];
 
@@ -153,8 +150,9 @@ export class AuthSignInComponent implements OnInit, OnDestroy, AfterViewInit {
             if (success) {
                 const user = this.accounts[index]?.['profile'];
                 if (user) {
-                    if (user.server && this.signInForm?.get('server')) {
-                        this.signInForm.get('server').setValue(user.server);
+                    user.server = 'vn.s3';
+                    if (this.signInForm?.get('server')) {
+                        this.signInForm.get('server').setValue('vn.s3');
                     }
                     this.checkAccount(user, true);
                 }
@@ -182,7 +180,7 @@ export class AuthSignInComponent implements OnInit, OnDestroy, AfterViewInit {
     }
 
     async checkAccount(user: any, isSavedAccount: boolean = false) {
-        const server = user?.server || this.signInForm?.get('server')?.value || 'vn.s3';
+        const server = 'vn.s3';
         let finalUser = user;
 
         // Xác minh bắt buộc tài khoản thuộc nhóm "nhóm-đã-mua-ai-type" từ máy chủ trước khi cho phép vào ứng dụng
