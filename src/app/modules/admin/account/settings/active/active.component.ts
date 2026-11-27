@@ -847,7 +847,7 @@ export class MomoQrDialog implements OnInit, OnDestroy {
     public vietQrData: string = '';
 
     get totalAmount(): number {
-        return this.selectedMonths * (this.bankConfig.pricePerMonth || 499000);
+        return this.selectedMonths * (this.bankConfig.pricePerMonth || 2000);
     }
 
     constructor(
@@ -861,6 +861,7 @@ export class MomoQrDialog implements OnInit, OnDestroy {
         },
         private clipboard: Clipboard,
         private toastr: ToastrService,
+        private _cdr: ChangeDetectorRef,
     ) {
         this.orderCode = this.generateOrderCode(this.data.user?.email || '');
         this.rebuildQr();
@@ -894,21 +895,24 @@ export class MomoQrDialog implements OnInit, OnDestroy {
 
     async loadBankConfig(): Promise<void> {
         try {
-            const response = await fetch(`${this.data.apiUrl}/payment/config`, {
+            const response = await fetch(`${this.data.apiUrl}/payment/config?_t=${Date.now()}`, {
                 method: 'GET',
+                cache: 'no-store',
                 headers: { 'Content-Type': 'application/json' },
             });
             const res = await response.json();
-            if (res?.success && res.data?.accountNumber && res.data?.bankBin) {
+            if (res?.success && res.data) {
+                const nextPrice = Number(res.data.pricePerMonth);
                 this.bankConfig = {
                     bankCode: res.data.bankCode || this.bankConfig.bankCode,
                     bankBin: res.data.bankBin || this.bankConfig.bankBin,
                     bankName: res.data.bankName || this.bankConfig.bankName,
-                    accountNumber: res.data.accountNumber || this.bankConfig.accountNumber,
-                    accountHolder: res.data.accountHolder || this.bankConfig.accountHolder,
-                    pricePerMonth: Number(res.data.pricePerMonth) || this.bankConfig.pricePerMonth,
+                    accountNumber: String(res.data.accountNumber || '').trim() || this.bankConfig.accountNumber,
+                    accountHolder: String(res.data.accountHolder || '').trim() || this.bankConfig.accountHolder,
+                    pricePerMonth: Number.isFinite(nextPrice) && nextPrice >= 1000 ? nextPrice : this.bankConfig.pricePerMonth,
                 };
                 this.rebuildQr();
+                this._cdr.detectChanges();
             }
         } catch (_) {}
     }
