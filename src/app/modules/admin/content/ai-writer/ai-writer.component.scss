@@ -528,3 +528,62 @@ mat-list-option {
     background: transparent !important;
     background-color: transparent !important;
 }
+
+/* Quick Bulk Video Dialog */
+.bulk-video-chip-close {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 18px;
+    height: 18px;
+    padding: 0;
+    border: none;
+    border-radius: 9999px;
+    background: transparent;
+    cursor: pointer;
+
+    svg {
+        display: block;
+        width: 10px;
+        height: 10px;
+    }
+}
+
+.bulk-video-slider {
+    -webkit-appearance: none !important;
+    appearance: none !important;
+    outline: none !important;
+    border: none !important;
+    height: 6px !important;
+    border-radius: 9999px !important;
+
+    &::-webkit-slider-thumb {
+        -webkit-appearance: none !important;
+        appearance: none !important;
+        width: 16px !important;
+        height: 16px !important;
+        border-radius: 50% !important;
+        background: #059669 !important;
+        border: 2px solid #ffffff !important;
+        box-shadow: 0 0 0 1px rgba(5, 150, 105, 0.35) !important;
+        cursor: pointer;
+    }
+
+    &::-moz-range-thumb {
+        width: 16px !important;
+        height: 16px !important;
+        border-radius: 50% !important;
+        background: #059669 !important;
+        border: 2px solid #ffffff !important;
+        box-shadow: 0 0 0 1px rgba(5, 150, 105, 0.35) !important;
+        cursor: pointer;
+    }
+}
+
+.mat-accordion .prompt-composer-panel.mat-expanded .mat-expansion-panel-header {
+    margin-bottom: 0 !important;
+}
+
+.mat-accordion .prompt-composer-panel .mat-expansion-panel-body {
+    padding: 0 !important;
+}

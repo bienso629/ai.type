@@ -276,12 +276,18 @@
                 <button
                     (click)="toggleSyncShopeeOffers()"
                     [title]="
-                        shopeeSyncState.isSyncing
-                            ? 'Dừng đồng bộ và lưu toàn bộ sản phẩm đã thu thập'
-                            : 'Đồng bộ tất cả sản phẩm Offer của Shopee vào database collection của tài khoản'
+                        shopeeSyncState.stopping
+                            ? 'Bấm lần nữa để ép dừng đồng bộ ngay lập tức'
+                            : shopeeSyncState.isSyncing
+                              ? 'Dừng đồng bộ và lưu toàn bộ sản phẩm đã thu thập'
+                              : 'Đồng bộ tất cả sản phẩm Offer của Shopee vào database collection của tài khoản'
                     "
                     [style.background]="
-                        shopeeSyncState.isSyncing ? '#dc2626' : '#ee4d2d'
+                        shopeeSyncState.stopping
+                            ? '#991b1b'
+                            : shopeeSyncState.isSyncing
+                              ? '#dc2626'
+                              : '#ee4d2d'
                     "
                     style="
                         border: none;
@@ -293,7 +299,7 @@
                         gap: 5px;
                         padding: 4px 10px;
                         border-radius: 5px;
-                        margin-right: 8px;
+                        margin-right: 6px;
                         font-size: 11.5px;
                         font-weight: 600;
                         white-space: nowrap;
@@ -303,7 +309,7 @@
                     <svg
                         xmlns="http://www.w3.org/2000/svg"
                         style="width: 13px; height: 13px"
-                        [class.animate-spin]="shopeeSyncState.isSyncing"
+                        [class.animate-spin]="shopeeSyncState.isSyncing && !shopeeSyncState.stopping"
                         viewBox="0 0 24 24"
                         fill="none"
                         stroke="currentColor"
@@ -318,18 +324,59 @@
                         ></path>
                     </svg>
                     <span>{{
-                        shopeeSyncState.isSyncing
-                            ? "Dừng (T" +
-                              shopeeSyncState.currentPage +
-                              (shopeeSyncState.totalPages
-                                  ? "/" + shopeeSyncState.totalPages
-                                  : "") +
-                              " · " +
-                              shopeeSyncState.collectedCount +
-                              " SP)"
-                            : "Đồng bộ sản phẩm offer"
+                        shopeeSyncState.stopping
+                            ? "Ép dừng ngay"
+                            : shopeeSyncState.isSyncing
+                              ? "Dừng (T" +
+                                shopeeSyncState.currentPage +
+                                (shopeeSyncState.totalPages
+                                    ? "/" + shopeeSyncState.totalPages
+                                    : "") +
+                                " · " +
+                                shopeeSyncState.collectedCount +
+                                " SP)"
+                              : "Đồng bộ sản phẩm offer"
                     }}</span>
                 </button>
+
+                @if (shopeeSyncState.isSyncing) {
+                    <button
+                        (click)="restartSyncShopeeOffers()"
+                        title="Dừng ngay tiến trình đang lag và khởi động lại đồng bộ từ trang 1"
+                        style="
+                            background: #d97706;
+                            border: none;
+                            color: #fff;
+                            cursor: pointer;
+                            display: flex;
+                            align-items: center;
+                            justify-content: center;
+                            gap: 4px;
+                            padding: 4px 9px;
+                            border-radius: 5px;
+                            margin-right: 8px;
+                            font-size: 11.5px;
+                            font-weight: 600;
+                            white-space: nowrap;
+                            flex-shrink: 0;
+                        "
+                    >
+                        <svg
+                            xmlns="http://www.w3.org/2000/svg"
+                            style="width: 13px; height: 13px"
+                            viewBox="0 0 24 24"
+                            fill="none"
+                            stroke="currentColor"
+                            stroke-width="2.2"
+                            stroke-linecap="round"
+                            stroke-linejoin="round"
+                        >
+                            <path d="M21 2v6h-6"></path>
+                            <path d="M21 13a9 9 0 1 1-3-7.7L21 8"></path>
+                        </svg>
+                        <span>Chạy lại</span>
+                    </button>
+                }
             }
             <!-- Nút Thu nhỏ (Minimize) -->
             <button

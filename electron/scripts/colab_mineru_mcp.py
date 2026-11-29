@@ -57,14 +57,22 @@ except ImportError:
         except Exception as oe:
             print(f"[Colab Setup] Canh bao cai dat omnivoice: {oe}")
 
-# 3. Thu muc lam viec cho OmniVoice TTS
+# 3. Thu muc lam viec cho OmniVoice TTS & 3D Video MoCap (NLF SMPL GPU)
 VOICES_DIR = "/content/voices"
 OUTPUT_DIR = "/content/tts_output"
+MOCAP_WORK_DIR = "/tmp/mocap_work"
+MOCAP_MODELS_DIR = "/content/mocap_models"
+WAN_ANIMATE_WORK_DIR = "/tmp/wan_animate_work"
+WAN_ANIMATE_CACHE_DIR = "/content/wan_animate_cache"
 os.makedirs(VOICES_DIR, exist_ok=True)
 os.makedirs(OUTPUT_DIR, exist_ok=True)
+os.makedirs(MOCAP_WORK_DIR, exist_ok=True)
+os.makedirs(MOCAP_MODELS_DIR, exist_ok=True)
+os.makedirs(WAN_ANIMATE_WORK_DIR, exist_ok=True)
+os.makedirs(WAN_ANIMATE_CACHE_DIR, exist_ok=True)
 
 # 4. Khoi tao FastAPI App
-app = FastAPI(title="MinerU, FAISS & OmniVoice Colab GPU Server")
+app = FastAPI(title="MinerU, FAISS, OmniVoice & 3D MoCap Colab GPU Server")
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
@@ -85,6 +93,28 @@ def get_device_info():
 omnivoice_model = None
 omnivoice_lock = threading.Lock()
 tasks_db: Dict[str, Dict[str, Any]] = {}
+mocap_procs: Dict[str, subprocess.Popen] = {}
+mocap_procs_lock = threading.Lock()
+mocap_deps_ready = False
+mocap_deps_lock = threading.Lock()
+
+
+def ensure_mocap_deps():
+    """Dam bao OpenCV, SciPy, Torch san sang tren Colab GPU cho NLF 3D SMPL MoCap."""
+    global mocap_deps_ready
+    with mocap_deps_lock:
+        if mocap_deps_ready:
+            return
+        for mod_name, pip_name in [
+            ("cv2", "opencv-python-headless"),
+            ("scipy", "scipy"),
+        ]:
+            try:
+                __import__(mod_name)
+            except ImportError:
+                print(f"[MoCap 3D Setup] Dang cai dat {pip_name}...")
+                subprocess.run([sys.executable, "-m", "pip", "install", "-q", pip_name], check=True)
+        mocap_deps_ready = True
 
 def get_omnivoice_model():
     global omnivoice_model
@@ -107,6 +137,37 @@ class AudioAsyncRequest(BaseModel):
     num_step: Optional[int] = 16
     ref_audio_base64: Optional[str] = None
 
+
+class MocapVideoAsyncRequest(BaseModel):
+    video_base64: str
+    filename: Optional[str] = "video.mp4"
+    mocap_script_base64: str
+    target_fps: Optional[float] = 0
+    max_frames: Optional[int] = 0
+    num_aug: Optional[int] = 0
+    max_dim: Optional[int] = 0
+    foot_mode: Optional[str] = "auto"
+
+
+class MocapImageRequest(BaseModel):
+    image_base64: str
+    filename: Optional[str] = "pose.jpg"
+    mocap_script_base64: str
+
+
+class WanAnimateAsyncRequest(BaseModel):
+    image_base64: str
+    image_filename: Optional[str] = "ref.png"
+    pose_video_base64: str
+    runner_script_base64: str
+    mode: Optional[str] = "auto"
+    aspect_ratio: Optional[str] = "9:16"
+    resolution: Optional[str] = "720p"
+    prompt: Optional[str] = ""
+    steps: Optional[int] = 0
+    fps: Optional[int] = 0
+    seed: Optional[int] = 42
+
 @app.get("/")
 @app.get("/status")
 def status():
@@ -114,11 +175,16 @@ def status():
         "status": "online",
         "gpu": get_device_info(),
         "omnivoice_loaded": omnivoice_model is not None,
+        "mocap_3d_ready": True,
+        "wan_animate_ready": True,
         "tools": [
             {"name": "build_faiss_from_pdf", "description": "Phan tich PDF va tich luy FAISS Vector Index"},
             {"name": "mineru_parse_pdf", "description": "Phan tich PDF bang MinerU GPU"},
             {"name": "check_gpu_status", "description": "Kiem tra GPU Colab"},
-            {"name": "omnivoice_tts", "description": "Tao giong doc AI OmniVoice GPU"}
+            {"name": "omnivoice_tts", "description": "Tao giong doc AI OmniVoice GPU"},
+            {"name": "mocap_video_3d", "description": "Trich xuat chuyen dong 3D SMPL tu video tren GPU Colab (Tensor Core)"},
+            {"name": "mocap_image_3d", "description": "Trich xuat tu the 3D SMPL tu anh tham chieu tren GPU Colab"},
+            {"name": "wan_animate_3d", "description": "Dap da thit nhan vat 1:1 theo khung xuong DWPose 3D bang Wan 2.2 Animate tren GPU Colab"}
         ]
     }
 
@@ -129,7 +195,9 @@ def get_tools():
             {"name": "build_faiss_from_pdf", "description": "Phan tich PDF va tich luy FAISS Vector Index"},
             {"name": "mineru_parse_pdf", "description": "Phan tich PDF bang MinerU GPU"},
             {"name": "check_gpu_status", "description": "Kiem tra GPU Colab"},
-            {"name": "omnivoice_tts", "description": "Tao giong doc AI OmniVoice GPU"}
+            {"name": "omnivoice_tts", "description": "Tao giong doc AI OmniVoice GPU"},
+            {"name": "mocap_video_3d", "description": "Trich xuat chuyen dong 3D SMPL tu video tren GPU Colab (Tensor Core)"},
+            {"name": "mocap_image_3d", "description": "Trich xuat tu the 3D SMPL tu anh tham chieu tren GPU Colab"}
         ]
     }
 
@@ -157,7 +225,392 @@ def download_audio(task_id: str):
 def cancel_task(task_id: str):
     if task_id in tasks_db:
         tasks_db[task_id]["status"] = "cancelled"
+    with mocap_procs_lock:
+        proc = mocap_procs.pop(task_id, None)
+    if proc is not None:
+        try:
+            proc.terminate()
+        except Exception:
+            pass
     return {"success": True}
+
+
+def run_mocap_video_task(task_id: str, req: MocapVideoAsyncRequest):
+    in_video = ""
+    script_file = ""
+    out_json = os.path.join(MOCAP_WORK_DIR, f"{task_id}_out.json")
+    gpu_label = get_device_info()
+    try:
+        tasks_db[task_id] = {
+            "status": "processing",
+            "progress": 3,
+            "stage": "Đang chuẩn bị môi trường CUDA trên Colab GPU...",
+            "done": 0,
+            "total": 0,
+            "gpu": gpu_label,
+        }
+        ensure_mocap_deps()
+
+        ext = os.path.splitext(req.filename or "video.mp4")[1] or ".mp4"
+        in_video = os.path.join(MOCAP_WORK_DIR, f"{task_id}_in{ext}")
+        script_file = os.path.join(MOCAP_WORK_DIR, f"{task_id}_mocap.py")
+        model_path = os.path.join(MOCAP_MODELS_DIR, "nlf_l_multi_0.3.2.torchscript")
+
+        with open(in_video, "wb") as fv:
+            fv.write(base64.b64decode(req.video_base64))
+        with open(script_file, "wb") as fs:
+            fs.write(base64.b64decode(req.mocap_script_base64))
+
+        if tasks_db.get(task_id, {}).get("status") == "cancelled":
+            return
+
+        cmd = [
+            sys.executable,
+            script_file,
+            "--video", in_video,
+            "--out", out_json,
+            "--model", model_path,
+            "--foot-mode", (req.foot_mode or "auto").strip() or "auto",
+        ]
+        if req.target_fps and req.target_fps > 0:
+            cmd.extend(["--fps", str(req.target_fps)])
+        if req.max_frames and req.max_frames > 0:
+            cmd.extend(["--max-frames", str(int(round(req.max_frames)))])
+        if req.num_aug and req.num_aug > 0:
+            cmd.extend(["--num-aug", str(int(round(req.num_aug)))])
+        if req.max_dim and req.max_dim > 0:
+            cmd.extend(["--max-dim", str(int(round(req.max_dim)))])
+
+        env = os.environ.copy()
+        env["PYTHONIOENCODING"] = "utf-8"
+        env["PYTHONUNBUFFERED"] = "1"
+
+        proc = subprocess.Popen(
+            cmd,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            env=env,
+        )
+        with mocap_procs_lock:
+            mocap_procs[task_id] = proc
+
+        err_lines = []
+
+        def _drain_stderr():
+            try:
+                assert proc.stderr is not None
+                for ln in proc.stderr:
+                    err_lines.append(ln)
+                    if len(err_lines) > 80:
+                        err_lines.pop(0)
+            except Exception:
+                pass
+
+        stderr_thread = threading.Thread(target=_drain_stderr, daemon=True)
+        stderr_thread.start()
+
+        last_err_msg = ""
+        assert proc.stdout is not None
+        for raw_line in proc.stdout:
+            if tasks_db.get(task_id, {}).get("status") == "cancelled":
+                try:
+                    proc.terminate()
+                except Exception:
+                    pass
+                break
+            line = raw_line.strip()
+            if not line.startswith("{"):
+                continue
+            try:
+                msg = json.loads(line)
+                mtype = msg.get("type")
+                if mtype == "progress":
+                    tasks_db[task_id] = {
+                        "status": "processing",
+                        "progress": int(msg.get("percent", 0)),
+                        "stage": str(msg.get("stage", "")),
+                        "done": int(msg.get("done", 0)),
+                        "total": int(msg.get("total", 0)),
+                        "gpu": gpu_label,
+                    }
+                elif mtype == "error":
+                    last_err_msg = str(msg.get("error", ""))
+            except Exception:
+                pass
+
+        retcode = proc.wait()
+        stderr_thread.join(timeout=2)
+        with mocap_procs_lock:
+            mocap_procs.pop(task_id, None)
+
+        if tasks_db.get(task_id, {}).get("status") == "cancelled":
+            return
+
+        if retcode != 0 or not os.path.exists(out_json):
+            err_tail = last_err_msg or "".join(err_lines)[-600:].strip() or f"Mã lỗi {retcode}"
+            tasks_db[task_id] = {
+                "status": "error",
+                "message": f"Colab GPU MoCap thất bại: {err_tail}",
+                "gpu": gpu_label,
+            }
+            return
+
+        tasks_db[task_id] = {
+            "status": "done",
+            "progress": 100,
+            "stage": "Hoàn tất trích xuất 3D MoCap trên Colab GPU!",
+            "result_url": f"/mocap_result/{task_id}",
+            "gpu": gpu_label,
+        }
+    except Exception as e:
+        import traceback
+        traceback.print_exc()
+        tasks_db[task_id] = {"status": "error", "message": str(e), "gpu": gpu_label}
+    finally:
+        with mocap_procs_lock:
+            mocap_procs.pop(task_id, None)
+        for tmp_p in (in_video, script_file):
+            try:
+                if tmp_p and os.path.exists(tmp_p):
+                    os.remove(tmp_p)
+            except Exception:
+                pass
+
+
+@app.post("/mocap_video_3d_async")
+def mocap_video_3d_async(req: MocapVideoAsyncRequest):
+    task_id = f"mocap_{int(time.time()*1000)}_{os.urandom(3).hex()}"
+    tasks_db[task_id] = {
+        "status": "pending",
+        "progress": 2,
+        "stage": "Đã nhận video trên Colab GPU, đang khởi động...",
+        "gpu": get_device_info(),
+    }
+    threading.Thread(target=run_mocap_video_task, args=(task_id, req), daemon=True).start()
+    return {"task_id": task_id, "status": "started", "gpu": get_device_info()}
+
+
+@app.get("/mocap_result/{task_id}")
+def get_mocap_result(task_id: str):
+    out_json = os.path.join(MOCAP_WORK_DIR, f"{task_id}_out.json")
+    if not os.path.exists(out_json):
+        raise HTTPException(status_code=404, detail="Ket qua 3D MoCap khong ton tai")
+    return FileResponse(out_json, media_type="application/json", filename=f"{task_id}.json")
+
+
+def run_wan_animate_task(task_id: str, req: WanAnimateAsyncRequest):
+    in_image = ""
+    in_pose = ""
+    runner_file = ""
+    out_mp4 = os.path.join(WAN_ANIMATE_WORK_DIR, f"{task_id}_out.mp4")
+    gpu_label = get_device_info()
+    try:
+        tasks_db[task_id] = {
+            "status": "processing",
+            "progress": 2,
+            "stage": "Đang nhận ảnh nhân vật & khung xương DWPose trên Colab GPU...",
+            "done": 0,
+            "total": 0,
+            "gpu": gpu_label,
+        }
+        img_ext = os.path.splitext(req.image_filename or "ref.png")[1] or ".png"
+        in_image = os.path.join(WAN_ANIMATE_WORK_DIR, f"{task_id}_ref{img_ext}")
+        in_pose = os.path.join(WAN_ANIMATE_WORK_DIR, f"{task_id}_pose.mp4")
+        runner_file = os.path.join(WAN_ANIMATE_WORK_DIR, f"{task_id}_runner.py")
+
+        clean_img_b64 = req.image_base64.split(",", 1)[1] if "," in req.image_base64 else req.image_base64
+        clean_pose_b64 = req.pose_video_base64.split(",", 1)[1] if "," in req.pose_video_base64 else req.pose_video_base64
+        with open(in_image, "wb") as fi:
+            fi.write(base64.b64decode(clean_img_b64))
+        with open(in_pose, "wb") as fp:
+            fp.write(base64.b64decode(clean_pose_b64))
+        with open(runner_file, "wb") as fr:
+            fr.write(base64.b64decode(req.runner_script_base64))
+
+        if tasks_db.get(task_id, {}).get("status") == "cancelled":
+            return
+
+        cmd = [
+            sys.executable,
+            runner_file,
+            "--image", in_image,
+            "--pose-video", in_pose,
+            "--out", out_mp4,
+            "--mode", str(req.mode or "auto"),
+            "--aspect", str(req.aspect_ratio or "9:16"),
+            "--resolution", str(req.resolution or "720p"),
+            "--prompt", str(req.prompt or ""),
+            "--steps", str(int(req.steps or 0)),
+            "--fps", str(int(req.fps or 0)),
+            "--seed", str(int(req.seed or 42)),
+            "--cache-dir", WAN_ANIMATE_CACHE_DIR,
+        ]
+        env = os.environ.copy()
+        env["PYTHONIOENCODING"] = "utf-8"
+        env["PYTHONUNBUFFERED"] = "1"
+
+        proc = subprocess.Popen(
+            cmd,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            env=env,
+        )
+        with mocap_procs_lock:
+            mocap_procs[task_id] = proc
+
+        err_lines = []
+
+        def _drain_stderr():
+            try:
+                assert proc.stderr is not None
+                for ln in proc.stderr:
+                    err_lines.append(ln)
+                    if len(err_lines) > 100:
+                        err_lines.pop(0)
+            except Exception:
+                pass
+
+        stderr_thread = threading.Thread(target=_drain_stderr, daemon=True)
+        stderr_thread.start()
+
+        last_err_msg = ""
+        assert proc.stdout is not None
+        for raw_line in proc.stdout:
+            if tasks_db.get(task_id, {}).get("status") == "cancelled":
+                try:
+                    proc.terminate()
+                except Exception:
+                    pass
+                break
+            line = raw_line.strip()
+            if not line.startswith("{"):
+                continue
+            try:
+                msg = json.loads(line)
+                mtype = msg.get("type")
+                if mtype == "progress":
+                    tasks_db[task_id] = {
+                        "status": "processing",
+                        "progress": int(msg.get("percent", 0)),
+                        "stage": str(msg.get("stage", "")),
+                        "done": int(msg.get("done", 0)),
+                        "total": int(msg.get("total", 0)),
+                        "gpu": gpu_label,
+                    }
+                elif mtype == "error":
+                    last_err_msg = str(msg.get("error", ""))
+            except Exception:
+                pass
+
+        retcode = proc.wait()
+        stderr_thread.join(timeout=2)
+        with mocap_procs_lock:
+            mocap_procs.pop(task_id, None)
+
+        if tasks_db.get(task_id, {}).get("status") == "cancelled":
+            return
+
+        if retcode != 0 or not os.path.exists(out_mp4):
+            err_tail = last_err_msg or "".join(err_lines)[-800:].strip() or f"Mã lỗi {retcode}"
+            tasks_db[task_id] = {
+                "status": "error",
+                "message": f"Colab GPU Wan 2.2 Animate thất bại: {err_tail}",
+                "gpu": gpu_label,
+            }
+            return
+
+        tasks_db[task_id] = {
+            "status": "done",
+            "progress": 100,
+            "stage": "Hoàn tất đắp da thịt 1:1 bằng Wan 2.2 Animate!",
+            "result_url": f"/wan_animate_result/{task_id}",
+            "gpu": gpu_label,
+        }
+    except Exception as e:
+        import traceback
+        traceback.print_exc()
+        tasks_db[task_id] = {"status": "error", "message": str(e), "gpu": gpu_label}
+    finally:
+        with mocap_procs_lock:
+            mocap_procs.pop(task_id, None)
+        for tmp_p in (in_image, in_pose, runner_file):
+            try:
+                if tmp_p and os.path.exists(tmp_p):
+                    os.remove(tmp_p)
+            except Exception:
+                pass
+
+
+@app.post("/wan_animate_async")
+def wan_animate_async(req: WanAnimateAsyncRequest):
+    task_id = f"wan_{int(time.time()*1000)}_{os.urandom(3).hex()}"
+    tasks_db[task_id] = {
+        "status": "pending",
+        "progress": 2,
+        "stage": "Đã đưa tác vụ Wan 2.2 Animate vào hàng đợi Colab GPU...",
+        "gpu": get_device_info(),
+    }
+    threading.Thread(target=run_wan_animate_task, args=(task_id, req), daemon=True).start()
+    return {"task_id": task_id, "status": "started", "gpu": get_device_info()}
+
+
+@app.get("/wan_animate_result/{task_id}")
+def get_wan_animate_result(task_id: str):
+    out_mp4 = os.path.join(WAN_ANIMATE_WORK_DIR, f"{task_id}_out.mp4")
+    if not os.path.exists(out_mp4):
+        raise HTTPException(status_code=404, detail="Video ket qua Wan 2.2 Animate khong ton tai")
+    return FileResponse(out_mp4, media_type="video/mp4", filename=f"{task_id}.mp4")
+
+
+@app.post("/mocap_image_3d")
+def mocap_image_3d(req: MocapImageRequest):
+    stamp = f"pose_{int(time.time()*1000)}_{os.urandom(3).hex()}"
+    ext = os.path.splitext(req.filename or "pose.jpg")[1] or ".jpg"
+    in_img = os.path.join(MOCAP_WORK_DIR, f"{stamp}_in{ext}")
+    script_file = os.path.join(MOCAP_WORK_DIR, f"{stamp}_mocap.py")
+    out_json = os.path.join(MOCAP_WORK_DIR, f"{stamp}_out.json")
+    model_path = os.path.join(MOCAP_MODELS_DIR, "nlf_l_multi_0.3.2.torchscript")
+    gpu_label = get_device_info()
+    try:
+        ensure_mocap_deps()
+        with open(in_img, "wb") as fi:
+            fi.write(base64.b64decode(req.image_base64))
+        with open(script_file, "wb") as fs:
+            fs.write(base64.b64decode(req.mocap_script_base64))
+        env = os.environ.copy()
+        env["PYTHONIOENCODING"] = "utf-8"
+        env["PYTHONUNBUFFERED"] = "1"
+        res = subprocess.run(
+            [sys.executable, script_file, "--image", in_img, "--out", out_json, "--model", model_path],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=180,
+            env=env,
+        )
+        if res.returncode != 0 or not os.path.exists(out_json):
+            return {"success": False, "error": (res.stderr or res.stdout or f"Mã lỗi {res.returncode}")[-600:], "gpu": gpu_label}
+        with open(out_json, "r", encoding="utf-8") as fo:
+            parsed = json.load(fo)
+        parsed["computeBackend"] = "colab"
+        parsed["gpuName"] = gpu_label
+        return {"success": True, "data": parsed, "gpu": gpu_label}
+    except Exception as e:
+        return {"success": False, "error": str(e), "gpu": gpu_label}
+    finally:
+        for tmp_p in (in_img, script_file, out_json):
+            try:
+                if tmp_p and os.path.exists(tmp_p):
+                    os.remove(tmp_p)
+            except Exception:
+                pass
 
 def run_omnivoice_task(task_id: str, req: AudioAsyncRequest):
     try:

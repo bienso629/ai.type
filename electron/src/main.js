@@ -46,8 +46,73 @@ const { exec, execFile, spawn, execSync } = require("child_process");
 const os = require("os");
 const path = require("path");
 const http = require("http");
+const nodeNet = require("net");
 const semver = require("semver");
 const fs = require("fs");
+
+// ==== CÁCH LY MÔI TRƯỜNG DEV ĐỂ CHẠY SONG SONG VỚI BẢN CÀI ĐẶT ====
+const isDevInstance = !app.isPackaged;
+if (isDevInstance) {
+    try {
+        const prodUserData = app.getPath("userData");
+        const devUserData = path.join(app.getPath("appData"), `${app.getName()}-dev`);
+        if (!fs.existsSync(devUserData)) {
+            fs.mkdirSync(devUserData, { recursive: true });
+        }
+        // Sao chép một lần các tệp cấu hình nhẹ từ bản cài đặt (không đụng tới Lock/LevelDB của Chromium)
+        const seedConfigFiles = [
+            "ai_agent_config.json",
+            "gsc-token.json",
+            "zalo_plugin_config.json",
+            "tiktok_plugin_config.json",
+            "chrome_ua.txt",
+            "last_directory.txt",
+        ];
+        for (const fileName of seedConfigFiles) {
+            const srcFile = path.join(prodUserData, fileName);
+            const dstFile = path.join(devUserData, fileName);
+            if (fs.existsSync(srcFile) && !fs.existsSync(dstFile)) {
+                try {
+                    fs.copyFileSync(srcFile, dstFile);
+                } catch (_) {}
+            }
+        }
+        app.setPath("userData", devUserData);
+        try {
+            app.setPath("sessionData", devUserData);
+        } catch (_) {}
+    } catch (err) {
+        console.error("[DevInstance] Không thể tách thư mục userData cho chế độ dev:", err);
+    }
+}
+
+const REMOTE_DEBUG_PORT = isDevInstance ? 19999 : 9999;
+const fallbackPort = isDevInstance ? 15454 : 5454;
+const STT_SERVER_PORT = isDevInstance ? 17171 : 7171;
+const STT_WS_PORT = isDevInstance ? 17777 : 7777;
+const TYPE_LITE_PORT = isDevInstance ? 22345 : 12345;
+
+function isLocalPortInUse(port, host = "127.0.0.1", timeoutMs = 400) {
+    return new Promise((resolve) => {
+        const socket = new nodeNet.Socket();
+        let settled = false;
+        const done = (inUse) => {
+            if (settled) return;
+            settled = true;
+            try { socket.destroy(); } catch (_) {}
+            resolve(inUse);
+        };
+        socket.setTimeout(timeoutMs);
+        socket.once("connect", () => done(true));
+        socket.once("timeout", () => done(false));
+        socket.once("error", () => done(false));
+        try {
+            socket.connect(port, host);
+        } catch (_) {
+            done(false);
+        }
+    });
+}
 
 // Bảo vệ process.stdout / process.stderr khỏi lỗi EIO / EPIPE khi chạy detached hoặc đóng terminal
 [process.stdout, process.stderr].forEach((stream) => {
@@ -188,7 +253,7 @@ const uploadsDir = path.join(app.getPath('userData'), 'uploads');
 
 // Tạo thư mục nếu nó chưa tồn tại
 if (!fs.existsSync(uploadsDir)) {
-    fs.mkdirSync(uploadsDir);
+    fs.mkdirSync(uploadsDir, { recursive: true });
 }
 
 
@@ -637,7 +702,7 @@ async function captureOnlyTargetWindow(targetUrlWithUniqueID, uniqueID) {
             "[Screenshot] �?ang fetch Chrome remote debug...",
         );
 
-        const res = await fetch("http://localhost:9999/json/version");
+        const res = await fetch(`http://localhost:${REMOTE_DEBUG_PORT}/json/version`);
         const json = await res.json();
         const browser = await puppeteer.connect({
             browserWSEndpoint: json.webSocketDebuggerUrl,
@@ -696,7 +761,7 @@ async function getFacebookCookies(uniqueID, event) {
             `[FB-GetCookie] �?ang tìm page với uniqueID=${uniqueID}...`,
         );
 
-        const res = await fetch("http://localhost:9999/json/version");
+        const res = await fetch(`http://localhost:${REMOTE_DEBUG_PORT}/json/version`);
         const json = await res.json();
         const browser = await puppeteer.connect({
             browserWSEndpoint: json.webSocketDebuggerUrl,
@@ -761,7 +826,7 @@ async function connectApps(targetUrlWithUniqueID, uniqueID) {
     try {
         sendToRenderer("tools-log", "[FB-Login] Bắt đầu...");
 
-        const res = await fetch("http://localhost:9999/json/version");
+        const res = await fetch(`http://localhost:${REMOTE_DEBUG_PORT}/json/version`);
         const json = await res.json();
         const browser = await puppeteer.connect({
             browserWSEndpoint: json.webSocketDebuggerUrl,
@@ -827,7 +892,7 @@ async function websiteCrawl(
     try {
         sendToRenderer("tools-log", "[Website-Crawl] Bắt đầu...");
 
-        const res = await fetch("http://localhost:9999/json/version");
+        const res = await fetch(`http://localhost:${REMOTE_DEBUG_PORT}/json/version`);
         const json = await res.json();
         const browser = await puppeteer.connect({
             browserWSEndpoint: json.webSocketDebuggerUrl,
@@ -1030,7 +1095,7 @@ async function facebookCrawl(args) {
     try {
         sendToRenderer("tools-log", "[FB-Crawl] 🚀 Khởi động trình quét...");
 
-        const res = await fetch("http://localhost:9999/json/version");
+        const res = await fetch(`http://localhost:${REMOTE_DEBUG_PORT}/json/version`);
         const json = await res.json();
         browser = await puppeteer.connect({
             browserWSEndpoint: json.webSocketDebuggerUrl,
@@ -1212,7 +1277,7 @@ if (!gotTheLock) {
     });
 }
 
-app.commandLine.appendSwitch("remote-debugging-port", "9999"); // BẮT BUỘC cho puppeteer.connect()
+app.commandLine.appendSwitch("remote-debugging-port", String(REMOTE_DEBUG_PORT)); // BẮT BUỘC cho puppeteer.connect()
 app.commandLine.appendSwitch("log-level", "3"); // Tắt các cảnh báo không cần thiết của Chromium DevTools (Autofill.enable, ...)
 
 // Thêm util này gần đầu file:
@@ -1226,7 +1291,6 @@ const fileExists = (p) => {
 
 // ==== PATH CONFIG ====
 const documentsDir = path.join(os.homedir(), "Documents");
-const fallbackPort = 5454;
 
 let mainWindow;
 let secondaryWindow = null;
@@ -1638,7 +1702,9 @@ function createUniqueID() {
     return Math.random().toString(36).substr(2, 9);
 }
 
-const APP_RELATED_PORTS = [8000, 54321, 7868, 7171, 7777, 1133, 12345, 48921, 5454];
+const APP_RELATED_PORTS = isDevInstance
+    ? [fallbackPort, STT_SERVER_PORT, STT_WS_PORT, TYPE_LITE_PORT]
+    : [8000, 54321, 7868, 7171, 7777, 1133, 12345, 48921, 5454];
 
 function killPort(port) {
     const cmd =
@@ -1683,7 +1749,7 @@ function _old_killPort_unused(port) {
     });
 }
 
-function startSttWebSocketServer(port = 7777) {
+function startSttWebSocketServer(port = STT_WS_PORT) {
     if (sttWsServer) {
         return;
     }
@@ -1842,10 +1908,10 @@ function prepareChromeSttProfile(userDataDir) {
         if (!prefs.profile.content_settings.exceptions) prefs.profile.content_settings.exceptions = {};
         
         prefs.profile.content_settings.exceptions.media_stream_mic = {
-            "http://localhost:7171,*": { setting: 1 },
-            "http://127.0.0.1:7171,*": { setting: 1 },
-            "http://localhost:7171": { setting: 1 },
-            "http://127.0.0.1:7171": { setting: 1 }
+            [`http://localhost:${STT_SERVER_PORT},*`]: { setting: 1 },
+            [`http://127.0.0.1:${STT_SERVER_PORT},*`]: { setting: 1 },
+            [`http://localhost:${STT_SERVER_PORT}`]: { setting: 1 },
+            [`http://127.0.0.1:${STT_SERVER_PORT}`]: { setting: 1 }
         };
         fs.writeFileSync(prefPath, JSON.stringify(prefs, null, 2), "utf8");
     } catch (err) {
@@ -1854,7 +1920,7 @@ function prepareChromeSttProfile(userDataDir) {
 }
 
 function openChromeApp(url, width = 400, height = 800) {
-    const targetUrl = url || "http://localhost:7171/";
+    const targetUrl = url || `http://localhost:${STT_SERVER_PORT}/`;
 
     if (chromeAppProcess && chromeAppProcess.killed) chromeAppProcess = null;
 
@@ -1873,7 +1939,7 @@ function openChromeApp(url, width = 400, height = 800) {
     }
 
     try {
-        const userDataDir = path.join(os.homedir(), ".config", "ai-type-chrome-stt");
+        const userDataDir = path.join(os.homedir(), ".config", isDevInstance ? "ai-type-chrome-stt-dev" : "ai-type-chrome-stt");
         prepareChromeSttProfile(userDataDir);
 
         const args = [
@@ -1886,7 +1952,7 @@ function openChromeApp(url, width = 400, height = 800) {
             "--ignore-certificate-errors",
             "--disable-web-security",
             "--disable-site-isolation-trials",
-            "--unsafely-treat-insecure-origin-as-secure=http://localhost:7171,http://127.0.0.1:7171",
+            `--unsafely-treat-insecure-origin-as-secure=http://localhost:${STT_SERVER_PORT},http://127.0.0.1:${STT_SERVER_PORT}`,
             "--use-fake-ui-for-media-stream",
             "--enable-speech-input",
             "--enable-features=SpeechRecognition",
@@ -1939,7 +2005,7 @@ let livestreamWindow = null;
 // ==== MAIN WINDOW ====
 function createMainWindow() {
     mainWindow = new BrowserWindow({
-        title: 'AI.Type',
+        title: isDevInstance ? 'AI.Type [DEV]' : 'AI.Type',
         width: 1440,
         height: 1080,
         icon: path.join(__dirname, '../icons/icon.png'),
@@ -1967,7 +2033,8 @@ function createMainWindow() {
 
     mainWindow.webContents.on('page-title-updated', (event, title) => {
         if (mainWindow && !mainWindow.isDestroyed() && title) {
-            mainWindow.setTitle(title);
+            const displayTitle = isDevInstance && !title.includes('[DEV]') ? `${title} [DEV]` : title;
+            mainWindow.setTitle(displayTitle);
         }
     });
 
@@ -4248,7 +4315,7 @@ ipcMain.handle("capture-app", async (event, args) => {
     try {
         // C�?CH 1: Dùng Puppeteer để chụp FULL PAGE (Chất lượng cao, lấy hết chi�?u dài)
         // Kết nối vào chính trình duyệt Electron hiện tại qua port 9999
-        const res = await fetch("http://localhost:9999/json/version");
+        const res = await fetch(`http://localhost:${REMOTE_DEBUG_PORT}/json/version`);
         const json = await res.json();
 
         // Kết nối Puppeteer
@@ -4328,12 +4395,15 @@ ipcMain.handle("capture-app", async (event, args) => {
 app.on("web-contents-created", (_event, contents) => {
     contents.setWindowOpenHandler(({ url }) => {
         try {
-            if (url.startsWith("http://localhost:7171")) {
+            if (url.startsWith("http://localhost:7171") || url.startsWith(`http://localhost:${STT_SERVER_PORT}`)) {
+                const resolvedUrl = isDevInstance && url.startsWith("http://localhost:7171")
+                    ? url.replace("http://localhost:7171", `http://localhost:${STT_SERVER_PORT}`)
+                    : url;
                 sendToRenderer(
                     "tools-log",
-                    `[WindowOpenHandler] Mở Chrome app cho URL: ${url}`,
+                    `[WindowOpenHandler] Mở Chrome app cho URL: ${resolvedUrl}`,
                 );
-                openChromeApp(url);
+                openChromeApp(resolvedUrl);
                 return { action: "deny" };
             }
         } catch (e) {
@@ -4366,7 +4436,7 @@ app.on("web-contents-created", (_event, contents) => {
 // ============================================================
 function startSttServer() {
     const sttApp = express();
-    const port = 7171;
+    const port = STT_SERVER_PORT;
 
     const sttHtmlContent = `
 <!DOCTYPE html>
@@ -4468,7 +4538,7 @@ function startSttServer() {
         }
 
         function connectWs() {
-            ws = new WebSocket('ws://127.0.0.1:7777');
+            ws = new WebSocket('ws://127.0.0.1:${STT_WS_PORT}');
             ws.onopen = () => { log('✅ Kết nối WS thành công', 'info'); ws.send(JSON.stringify({type:'hello', role:'chrome'})); };
             ws.onclose = () => setTimeout(connectWs, 2000);
             ws.onmessage = (e) => {
@@ -4713,6 +4783,10 @@ ipcMain.handle('toggle-ai-agent', (event, enable, apiKey, extra) => {
         if (extra && extra.umodelverseKey) configData.umodelverseKey = extra.umodelverseKey;
         writeAiAgentConfig(configData);
         if (enable) {
+            if (!isMainRegisteredLicenseValid(currentLicense)) {
+                stopAiAgent();
+                return { success: false, error: 'Cần kích hoạt License Key còn hạn để bật AI Agent.' };
+            }
             startAiAgent();
         } else {
             stopAiAgent();
@@ -4757,67 +4831,83 @@ function isColabAgentEnabled() {
 
 function startColabAgent() {
     if (colabAgentProcess) return;
-    try {
-        const userPluginsDir = path.join(os.homedir(), "Documents", "ai.type", "plugins");
-        if (!fs.existsSync(userPluginsDir)) {
-            fs.mkdirSync(userPluginsDir, { recursive: true });
-        }
-        const binaryName = process.platform === 'win32' ? 'colab-agent-win.exe' : (process.platform === 'darwin' ? 'colab-agent-macos' : 'colab-agent-linux');
-        const legacyBinaryName = process.platform === 'win32' ? 'colab_agent.exe' : (process.platform === 'darwin' ? 'colab_agent_macos' : 'colab_agent_linux');
-        
-        const candidatePaths = [
-            path.join(userPluginsDir, binaryName),
-            path.join(userPluginsDir, legacyBinaryName)
-        ].filter(Boolean);
-
-        let execPath = candidatePaths.find(p => fs.existsSync(p));
-        let args = ['--port', '7868'];
-
-        if (!execPath) {
-            const userScriptPath = path.join(userPluginsDir, 'colab_agent.py');
-            if (fs.existsSync(userScriptPath)) {
-                execPath = 'python3';
-                args = [userScriptPath, '--port', '7868'];
+    const launch = () => {
+        if (colabAgentProcess) return;
+        try {
+            const userPluginsDir = path.join(os.homedir(), "Documents", "ai.type", "plugins");
+            if (!fs.existsSync(userPluginsDir)) {
+                fs.mkdirSync(userPluginsDir, { recursive: true });
             }
-        }
-
-        // Chạy trực tiếp từ bundle app hoặc dev folder nếu userPluginsDir chưa có file, KHÔNG tự động copy vào Documents/ai.type/plugins
-        if (!execPath) {
-            const sourceCandidates = [
-                process.resourcesPath ? path.join(process.resourcesPath, binaryName) : null,
-                process.resourcesPath ? path.join(process.resourcesPath, legacyBinaryName) : null,
-                path.resolve(__dirname, '..', binaryName),
-                path.resolve(__dirname, '..', legacyBinaryName),
-                path.join(__dirname, '..', '..', '..', 'apps', 'plugins', 'colab', 'dist', 'colab_agent_linux')
+            const binaryName = process.platform === 'win32' ? 'colab-agent-win.exe' : (process.platform === 'darwin' ? 'colab-agent-macos' : 'colab-agent-linux');
+            const legacyBinaryName = process.platform === 'win32' ? 'colab_agent.exe' : (process.platform === 'darwin' ? 'colab_agent_macos' : 'colab_agent_linux');
+            
+            const candidatePaths = [
+                path.join(userPluginsDir, binaryName),
+                path.join(userPluginsDir, legacyBinaryName)
             ].filter(Boolean);
 
-            const foundSource = sourceCandidates.find(p => fs.existsSync(p));
-            const devScriptPath = path.join(__dirname, '..', '..', '..', 'apps', 'plugins', 'colab', 'colab_agent.py');
+            let execPath = candidatePaths.find(p => fs.existsSync(p));
+            let args = ['--port', '7868'];
 
-            if (foundSource) {
-                execPath = foundSource;
-                args = ['--port', '7868'];
-            } else if (fs.existsSync(devScriptPath)) {
-                execPath = 'python3';
-                args = [devScriptPath, '--port', '7868'];
+            if (!execPath) {
+                const userScriptPath = path.join(userPluginsDir, 'colab_agent.py');
+                if (fs.existsSync(userScriptPath)) {
+                    execPath = 'python3';
+                    args = [userScriptPath, '--port', '7868'];
+                }
             }
-        }
 
-        if (execPath) {
-            if (execPath !== 'python3' && process.platform !== 'win32') {
-                try { fs.chmodSync(execPath, 0o755); } catch(e) {}
+            // Chạy trực tiếp từ bundle app hoặc dev folder nếu userPluginsDir chưa có file, KHÔNG tự động copy vào Documents/ai.type/plugins
+            if (!execPath) {
+                const sourceCandidates = [
+                    process.resourcesPath ? path.join(process.resourcesPath, binaryName) : null,
+                    process.resourcesPath ? path.join(process.resourcesPath, legacyBinaryName) : null,
+                    path.resolve(__dirname, '..', binaryName),
+                    path.resolve(__dirname, '..', legacyBinaryName),
+                    path.join(__dirname, '..', '..', '..', 'apps', 'plugins', 'colab', 'dist', 'colab_agent_linux')
+                ].filter(Boolean);
+
+                const foundSource = sourceCandidates.find(p => fs.existsSync(p));
+                const devScriptPath = path.join(__dirname, '..', '..', '..', 'apps', 'plugins', 'colab', 'colab_agent.py');
+
+                if (foundSource) {
+                    execPath = foundSource;
+                    args = ['--port', '7868'];
+                } else if (fs.existsSync(devScriptPath)) {
+                    execPath = 'python3';
+                    args = [devScriptPath, '--port', '7868'];
+                }
             }
-            colabAgentProcess = spawn(execPath, args, { stdio: 'pipe' });
-            colabAgentProcess.stdout.on('data', (data) => console.log(`[Colab Agent Plugin] ${data}`));
-            colabAgentProcess.stderr.on('data', (data) => console.error(`[Colab Agent Plugin] ${data}`));
-            colabAgentProcess.on('exit', () => { colabAgentProcess = null; });
-            console.log(`[Colab Agent Plugin] Đã khởi chạy (${execPath}) tại http://127.0.0.1:7868`);
-        } else {
-            console.warn('[Colab Agent Plugin] Không tìm thấy tệp thực thi trong Documents/ai.type/plugins.');
+
+            if (execPath) {
+                if (execPath !== 'python3' && process.platform !== 'win32') {
+                    try { fs.chmodSync(execPath, 0o755); } catch(e) {}
+                }
+                colabAgentProcess = spawn(execPath, args, { stdio: 'pipe' });
+                colabAgentProcess.stdout.on('data', (data) => console.log(`[Colab Agent Plugin] ${data}`));
+                colabAgentProcess.stderr.on('data', (data) => console.error(`[Colab Agent Plugin] ${data}`));
+                colabAgentProcess.on('exit', () => { colabAgentProcess = null; });
+                console.log(`[Colab Agent Plugin] Đã khởi chạy (${execPath}) tại http://127.0.0.1:7868`);
+            } else {
+                console.warn('[Colab Agent Plugin] Không tìm thấy tệp thực thi trong Documents/ai.type/plugins.');
+            }
+        } catch (e) {
+            console.error('[Colab Agent Plugin] Lỗi start:', e);
         }
-    } catch (e) {
-        console.error('[Colab Agent Plugin] Lỗi start:', e);
+    };
+
+    if (isDevInstance) {
+        isLocalPortInUse(7868).then((inUse) => {
+            if (inUse) {
+                console.log('[Colab Agent Plugin] (Dev) Cổng 7868 đang chạy từ bản khác, tái sử dụng.');
+                return;
+            }
+            launch();
+        }).catch(() => launch());
+        return;
     }
+
+    launch();
 }
 
 function stopColabAgent() {
@@ -4827,13 +4917,15 @@ function stopColabAgent() {
             colabAgentProcess = null;
         } catch (e) {}
     }
-    try {
-        const cp = require('child_process');
-        if (process.platform !== 'win32') {
-            cp.exec('fuser -k 7868/tcp');
-            cp.exec('killall -9 colab_agent_linux');
-        }
-    } catch (e) {}
+    if (!isDevInstance) {
+        try {
+            const cp = require('child_process');
+            if (process.platform !== 'win32') {
+                cp.exec('fuser -k 7868/tcp');
+                cp.exec('killall -9 colab_agent_linux');
+            }
+        } catch (e) {}
+    }
     console.log('[Colab Agent Plugin] Đã dừng');
 }
 
@@ -4976,51 +5068,69 @@ function isTiktokPluginEnabled() {
 
 function startTiktokPlugin() {
     if (tiktokPluginProcess) return;
-    try {
-        const userPluginsDir = path.join(os.homedir(), "Documents", "ai.type", "plugins");
-        const tiktokBinaryName = process.platform === 'win32' ? '100tiktok-win.exe' : (process.platform === 'darwin' ? '100tiktok-mac' : '100tiktok-linux');
-        const candidateBinaries = [
-            path.join(userPluginsDir, tiktokBinaryName),
-            path.join(userPluginsDir, '100tiktok-linux'),
-            path.join(userPluginsDir, '100tiktok_linux'),
-            path.join(userPluginsDir, '100tiktok.exe'),
-            path.join(userPluginsDir, '100tiktok')
-        ].filter(Boolean);
-        
-        let binaryPath = candidateBinaries.find(p => fs.existsSync(p));
-        let cmd = '';
-        let args = ['--port', '48921'];
+    const launch = () => {
+        if (tiktokPluginProcess) return;
+        try {
+            const userPluginsDir = path.join(os.homedir(), "Documents", "ai.type", "plugins");
+            const tiktokBinaryName = process.platform === 'win32' ? '100tiktok-win.exe' : (process.platform === 'darwin' ? '100tiktok-mac' : '100tiktok-linux');
+            const candidateBinaries = [
+                path.join(userPluginsDir, tiktokBinaryName),
+                path.join(userPluginsDir, '100tiktok-linux'),
+                path.join(userPluginsDir, '100tiktok_linux'),
+                path.join(userPluginsDir, '100tiktok.exe'),
+                path.join(userPluginsDir, '100tiktok')
+            ].filter(Boolean);
+            
+            let binaryPath = candidateBinaries.find(p => fs.existsSync(p));
+            let cmd = '';
+            let args = ['--port', '48921'];
 
-        if (binaryPath) {
-            try {
-                fs.chmodSync(binaryPath, 0o755);
-            } catch(e) {}
-            cmd = binaryPath;
+            if (binaryPath) {
+                try {
+                    fs.chmodSync(binaryPath, 0o755);
+                } catch(e) {}
+                cmd = binaryPath;
+            }
+
+            if (cmd) {
+                if (!isDevInstance) {
+                    killPort(48921);
+                }
+                tiktokPluginProcess = spawn(cmd, args, { stdio: 'pipe' });
+                console.log(`[100 TikTokers Plugin] Khởi chạy: ${cmd} ${args.join(' ')}`);
+
+                tiktokPluginProcess.stdout.on('data', (data) => console.log(`[100 TikTokers Plugin] ${data}`));
+                tiktokPluginProcess.stderr.on('data', (data) => console.error(`[100 TikTokers Plugin] ${data}`));
+
+                tiktokPluginProcess.on('error', (err) => {
+                    console.error('[100 TikTokers Plugin] Lỗi khởi chạy:', err);
+                    tiktokPluginProcess = null;
+                });
+
+                tiktokPluginProcess.on('exit', (code) => {
+                    console.log(`[100 TikTokers Plugin] Đã thoát với mã ${code}`);
+                    tiktokPluginProcess = null;
+                });
+            } else {
+                console.warn('[100 TikTokers Plugin] Không tìm thấy file 100tiktok-linux trong Documents/ai.type/plugins.');
+            }
+        } catch (e) {
+            console.error('[100 TikTokers Plugin] Lỗi start:', e);
         }
+    };
 
-        if (cmd) {
-            killPort(48921);
-            tiktokPluginProcess = spawn(cmd, args, { stdio: 'pipe' });
-            console.log(`[100 TikTokers Plugin] Khởi chạy: ${cmd} ${args.join(' ')}`);
-
-            tiktokPluginProcess.stdout.on('data', (data) => console.log(`[100 TikTokers Plugin] ${data}`));
-            tiktokPluginProcess.stderr.on('data', (data) => console.error(`[100 TikTokers Plugin] ${data}`));
-
-            tiktokPluginProcess.on('error', (err) => {
-                console.error('[100 TikTokers Plugin] Lỗi khởi chạy:', err);
-                tiktokPluginProcess = null;
-            });
-
-            tiktokPluginProcess.on('exit', (code) => {
-                console.log(`[100 TikTokers Plugin] Đã thoát với mã ${code}`);
-                tiktokPluginProcess = null;
-            });
-        } else {
-            console.warn('[100 TikTokers Plugin] Không tìm thấy file 100tiktok-linux trong Documents/ai.type/plugins.');
-        }
-    } catch (e) {
-        console.error('[100 TikTokers Plugin] Lỗi start:', e);
+    if (isDevInstance) {
+        isLocalPortInUse(48921).then((inUse) => {
+            if (inUse) {
+                console.log('[100 TikTokers Plugin] (Dev) Cổng 48921 đang chạy từ bản khác, tái sử dụng.');
+                return;
+            }
+            launch();
+        }).catch(() => launch());
+        return;
     }
+
+    launch();
 }
 
 function stopTiktokPlugin() {
@@ -5031,7 +5141,9 @@ function stopTiktokPlugin() {
             console.log('[100 TikTokers Plugin] Đã tắt');
         } catch (e) {}
     }
-    killPort(48921);
+    if (!isDevInstance) {
+        killPort(48921);
+    }
 }
 
 ipcMain.handle('toggle-tiktok-plugin', (event, enable) => {
@@ -5605,8 +5717,53 @@ ipcMain.handle('start-colab-gpu', async () => {
             await new Promise(r => setTimeout(r, 500));
         }
 
-        const resp = await fetch('http://127.0.0.1:7868/start_gpu', { method: 'POST' });
-        if (resp.ok) {
+        // Uu tien tu dong chuyen sang tai khoan Google Colab dang 'ready'/'active' neu active_email dang limit_reached/expired
+        let candidateEmails = [];
+        let currentActiveEmail = '';
+        try {
+            const authResp = await fetch('http://127.0.0.1:7868/auth_status', { signal: AbortSignal.timeout(4000) });
+            if (authResp.ok) {
+                const authData = await authResp.json();
+                currentActiveEmail = String(authData?.active_email || '').trim();
+                const accounts = Array.isArray(authData?.accounts) ? authData.accounts : [];
+                const healthy = [];
+                const fallback = [];
+                for (const acc of accounts) {
+                    const email = String(acc?.email || '').trim();
+                    if (!email) continue;
+                    const st = String(acc?.status || '').toLowerCase();
+                    if (st === 'ready' || st === 'active' || st === '') {
+                        if (email === currentActiveEmail) healthy.unshift(email);
+                        else healthy.push(email);
+                    } else if (st !== 'expired') {
+                        fallback.push(email);
+                    }
+                }
+                candidateEmails = [...healthy, ...fallback];
+            }
+        } catch (_) {}
+
+        const attempts = candidateEmails.length > 0 ? candidateEmails : [null];
+        let lastErr = 'Lỗi khởi chạy GPU Colab.';
+
+        for (let ai = 0; ai < attempts.length; ai++) {
+            const targetEmail = attempts[ai];
+            if (targetEmail && targetEmail !== currentActiveEmail) {
+                try {
+                    const swResp = await fetch('http://127.0.0.1:7868/switch_account', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ email: targetEmail }),
+                        signal: AbortSignal.timeout(5000)
+                    });
+                    if (swResp.ok) currentActiveEmail = targetEmail;
+                } catch (_) {}
+            }
+
+            const resp = await fetch('http://127.0.0.1:7868/start_gpu', { method: 'POST', signal: AbortSignal.timeout(160000) });
+            if (!resp.ok) {
+                return { success: false, error: 'Không thể kết nối đến Colab Agent Plugin (cổng 7868).' };
+            }
             const data = await resp.json();
             if (data.success) {
                 if (data.url) {
@@ -5615,11 +5772,14 @@ ipcMain.handle('start-colab-gpu', async () => {
                     } catch (e) {}
                 }
                 return { success: true, message: 'Đã khởi chạy GPU Colab thành công!', url: data.url, gpu: data.gpu };
-            } else {
-                return { success: false, error: data.error || 'Lỗi khởi chạy GPU Colab.' };
+            }
+            lastErr = data.error || 'Lỗi khởi chạy GPU Colab.';
+            const retryable = /timed out|timeout|503|Service Unavailable|quota|limit|412|TooManyAssignments/i.test(lastErr);
+            if (!retryable || ai + 1 >= attempts.length) {
+                return { success: false, error: lastErr };
             }
         }
-        return { success: false, error: 'Không thể kết nối đến Colab Agent Plugin (cổng 7868).' };
+        return { success: false, error: lastErr };
     } catch(e) {
         return { success: false, error: e.message };
     }
@@ -5663,7 +5823,13 @@ ipcMain.handle('check-colab-gpu-status', async () => {
         const pluginActive = colabEnabled && (colabInstalled || hasAccounts || fs.existsSync(path.join(os.homedir(), ".config", "colab-cli")));
 
         if (colabMcpClient && colabMcpClient.isConnected && colabMcpClient.baseUrl) {
-            return { success: true, plugin_active: pluginActive, is_connected: true, colab_url: colabMcpClient.baseUrl };
+            return {
+                success: true,
+                plugin_active: pluginActive,
+                is_connected: true,
+                colab_url: colabMcpClient.baseUrl,
+                gpu: colabMcpClient.serverInfo?.gpu || ''
+            };
         }
         const resp = await fetch('http://127.0.0.1:7868/status', { signal: AbortSignal.timeout(1500) });
         if (resp.ok) {
@@ -5706,20 +5872,7 @@ app.whenReady().then(async () => {
     // Tự động dọn dẹp giải phóng toàn bộ các cổng liên quan trước khi khởi chạy
     cleanupAllAppPortsSync();
 
-    if (isAiAgentEnabled()) {
-        startAiAgent();
-    }
-    if (isZaloPluginEnabled()) {
-        startZaloPlugin();
-    }
-    if (isColabAgentEnabled()) {
-        startColabAgent();
-    }
-    if (isTiktokPluginEnabled()) {
-        startTiktokPlugin();
-    }
-
-    startCrmServices();
+    // Các dịch vụ nền (AI Agent, Zalo, Colab, TikTok, CRM) chỉ khởi chạy sau khi renderer đăng ký License Key hợp lệ
     startFallbackServer();
     const resolveMediaPath = (originalUrl) => {
         let targetPath = '';
@@ -6511,8 +6664,9 @@ app.whenReady().then(async () => {
     createMainWindow();
 
     try {
+        process.env.TYPE_LITE_PORT = String(TYPE_LITE_PORT);
         require("./type-lite/type-lite.js");
-        sendToRenderer("tools-log", "Type: Khởi chạy server type-lite nhúng thành công.");
+        sendToRenderer("tools-log", `Type: Khởi chạy server type-lite nhúng thành công (cổng ${TYPE_LITE_PORT}).`);
     } catch (err) {
         sendToRenderer("tools-log", `Type lỗi khởi động nhúng: ${err.message}`);
     }
@@ -7678,7 +7832,7 @@ app.whenReady().then(async () => {
                                     `[TikTok] 🚀 Chế độ quét hình ảnh kích hoạt cho @${username}`,
                                 );
                                 const res = await fetch(
-                                    "http://localhost:9999/json/version",
+                                    `http://localhost:${REMOTE_DEBUG_PORT}/json/version`,
                                 );
                                 const json = await res.json();
                                 browser = await puppeteer.connect({
@@ -7812,7 +7966,13 @@ app.whenReady().then(async () => {
     });
 
     globalShortcut.register("CommandOrControl+Shift+N", () => {
-        createMainWindow();
+        if (mainWindow && !mainWindow.isDestroyed()) {
+            if (mainWindow.isMinimized()) mainWindow.restore();
+            mainWindow.show();
+            mainWindow.focus();
+        } else {
+            createMainWindow();
+        }
     });
 
     // ==========================================
@@ -10424,7 +10584,8 @@ async function saveShopeeProductImagesToDisk({ productName = '', itemId = '', sh
     let skippedCount = 0;
 
     const processOne = async (url, idx) => {
-        const fileId = (url.split('/file/')[1] || url).split('?')[0].split('@')[0];
+        const cleanUrlNoQuery = url.split('?')[0].split('@')[0];
+        const fileId = (cleanUrlNoQuery.split('/file/')[1] || cleanUrlNoQuery).replace(/~tplv-[^/]+$/i, '');
         const shortHash = cryptoMod.createHash('sha1').update(fileId).digest('hex').slice(0, 10);
         const already = existingFiles.find((f) => f.includes(`_${shortHash}.`));
         if (already) {
@@ -10435,21 +10596,30 @@ async function saveShopeeProductImagesToDisk({ productName = '', itemId = '', sh
         }
 
         try {
+            const isTiktokImg = /ibyteimg\.com|tiktokcdn|oecstatic\.com|tiktok\.com/i.test(url);
             const controller = new AbortController();
             const timer = setTimeout(() => controller.abort(), 10000);
             let res;
             try {
                 res = await sess.fetch(url, {
                     method: 'GET',
-                    headers: { Accept: 'image/*,*/*;q=0.8', Referer: 'https://shopee.vn/' },
+                    headers: {
+                        Accept: 'image/*,*/*;q=0.8',
+                        ...(isTiktokImg ? {} : { Referer: 'https://shopee.vn/' }),
+                    },
                     signal: controller.signal,
                 });
             } catch (_) {
-                res = await fetch(url, {
-                    method: 'GET',
-                    headers: { Accept: 'image/*,*/*;q=0.8' },
-                    signal: controller.signal,
-                });
+                res = null;
+            }
+            if (!res || !res.ok) {
+                try {
+                    res = await fetch(url, {
+                        method: 'GET',
+                        headers: { Accept: 'image/*,*/*;q=0.8' },
+                        signal: controller.signal,
+                    });
+                } catch (_) {}
             }
             clearTimeout(timer);
             if (!res || !res.ok) return;
@@ -10507,6 +10677,148 @@ ipcMain.handle('save-shopee-product-images-local', async (_event, payload) => {
     }
 });
 
+// Lưu ảnh khung nền livestream (hoặc tệp hình ảnh) trực tiếp vào đúng thư mục lưu trữ của sản phẩm Shopee Affiliate
+ipcMain.handle('save-shopee-product-backdrop-local', async (_event, payload) => {
+    try {
+        const {
+            productName = '',
+            itemId = '',
+            shopId = '',
+            offerId = '',
+            productLink = '',
+            preferredFolderPath = '',
+            fileName = '',
+            sourcePath = '',
+            dataUrl = '',
+            base64 = '',
+            sourceUrl = '',
+        } = payload || {};
+
+        let cleanShopId = String(shopId || '').trim();
+        let cleanItemId = String(itemId || '').trim();
+        if ((!cleanShopId || !cleanItemId) && productLink) {
+            const m1 = String(productLink).match(/shopee\.vn\/product\/(\d+)\/(\d+)/i);
+            const m2 = String(productLink).match(/-i\.(\d+)\.(\d+)/i);
+            if (m1) {
+                cleanShopId = cleanShopId || m1[1];
+                cleanItemId = cleanItemId || m1[2];
+            } else if (m2) {
+                cleanShopId = cleanShopId || m2[1];
+                cleanItemId = cleanItemId || m2[2];
+            }
+        }
+
+        const docDir = documentsDir || path.join(os.homedir(), 'Documents');
+        const offerBaseDir = path.resolve(path.join(docDir, 'ai.type', 'affiliate', 'Product Offer'));
+        let folderPath = '';
+
+        if (preferredFolderPath && typeof preferredFolderPath === 'string') {
+            const resolvedPref = path.resolve(preferredFolderPath);
+            if (
+                resolvedPref.startsWith(offerBaseDir + path.sep) &&
+                fs.existsSync(resolvedPref) &&
+                fs.statSync(resolvedPref).isDirectory()
+            ) {
+                folderPath = resolvedPref;
+            }
+        }
+        if (!folderPath) {
+            folderPath = resolveShopeeProductOfferDir({
+                productName,
+                itemId: cleanItemId,
+                shopId: cleanShopId,
+                offerId,
+            });
+        }
+
+        let buf = null;
+        let detectedExt = '';
+
+        // 1. Ưu tiên đọc trực tiếp từ tệp cục bộ nếu có
+        const rawSourcePath = String(sourcePath || '').trim();
+        if (rawSourcePath) {
+            let cleanLocalPath = rawSourcePath.replace(/^(file|media):\/+/i, '');
+            try {
+                cleanLocalPath = decodeURIComponent(cleanLocalPath);
+            } catch (_) {}
+            if (!/^[a-zA-Z]:[\\/]/.test(cleanLocalPath) && !cleanLocalPath.startsWith('/')) {
+                cleanLocalPath = '/' + cleanLocalPath;
+            }
+            if (fs.existsSync(cleanLocalPath) && fs.statSync(cleanLocalPath).isFile()) {
+                buf = fs.readFileSync(cleanLocalPath);
+                const extFromSrc = path.extname(cleanLocalPath).replace('.', '').toLowerCase();
+                if (['png', 'jpg', 'jpeg', 'webp'].includes(extFromSrc)) {
+                    detectedExt = extFromSrc === 'jpeg' ? 'jpg' : extFromSrc;
+                }
+            }
+        }
+
+        // 2. Đọc từ dataUrl / base64 nếu chưa có buffer
+        const rawData = String(dataUrl || base64 || '').trim();
+        if (!buf && rawData) {
+            let b64 = rawData;
+            const dataMatch = rawData.match(/^data:image\/([a-zA-Z0-9+.-]+);base64,(.+)$/i);
+            if (dataMatch) {
+                const subMime = dataMatch[1].toLowerCase();
+                detectedExt = subMime.includes('jpeg') || subMime.includes('jpg')
+                    ? 'jpg'
+                    : subMime.includes('webp')
+                      ? 'webp'
+                      : 'png';
+                b64 = dataMatch[2];
+            } else if (b64.includes(',')) {
+                b64 = b64.split(',')[1];
+            }
+            if (b64) {
+                buf = Buffer.from(b64, 'base64');
+            }
+        }
+
+        // 3. Tải từ URL từ xa nếu ảnh lưu trên CDN
+        const rawUrl = String(sourceUrl || '').trim();
+        if (!buf && /^https?:\/\//i.test(rawUrl)) {
+            const resp = await fetch(rawUrl);
+            if (!resp.ok) {
+                return { success: false, error: `Không thể tải ảnh từ máy chủ (HTTP ${resp.status}).` };
+            }
+            buf = Buffer.from(await resp.arrayBuffer());
+            const ct = String(resp.headers.get('content-type') || '').toLowerCase();
+            if (ct.includes('jpeg') || ct.includes('jpg')) detectedExt = 'jpg';
+            else if (ct.includes('webp')) detectedExt = 'webp';
+            else if (ct.includes('png')) detectedExt = 'png';
+        }
+
+        if (!buf || buf.length === 0) {
+            return { success: false, error: 'Không tìm thấy dữ liệu ảnh khung nền để lưu.' };
+        }
+
+        let safeName = path
+            .basename(String(fileName || '').trim())
+            .replace(/[<>:"/\\|?*\x00-\x1f]/g, '_')
+            .trim();
+        const fallbackExt = detectedExt || 'png';
+        if (!safeName || safeName === '.' || safeName === '..') {
+            safeName = `livestream_backdrop_${Date.now()}.${fallbackExt}`;
+        } else if (!/\.(png|jpe?g|webp)$/i.test(safeName)) {
+            safeName = `${safeName}.${fallbackExt}`;
+        }
+
+        fs.mkdirSync(folderPath, { recursive: true });
+        const filePath = path.join(folderPath, safeName);
+        fs.writeFileSync(filePath, buf);
+
+        return {
+            success: true,
+            folderPath,
+            filePath,
+            fileName: safeName,
+        };
+    } catch (err) {
+        console.error('[save-shopee-product-backdrop-local] Error:', err);
+        return { success: false, error: err?.message || 'Lỗi lưu ảnh khung nền.' };
+    }
+});
+
 // Lấy toàn bộ ảnh gallery, Chi tiết sản phẩm (attributes/variations) và Mô tả sản phẩm (description)
 // từ trang sản phẩm Shopee bằng phiên đăng nhập sẵn (persist:gemini-webview)
 ipcMain.handle('fetch-shopee-product-images', async (_event, payload) => {
@@ -10519,6 +10831,7 @@ ipcMain.handle('fetch-shopee-product-images', async (_event, payload) => {
         offerLink = '',
         coverImageUrl = '',
         existingImages = [],
+        forceFresh = false,
     } = payload || {};
     let cleanShopId = String(shopId || '').trim();
     let cleanItemId = String(itemId || '').trim();
@@ -10545,6 +10858,48 @@ ipcMain.handle('fetch-shopee-product-images', async (_event, payload) => {
     const attrMap = new Map();
     const variationsList = [];
     let descriptionText = '';
+    let resolvedName = String(productName || '').trim();
+    let shopName = '';
+    let price = 0;
+    let voucherPrice = 0;
+    let originalPrice = 0;
+    let sales = 0;
+    let ratingStar = 0;
+    let freshFetched = false;
+    let fetchedImageCount = 0;
+
+    const normalizeShopeePrice = (raw) => {
+        if (raw === null || raw === undefined || raw === '') return 0;
+        if (typeof raw === 'number') {
+            if (!Number.isFinite(raw) || raw <= 0) return 0;
+            // API v4 Shopee dùng đơn vị micro (nhân 100.000)
+            if (raw >= 100000000) return Math.round(raw / 100000);
+            return Math.round(raw);
+        }
+        let s = String(raw).trim();
+        if (!s) return 0;
+        if (s.includes('-') || s.includes('~') || s.includes('–')) s = s.split(/[-~–]/)[0].trim();
+        s = s.replace(/[^\d.,]/g, '');
+        if (!s) return 0;
+        if (/^\d{1,3}(?:\.\d{3})+$/.test(s)) return parseInt(s.replace(/\./g, ''), 10) || 0;
+        if (/^\d{1,3}(?:,\d{3})+$/.test(s)) return parseInt(s.replace(/,/g, ''), 10) || 0;
+        const n = parseInt(s.replace(/[.,]\d{1,2}$/, '').replace(/[^\d]/g, ''), 10);
+        if (!Number.isFinite(n) || n <= 0) return 0;
+        if (n >= 100000000) return Math.round(n / 100000);
+        return n;
+    };
+
+    const parseShopeeSales = (raw) => {
+        if (typeof raw === 'number') return Number.isFinite(raw) && raw > 0 ? Math.round(raw) : 0;
+        const s = String(raw || '').trim().toLowerCase();
+        const m = s.match(/([\d.,]+)[ \t]*([km])?/);
+        if (!m) return 0;
+        let num = parseFloat(m[1].replace(',', '.'));
+        if (!Number.isFinite(num)) return 0;
+        if (m[2] === 'k') num *= 1000;
+        else if (m[2] === 'm') num *= 1000000;
+        return Math.max(0, Math.round(num));
+    };
 
     const buildFullShopeeImg = (raw) => {
         if (!raw || typeof raw !== 'string') return '';
@@ -10564,13 +10919,14 @@ ipcMain.handle('fetch-shopee-product-images', async (_event, payload) => {
         return s;
     };
 
-    const addImage = (raw) => {
+    const addImage = (raw, isFresh = true) => {
         const url = buildFullShopeeImg(raw);
         if (!url) return;
         const fileKey = url.split('/file/')[1] || url;
         const baseKey = fileKey.replace(/\.(?:webp|jpg|jpeg|png)$/i, '').toLowerCase();
         if (!canonicalMap.has(baseKey)) {
             canonicalMap.set(baseKey, url);
+            if (isFresh) fetchedImageCount += 1;
         }
     };
 
@@ -10583,8 +10939,11 @@ ipcMain.handle('fetch-shopee-product-images', async (_event, payload) => {
         }
     };
 
+    const visitedShopeeJson = new WeakSet();
     const collectDetailFromJson = (obj, depth = 0) => {
-        if (!obj || typeof obj !== 'object' || depth > 8) return;
+        if (!obj || typeof obj !== 'object' || depth > 16) return;
+        if (visitedShopeeJson.has(obj)) return;
+        visitedShopeeJson.add(obj);
         if (Array.isArray(obj)) {
             for (const el of obj) collectDetailFromJson(el, depth + 1);
             return;
@@ -10594,21 +10953,94 @@ ipcMain.handle('fetch-shopee-product-images', async (_event, payload) => {
             return;
         }
 
-        // 1. Hình ảnh sản phẩm
+        // 0. Tên sản phẩm, giá bán, giá gốc, shop, lượt bán & đánh giá
+        const candTitle = obj.title || obj.name || obj.product_name;
+        if (
+            typeof candTitle === 'string' &&
+            candTitle.trim().length > resolvedName.length &&
+            candTitle.trim().length < 400 &&
+            (objItemId || Array.isArray(obj.images) || Array.isArray(obj.tier_variations)) &&
+            !/shopee|đăng nhập|xác minh/i.test(candTitle)
+        ) {
+            resolvedName = candTitle.trim();
+        }
+        if (obj.shop_detailed && typeof obj.shop_detailed.name === 'string' && obj.shop_detailed.name.trim() && !shopName) {
+            shopName = obj.shop_detailed.name.trim();
+        }
+        if (typeof obj.shop_name === 'string' && obj.shop_name.trim() && !shopName) {
+            shopName = obj.shop_name.trim();
+        }
+        if (obj.product_price && typeof obj.product_price === 'object') {
+            const pp = obj.product_price;
+            const ppVoucherCand =
+                normalizeShopeePrice(pp.price_after_voucher?.single_value ?? pp.price_after_voucher?.range_min ?? pp.price_after_voucher) ||
+                normalizeShopeePrice(pp.after_voucher_price?.single_value ?? pp.after_voucher_price?.range_min ?? pp.after_voucher_price) ||
+                normalizeShopeePrice(pp.final_price?.single_value ?? pp.final_price?.range_min ?? pp.final_price) ||
+                normalizeShopeePrice(pp.discount_price?.single_value ?? pp.discount_price?.range_min ?? pp.discount_price);
+            if (ppVoucherCand > 0 && (!voucherPrice || ppVoucherCand < voucherPrice)) {
+                voucherPrice = ppVoucherCand;
+                freshFetched = true;
+            }
+            const ppBaseCand =
+                normalizeShopeePrice(pp.price?.single_value) ||
+                normalizeShopeePrice(pp.price?.range_min) ||
+                normalizeShopeePrice(pp.price);
+            if (ppBaseCand > 0 && (!price || ppBaseCand < price)) {
+                price = ppBaseCand;
+                freshFetched = true;
+            }
+            const ppOrigCand =
+                normalizeShopeePrice(pp.price_before_discount?.single_value) ||
+                normalizeShopeePrice(pp.price_before_discount?.range_max) ||
+                normalizeShopeePrice(pp.price_before_discount);
+            if (ppOrigCand > originalPrice) originalPrice = ppOrigCand;
+        }
+        const pCand =
+            normalizeShopeePrice(obj.price_min) ||
+            normalizeShopeePrice(obj.price) ||
+            normalizeShopeePrice(obj.sale_price);
+        if (pCand > 0 && (!price || pCand < price)) {
+            price = pCand;
+            freshFetched = true;
+        }
+        const origCand =
+            normalizeShopeePrice(obj.price_max_before_discount) ||
+            normalizeShopeePrice(obj.price_before_discount) ||
+            normalizeShopeePrice(obj.original_price);
+        if (origCand > originalPrice) originalPrice = origCand;
+        const soldCand = parseShopeeSales(obj.historical_sold ?? obj.global_sold_count ?? obj.sold ?? obj.sales);
+        if (soldCand > sales) sales = soldCand;
+        const rateCand = Number(obj.item_rating?.rating_star ?? obj.rating_star ?? 0);
+        if (Number.isFinite(rateCand) && rateCand > 0 && rateCand <= 5 && rateCand > ratingStar) {
+            ratingStar = Number(rateCand.toFixed(2));
+        }
+
+        // 1. Hình ảnh sản phẩm (kể cả product_images dạng object { images, first_tier_variations } của API PDP v4)
         const arrayKeys = ['images', 'image_list', 'product_images', 'item_images', 'item_img_list'];
         for (const k of arrayKeys) {
             if (Array.isArray(obj[k])) {
                 for (const val of obj[k]) {
                     if (typeof val === 'string') addImage(val);
                     else if (val && typeof val === 'object') {
-                        addImage(val.url || val.image_url || val.image || val.hash || '');
+                        addImage(val.url || val.image_url || val.image || val.img_id || val.hash || '');
                     }
+                }
+            }
+        }
+        if (obj.product_images && !Array.isArray(obj.product_images) && typeof obj.product_images === 'object') {
+            if (Array.isArray(obj.product_images.images)) {
+                for (const u of obj.product_images.images) addImage(u);
+            }
+            if (Array.isArray(obj.product_images.first_tier_variations)) {
+                for (const fv of obj.product_images.first_tier_variations) {
+                    if (fv && typeof fv.image === 'string') addImage(fv.image);
                 }
             }
         }
         if (typeof obj.image === 'string') addImage(obj.image);
         if (typeof obj.image_url === 'string') addImage(obj.image_url);
         if (typeof obj.imageUrl === 'string') addImage(obj.imageUrl);
+        if (typeof obj.img_id === 'string') addImage(obj.img_id);
 
         // 2. Phân loại màu/size + ảnh biến thể
         if (Array.isArray(obj.tier_variations)) {
@@ -10654,33 +11086,40 @@ ipcMain.handle('fetch-shopee-product-images', async (_event, payload) => {
             }
         }
 
-        // 4. Mô tả sản phẩm (description)
+        // 4. Mô tả sản phẩm (description & rich_text_description)
         if (typeof obj.description === 'string' && obj.description.trim().length > descriptionText.length) {
             descriptionText = obj.description.trim();
         }
         if (obj.rich_text_description && Array.isArray(obj.rich_text_description.paragraph_list)) {
-            const paragraphs = obj.rich_text_description.paragraph_list
-                .map((p) => String(p?.text || '').trim())
-                .filter(Boolean)
-                .join('\n');
+            const pLines = [];
+            for (const p of obj.rich_text_description.paragraph_list) {
+                if (p && typeof p.text === 'string' && p.text.trim()) pLines.push(p.text.trim());
+                if (p && typeof p.img_id === 'string' && p.img_id.trim()) addImage(p.img_id.trim());
+            }
+            const paragraphs = pLines.join('\n');
             if (paragraphs.length > descriptionText.length) {
                 descriptionText = paragraphs;
             }
         }
 
         for (const key of Object.keys(obj)) {
-            if (arrayKeys.includes(key) || key === 'tier_variations' || key === 'models' || key === 'attributes' || key === 'attrs') continue;
-            if (/recommend|related|similar|shop_items|hot_sales|bundle|voucher|review|comment|ratings/i.test(key)) continue;
             const child = obj[key];
-            if (child && typeof child === 'object') {
-                collectDetailFromJson(child, depth + 1);
+            if (!child || typeof child !== 'object') continue;
+            // Chỉ bỏ qua khi giá trị là mảng đã duyệt; KHÔNG bỏ qua object bọc (như product_images / product_attributes)
+            if (
+                Array.isArray(child) &&
+                (arrayKeys.includes(key) || key === 'tier_variations' || key === 'models' || key === 'attributes' || key === 'attrs')
+            ) {
+                continue;
             }
+            if (/recommend|related|similar|shop_items|hot_sales|bundle|voucher|review|comment|ratings/i.test(key)) continue;
+            collectDetailFromJson(child, depth + 1);
         }
     };
 
-    addImage(coverImageUrl);
+    addImage(coverImageUrl, false);
     if (Array.isArray(existingImages)) {
-        for (const u of existingImages) addImage(u);
+        for (const u of existingImages) addImage(u, false);
     }
 
     if (!cleanItemId && !productUrl) {
@@ -10742,7 +11181,7 @@ ipcMain.handle('fetch-shopee-product-images', async (_event, payload) => {
         // 2. Nếu API nền chưa có đủ ảnh/mô tả -> mở trang sản phẩm thật https://shopee.vn/product/{shopId}/{itemId}
         // trong chính phiên persist:gemini-webview, gắn listener CDP thụ động bắt phản hồi /api/v4/pdp/get_pc của trang.
         // Nếu Shopee chuyển tới trang đăng nhập/xác minh/captcha -> dừng ngay lập tức (tuyệt đối không vượt rào).
-        if ((canonicalMap.size <= 1 || !descriptionText) && productUrl && productUrl.includes('shopee.vn')) {
+        if ((forceFresh || canonicalMap.size <= 1 || !descriptionText || !price) && productUrl && productUrl.includes('shopee.vn')) {
             await new Promise((resolve) => {
                 let done = false;
                 let win = null;
@@ -10811,7 +11250,7 @@ ipcMain.handle('fetch-shopee-product-images', async (_event, payload) => {
                                             return;
                                         }
                                         collectDetailFromJson(parsed, 0);
-                                        if (canonicalMap.size >= 2 || descriptionText) {
+                                        if (!forceFresh && canonicalMap.size >= 4 && descriptionText && price > 0) {
                                             clearTimeout(hardTimer);
                                             finish();
                                         }
@@ -10841,8 +11280,13 @@ ipcMain.handle('fetch-shopee-product-images', async (_event, payload) => {
                                 finish();
                                 return;
                             }
-                            // Chờ ngắn để trang sản phẩm React dựng DOM và gọi PDP API
-                            await new Promise((r) => setTimeout(r, 3200));
+                            // Chờ ngắn để trang sản phẩm React dựng DOM và gọi PDP API, sau đó cuộn nhẹ để hiển thị mô tả
+                            await new Promise((r) => setTimeout(r, 2200));
+                            if (done || !win || win.isDestroyed()) return;
+                            try {
+                                await win.webContents.executeJavaScript('window.scrollBy(0, 900);');
+                            } catch (_) {}
+                            await new Promise((r) => setTimeout(r, 1200));
                             if (done || !win || win.isDestroyed()) return;
 
                             const domData = await win.webContents.executeJavaScript(`
@@ -10856,12 +11300,29 @@ ipcMain.handle('fetch-shopee-product-images', async (_event, payload) => {
                                     for (var i = 0; i < imgs.length; i++) {
                                         var im = imgs[i];
                                         var rect = im.getBoundingClientRect();
-                                        if (rect.top > 1100) continue;
-                                        if ((im.naturalWidth && im.naturalWidth < 60) || (rect.width > 0 && rect.width < 36)) continue;
+                                        if (rect.top > 1300 || rect.top < -950) continue;
+                                        if ((im.naturalWidth && im.naturalWidth < 60) || (rect.width > 0 && rect.width < 32)) continue;
                                         var src = im.currentSrc || im.src || im.getAttribute('data-src') || '';
                                         if (src && (src.includes('susercontent.com/file/') || src.includes('shopee.vn/file/'))) {
                                             urls.push(src);
                                         }
+                                    }
+                                    var sources = Array.from(document.querySelectorAll('picture source[srcset]'));
+                                    for (var si = 0; si < sources.length; si++) {
+                                        var srcEl = sources[si];
+                                        var pRect = srcEl.parentElement ? srcEl.parentElement.getBoundingClientRect() : null;
+                                        if (pRect && (pRect.top > 1300 || pRect.top < -950)) continue;
+                                        var srcset = srcEl.getAttribute('srcset') || '';
+                                        var sm = srcset.match(/https?:\\/\\/[^\\s,]+(?:susercontent\\.com|shopee\\.vn)\\/file\\/[^\\s,]+/gi) || [];
+                                        for (var mi = 0; mi < sm.length; mi++) urls.push(sm[mi]);
+                                    }
+                                    var bgEls = Array.from(document.querySelectorAll('[style*="susercontent.com/file/"], [style*="shopee.vn/file/"]'));
+                                    for (var bi = 0; bi < bgEls.length; bi++) {
+                                        var bRect = bgEls[bi].getBoundingClientRect();
+                                        if (bRect.top > 1300 || bRect.top < -950) continue;
+                                        var st = bgEls[bi].getAttribute('style') || '';
+                                        var bm = st.match(/https?:\\/\\/[^"'()\\s]+(?:susercontent\\.com|shopee\\.vn)\\/file\\/[^"'()\\s]+/gi) || [];
+                                        for (var bmi = 0; bmi < bm.length; bmi++) urls.push(bm[bmi]);
                                     }
                                     // Trích xuất khối CHI TIẾT SẢN PHẨM và MÔ TẢ SẢN PHẨM từ DOM nếu có
                                     var attrs = [];
@@ -10886,21 +11347,139 @@ ipcMain.handle('fetch-shopee-product-images', async (_event, payload) => {
                                             if (cloneText.length > 15) desc = cloneText;
                                         }
                                     }
-                                    return { blocked: false, images: urls, attributes: attrs, description: desc };
+                                    if (!desc && bodyText) {
+                                        var dIdx = bodyText.search(/(?:^|\\n)MÔ TẢ SẢN PHẨM\\s*(?:\\n|$)/i);
+                                        if (dIdx >= 0) {
+                                            var dSub = bodyText.slice(dIdx).replace(/(?:^|\\n)MÔ TẢ SẢN PHẨM\\s*(?:\\n|$)/i, '').trim();
+                                            var eIdx = dSub.search(/\\n(?:ĐÁNH GIÁ SẢN PHẨM|CÁC SẢN PHẨM KHÁC CỦA SHOP|CÓ THỂ BẠN CŨNG THÍCH)/i);
+                                            if (eIdx > 15) dSub = dSub.slice(0, eIdx).trim();
+                                            if (dSub.length > 15) desc = dSub.slice(0, 8000);
+                                        }
+                                    }
+                                    var h1 = document.querySelector('h1');
+                                    var domTitle = h1 ? String(h1.innerText || '').trim() : '';
+                                    var parseDomPriceNum = function (raw) {
+                                        var s = String(raw || '').trim();
+                                        if (!s) return 0;
+                                        if (s.includes('-') || s.includes('~') || s.includes('–')) s = s.split(/[-~–]/)[0].trim();
+                                        s = s.replace(/[^\\d.,]/g, '');
+                                        if (!s) return 0;
+                                        if (/^\\d{1,3}(?:\\.\\d{3})+$/.test(s)) return parseInt(s.replace(/\\./g, ''), 10) || 0;
+                                        if (/^\\d{1,3}(?:,\\d{3})+$/.test(s)) return parseInt(s.replace(/,/g, ''), 10) || 0;
+                                        var n = parseInt(s.replace(/[.,]\\d{1,2}$/, '').replace(/[^\\d]/g, ''), 10);
+                                        return isFinite(n) && n > 0 ? n : 0;
+                                    };
+                                    var topTxt = String(bodyText || '').slice(0, 4000);
+                                    var avMatch =
+                                        topTxt.match(/(?:₫|đ)\\s*([\\d.,]+)\\s*(?:After Voucher|Sau voucher|Sau khi áp dụng voucher)/i) ||
+                                        topTxt.match(/([\\d.,]+)\\s*(?:₫|đ)\\s*(?:After Voucher|Sau voucher|Sau khi áp dụng voucher)/i) ||
+                                        topTxt.match(/(?:Buy With Voucher|Mua với voucher)[\\s\\S]{0,35}?(?:(?:₫|đ)\\s*([\\d.,]+)|([\\d.,]+)\\s*(?:₫|đ))/i);
+                                    var domVoucherPrice = avMatch ? parseDomPriceNum(avMatch[1] || avMatch[2] || '') : 0;
+                                    if (domVoucherPrice < 1000) domVoucherPrice = 0;
+
+                                    var largePriceCands = [];
+                                    var strikePriceCands = [];
+                                    var priceNodes = Array.from(document.querySelectorAll('div, span, p, strong, b, h2, h3, del, s'));
+                                    for (var pi = 0; pi < priceNodes.length; pi++) {
+                                        var pel = priceNodes[pi];
+                                        if (!pel || pel.children.length > 3) continue;
+                                        var ptxt = String(pel.innerText || '').trim();
+                                        if (!ptxt || ptxt.length > 60 || !/[₫đ]/i.test(ptxt)) continue;
+                                        if (/\\d\\s*k\\s*[₫đ]/i.test(ptxt)) continue;
+                                        if (/off|giảm|free\\s*ship|miễn\\s*phí|hoàn\\s*xu|get up to|tối đa|đơn tối thiểu|voucher\\s*của/i.test(ptxt)) continue;
+                                        if (pel.closest && pel.closest('header, nav, footer, [class*="recommend" i], [class*="similar" i], [class*="review" i], [class*="comment" i]')) continue;
+                                        var prect = pel.getBoundingClientRect();
+                                        if (!prect || prect.width <= 0 || prect.height <= 0 || prect.top < 40 || prect.top > 1100) continue;
+                                        var pm = ptxt.match(/(?:₫|đ)\\s*([\\d.,]+)|([\\d.,]+)\\s*(?:₫|đ)/i);
+                                        if (!pm) continue;
+                                        var pval = parseDomPriceNum(pm[1] || pm[2] || '');
+                                        if (pval < 1000) continue;
+                                        var pstyle = window.getComputedStyle ? window.getComputedStyle(pel) : null;
+                                        var pfs = pstyle ? parseFloat(pstyle.fontSize || '0') : 0;
+                                        var pdeco = pstyle ? String(pstyle.textDecorationLine || pstyle.textDecoration || '') : '';
+                                        var isStrike = pel.tagName === 'DEL' || pel.tagName === 'S' || !!(pel.closest && pel.closest('del, s')) || pdeco.includes('line-through');
+                                        if (isStrike) strikePriceCands.push({ val: pval, fs: pfs, top: prect.top });
+                                        else if (pfs >= 20) largePriceCands.push({ val: pval, fs: pfs, top: prect.top });
+                                    }
+                                    largePriceCands.sort(function (a, b) { return (b.fs - a.fs) || (a.top - b.top); });
+                                    strikePriceCands.sort(function (a, b) { return b.val - a.val; });
+                                    var domDisplayPrice = domVoucherPrice || (largePriceCands.length > 0 ? largePriceCands[0].val : 0);
+                                    var domOrigPrice = strikePriceCands.length > 0 ? strikePriceCands[0].val : 0;
+
+                                    var priceMatches = topTxt.slice(0, 2500).match(/(?:₫|đ|VND)\\s*[\\d.,]+|[\\d.,]+\\s*(?:₫|đ|VND)/gi) || [];
+                                    var priceText = priceMatches.length > 0 ? priceMatches[0] : '';
+                                    var origPriceText = priceMatches.length > 1 ? priceMatches[1] : '';
+                                    var soldMatch = bodyText.slice(0, 3000).match(/(?:Đã bán|sold)[ \\t]*[:：]?[ \\t]*([\\d.,]+(?:[ \\t]*[kKmM])?(?![a-zA-Z]))|([\\d.,]+(?:[ \\t]*[kKmM])?)[ \\t]*(?:đã bán|sold)/i);
+                                    var soldText = soldMatch ? (soldMatch[1] || soldMatch[2] || '') : '';
+                                    var domShopName = '';
+                                    var shopHeader = document.querySelector('[class*="page-product__shop" i] a, section a[href^="/"]');
+                                    if (shopHeader && shopHeader.innerText) {
+                                        var sLine = String(shopHeader.innerText).trim().split('\\n')[0].trim();
+                                        if (sLine && sLine.length >= 2 && sLine.length < 90 && !/xem shop|chat ngay|theo dõi|shopee/i.test(sLine)) {
+                                            domShopName = sLine;
+                                        }
+                                    }
+                                    return {
+                                        blocked: false,
+                                        images: urls,
+                                        attributes: attrs,
+                                        description: desc,
+                                        domTitle: domTitle,
+                                        domDisplayPrice: domDisplayPrice,
+                                        domOrigPrice: domOrigPrice,
+                                        priceText: priceText,
+                                        origPriceText: origPriceText,
+                                        soldText: soldText,
+                                        domShopName: domShopName,
+                                    };
                                 })();
                             `);
 
                             if (domData?.blocked) {
                                 blocked = true;
                             } else {
-                                if (Array.isArray(domData?.images)) {
-                                    for (const u of domData.images) addImage(u);
+                                if (Array.isArray(domData?.images) && domData.images.length > 0) {
+                                    for (const u of domData.images) addImage(u, true);
+                                    freshFetched = true;
                                 }
-                                if (Array.isArray(domData?.attributes)) {
+                                if (Array.isArray(domData?.attributes) && domData.attributes.length > 0) {
                                     for (const a of domData.attributes) addAttribute(a?.name, a?.value);
+                                    freshFetched = true;
                                 }
                                 if (typeof domData?.description === 'string' && domData.description.length > descriptionText.length) {
                                     descriptionText = domData.description.trim();
+                                    freshFetched = true;
+                                }
+                                if (domData?.domTitle && domData.domTitle.length > resolvedName.length && domData.domTitle.length < 400) {
+                                    resolvedName = domData.domTitle;
+                                    freshFetched = true;
+                                }
+                                const domLivePrice = Number(domData?.domDisplayPrice) || 0;
+                                if (domLivePrice >= 1000) {
+                                    if (price > domLivePrice && !originalPrice) {
+                                        originalPrice = price;
+                                    }
+                                    price = domLivePrice;
+                                    freshFetched = true;
+                                } else if (!price && domData?.priceText) {
+                                    const fallbackP = normalizeShopeePrice(domData.priceText);
+                                    if (fallbackP >= 1000) {
+                                        price = fallbackP;
+                                        freshFetched = true;
+                                    }
+                                }
+                                const domLiveOrig = Number(domData?.domOrigPrice) || 0;
+                                if (domLiveOrig > price && domLiveOrig > originalPrice) {
+                                    originalPrice = domLiveOrig;
+                                } else if (!originalPrice && domData?.origPriceText) {
+                                    const op = normalizeShopeePrice(domData.origPriceText);
+                                    if (op > price) originalPrice = op;
+                                }
+                                if (!sales && domData?.soldText) {
+                                    sales = parseShopeeSales(domData.soldText);
+                                }
+                                if (!shopName && domData?.domShopName) {
+                                    shopName = domData.domShopName;
                                 }
                             }
                         } catch (_) {}
@@ -10925,6 +11504,13 @@ ipcMain.handle('fetch-shopee-product-images', async (_event, payload) => {
         }
     } catch (_) {}
 
+    if (voucherPrice >= 1000 && (!price || voucherPrice < price)) {
+        if (price > voucherPrice && !originalPrice) {
+            originalPrice = price;
+        }
+        price = voucherPrice;
+    }
+
     const finalImages = Array.from(canonicalMap.values()).slice(0, 30);
     let localFolderPath = '';
     let localFiles = [];
@@ -10946,9 +11532,855 @@ ipcMain.handle('fetch-shopee-product-images', async (_event, payload) => {
 
     return {
         success: true,
+        freshFetched,
+        fetchedImageCount,
         images: finalImages,
         localFolderPath,
         localFiles,
+        product_name: resolvedName,
+        shop_name: shopName,
+        price,
+        original_price: originalPrice,
+        sales,
+        rating_star: ratingStar,
+        attributes: Array.from(attrMap.values()).slice(0, 40),
+        variations: variationsList.slice(0, 10),
+        description: descriptionText.slice(0, 8000),
+        blocked,
+        productUrl,
+    };
+});
+
+// Lấy toàn bộ ảnh gallery, giá bán, tên shop, lượt bán, phân loại, thông số và mô tả sản phẩm từ TikTok Shop
+// bằng phiên người dùng thật (persist:gemini-webview). Nếu TikTok hiện Security Check/CAPTCHA -> dừng ngay lập tức (không vượt rào).
+ipcMain.handle('fetch-tiktok-product-details', async (_event, payload) => {
+    const {
+        itemId = '',
+        offerId = '',
+        productName = '',
+        productLink = '',
+        offerLink = '',
+        coverImageUrl = '',
+        existingImages = [],
+    } = payload || {};
+
+    let cleanItemId = String(itemId || '').trim();
+    if (!cleanItemId) {
+        const probeUrl = `${productLink || ''} ${offerLink || ''}`;
+        const m = probeUrl.match(/\/(?:view\/)?product\/(\d{6,})/i);
+        if (m && m[1]) cleanItemId = m[1];
+    }
+
+    const productUrl = cleanItemId
+        ? `https://www.tiktok.com/view/product/${cleanItemId}?share_region=VN`
+        : String(productLink || offerLink || '').trim();
+
+    const canonicalMap = new Map();
+    const attrMap = new Map();
+    const variationsList = [];
+    let descriptionText = '';
+    let resolvedName = String(productName || '').trim();
+    let shopName = '';
+    let price = 0;
+    let originalPrice = 0;
+    let sales = 0;
+    let ratingStar = 0;
+
+    const parseVndPrice = (raw) => {
+        if (raw === null || raw === undefined || raw === '') return 0;
+        if (typeof raw === 'number') return Number.isFinite(raw) && raw > 0 ? Math.round(raw) : 0;
+        let s = String(raw).trim();
+        if (!s) return 0;
+        // Nếu là khoảng giá "159.000₫ - 219.000₫" -> lấy giá thấp nhất
+        if (s.includes('-') || s.includes('~') || s.includes('–')) {
+            s = s.split(/[-~–]/)[0].trim();
+        }
+        s = s.replace(/[^\d.,]/g, '');
+        if (!s) return 0;
+        // Định dạng nghìn kiểu Việt Nam: 189.000 hoặc 1.250.000 hoặc 189,000
+        if (/^\d{1,3}(?:\.\d{3})+$/.test(s)) {
+            return parseInt(s.replace(/\./g, ''), 10) || 0;
+        }
+        if (/^\d{1,3}(?:,\d{3})+$/.test(s)) {
+            return parseInt(s.replace(/,/g, ''), 10) || 0;
+        }
+        // Trường hợp có phần thập phân .00
+        s = s.replace(/[.,]\d{1,2}$/, '').replace(/[^\d]/g, '');
+        const n = parseInt(s, 10);
+        return Number.isFinite(n) && n > 0 ? n : 0;
+    };
+
+    const parseSalesCount = (raw) => {
+        if (typeof raw === 'number') return Number.isFinite(raw) && raw > 0 ? Math.round(raw) : 0;
+        const s = String(raw || '').trim().toLowerCase();
+        if (!s) return 0;
+        const m = s.match(/([\d.,]+)\s*([km])?/);
+        if (!m) return 0;
+        let num = parseFloat(m[1].replace(',', '.'));
+        if (!Number.isFinite(num)) return 0;
+        if (m[2] === 'k') num *= 1000;
+        else if (m[2] === 'm') num *= 1000000;
+        return Math.max(0, Math.round(num));
+    };
+
+    const normalizeTiktokImg = (raw) => {
+        if (!raw || typeof raw !== 'string') return '';
+        let s = raw.trim();
+        if (!s || s.startsWith('data:') || s.startsWith('blob:')) return '';
+        if (s.startsWith('//')) s = 'https:' + s;
+        if (!/^https?:\/\//i.test(s)) return '';
+        if (/(?:avatar|logo|icon|badge|flag|sprite|emoji|sticker|placeholder|captcha|ttwstatic|sf16-website-login)/i.test(s)) {
+            return '';
+        }
+        if (!/(?:ibyteimg\.com|oecstatic\.com|tiktokcdn|bytedimg|susercontent\.com)/i.test(s)) {
+            return '';
+        }
+        return s;
+    };
+
+    const getTiktokImgKey = (url) => {
+        const noQuery = String(url || '').split('?')[0].split('@')[0];
+        const parts = noQuery.split('/');
+        const last = parts[parts.length - 1] || noQuery;
+        return last.replace(/~tplv-.*$/i, '').replace(/\.(?:webp|jpg|jpeg|png)$/i, '').toLowerCase();
+    };
+
+    const getImgQualityScore = (url) => {
+        const m = String(url || '').match(/:(\d{3,4}):(\d{3,4})/);
+        if (m) return parseInt(m[1], 10) * parseInt(m[2], 10);
+        if (/origin|orig/i.test(url)) return 2000000;
+        return 100000;
+    };
+
+    const addImage = (raw) => {
+        const url = normalizeTiktokImg(raw);
+        if (!url) return;
+        const key = getTiktokImgKey(url);
+        if (!key || key.length < 6) return;
+        const existing = canonicalMap.get(key);
+        if (!existing || getImgQualityScore(url) > getImgQualityScore(existing)) {
+            canonicalMap.set(key, url);
+        }
+    };
+
+    const addAttribute = (name, value) => {
+        const k = String(name || '').trim();
+        const v = String(value || '').trim();
+        if (!k || !v || k.length > 80 || v.length > 300) return;
+        if (!attrMap.has(k.toLowerCase())) {
+            attrMap.set(k.toLowerCase(), { name: k, value: v });
+        }
+    };
+
+    const collectTiktokDescDetail = (rawDesc) => {
+        if (!rawDesc) return;
+        const extractFromNode = (node, lines, depth = 0) => {
+            if (!node || depth > 10) return;
+            if (typeof node === 'string') {
+                const t = node.trim();
+                if (t) lines.push(t);
+                return;
+            }
+            if (Array.isArray(node)) {
+                for (const item of node) extractFromNode(item, lines, depth + 1);
+                return;
+            }
+            if (typeof node === 'object') {
+                if (typeof node.title === 'string' && node.title.trim()) lines.push(node.title.trim());
+                if (typeof node.text === 'string' && node.text.trim()) lines.push(node.text.trim());
+                if (typeof node.label === 'string' && typeof node.value === 'string' && node.label.trim() && node.value.trim()) {
+                    addAttribute(node.label, node.value);
+                    lines.push(`${node.label.trim()}: ${node.value.trim()}`);
+                } else if (typeof node.name === 'string' && typeof node.value === 'string' && node.name.trim() && node.value.trim()) {
+                    addAttribute(node.name, node.value);
+                    lines.push(`${node.name.trim()}: ${node.value.trim()}`);
+                }
+                if (node.content !== undefined) extractFromNode(node.content, lines, depth + 1);
+                if (node.image && Array.isArray(node.image.url_list)) {
+                    for (const u of node.image.url_list) addImage(u);
+                }
+                if (Array.isArray(node.url_list)) {
+                    for (const u of node.url_list) addImage(u);
+                }
+                const nestedKeys = ['items', 'children', 'list', 'ul', 'ol', 'blocks', 'paragraphs', 'sections', 'details'];
+                for (const nk of nestedKeys) {
+                    if (node[nk] && typeof node[nk] === 'object') extractFromNode(node[nk], lines, depth + 1);
+                }
+            }
+        };
+
+        if (Array.isArray(rawDesc) || typeof rawDesc === 'object') {
+            const lines = [];
+            extractFromNode(rawDesc, lines, 0);
+            const joined = Array.from(new Set(lines)).join('\n').trim();
+            if (joined.length > descriptionText.length) descriptionText = joined;
+            return;
+        }
+        if (typeof rawDesc === 'string') {
+            const trimmed = rawDesc.trim();
+            if (!trimmed) return;
+            if (trimmed.startsWith('[') || trimmed.startsWith('{')) {
+                try {
+                    const parsed = JSON.parse(trimmed);
+                    const lines = [];
+                    extractFromNode(parsed, lines, 0);
+                    const joined = Array.from(new Set(lines)).join('\n').trim();
+                    if (joined.length > descriptionText.length) descriptionText = joined;
+                    return;
+                } catch (_) {}
+            }
+            const cleanPlain = trimmed
+                .replace(/<br\s*\/?>/gi, '\n')
+                .replace(/<\/(?:p|div|li|h[1-6]|tr)>/gi, '\n')
+                .replace(/<[^>]+>/g, ' ')
+                .replace(/[ \t]+\n/g, '\n')
+                .replace(/\n{3,}/g, '\n\n')
+                .replace(/[ \t]{2,}/g, ' ')
+                .trim();
+            if (cleanPlain.length > descriptionText.length) descriptionText = cleanPlain;
+        }
+    };
+
+    const visitedJsonNodes = new WeakSet();
+    const collectTiktokDetailFromJson = (obj, depth = 0) => {
+        if (!obj || typeof obj !== 'object' || depth > 18) return;
+        if (visitedJsonNodes.has(obj)) return;
+        visitedJsonNodes.add(obj);
+        if (Array.isArray(obj)) {
+            for (const el of obj) collectTiktokDetailFromJson(el, depth + 1);
+            return;
+        }
+
+        const objProdId = obj.product_id ?? obj.productId ?? obj.item_id ?? obj.itemId;
+        if (cleanItemId && objProdId && String(objProdId) !== cleanItemId && depth >= 2 && /^\d{10,}$/.test(String(objProdId))) {
+            return;
+        }
+
+        // Tên sản phẩm
+        const candTitle = obj.title || obj.product_name || obj.productName;
+        if (typeof candTitle === 'string' && candTitle.trim().length > resolvedName.length && candTitle.trim().length < 400) {
+            if (!/tiktok|security check|log in/i.test(candTitle)) {
+                resolvedName = candTitle.trim();
+            }
+        }
+
+        // Hình ảnh gallery (url_list / thumb_url_list / images / main_images)
+        const imgArrKeys = ['images', 'main_images', 'gallery_images', 'product_images', 'detail_images'];
+        for (const k of imgArrKeys) {
+            if (Array.isArray(obj[k])) {
+                for (const item of obj[k]) {
+                    if (typeof item === 'string') addImage(item);
+                    else if (item && typeof item === 'object') {
+                        if (Array.isArray(item.url_list)) item.url_list.forEach(addImage);
+                        if (Array.isArray(item.thumb_url_list)) item.thumb_url_list.forEach(addImage);
+                        if (typeof item.url === 'string') addImage(item.url);
+                        if (typeof item.image_url === 'string') addImage(item.image_url);
+                    }
+                }
+            }
+        }
+
+        // Giá bán & giá gốc
+        const priceObj = obj.price && typeof obj.price === 'object' ? obj.price : obj.price_info || obj.product_price || null;
+        if (priceObj && typeof priceObj === 'object') {
+            const pCand =
+                parseVndPrice(priceObj.real_price) ||
+                parseVndPrice(priceObj.sale_price_val) ||
+                parseVndPrice(priceObj.price_val) ||
+                parseVndPrice(priceObj.sale_price) ||
+                parseVndPrice(priceObj.min_price) ||
+                parseVndPrice(priceObj.format_price);
+            if (pCand > 0 && (!price || pCand < price)) price = pCand;
+
+            const origCand =
+                parseVndPrice(priceObj.original_price) ||
+                parseVndPrice(priceObj.origin_price) ||
+                parseVndPrice(priceObj.market_price);
+            if (origCand > originalPrice) originalPrice = origCand;
+        }
+        if (typeof obj.sale_price === 'string' || typeof obj.sale_price === 'number') {
+            const p = parseVndPrice(obj.sale_price);
+            if (p > 0 && (!price || p < price)) price = p;
+        }
+        if (typeof obj.real_price === 'string' || typeof obj.real_price === 'number') {
+            const p = parseVndPrice(obj.real_price);
+            if (p > 0 && (!price || p < price)) price = p;
+        }
+        if (typeof obj.original_price === 'string' || typeof obj.original_price === 'number') {
+            const op = parseVndPrice(obj.original_price);
+            if (op > originalPrice) originalPrice = op;
+        }
+
+        // Tên shop
+        const shopCandidates = [
+            obj.seller && typeof obj.seller === 'object' ? obj.seller.name || obj.seller.shop_name : '',
+            obj.seller_info && typeof obj.seller_info === 'object' ? obj.seller_info.name || obj.seller_info.shop_name : '',
+            obj.shop && typeof obj.shop === 'object' ? obj.shop.name || obj.shop.shop_name : '',
+            obj.shop_info && typeof obj.shop_info === 'object' ? obj.shop_info.shop_name || obj.shop_info.name : '',
+            typeof obj.shop_name === 'string' ? obj.shop_name : '',
+            typeof obj.seller_name === 'string' ? obj.seller_name : '',
+            typeof obj.store_name === 'string' ? obj.store_name : '',
+        ];
+        for (const sc of shopCandidates) {
+            const cleanSc = String(sc || '').trim();
+            if (cleanSc && cleanSc.length < 120 && !shopName) {
+                shopName = cleanSc;
+                break;
+            }
+        }
+
+        // Thương hiệu & Danh mục
+        if (obj.brand) {
+            const bName = typeof obj.brand === 'string' ? obj.brand : (obj.brand.name || obj.brand.brand_name || '');
+            if (String(bName).trim() && String(bName).trim() !== '0') addAttribute('Thương hiệu', String(bName).trim());
+        }
+        if (typeof obj.category_name === 'string' && obj.category_name.trim()) {
+            addAttribute('Danh mục', obj.category_name.trim());
+        }
+
+        // Lượt bán & đánh giá
+        const soldCand = parseSalesCount(obj.sold_count ?? obj.soldCount ?? obj.sales_count ?? obj.sales);
+        if (soldCand > sales) sales = soldCand;
+        const rateCand = Number(obj.product_rating ?? obj.rating_star ?? obj.rating ?? 0);
+        if (Number.isFinite(rateCand) && rateCand > 0 && rateCand <= 5 && rateCand > ratingStar) {
+            ratingStar = Number(rateCand.toFixed(2));
+        }
+
+        // Phân loại (sale_props / sku_props) + ảnh từng phân loại
+        const propArrays = [obj.sale_props, obj.sku_props];
+        for (const pArr of propArrays) {
+            if (!Array.isArray(pArr)) continue;
+            for (const sp of pArr) {
+                if (!sp || typeof sp !== 'object') continue;
+                const propName = String(sp.prop_name || sp.name || sp.title || '').trim();
+                const vals = Array.isArray(sp.sale_prop_values)
+                    ? sp.sale_prop_values
+                    : Array.isArray(sp.values)
+                      ? sp.values
+                      : Array.isArray(sp.sku_prop_values)
+                        ? sp.sku_prop_values
+                        : [];
+                const optNames = [];
+                for (const v of vals) {
+                    if (typeof v === 'string' && v.trim()) {
+                        optNames.push(v.trim());
+                        continue;
+                    }
+                    if (!v || typeof v !== 'object') continue;
+                    const label = String(v.prop_value || v.value || v.name || v.text || '').trim();
+                    if (label) optNames.push(label);
+                    if (v.image && Array.isArray(v.image.url_list)) v.image.url_list.forEach(addImage);
+                    if (v.image && Array.isArray(v.image.thumb_url_list)) v.image.thumb_url_list.forEach(addImage);
+                }
+                if (propName && optNames.length > 0 && !variationsList.some((x) => x.name === propName)) {
+                    variationsList.push({ name: propName, options: Array.from(new Set(optNames)) });
+                }
+            }
+        }
+
+        // Thông số kỹ thuật (hỗ trợ cả dạng Array trực tiếp lẫn Object bọc .items / .list / .specs / .attributes)
+        const specContainers = [
+            obj.specifications,
+            obj.specification_list,
+            obj.spec_list,
+            obj.specs,
+            obj.spec_info,
+            obj.product_attributes,
+            obj.attributes,
+            obj.attrs,
+            obj.product_props,
+            obj.key_attributes,
+            obj.product_details,
+        ];
+        for (const sc of specContainers) {
+            const arr = Array.isArray(sc)
+                ? sc
+                : sc && typeof sc === 'object'
+                  ? sc.items || sc.list || sc.specs || sc.attributes || sc.specification_list || sc.data || null
+                  : null;
+            if (Array.isArray(arr)) {
+                for (const a of arr) {
+                    if (a && typeof a === 'object') {
+                        const aName = a.name || a.label || a.key || a.attr_name || a.prop_name || a.spec_name || a.title || '';
+                        let aVal = a.value || a.val || a.attr_value || a.prop_value || a.spec_value || a.text || '';
+                        if (!aVal && Array.isArray(a.values)) {
+                            aVal = a.values.map((v) => (typeof v === 'string' ? v : v?.name || v?.value || '')).filter(Boolean).join(', ');
+                        }
+                        if (!aVal && Array.isArray(a.value_list)) {
+                            aVal = a.value_list.map((v) => (typeof v === 'string' ? v : v?.name || v?.value || '')).filter(Boolean).join(', ');
+                        }
+                        addAttribute(aName, aVal);
+                    }
+                }
+            }
+        }
+
+        // Mô tả sản phẩm (desc_detail / description / product_desc / rich_desc / detail_desc / product_details)
+        if (obj.desc_detail) collectTiktokDescDetail(obj.desc_detail);
+        if (obj.product_desc) collectTiktokDescDetail(obj.product_desc);
+        if (obj.rich_desc) collectTiktokDescDetail(obj.rich_desc);
+        if (obj.detail_desc) collectTiktokDescDetail(obj.detail_desc);
+        if (obj.description) collectTiktokDescDetail(obj.description);
+        if (obj.product_details) collectTiktokDescDetail(obj.product_details);
+
+        for (const key of Object.keys(obj)) {
+            const child = obj[key];
+            if (!child || typeof child !== 'object') continue;
+            if (Array.isArray(child) && (imgArrKeys.includes(key) || key === 'sale_props' || key === 'sku_props' || key === 'specifications')) {
+                continue;
+            }
+            if (/recommend|related|similar|guess_you_like|review|comment|voucher|coupon|logistic|shipping_fee/i.test(key)) continue;
+            collectTiktokDetailFromJson(child, depth + 1);
+        }
+    };
+
+    addImage(coverImageUrl);
+    if (Array.isArray(existingImages)) {
+        for (const u of existingImages) addImage(u);
+    }
+
+    let blocked = false;
+    if (productUrl && /tiktok\.com/i.test(productUrl)) {
+        await new Promise((resolve) => {
+            let done = false;
+            let win = null;
+            let debuggerAttached = false;
+            const pdpRequestIds = new Map();
+
+            const finish = () => {
+                if (done) return;
+                done = true;
+                try {
+                    if (win && !win.isDestroyed()) {
+                        if (debuggerAttached && win.webContents.debugger.isAttached()) {
+                            win.webContents.debugger.detach();
+                        }
+                        win.destroy();
+                    }
+                } catch (_) {}
+                resolve();
+            };
+
+            const hardTimer = setTimeout(finish, 14000);
+
+            try {
+                win = new BrowserWindow({
+                    width: 1280,
+                    height: 900,
+                    show: false,
+                    webPreferences: {
+                        partition: 'persist:gemini-webview',
+                        nodeIntegration: false,
+                        contextIsolation: true,
+                    },
+                });
+
+                // Lắng nghe thụ động phản hồi PDP JSON mà trang TikTok Shop tự tải
+                try {
+                    win.webContents.debugger.attach('1.3');
+                    debuggerAttached = true;
+                    win.webContents.debugger.sendCommand('Network.enable');
+                    win.webContents.debugger.on('message', async (_ev, method, params) => {
+                        if (done) return;
+                        if (method === 'Network.responseReceived') {
+                            const reqUrl = String(params?.response?.url || '');
+                            const mime = String(params?.response?.mimeType || '');
+                            if (
+                                mime.includes('json') &&
+                                /\/pdp|product_info|product_detail|oec\/|\/api\/v\d\/product|shop\/pdp/i.test(reqUrl)
+                            ) {
+                                pdpRequestIds.set(params.requestId, reqUrl);
+                            }
+                        } else if (method === 'Network.loadingFinished' && pdpRequestIds.has(params.requestId)) {
+                            pdpRequestIds.delete(params.requestId);
+                            try {
+                                const bodyRes = await win.webContents.debugger.sendCommand('Network.getResponseBody', {
+                                    requestId: params.requestId,
+                                });
+                                if (bodyRes && bodyRes.body) {
+                                    const rawStr = bodyRes.base64Encoded
+                                        ? Buffer.from(bodyRes.body, 'base64').toString('utf8')
+                                        : bodyRes.body;
+                                    const parsed = JSON.parse(rawStr);
+                                    collectTiktokDetailFromJson(parsed, 0);
+                                }
+                            } catch (_) {}
+                        }
+                    });
+                } catch (_) {}
+
+                const isAuthOrVerifyUrl = (u) => /\/verify|captcha|\/login|security_check/i.test(String(u || ''));
+
+                win.webContents.on('did-navigate', (_ev, navUrl) => {
+                    if (isAuthOrVerifyUrl(navUrl)) {
+                        blocked = true;
+                        clearTimeout(hardTimer);
+                        finish();
+                    }
+                });
+
+                win.webContents.on('did-finish-load', async () => {
+                    try {
+                        const curUrl = win.webContents.getURL();
+                        if (isAuthOrVerifyUrl(curUrl)) {
+                            blocked = true;
+                            clearTimeout(hardTimer);
+                            finish();
+                            return;
+                        }
+
+                        // Kiểm tra sớm Security Check -> dừng ngay lập tức nếu gặp CAPTCHA
+                        const earlyCheck = await win.webContents.executeJavaScript(`
+                            (function () {
+                                var title = String(document.title || '');
+                                var hasCaptcha = !!document.getElementById('captcha_container') || !!document.getElementById('captcha-config') || /security check/i.test(title);
+                                return { blocked: hasCaptcha };
+                            })();
+                        `);
+                        if (earlyCheck?.blocked) {
+                            blocked = true;
+                            clearTimeout(hardTimer);
+                            finish();
+                            return;
+                        }
+
+                        await new Promise((r) => setTimeout(r, 1800));
+                        if (done || !win || win.isDestroyed()) return;
+                        try {
+                            await win.webContents.executeJavaScript('window.scrollBy(0, 900);');
+                        } catch (_) {}
+                        await new Promise((r) => setTimeout(r, 1400));
+                        if (done || !win || win.isDestroyed()) return;
+
+                        const domRes = await win.webContents.executeJavaScript(`
+                            (function () {
+                                try {
+                                    var title = String(document.title || '');
+                                    var bodyText = (document.body && document.body.innerText) || '';
+                                    if (
+                                        document.getElementById('captcha_container') ||
+                                        document.getElementById('captcha-config') ||
+                                        /security check/i.test(title) ||
+                                        /verify to continue|drag the slider|xác minh để tiếp tục/i.test(bodyText.slice(0, 1200))
+                                    ) {
+                                        return { blocked: true };
+                                    }
+
+                                    // Ép về thuần JSON để tránh lỗi structured clone khi trả qua IPC Electron
+                                    var safeCloneJson = function (val) {
+                                        try {
+                                            var seen = typeof WeakSet === 'function' ? new WeakSet() : null;
+                                            var s = JSON.stringify(val, function (_k, v) {
+                                                if (typeof v === 'function' || typeof v === 'symbol') return undefined;
+                                                if (v && typeof v === 'object') {
+                                                    if (typeof Node !== 'undefined' && v instanceof Node) return undefined;
+                                                    if (seen) {
+                                                        if (seen.has(v)) return undefined;
+                                                        seen.add(v);
+                                                    }
+                                                }
+                                                return v;
+                                            });
+                                            return s && s.length > 2 ? JSON.parse(s) : null;
+                                        } catch (_) {
+                                            return null;
+                                        }
+                                    };
+
+                                    var jsonPayloads = [];
+                                    var scriptIds = ['__UNIVERSAL_DATA_FOR_REHYDRATION__', '__NEXT_DATA__', 'SIGI_STATE', 'RENDER_DATA', '__MODERN_ROUTER_DATA__', '__INITIAL_DATA__'];
+                                    for (var si = 0; si < scriptIds.length; si++) {
+                                        var el = document.getElementById(scriptIds[si]);
+                                        if (el && el.textContent && el.textContent.length > 20) {
+                                            try { jsonPayloads.push(JSON.parse(el.textContent)); } catch (_) {}
+                                        }
+                                    }
+                                    var ldNodes = Array.from(document.querySelectorAll('script[type="application/ld+json"]'));
+                                    for (var li = 0; li < ldNodes.length; li++) {
+                                        try { jsonPayloads.push(JSON.parse(ldNodes[li].textContent || '{}')); } catch (_) {}
+                                    }
+                                    var globalNames = ['_ROUTER_DATA', '__MODERN_ROUTER_DATA__', '__INIT_PROPS__', '__INITIAL_STATE__', '__INITIAL_DATA__', '__SSR_DATA__', '__PRELOADED_STATE__'];
+                                    for (var gi = 0; gi < globalNames.length; gi++) {
+                                        try {
+                                            if (window[globalNames[gi]] && typeof window[globalNames[gi]] === 'object') {
+                                                var cloned = safeCloneJson(window[globalNames[gi]]);
+                                                if (cloned) jsonPayloads.push(cloned);
+                                            }
+                                        } catch (_) {}
+                                    }
+                                    // Quét thêm inline script có chứa desc_detail / product_base / sale_props / specifications
+                                    var inlineScripts = Array.from(document.querySelectorAll('script:not([src])'));
+                                    for (var is = 0; is < inlineScripts.length && jsonPayloads.length < 16; is++) {
+                                        var stxt = inlineScripts[is].textContent || '';
+                                        if (stxt.length < 400 || stxt.length > 2500000) continue;
+                                        if (!/(?:desc_detail|product_base|sale_props|specifications|product_info)/i.test(stxt)) continue;
+                                        var trimmedScript = stxt.trim();
+                                        if (trimmedScript.startsWith('{') && trimmedScript.endsWith('}')) {
+                                            try { jsonPayloads.push(JSON.parse(trimmedScript)); } catch (_) {}
+                                        } else {
+                                            var eqIdx = trimmedScript.indexOf('{');
+                                            var lastBrace = trimmedScript.lastIndexOf('}');
+                                            if (eqIdx > 0 && lastBrace > eqIdx) {
+                                                try { jsonPayloads.push(JSON.parse(trimmedScript.slice(eqIdx, lastBrace + 1))); } catch (_) {}
+                                            }
+                                        }
+                                    }
+
+                                    // Tránh lấy nhầm ảnh review/gợi ý bên dưới
+                                    var imgs = [];
+                                    var allImgs = Array.from(document.querySelectorAll('img'));
+                                    for (var i = 0; i < allImgs.length; i++) {
+                                        var im = allImgs[i];
+                                        if (im.closest && im.closest('[class*="review" i], [class*="comment" i], [class*="recommend" i], [class*="similar" i], [class*="related" i], footer, header')) continue;
+                                        var rect = im.getBoundingClientRect();
+                                        if ((im.naturalWidth && im.naturalWidth < 80) || (rect.width > 0 && rect.width < 40)) continue;
+                                        var src = im.currentSrc || im.src || im.getAttribute('data-src') || '';
+                                        if (src && /(?:ibyteimg\\.com|oecstatic\\.com|tiktokcdn)/i.test(src)) {
+                                            imgs.push(src);
+                                        }
+                                    }
+
+                                    var priceText = '';
+                                    var origPriceText = '';
+                                    var priceMatches = bodyText.slice(0, 2500).match(/(?:₫|đ|VND)\\s*[\\d.,]+|[\\d.,]+\\s*(?:₫|đ|VND)/gi) || [];
+                                    if (priceMatches.length > 0) priceText = priceMatches[0];
+                                    if (priceMatches.length > 1) origPriceText = priceMatches[1];
+
+                                    var soldMatch = bodyText.slice(0, 3000).match(/(?:Đã bán|sold)[ \\t]*[:：]?[ \\t]*([\\d.,]+(?:[ \\t]*[kKmM])?(?![a-zA-Z]))|([\\d.,]+(?:[ \\t]*[kKmM])?)[ \\t]*(?:đã bán|sold)/i);
+                                    var soldText = soldMatch ? (soldMatch[1] || soldMatch[2] || '') : '';
+
+                                    var h1 = document.querySelector('h1');
+                                    var domTitle = h1 ? String(h1.innerText || '').trim() : '';
+
+                                    // Đọc tên shop từ DOM
+                                    var domShopName = '';
+                                    var shopEls = Array.from(document.querySelectorAll('a[href*="/shop/"], [data-e2e*="shop-name"], [data-e2e*="seller-name"], a[href*="/@"]'));
+                                    for (var sei = 0; sei < shopEls.length && !domShopName; sei++) {
+                                        var sTxt = String(shopEls[sei].innerText || '').trim().split('\\n')[0].trim();
+                                        if (sTxt && sTxt.length >= 2 && sTxt.length < 90 && !/visit|ghé thăm|xem shop|xem cửa hàng|view shop|follow|theo dõi|đăng nhập|log in/i.test(sTxt)) {
+                                            domShopName = sTxt;
+                                        }
+                                    }
+                                    if (!domShopName && bodyText) {
+                                        var bLines = bodyText.split('\\n').map(function (l) { return l.trim(); }).filter(Boolean);
+                                        for (var bli = 1; bli < bLines.length && !domShopName; bli++) {
+                                            if (/^(?:Ghé thăm cửa hàng|Xem cửa hàng|Visit store|Visit shop)$/i.test(bLines[bli])) {
+                                                for (var back = 1; back <= 3 && bli - back >= 0; back++) {
+                                                    var cand = bLines[bli - back];
+                                                    if (cand.length >= 2 && cand.length < 85 && !/^(?:[\\d.,\\s★%]+|đã bán|sold|đánh giá|reviews?|sản phẩm|products?|tỷ lệ|phản hồi|người theo dõi|followers?)/i.test(cand)) {
+                                                        domShopName = cand;
+                                                        break;
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    // Đọc thông số, phân loại & mô tả sản phẩm từ DOM (cả tiếng Việt lẫn tiếng Anh)
+                                    var domAttrs = [];
+                                    var domAttrSet = {};
+                                    var pushDomAttr = function (k, v) {
+                                        var kk = String(k || '').trim().replace(/[:：]$/, '').trim();
+                                        var vv = String(v || '').trim();
+                                        if (!kk || !vv || kk.length > 60 || vv.length > 260) return;
+                                        if (/^(?:xem thêm|thu gọn|view more|show less|mua ngay|thêm vào giỏ)/i.test(kk)) return;
+                                        if (!domAttrSet[kk.toLowerCase()]) {
+                                            domAttrSet[kk.toLowerCase()] = true;
+                                            domAttrs.push({ name: kk, value: vv });
+                                        }
+                                    };
+                                    var domVariations = [];
+                                    var domDesc = '';
+
+                                    var findSectionContainer = function (el, minLen) {
+                                        if (el.nextElementSibling && String(el.nextElementSibling.innerText || '').trim().length >= minLen) {
+                                            return el.nextElementSibling;
+                                        }
+                                        var cur = el.parentElement;
+                                        for (var up = 0; up < 4 && cur; up++) {
+                                            var len = String(cur.innerText || '').trim().length;
+                                            if (len >= minLen && len < 20000) return cur;
+                                            cur = cur.parentElement;
+                                        }
+                                        return cur;
+                                    };
+
+                                    // 1. Quét theo các tiêu đề mục trên trang TikTok Shop
+                                    var headEls = Array.from(document.querySelectorAll('h2, h3, h4, h5, div, span, p'));
+                                    for (var hi = 0; hi < headEls.length; hi++) {
+                                        var hel = headEls[hi];
+                                        if (hel.children && hel.children.length > 2) continue;
+                                        var ht = String(hel.innerText || '').trim();
+                                        if (!ht || ht.length > 70) continue;
+                                        if (/^(?:chi tiết sản phẩm|thông số kỹ thuật|thông số sản phẩm|thông số|đặc điểm kỹ thuật|chi tiết|product details|specifications|key attributes|details)$/i.test(ht) && domAttrs.length === 0) {
+                                            var sec = findSectionContainer(hel, 35);
+                                            if (sec) {
+                                                var rows = Array.from(sec.querySelectorAll('tr, li, dl > div, div')).filter(function (r) {
+                                                    return r.children && r.children.length === 2 && String(r.innerText || '').length < 300;
+                                                });
+                                                for (var ri = 0; ri < rows.length; ri++) {
+                                                    pushDomAttr(rows[ri].children[0].innerText, rows[ri].children[1].innerText);
+                                                }
+                                            }
+                                        } else if (/^(?:giới thiệu về sản phẩm này|giới thiệu sản phẩm|mô tả sản phẩm|thông tin sản phẩm|thông tin chi tiết|mô tả|about this product|product description|description)$/i.test(ht) && !domDesc) {
+                                            var secD = findSectionContainer(hel, 60);
+                                            if (secD) {
+                                                var rawD = String(secD.innerText || '')
+                                                    .replace(new RegExp('^' + ht.replace(/[.*+?^$()|[\\]\\\\]/g, '\\\\$&') + '\\\\s*', 'i'), '')
+                                                    .replace(/(?:^|\\n)(?:xem thêm|thu gọn|view more|show less|read more)(?:\\n|$)/gi, '\\n')
+                                                    .trim();
+                                                if (rawD.length > 25 && rawD.length < 15000) domDesc = rawD;
+                                            }
+                                        } else if (/^(?:màu sắc|màu|kích cỡ|kích thước|phân loại|phiên bản|dung lượng|loại|kiểu|mẫu|color|colour|size|style|model|option|variant)(?:\\s*[:：].*)?$/i.test(ht)) {
+                                            var varName = ht.split(/[:：]/)[0].trim();
+                                            var vSec = findSectionContainer(hel, 20);
+                                            if (vSec && !domVariations.some(function (x) { return x.name.toLowerCase() === varName.toLowerCase(); })) {
+                                                var optBtns = Array.from(vSec.querySelectorAll('button, [role="radio"], [role="option"], li, span'))
+                                                    .map(function (b) { return String(b.innerText || '').trim(); })
+                                                    .filter(function (t) { return t && t.length <= 60 && t.toLowerCase() !== varName.toLowerCase() && t !== ht && !/mua ngay|thêm vào giỏ|xem thêm/i.test(t); });
+                                                var uniqOpts = Array.from(new Set(optBtns)).slice(0, 20);
+                                                if (uniqOpts.length >= 2) {
+                                                    domVariations.push({ name: varName, options: uniqOpts });
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    // 2. Fallback cắt đoạn mô tả trực tiếp từ bodyText giữa tiêu đề Mô tả và mục Đánh giá/Gợi ý
+                                    if (!domDesc && bodyText) {
+                                        var startRe = /(?:^|\\n)(?:Giới thiệu về sản phẩm này|About this product|Mô tả sản phẩm|Product description|Thông tin sản phẩm|Chi tiết sản phẩm|Product details|Mô tả|Description)\\s*(?:\\n|$)/i;
+                                        var smIdx = bodyText.search(startRe);
+                                        if (smIdx >= 0) {
+                                            var sub = bodyText.slice(smIdx).replace(startRe, '').trim();
+                                            var stopRe = /\\n(?:Đánh giá của khách hàng|Đánh giá sản phẩm|Customer reviews|Reviews\\s*\\(|Có thể bạn cũng thích|Sản phẩm tương tự|You may also like|Similar products|More from this shop|Đề xuất cho bạn|Sản phẩm khác của shop)/i;
+                                            var stIdx = sub.search(stopRe);
+                                            if (stIdx > 20) sub = sub.slice(0, stIdx);
+                                            sub = sub.replace(/(?:^|\\n)(?:xem thêm|thu gọn|view more|show less|read more)(?:\\n|$)/gi, '\\n').trim();
+                                            if (sub.length > 25) domDesc = sub.slice(0, 8000);
+                                        }
+                                    }
+
+                                    // Trích thêm các cặp "Tên thuộc tính: Giá trị" từ đoạn domDesc nếu chưa có domAttrs
+                                    if (domDesc && domAttrs.length === 0) {
+                                        var descLines = domDesc.split('\\n');
+                                        for (var dl = 0; dl < descLines.length && domAttrs.length < 15; dl++) {
+                                            var line = descLines[dl].trim();
+                                            var kv = line.match(/^([^:：\\n]{2,40})[:：]\\s*(.{1,160})$/);
+                                            if (kv && !/^https?/i.test(kv[1])) {
+                                                pushDomAttr(kv[1], kv[2]);
+                                            }
+                                        }
+                                    }
+
+                                    return {
+                                        blocked: false,
+                                        jsonPayloads: jsonPayloads,
+                                        images: imgs,
+                                        priceText: priceText,
+                                        origPriceText: origPriceText,
+                                        soldText: soldText,
+                                        domTitle: domTitle,
+                                        domShopName: domShopName,
+                                        domAttrs: domAttrs,
+                                        domVariations: domVariations,
+                                        domDesc: domDesc,
+                                    };
+                                } catch (e) {
+                                    return { blocked: false, images: [] };
+                                }
+                            })();
+                        `);
+
+                        if (domRes?.blocked) {
+                            blocked = true;
+                        } else if (domRes) {
+                            if (Array.isArray(domRes.jsonPayloads)) {
+                                for (const jp of domRes.jsonPayloads) collectTiktokDetailFromJson(jp, 0);
+                            }
+                            if (Array.isArray(domRes.images)) {
+                                for (const u of domRes.images) addImage(u);
+                            }
+                            if (!price && domRes.priceText) {
+                                price = parseVndPrice(domRes.priceText);
+                            }
+                            if (!originalPrice && domRes.origPriceText) {
+                                const op = parseVndPrice(domRes.origPriceText);
+                                if (op > price) originalPrice = op;
+                            }
+                            if (!sales && domRes.soldText) {
+                                sales = parseSalesCount(domRes.soldText);
+                            }
+                            if (!shopName && domRes.domShopName) {
+                                shopName = domRes.domShopName;
+                            }
+                            if (Array.isArray(domRes.domAttrs)) {
+                                for (const a of domRes.domAttrs) addAttribute(a?.name, a?.value);
+                            }
+                            if (Array.isArray(domRes.domVariations) && variationsList.length === 0) {
+                                for (const v of domRes.domVariations) {
+                                    if (v?.name && Array.isArray(v.options) && v.options.length > 0 && !variationsList.some((x) => x.name === v.name)) {
+                                        variationsList.push({ name: v.name, options: v.options });
+                                    }
+                                }
+                            }
+                            if (typeof domRes.domDesc === 'string' && domRes.domDesc.trim().length > descriptionText.length) {
+                                descriptionText = domRes.domDesc.trim();
+                            }
+                            if (domRes.domTitle && domRes.domTitle.length > resolvedName.length && domRes.domTitle.length < 400) {
+                                resolvedName = domRes.domTitle;
+                            }
+                        }
+                    } catch (_) {}
+                    clearTimeout(hardTimer);
+                    finish();
+                });
+
+                win.webContents.on('did-fail-load', () => {
+                    clearTimeout(hardTimer);
+                    finish();
+                });
+
+                win.loadURL(productUrl).catch(() => {
+                    clearTimeout(hardTimer);
+                    finish();
+                });
+            } catch (_) {
+                clearTimeout(hardTimer);
+                finish();
+            }
+        });
+    }
+
+    const finalImages = Array.from(canonicalMap.values()).slice(0, 30);
+    let localFolderPath = '';
+    let localFiles = [];
+    if (finalImages.length > 0) {
+        try {
+            const saveRes = await saveShopeeProductImagesToDisk({
+                productName: resolvedName || productName,
+                itemId: cleanItemId,
+                shopId: 'tiktok',
+                offerId,
+                images: finalImages,
+            });
+            if (saveRes?.success) {
+                localFolderPath = saveRes.folderPath || '';
+                localFiles = saveRes.files || [];
+            }
+        } catch (_) {}
+    }
+
+    return {
+        success: true,
+        images: finalImages,
+        localFolderPath,
+        localFiles,
+        product_name: resolvedName,
+        shop_name: shopName,
+        price,
+        original_price: originalPrice,
+        sales,
+        rating_star: ratingStar,
         attributes: Array.from(attrMap.values()).slice(0, 40),
         variations: variationsList.slice(0, 10),
         description: descriptionText.slice(0, 8000),
@@ -12324,18 +13756,29 @@ function startCrmServices() {
     const mariadbExe = path.join(crmDir, 'mariadb', 'mariadbd.exe');
     const mariadbData = path.join(crmDir, 'mariadb', 'data');
 
-    if (fs.existsSync(mariadbExe)) {
+    if (!crmMariaDbProcess && fs.existsSync(mariadbExe)) {
         crmMariaDbProcess = spawn(mariadbExe, ['--datadir=' + mariadbData, '--port=3307', '--console'], {
             cwd: path.join(crmDir, 'mariadb'),
             detached: false
         });
     }
 
-    if (fs.existsSync(phpExe)) {
+    if (!crmPhpProcess && fs.existsSync(phpExe)) {
         crmPhpProcess = spawn(phpExe, ['-S', '127.0.0.1:2929'], {
             cwd: wwwDir,
             detached: false
         });
+    }
+}
+
+function stopCrmServices() {
+    if (crmPhpProcess) {
+        try { crmPhpProcess.kill(); } catch (_) {}
+        crmPhpProcess = null;
+    }
+    if (crmMariaDbProcess) {
+        try { crmMariaDbProcess.kill(); } catch (_) {}
+        crmMariaDbProcess = null;
     }
 }
 
@@ -12488,11 +13931,146 @@ ipcMain.handle('render-final-composition', async (event, payload) => {
 // =====================================================================
 let currentLicense = null;
 
+function parseMainLicenseExpirationMs(rawExp) {
+    if (rawExp === null || rawExp === undefined || rawExp === '') return null;
+    if (typeof rawExp === 'number') {
+        if (!Number.isFinite(rawExp) || rawExp <= 0) return null;
+        return rawExp > 1e11 ? rawExp : rawExp * 1000;
+    }
+    if (typeof rawExp === 'string') {
+        const trimmed = rawExp.trim();
+        if (!trimmed) return null;
+        if (/^\d+$/.test(trimmed)) {
+            const n = Number(trimmed);
+            return n > 1e11 ? n : n * 1000;
+        }
+        const dmy = trimmed.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})(?:\s+(\d{1,2}):(\d{2})(?::(\d{2}))?)?$/);
+        if (dmy) {
+            const d = new Date(
+                Number(dmy[3]),
+                Number(dmy[2]) - 1,
+                Number(dmy[1]),
+                dmy[4] !== undefined ? Number(dmy[4]) : 23,
+                dmy[5] !== undefined ? Number(dmy[5]) : 59,
+                dmy[6] !== undefined ? Number(dmy[6]) : 59,
+                dmy[4] !== undefined ? 0 : 999
+            );
+            return isNaN(d.getTime()) ? null : d.getTime();
+        }
+        const parsed = Date.parse(trimmed);
+        return Number.isNaN(parsed) ? null : parsed;
+    }
+    return null;
+}
+
+function isMainRegisteredLicenseValid(token) {
+    if (!token || typeof token !== 'string') return false;
+    try {
+        const parts = token.split('.');
+        if (parts.length !== 3) return false;
+        const b64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
+        const payload = JSON.parse(Buffer.from(b64, 'base64').toString('utf8'));
+        const user = payload && payload.user;
+        if (!user) return false;
+
+        const appId = String(user.appId || payload.appId || '').toLowerCase();
+        const plan = String(user.plan || user.type || payload.plan || payload.type || '').toLowerCase();
+        const customerName = String(user.info?.customerName || '').toLowerCase();
+        if (appId.includes('free') || plan.includes('free') || customerName.includes('miễn phí') || customerName.includes('free')) {
+            return false;
+        }
+        const customerEmail = String(user.info?.email || '').trim().toLowerCase();
+        if (!customerEmail || customerEmail === '0' || customerEmail === 'null' || !customerEmail.includes('@')) {
+            return false;
+        }
+        if (!user.licenseKey && !user.appToken) {
+            return false;
+        }
+
+        const rawExp = user.expirationDate;
+        const expMs =
+            rawExp !== null && rawExp !== undefined && rawExp !== ''
+                ? parseMainLicenseExpirationMs(rawExp)
+                : typeof payload.exp === 'number'
+                  ? payload.exp * 1000
+                  : null;
+        return !!expMs && expMs > Date.now();
+    } catch (_) {
+        return false;
+    }
+}
+
+function isMainRegisteredLicenseExpired(token) {
+    if (!token || typeof token !== 'string') return false;
+    return !isMainRegisteredLicenseValid(token);
+}
+
+let licenseBackgroundServicesRunning = false;
+
+function startLicenseGatedBackgroundServices() {
+    if (licenseBackgroundServicesRunning) return;
+    licenseBackgroundServicesRunning = true;
+    try {
+        if (isAiAgentEnabled()) startAiAgent();
+    } catch (_) {}
+    try {
+        if (isZaloPluginEnabled()) startZaloPlugin();
+    } catch (_) {}
+    try {
+        if (isColabAgentEnabled()) startColabAgent();
+    } catch (_) {}
+    try {
+        if (isTiktokPluginEnabled()) startTiktokPlugin();
+    } catch (_) {}
+    try {
+        startCrmServices();
+    } catch (_) {}
+}
+
+function stopLicenseGatedBackgroundServices() {
+    if (!licenseBackgroundServicesRunning) return;
+    licenseBackgroundServicesRunning = false;
+    try { stopAiAgent(); } catch (_) {}
+    try { stopZaloPlugin(); } catch (_) {}
+    try { stopColabAgent(); } catch (_) {}
+    try { stopTiktokPlugin(); } catch (_) {}
+    try { stopCrmServices(); } catch (_) {}
+}
+
+function broadcastForceRenewalToAllWindows() {
+    try {
+        const wins = BrowserWindow.getAllWindows();
+        for (const w of wins) {
+            if (w && !w.isDestroyed() && w.webContents) {
+                w.webContents.send('force-renewal');
+            }
+        }
+    } catch (_) {
+        if (mainWindow && !mainWindow.isDestroyed()) {
+            mainWindow.webContents.send('force-renewal');
+        }
+    }
+}
+
 ipcMain.handle('register-license', (event, token) => {
-    currentLicense = token;
+    currentLicense = token || null;
+    if (isMainRegisteredLicenseValid(currentLicense)) {
+        startLicenseGatedBackgroundServices();
+    } else {
+        stopLicenseGatedBackgroundServices();
+    }
 });
 
-// Đã tắt hoàn toàn logic kiểm tra hết hạn license key định kỳ
+// Kiểm tra định kỳ hết hạn license ở main process (chỉ kích hoạt khi đã có license đăng ký và hết hạn/không hợp lệ)
+setInterval(() => {
+    try {
+        if (!currentLicense) return;
+        if (!isMainRegisteredLicenseValid(currentLicense)) {
+            stopLicenseGatedBackgroundServices();
+            broadcastForceRenewalToAllWindows();
+        }
+    } catch (_) {}
+}, 60 * 1000);
 
 // =====================================================================
 // MODEL CONTEXT PROTOCOL (MCP) CLIENT FOR GOOGLE COLAB GPU

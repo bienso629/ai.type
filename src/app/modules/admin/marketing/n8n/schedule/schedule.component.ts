@@ -1,5 +1,6 @@
 import { ChangeDetectorRef, Component, ElementRef, HostListener, Injectable, NgZone, OnDestroy, OnInit, TemplateRef, ViewChild, ViewEncapsulation, AfterViewInit, AfterViewChecked, ChangeDetectionStrategy, Input } from '@angular/core';
-import { Title } from '@angular/platform-browser';
+import { Title, DomSanitizer, SafeUrl } from '@angular/platform-browser';
+import { PdfTextService } from 'app/_services/pdf-text.service';
 import { UserService } from 'app/core/user/user.service';
 import { DomainService } from 'app/_services/domain';
 import { TasksService } from 'app/_services/tasks';
@@ -701,7 +702,8 @@ export class AMXHScheduleComponent implements OnInit, OnDestroy, AfterViewInit, 
 
     private async generateAndPersistSingleTaskContent(
         task: any,
-        userInstruction?: string
+        userInstruction?: string,
+        attachmentPayload?: { textContext: string; inlineParts: any[]; fileNames: string[] }
     ): Promise<{ savedUuid: string; title: string; isScript: boolean }> {
         const rawDomainName =
             task?.domain ||
@@ -804,9 +806,17 @@ YÊU CẦU BẮT BUỘC:
 }`;
         }
 
+        const attachedTextSection = attachmentPayload?.textContext
+            ? `\n\nDỮ LIỆU TỆP ĐÍNH KÈM TỪ NGƯỜI DÙNG (${(attachmentPayload.fileNames || []).join(', ')}):\n${attachmentPayload.textContext}\nHãy khai thác trực tiếp thông tin/hình ảnh từ các tệp đính kèm trên để viết nội dung sát thực tế nhất.`
+            : '';
+        const requestParts: any[] = [
+            { text: prompt + attachedTextSection },
+            ...(attachmentPayload?.inlineParts || [])
+        ];
+
         const response = await this._genaiService.generateContent({
             model: 'gemini-3.8-flash',
-            contents: [{ role: 'user', parts: [{ text: prompt }] }],
+            contents: [{ role: 'user', parts: requestParts }],
             tools: [],
             config: {
                 ttsVoice: 'none',
@@ -1105,7 +1115,8 @@ YÊU CẦU BẮT BUỘC:
         tasksToProcess: any[],
         targetDateLocal: string,
         userInstruction?: string,
-        skippedUncheckedCount: number = 0
+        skippedUncheckedCount: number = 0,
+        attachmentPayload?: { textContext: string; inlineParts: any[]; fileNames: string[] }
     ): Promise<void> {
         if (!tasksToProcess || tasksToProcess.length === 0) return;
 
@@ -1155,7 +1166,8 @@ YÊU CẦU BẮT BUỘC:
             try {
                 const savedInfo = await this.generateAndPersistSingleTaskContent(
                     task,
-                    userInstruction
+                    userInstruction,
+                    attachmentPayload
                 );
                 successCount++;
                 const savedWhere = savedInfo.isScript
@@ -1226,6 +1238,9 @@ YÊU CẦU BẮT BUỘC:
 
     toggleChat(): void {
         this.isChatOpened = !this.isChatOpened;
+        if (this.isChatOpened) {
+            this.editingItem = null;
+        }
         this.cd.detectChanges();
     }
 
@@ -1238,6 +1253,7 @@ YÊU CẦU BẮT BUỘC:
     }
 
     clearChatHistory() {
+        this.editingItem = null;
         this.chatHistory = [];
         this.multiAccountService.setItem(this.STORAGE_KEY + '_CHAT', this.chatHistory);
         this.cd.detectChanges();
@@ -1321,7 +1337,9 @@ YÊU CẦU BẮT BUỘC:
         private _globalAgentService: GlobalAgentService,
         private _h: HelperService,
         private _forumService: ForumService,
-        private monthRangeState: ScheduleMonthRangeState
+        private monthRangeState: ScheduleMonthRangeState,
+        private sanitizer: DomSanitizer,
+        private _pdfTextService: PdfTextService
     ) {
         this.titleService.setTitle(`lên kịch bản | ai.type - công cụ tạo content`);
         this.updateTimelineMonthRange(this.month, this.year);
@@ -2058,6 +2076,7 @@ ${domainRows.join('\n')}
         }
         this.sttCaptionUnsubscribe?.();
         this.sttCaptionUnsubscribe = undefined;
+        this.clearAttachedFiles(false);
         this._unsubscribeAll.next(null);
         this._unsubscribeAll.complete();
         this.liveStop$.next();
@@ -2513,16 +2532,20 @@ ${domainRows.join('\n')}
                 }
             }
             
-            // Xoá lịch sử chat cũ khi chọn task mới
-            this.chatHistory = [];
             this.cd.markForCheck();
         }
         
         if (this.taskDetailDialog) {
-            this._matDialog.open(this.taskDetailDialog, {
+            const detailDialogRef = this._matDialog.open(this.taskDetailDialog, {
                 width: '600px',
                 disableClose: false,
                 panelClass: 'custom-dialog-prompt'
+            });
+            detailDialogRef.afterClosed().subscribe(() => {
+                if (this.editingItem === item) {
+                    this.editingItem = null;
+                    this.cd.markForCheck();
+                }
             });
         }
     }
@@ -4315,7 +4338,7 @@ NGÀY BỊ VÔ HIỆU HÓA: ${disabledStr ? disabledStr : 'Không có'}. KHÔNG 
         return deletedCount;
     }
 
-    resetCurrentMonth(targetMonthParam?: number, targetYearParam?: number) {
+    resetCurrentMonth(targetMonthParam?: number, targetYearParam?: number, fromChat: boolean = false) {
         const currentMonth = targetMonthParam || this.month || (new Date().getMonth() + 1);
         const currentYear = targetYearParam || this.year || new Date().getFullYear();
         const dialogRef = this._fuseConfirmationService.open({
@@ -4328,16 +4351,24 @@ NGÀY BỊ VÔ HIỆU HÓA: ${disabledStr ? disabledStr : 'Không có'}. KHÔNG 
 
         dialogRef.afterClosed().subscribe(async (result) => {
             if (result === 'confirmed') {
-                // Thu thập các task thuộc tháng mục tiêu trong bộ nhớ trước khi làm rỗng
+                // Thu thập toàn bộ các task thực tế (đã giải nén các nhóm isGroup) thuộc tháng mục tiêu
                 const monthTasksToDelete: any[] = [];
+                const seenDeleteKeys = new Set<string>();
                 for (const domain of this.items) {
                     if (!domain || domain.id === 'total-summary-row' || domain.id === 'monthly-total-summary-row') continue;
-                    const streamItems = domain.childrenItems?.[0]?.streamItems || (domain.domainData?.plan || []);
-                    streamItems.forEach((t: any) => {
-                        if (!t || !t.startDate) return;
+                    const flatTasks = [
+                        ...this.getFlatDomainTasks(domain),
+                        ...(Array.isArray(domain.domainData?.plan) ? domain.domainData.plan : [])
+                    ];
+                    flatTasks.forEach((t: any) => {
+                        if (!t || !t.startDate || t.isGroup) return;
                         const dObj = this.safeDate(t.startDate);
                         if (dObj && dObj.getFullYear() === currentYear && (dObj.getMonth() + 1) === currentMonth) {
-                            monthTasksToDelete.push(t);
+                            const key = String(t._id || t.id || `${domain.name}_${t.name}_${t.startDate}`);
+                            if (!seenDeleteKeys.has(key)) {
+                                seenDeleteKeys.add(key);
+                                monthTasksToDelete.push(t);
+                            }
                         }
                     });
                 }
@@ -4381,8 +4412,18 @@ NGÀY BỊ VÔ HIỆU HÓA: ${disabledStr ? disabledStr : 'Không có'}. KHÔNG 
                 // Cập nhật lại toàn bộ giao diện lập tức không gọi API /tasks/all
                 this.updateTotalSummaryRow();
                 this.items = [...this.items];
+                if (fromChat) {
+                    this.chatHistory.push({
+                        role: 'model',
+                        content: `Đã xóa toàn bộ ${monthTasksToDelete.length} công việc của tháng ${currentMonth}/${currentYear}.`,
+                        time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+                    });
+                }
                 this.saveScriptState();
                 this.cd.detectChanges();
+                if (fromChat) {
+                    this.scrollToBottom();
+                }
                 this.toastr.success(`Đã xóa sạch công việc tháng ${currentMonth}/${currentYear}!`);
 
                 // 2. Xóa ngầm CSDL mà KHÔNG cần gọi lại API /tasks/all
@@ -4391,6 +4432,15 @@ NGÀY BỊ VÔ HIỆU HÓA: ${disabledStr ? disabledStr : 'Không có'}. KHÔNG 
                         console.warn('Lỗi xóa task CSDL ngầm:', err);
                     });
                 }
+            } else if (fromChat) {
+                this.chatHistory.push({
+                    role: 'model',
+                    content: `Đã hủy thao tác xóa công việc tháng ${currentMonth}/${currentYear}.`,
+                    time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+                });
+                this.saveScriptState();
+                this.cd.detectChanges();
+                this.scrollToBottom();
             }
         });
     }
@@ -4925,24 +4975,188 @@ NGÀY BỊ VÔ HIỆU HÓA: ${disabledStr ? disabledStr : 'Không có'}. KHÔNG 
         this.cd.detectChanges();
     }
 
-    attachedFile: any = null;
+    attachedFiles: Array<{
+        id: string;
+        name: string;
+        size: number;
+        kind: 'image' | 'video' | 'file';
+        file: File;
+        previewUrl?: string;
+        previewSafeUrl?: SafeUrl;
+    }> = [];
+
+    private isChatImageFile(file: File): boolean {
+        if (file?.type && file.type.startsWith('image/')) return true;
+        return /\.(png|jpe?g|webp|gif|bmp|svg|avif|heic)$/i.test(file?.name || '');
+    }
+
+    private isChatVideoFile(file: File): boolean {
+        if (file?.type && file.type.startsWith('video/')) return true;
+        return /\.(mp4|mov|webm|mkv|avi|m4v|flv|wmv)$/i.test(file?.name || '');
+    }
+
+    private addChatAttachedFiles(files: FileList | File[]): void {
+        let addedCount = 0;
+        for (const file of Array.from(files || [])) {
+            if (!file) continue;
+            const isDup = this.attachedFiles.some(
+                (f) => f.file.name === file.name && f.file.size === file.size && f.file.lastModified === file.lastModified
+            );
+            if (isDup) continue;
+
+            const isImg = this.isChatImageFile(file);
+            const isVid = !isImg && this.isChatVideoFile(file);
+            const kind: 'image' | 'video' | 'file' = isImg ? 'image' : (isVid ? 'video' : 'file');
+
+            let previewUrl: string | undefined;
+            let previewSafeUrl: SafeUrl | undefined;
+            if (kind === 'image' || kind === 'video') {
+                try {
+                    previewUrl = URL.createObjectURL(file);
+                    previewSafeUrl = this.sanitizer.bypassSecurityTrustUrl(previewUrl);
+                } catch {
+                    previewUrl = undefined;
+                }
+            }
+
+            this.attachedFiles.push({
+                id: `chat-att-${uuid.v4()}`,
+                name: file.name || 'tep-dinh-kem',
+                size: file.size || 0,
+                kind,
+                file,
+                previewUrl,
+                previewSafeUrl
+            });
+            addedCount++;
+        }
+
+        if (addedCount > 0) {
+            this.attachedFiles = [...this.attachedFiles];
+            this.toastr.success(`Đã đính kèm ${addedCount} tệp.`);
+            this.cd.detectChanges();
+        }
+    }
 
     onFileSelected(event: any) {
-        const file: File = event.target.files[0];
-        if (file) {
-            const reader = new FileReader();
-            reader.onload = () => {
-                const base64 = (reader.result as string).split(',')[1];
-                this.attachedFile = {
-                    name: file.name,
-                    type: file.type || 'text/plain',
-                    base64: base64
-                };
-                this.toastr.success(`Đã đính kèm tệp: ${file.name}`);
-            };
-            reader.readAsDataURL(file);
+        const files: FileList | null = event?.target?.files || null;
+        if (files && files.length > 0) {
+            this.addChatAttachedFiles(files);
         }
-        event.target.value = '';
+        if (event?.target) {
+            event.target.value = '';
+        }
+    }
+
+    onChatPaste(event: ClipboardEvent) {
+        const files = event?.clipboardData?.files;
+        if (files && files.length > 0) {
+            event.preventDefault();
+            event.stopPropagation();
+            this.addChatAttachedFiles(files);
+        }
+    }
+
+    removeAttachedFile(index: number) {
+        const item = this.attachedFiles[index];
+        if (item?.previewUrl) {
+            try { URL.revokeObjectURL(item.previewUrl); } catch {}
+        }
+        this.attachedFiles.splice(index, 1);
+        this.attachedFiles = [...this.attachedFiles];
+        this.cd.detectChanges();
+    }
+
+    clearAttachedFiles(triggerDetect: boolean = true) {
+        for (const item of this.attachedFiles) {
+            if (item?.previewUrl) {
+                try { URL.revokeObjectURL(item.previewUrl); } catch {}
+            }
+        }
+        this.attachedFiles = [];
+        if (triggerDetect) {
+            this.cd.detectChanges();
+        }
+    }
+
+    formatAttachedFileSize(bytes?: number): string {
+        if (!bytes || bytes <= 0) return '';
+        if (bytes < 1024) return `${bytes} B`;
+        if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+        return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+    }
+
+    private async collectChatAttachmentsPayload(
+        filesSnapshot: typeof this.attachedFiles
+    ): Promise<{ textContext: string; inlineParts: any[]; fileNames: string[] }> {
+        if (!filesSnapshot || filesSnapshot.length === 0) {
+            return { textContext: '', inlineParts: [], fileNames: [] };
+        }
+
+        let textContext = '';
+        const inlineParts: any[] = [];
+        const fileNames: string[] = [];
+        const electronApi = (window as any)?.electron;
+
+        for (const att of filesSnapshot) {
+            const displayName = att.name || 'tep-dinh-kem';
+            fileNames.push(displayName);
+            try {
+                if (att.kind === 'video' && electronApi) {
+                    let localPath = (att.file as any)?.path || '';
+                    if (!localPath && electronApi.getPathForFile) {
+                        try {
+                            localPath = electronApi.getPathForFile(att.file) || '';
+                        } catch {}
+                    }
+                    if (localPath) {
+                        try {
+                            const videoRes = await electronApi.invoke('analyze-video-local', {
+                                url: localPath,
+                                extractInterval: 2,
+                                customCookies: this.settings?.customCookies
+                            });
+                            if (videoRes?.success && Array.isArray(videoRes.frames) && videoRes.frames.length > 0) {
+                                textContext += `\n[Người dùng đã đính kèm video: "${displayName}". Hệ thống đã trích xuất ${videoRes.frames.length} khung hình từ video để AI phân tích.]\n`;
+                                for (const frameBase64 of videoRes.frames) {
+                                    const data = (frameBase64 || '').split(',')[1] || frameBase64;
+                                    if (data) {
+                                        inlineParts.push({
+                                            fileName: displayName,
+                                            inlineData: { mimeType: 'image/jpeg', data }
+                                        });
+                                    }
+                                }
+                                if (videoRes.subtitles) {
+                                    textContext += `\n=== PHỤ ĐỀ VIDEO "${displayName}" ===\n${videoRes.subtitles}\n=== HẾT PHỤ ĐỀ ===\n`;
+                                }
+                                continue;
+                            }
+                        } catch (vidErr) {
+                            console.warn('[Schedule Attach] Lỗi trích xuất video:', vidErr);
+                        }
+                    }
+                }
+
+                const res = await this._pdfTextService.processFileAttachment(att.file);
+                if (res.textSection) {
+                    textContext += res.textSection;
+                }
+                for (const p of res.inlineParts || []) {
+                    inlineParts.push({
+                        fileName: res.fileName,
+                        inlineData: {
+                            mimeType: p.mimeType,
+                            data: p.data
+                        }
+                    });
+                }
+            } catch (err) {
+                console.warn(`[Schedule Attach] Lỗi đọc tệp "${displayName}":`, err);
+            }
+        }
+
+        return { textContext, inlineParts, fileNames };
     }
 
     // -----------------------------------------------------------------------------------------------------
@@ -5424,6 +5638,7 @@ NGÀY BỊ VÔ HIỆU HÓA: ${disabledStr ? disabledStr : 'Không có'}. KHÔNG 
     }
 
     usePromptSuggestion(text: string) {
+        this.editingItem = null;
         this.chatPrompt = text;
         this.isChatFocused = true;
         this.isChatOpened = true;
@@ -5434,7 +5649,9 @@ NGÀY BỊ VÔ HIỆU HÓA: ${disabledStr ? disabledStr : 'Không có'}. KHÔNG 
         if (event) {
             event.preventDefault();
         }
-        if (!this.chatPrompt || !this.chatPrompt.trim() || this.isChatting) return;
+        const hasPromptText = Boolean(this.chatPrompt && this.chatPrompt.trim());
+        const hasAttachedFiles = Boolean(this.attachedFiles && this.attachedFiles.length > 0);
+        if ((!hasPromptText && !hasAttachedFiles) || this.isChatting) return;
 
         // Giao diện không còn bị khóa khi đang nạp dữ liệu, nhưng lệnh AI phải chờ đủ công việc của tháng
         // để tránh tạo trùng / đếm sai số công việc đã có.
@@ -5446,8 +5663,11 @@ NGÀY BỊ VÔ HIỆU HÓA: ${disabledStr ? disabledStr : 'Không có'}. KHÔNG 
             return;
         }
 
-        let userMessage = this.chatPrompt.trim();
+        let userMessage = (this.chatPrompt || '').trim();
         this.chatPrompt = '';
+
+        const filesSnapshot = [...this.attachedFiles];
+        this.attachedFiles = [];
 
         // Check for @mentions navigation
         const matchedMention = this.mentionOptions.find(m => userMessage.includes('@' + m.id));
@@ -5457,6 +5677,11 @@ NGÀY BỊ VÔ HIỆU HÓA: ${disabledStr ? disabledStr : 'Không có'}. KHÔNG 
             const isAlreadyOnTarget = currentContext && currentContext.sourcePage && currentContext.sourcePage.toLowerCase().includes(matchedMention.id.toLowerCase());
             
             if (!isAlreadyOnTarget) {
+                filesSnapshot.forEach((f) => {
+                    if (f?.previewUrl) {
+                        try { URL.revokeObjectURL(f.previewUrl); } catch {}
+                    }
+                });
                 if (matchedMention.panel) {
                     this.router.navigateByUrl('/', { skipLocationChange: true }).then(() => {
                         this.router.navigate([matchedMention.url], { state: { panel: matchedMention.panel } });
@@ -5470,16 +5695,30 @@ NGÀY BỊ VÔ HIỆU HÓA: ${disabledStr ? disabledStr : 'Không có'}. KHÔNG 
             }
         }
 
-        if (!userMessage) return;
+        if (!userMessage && filesSnapshot.length === 0) return;
+        if (!userMessage && filesSnapshot.length > 0) {
+            userMessage = 'Hãy phân tích các tệp đính kèm và đề xuất công việc phù hợp.';
+        }
+
+        const attachedNamesText = filesSnapshot.length > 0
+            ? `\n[Đính kèm: ${filesSnapshot.map((f) => f.name).join(', ')}]`
+            : '';
 
         const nowTime = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-        this.chatHistory.push({ role: 'user', content: userMessage, time: nowTime });
+        this.chatHistory.push({ role: 'user', content: `${userMessage}${attachedNamesText}`, time: nowTime });
         this.scrollToBottom();
 
         this.isChatting = true;
         this.cd.detectChanges();
 
         try {
+            const attachmentPayload = await this.collectChatAttachmentsPayload(filesSnapshot);
+            filesSnapshot.forEach((f) => {
+                if (f?.previewUrl) {
+                    try { URL.revokeObjectURL(f.previewUrl); } catch {}
+                }
+            });
+
             const isBlogWritingIntent = this.isContentWritingCommand(userMessage);
 
             if (isBlogWritingIntent) {
@@ -5711,7 +5950,8 @@ NGÀY BỊ VÔ HIỆU HÓA: ${disabledStr ? disabledStr : 'Không có'}. KHÔNG 
                         targetYear,
                         targetMonth,
                         targetDay,
-                        userMessage
+                        userMessage,
+                        attachmentPayload
                     );
                     return;
                 }
@@ -5740,8 +5980,26 @@ NGÀY BỊ VÔ HIỆU HÓA: ${disabledStr ? disabledStr : 'Không có'}. KHÔNG 
                     tasksToProcess,
                     targetDateLocal,
                     userMessage,
-                    skippedUncheckedCount
+                    skippedUncheckedCount,
+                    attachmentPayload
                 );
+                return;
+            }
+
+            // Ưu tiên xử lý lệnh xóa toàn bộ công việc của tháng trước khi kiểm tra editingItem
+            const isDeleteMonthIntentEarly = !!userMessage.match(
+                /(?:xóa|xoa|clear|reset|hủy|huy)\s*(?:(?:toàn bộ|toan bo|tất cả|tat ca|sạch|sach|hết|het|các|cac)\s*)*(?:công việc|cong viec|task|tasks|lịch|lich)?\s*(?:của|cua|trong)?\s*tháng\s*(\d{1,2})(?:[\/\-](\d{4}))?/i
+            );
+            if (isDeleteMonthIntentEarly) {
+                this.editingItem = null;
+                const delMatch = userMessage.match(/tháng\s*(\d{1,2})(?:[\/\-](\d{4}))?/i);
+                const delMonth = delMatch ? parseInt(delMatch[1], 10) : (this.month || (new Date().getMonth() + 1));
+                const delYear = delMatch && delMatch[2] ? parseInt(delMatch[2], 10) : (this.year || new Date().getFullYear());
+
+                this.resetCurrentMonth(delMonth, delYear, true);
+                this.isChatting = false;
+                this.cd.detectChanges();
+                this.scrollToBottom();
                 return;
             }
 
@@ -6082,7 +6340,7 @@ ${domainTopicsList}
                             this.cd.detectChanges();
                             this.scrollToBottom();
 
-                            await this.executeDayTaskGeneration(requestYear, requestMonth, requestDay, userMessage);
+                            await this.executeDayTaskGeneration(requestYear, requestMonth, requestDay, userMessage, attachmentPayload);
                             return;
                         }
 
@@ -6324,6 +6582,15 @@ QUAN TRỌNG VỀ THỜI GIAN VÀ MÚI GIỜ:
 - TUYỆT ĐỐI KHÔNG dùng "24:00:00" vì sẽ gây lỗi Invalid Date, hãy dùng "23:59:59".
 - BẮT BUỘC dùng định dạng local: "YYYY-MM-DDTHH:mm:ss" (Ví dụ: "2026-07-16T08:00:00"). TUYỆT ĐỐI KHÔNG CÓ CHỮ 'Z' Ở CUỐI.`;
                     }
+
+                    if (attachmentPayload && (attachmentPayload.textContext || attachmentPayload.inlineParts.length > 0)) {
+                        if (attachmentPayload.textContext) {
+                            lastMsg.parts[0].text += `\n\nDỮ LIỆU TỆP ĐÍNH KÈM (${attachmentPayload.fileNames.join(', ')}):\n${attachmentPayload.textContext}`;
+                        }
+                        if (attachmentPayload.inlineParts.length > 0) {
+                            lastMsg.parts.push(...attachmentPayload.inlineParts);
+                        }
+                    }
                 }
             }
 
@@ -6341,7 +6608,7 @@ QUAN TRỌNG VỀ THỜI GIAN VÀ MÚI GIỜ:
             let parsed: any = null;
             let aiMessageForChat = '';
 
-            if (isMonth) {
+            if (isMonth && !this.editingItem) {
                 // Loop through valid dates
                 const currentMonth2 = this.month || (new Date().getMonth() + 1);
                 const currentYear2 = new Date().getFullYear();
@@ -7176,7 +7443,13 @@ QUAN TRỌNG VỀ THỜI GIAN VÀ MÚI GIỜ:
         }
     }
 
-    async executeDayTaskGeneration(year: number, month: number, day: number, userInstruction?: string) {
+    async executeDayTaskGeneration(
+        year: number,
+        month: number,
+        day: number,
+        userInstruction?: string,
+        attachmentPayload?: { textContext: string; inlineParts: any[]; fileNames: string[] }
+    ) {
         const dayStr = day.toString().padStart(2, '0');
         const monthStr = month.toString().padStart(2, '0');
         const vDateStrLocal = `${dayStr}/${monthStr}/${year}`;
@@ -7427,10 +7700,17 @@ QUY TẮC BẮT BUỘC:
 3. Mỗi công việc trong cùng một tên miền phải có tiêu đề (name) và kịch bản/mô tả (meta) riêng biệt, chi tiết, áp dụng đúng "writingStyle", "aiAnalysis" và đặc biệt là yêu cầu cụ thể của người dùng.
 4. Tất cả các task BẮT BUỘC thuộc ngày ${vDateStrIso} (startDate: "${vDateStrIso}T08:00:00", endDate: "${vDateStrIso}T17:00:00") và ở trạng thái MỚI (chưa làm).`;
 
+        if (attachmentPayload?.textContext) {
+            dayPromptText += `\n\nDỮ LIỆU TỆP ĐÍNH KÈM TỪ NGƯỜI DÙNG (${(attachmentPayload.fileNames || []).join(', ')}):\n${attachmentPayload.textContext}\nLƯU Ý: Hãy khai thác trực tiếp thông tin/hình ảnh từ các tệp đính kèm trên để lên nội dung công việc chính xác nhất.`;
+        }
+
         let contents = [
             {
                 role: 'user',
-                parts: [{ text: dayPromptText }]
+                parts: [
+                    { text: dayPromptText },
+                    ...(attachmentPayload?.inlineParts || [])
+                ]
             }
         ];
 

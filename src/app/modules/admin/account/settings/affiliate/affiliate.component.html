@@ -9,130 +9,118 @@
             <!-- TAB 1: SHOPEE AFFILIATE -->
             <mat-tab label="Shopee Affiliate">
                 <div class="w-full">
-                    <div class="flex items-center justify-between flex-wrap gap-2">
-                        <div class="text-secondary">
-                            Cấu hình kết nối và tạo link tiếp thị liên kết Shopee Affiliate
+                    <div class="flex items-center justify-between flex-wrap gap-3">
+                        <div class="flex items-center flex-wrap gap-x-2 gap-y-0.5 min-w-0">
+                            <span class="font-medium text-md">Kích hoạt Shopee Affiliate</span>
+                            <span class="text-sm text-gray-400">
+                                (Tự động gắn mã đối tác &amp; chuyển đổi link Shopee)
+                            </span>
                         </div>
-                        <a
-                            href="https://affiliate.shopee.vn"
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            class="text-sm font-medium text-primary hover:underline flex items-center gap-1"
-                        >
-                            <span>Mở trang Shopee Affiliate</span>
-                            <mat-icon class="icon-size-3.5" [svgIcon]="'feather:external-link'"></mat-icon>
-                        </a>
-                    </div>
-                    <div class="mt-2 mb-4 border-t"></div>
-                </div>
-
-                <div class="w-full mt-4">
-                    <div class="full-width-toggle mb-6">
                         <mat-slide-toggle
                             [formControlName]="'shopeeEnabled'"
-                            [labelPosition]="'before'"
-                            class="fuse-mat-dense fuse-mat-emphasized-affix w-full"
+                            class="fuse-mat-dense shrink-0"
                             [color]="'primary'"
-                        >
-                            <mat-label class="toggle-label text-md">
-                                Kích hoạt Shopee Affiliate
-                                <span class="text-gray-400">
-                                    (Tự động gắn mã đối tác và chuyển đổi link sản phẩm Shopee trong bài viết, bình luận và mô tả video)
-                                </span>
-                            </mat-label>
-                        </mat-slide-toggle>
+                        ></mat-slide-toggle>
                     </div>
 
-                    <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-                        <mat-form-field
-                            class="w-full fuse-mat-dense fuse-mat-emphasized-affix"
-                            [subscriptSizing]="'dynamic'"
-                        >
-                            <mat-label class="ml-2">Affiliate ID / App ID Shopee</mat-label>
-                            <mat-icon class="icon-size-4" matPrefix [svgIcon]="'feather:shopping-bag'"></mat-icon>
-                            <input
-                                matInput
-                                type="text"
-                                [formControlName]="'shopeeAppId'"
-                                placeholder="Nhập Affiliate ID hoặc Open API App ID..."
-                            />
-                        </mat-form-field>
+                    @if (affiliateForm.get('shopeeEnabled')?.value) {
+                        <div class="mt-4 pt-4 border-t">
+                            <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                                <mat-form-field
+                                    class="w-full fuse-mat-dense fuse-mat-emphasized-affix"
+                                    [subscriptSizing]="'dynamic'"
+                                >
+                                    <mat-label class="ml-2">Affiliate ID / App ID Shopee</mat-label>
+                                    <mat-icon class="icon-size-4" matPrefix [svgIcon]="'feather:shopping-bag'"></mat-icon>
+                                    <input
+                                        matInput
+                                        type="text"
+                                        [formControlName]="'shopeeAppId'"
+                                        placeholder="Nhập Affiliate ID hoặc Open API App ID..."
+                                    />
+                                </mat-form-field>
 
-                        <mat-form-field
-                            class="w-full fuse-mat-dense fuse-mat-emphasized-affix"
-                            [subscriptSizing]="'dynamic'"
-                        >
-                            <mat-label class="ml-2">API Secret / Mật khẩu ứng dụng Shopee</mat-label>
-                            <mat-icon class="icon-size-4" matPrefix [svgIcon]="'feather:key'"></mat-icon>
-                            <input
-                                matInput
-                                [type]="showShopeeSecret ? 'text' : 'password'"
-                                [formControlName]="'shopeeSecret'"
-                                placeholder="Nhập Secret Key Shopee Open API..."
-                            />
-                            <button
-                                type="button"
-                                mat-icon-button
-                                matSuffix
-                                (click)="showShopeeSecret = !showShopeeSecret"
-                            >
-                                <mat-icon
-                                    class="icon-size-4"
-                                    [svgIcon]="showShopeeSecret ? 'feather:eye-off' : 'feather:eye'"
-                                ></mat-icon>
-                            </button>
-                        </mat-form-field>
+                                <mat-form-field
+                                    class="w-full fuse-mat-dense fuse-mat-emphasized-affix"
+                                    [subscriptSizing]="'dynamic'"
+                                >
+                                    <mat-label class="ml-2">API Secret / Mật khẩu ứng dụng Shopee</mat-label>
+                                    <mat-icon class="icon-size-4" matPrefix [svgIcon]="'feather:key'"></mat-icon>
+                                    <input
+                                        matInput
+                                        [type]="showShopeeSecret ? 'text' : 'password'"
+                                        [formControlName]="'shopeeSecret'"
+                                        placeholder="Nhập Secret Key Shopee Open API..."
+                                    />
+                                    <button
+                                        type="button"
+                                        mat-icon-button
+                                        matSuffix
+                                        (click)="showShopeeSecret = !showShopeeSecret"
+                                    >
+                                        <mat-icon
+                                            class="icon-size-4"
+                                            [svgIcon]="showShopeeSecret ? 'feather:eye-off' : 'feather:eye'"
+                                        ></mat-icon>
+                                    </button>
+                                </mat-form-field>
 
-                        <mat-form-field
-                            class="w-full fuse-mat-dense fuse-mat-emphasized-affix"
-                            [subscriptSizing]="'dynamic'"
-                        >
-                            <mat-label class="ml-2">Sub ID mặc định (sub_id1)</mat-label>
-                            <mat-icon class="icon-size-4" matPrefix [svgIcon]="'feather:tag'"></mat-icon>
-                            <input
-                                matInput
-                                type="text"
-                                [formControlName]="'shopeeSubId'"
-                                placeholder="Ví dụ: aitype_video, fanpage_reels..."
-                            />
-                        </mat-form-field>
+                                <mat-form-field
+                                    class="w-full fuse-mat-dense fuse-mat-emphasized-affix"
+                                    [subscriptSizing]="'dynamic'"
+                                >
+                                    <mat-label class="ml-2">Sub ID mặc định (sub_id1)</mat-label>
+                                    <mat-icon class="icon-size-4" matPrefix [svgIcon]="'feather:tag'"></mat-icon>
+                                    <input
+                                        matInput
+                                        type="text"
+                                        [formControlName]="'shopeeSubId'"
+                                        placeholder="Ví dụ: aitype_video, fanpage_reels..."
+                                    />
+                                </mat-form-field>
 
-                        <mat-form-field
-                            class="w-full fuse-mat-dense fuse-mat-emphasized-affix"
-                            [subscriptSizing]="'dynamic'"
-                        >
-                            <mat-label class="ml-2">Mẫu câu kêu gọi mua hàng (CTA) Shopee</mat-label>
-                            <mat-icon class="icon-size-4" matPrefix [svgIcon]="'feather:message-square'"></mat-icon>
-                            <input
-                                matInput
-                                type="text"
-                                [formControlName]="'shopeeCtaTemplate'"
-                                placeholder="Mua ngay chính hãng trên Shopee tại đây: {link}"
-                            />
-                        </mat-form-field>
-                    </div>
+                                <mat-form-field
+                                    class="w-full fuse-mat-dense fuse-mat-emphasized-affix"
+                                    [subscriptSizing]="'dynamic'"
+                                >
+                                    <mat-label class="ml-2">Mẫu câu kêu gọi mua hàng (CTA) Shopee</mat-label>
+                                    <mat-icon class="icon-size-4" matPrefix [svgIcon]="'feather:message-square'"></mat-icon>
+                                    <input
+                                        matInput
+                                        type="text"
+                                        [formControlName]="'shopeeCtaTemplate'"
+                                        placeholder="Mua ngay chính hãng trên Shopee tại đây: {link}"
+                                    />
+                                </mat-form-field>
+                            </div>
 
-                    <div class="mt-4">
-                        <mat-form-field
-                            class="w-full fuse-mat-dense fuse-mat-emphasized-affix"
-                            [subscriptSizing]="'dynamic'"
-                        >
-                            <mat-label class="ml-2">Cookie phiên Shopee Affiliate (tùy chọn)</mat-label>
-                            <mat-icon class="icon-size-4" matPrefix [svgIcon]="'feather:shield'"></mat-icon>
-                            <input
-                                matInput
-                                type="text"
-                                [formControlName]="'shopeeCookie'"
-                                placeholder="Dán chuỗi Cookie SPC_EC=... nếu muốn tạo link rút gọn s.shopee.vn trực tiếp không qua Open API"
-                            />
-                        </mat-form-field>
-                        <div class="mt-1.5 text-sm text-hint">
-                            Sử dụng biến <code>{{ '{link}' }}</code> trong mẫu câu CTA để hệ thống tự động điền đường dẫn tiếp thị đã gắn mã Affiliate của bạn.
+                            <div class="mt-4">
+                                <mat-form-field
+                                    class="w-full fuse-mat-dense fuse-mat-emphasized-affix"
+                                    [subscriptSizing]="'dynamic'"
+                                >
+                                    <mat-label class="ml-2">Cookie phiên Shopee Affiliate (tùy chọn)</mat-label>
+                                    <mat-icon class="icon-size-4" matPrefix [svgIcon]="'feather:shield'"></mat-icon>
+                                    <input
+                                        matInput
+                                        type="text"
+                                        [formControlName]="'shopeeCookie'"
+                                        placeholder="Dán chuỗi Cookie SPC_EC=... nếu muốn tạo link rút gọn s.shopee.vn trực tiếp không qua Open API"
+                                    />
+                                </mat-form-field>
+                                <div class="mt-1.5 text-sm text-hint">
+                                    Sử dụng biến <code>{{ '{link}' }}</code> trong mẫu câu CTA để hệ thống tự động điền đường dẫn tiếp thị đã gắn mã Affiliate của bạn.
+                                </div>
+                            </div>
                         </div>
-                    </div>
+                    }
 
                     <!-- KHO SẢN PHẨM SHOPEE OFFER ĐÃ ĐỒNG BỘ VÀO DATABASE COLLECTION CỦA TÀI KHOẢN -->
-                    <div class="mt-8 pt-6 border-t">
+                    <div
+                        class="pt-5 border-t"
+                        [class.mt-6]="affiliateForm.get('shopeeEnabled')?.value"
+                        [class.mt-4]="!affiliateForm.get('shopeeEnabled')?.value"
+                    >
                         <div class="flex flex-wrap items-center justify-between gap-3 mb-4">
                             <div>
                                 <div class="text-xl font-semibold flex items-center gap-2">
@@ -150,23 +138,67 @@
                                 <button
                                     type="button"
                                     mat-flat-button
-                                    style="background-color: #ee4d2d; color: #fff"
-                                    (click)="openWebToolsAndSyncShopeeOffers()"
-                                    [disabled]="shopeeSyncState?.isSyncing"
+                                    class="btn-demo-livestream"
+                                    (click)="openDemoLivestreamDialog()"
+                                    matTooltip="Mở hộp thoại Tạo kịch bản Livestream trắng tinh để tự upload nội dung sau"
                                 >
-                                    <mat-icon
-                                        class="icon-size-4"
-                                        [class.animate-spin]="shopeeSyncState?.isSyncing"
-                                        [svgIcon]="'feather:refresh-cw'"
-                                    ></mat-icon>
-                                    <span class="ml-2">
-                                        {{
-                                            shopeeSyncState?.isSyncing
-                                                ? ("Đang quét T" + shopeeSyncState.currentPage + (shopeeSyncState.totalPages ? "/" + shopeeSyncState.totalPages : "") + " · " + shopeeSyncState.collectedCount + " SP...")
-                                                : "Đồng bộ sản phẩm offer"
-                                        }}
-                                    </span>
+                                    <mat-icon class="icon-size-4" [svgIcon]="'feather:radio'"></mat-icon>
+                                    <span class="ml-2">Demo</span>
                                 </button>
+                                <button
+                                    type="button"
+                                    mat-flat-button
+                                    class="btn-shopee-attach"
+                                    (click)="openAttachShopeeLinkDialog()"
+                                    matTooltip="Dán link Affiliate hoặc link sản phẩm Shopee để tự động lấy thông tin và lưu vào kho"
+                                >
+                                    <mat-icon class="icon-size-4" [svgIcon]="'feather:link-2'"></mat-icon>
+                                    <mat-label class="ml-2">Gắn link</mat-label>
+                                </button>
+                                @if (shopeeSyncState?.isSyncing) {
+                                    <button
+                                        type="button"
+                                        mat-flat-button
+                                        class="!bg-red-600 hover:!bg-red-700 !text-white"
+                                        (click)="stopShopeeOfferSync()"
+                                        [matTooltip]="
+                                            shopeeSyncState?.stopping
+                                                ? 'Bấm lần nữa để ép dừng ngay lập tức'
+                                                : 'Dừng đồng bộ và lưu các sản phẩm đã thu thập'
+                                        "
+                                    >
+                                        <mat-icon class="icon-size-4 !text-white" [svgIcon]="'feather:square'"></mat-icon>
+                                        <mat-label class="ml-2">
+                                            {{
+                                                shopeeSyncState?.stopping
+                                                    ? "Ép dừng ngay"
+                                                    : "Dừng (T" + shopeeSyncState.currentPage + (shopeeSyncState.totalPages ? "/" + shopeeSyncState.totalPages : "") + " · " + shopeeSyncState.collectedCount + " SP)"
+                                            }}
+                                        </mat-label>
+                                    </button>
+                                    <button
+                                        type="button"
+                                        mat-stroked-button
+                                        (click)="restartShopeeOfferSync()"
+                                        matTooltip="Dừng tiến trình đang lag và khởi động lại đồng bộ từ trang 1"
+                                    >
+                                        <mat-icon class="icon-size-4" [svgIcon]="'feather:rotate-cw'"></mat-icon>
+                                        <mat-label class="ml-2">Chạy lại</mat-label>
+                                    </button>
+                                } @else {
+                                    <button
+                                        type="button"
+                                        mat-flat-button
+                                        style="background-color: #ee4d2d; color: #fff"
+                                        (click)="openWebToolsAndSyncShopeeOffers()"
+                                    >
+                                        <mat-icon
+                                            class="icon-size-4 !text-white"
+                                            [svgIcon]="'feather:refresh-cw'"
+                                        ></mat-icon>
+                                        <mat-label class="ml-2">Đồng bộ sản phẩm offer</mat-label>
+                                    </button>
+                                }
                             </div>
                         </div>
 
@@ -341,9 +373,52 @@
                                             type="button"
                                             mat-icon-button
                                             (click)="openOfferLink(item)"
-                                            [matTooltip]="isRealAffiliateLink(item) ? 'Mở link Affiliate trên Shopee' : 'Mở trang sản phẩm trên Shopee'"
+                                            [matTooltip]="isRealAffiliateLink(item) ? 'Mở link Affiliate trên Web Tools' : 'Mở trang sản phẩm trên Web Tools'"
                                         >
                                             <mat-icon class="icon-size-4" [svgIcon]="'feather:external-link'"></mat-icon>
+                                        </button>
+                                        <button
+                                            type="button"
+                                            mat-icon-button
+                                            (click)="reloadShopeeOfferData(item)"
+                                            [disabled]="reloadingShopeeOfferId === trackByOfferId(0, item) || deletingShopeeOfferId === trackByOfferId(0, item)"
+                                            [matTooltip]="
+                                                reloadingShopeeOfferId === trackByOfferId(0, item)
+                                                    ? 'Đang tải lại dữ liệu mới nhất từ Shopee...'
+                                                    : 'Tải lại dữ liệu mới nhất (ảnh, giá, mô tả, thông số) từ Shopee'
+                                            "
+                                            aria-label="Tải lại dữ liệu sản phẩm"
+                                        >
+                                            <mat-icon
+                                                class="icon-size-4"
+                                                [class.animate-spin]="reloadingShopeeOfferId === trackByOfferId(0, item)"
+                                                [class.text-primary]="reloadingShopeeOfferId === trackByOfferId(0, item)"
+                                                [svgIcon]="'feather:refresh-cw'"
+                                            ></mat-icon>
+                                        </button>
+                                        <button
+                                            type="button"
+                                            mat-icon-button
+                                            (click)="openAttachShopeeLinkDialog(item)"
+                                            [disabled]="reloadingShopeeOfferId === trackByOfferId(0, item) || deletingShopeeOfferId === trackByOfferId(0, item)"
+                                            matTooltip="Chỉnh sửa thông tin sản phẩm"
+                                            aria-label="Chỉnh sửa sản phẩm"
+                                        >
+                                            <mat-icon class="icon-size-4" [svgIcon]="'feather:edit-2'"></mat-icon>
+                                        </button>
+                                        <button
+                                            type="button"
+                                            mat-icon-button
+                                            (click)="deleteShopeeOffer(item)"
+                                            [disabled]="deletingShopeeOfferId === trackByOfferId(0, item) || reloadingShopeeOfferId === trackByOfferId(0, item)"
+                                            matTooltip="Xóa sản phẩm khỏi kho Shopee"
+                                            aria-label="Xóa sản phẩm"
+                                        >
+                                            <mat-icon
+                                                class="icon-size-4"
+                                                [ngClass]="deletingShopeeOfferId === trackByOfferId(0, item) ? 'animate-spin text-secondary' : 'text-red-500'"
+                                                [svgIcon]="deletingShopeeOfferId === trackByOfferId(0, item) ? 'feather:refresh-cw' : 'feather:trash-2'"
+                                            ></mat-icon>
                                         </button>
                                     </div>
                                 </div>
@@ -367,253 +442,445 @@
             <!-- TAB 2: LAZADA AFFILIATE -->
             <mat-tab label="Lazada Affiliate">
                 <div class="w-full">
-                    <div class="flex items-center justify-between flex-wrap gap-2">
-                        <div class="text-secondary">
-                            Cấu hình tài khoản đối tác Lazada Affiliate (LazAffiliate)
+                    <div class="flex items-center justify-between flex-wrap gap-3">
+                        <div class="flex items-center flex-wrap gap-x-2 gap-y-0.5 min-w-0">
+                            <span class="font-medium text-md">Kích hoạt Lazada Affiliate</span>
+                            <span class="text-sm text-gray-400">
+                                (Tự động gắn mã theo dõi &amp; tạo link s.lazada.vn)
+                            </span>
                         </div>
-                        <a
-                            href="https://pages.lazada.vn/wow/gcp/lazada/channel/vn/marketing/lazada-affiliate-program"
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            class="text-sm font-medium text-primary hover:underline flex items-center gap-1"
-                        >
-                            <span>Mở trang Lazada Affiliate</span>
-                            <mat-icon class="icon-size-3.5" [svgIcon]="'feather:external-link'"></mat-icon>
-                        </a>
-                    </div>
-                    <div class="mt-2 mb-4 border-t"></div>
-                </div>
-
-                <div class="w-full mt-4">
-                    <div class="full-width-toggle mb-6">
                         <mat-slide-toggle
                             [formControlName]="'lazadaEnabled'"
-                            [labelPosition]="'before'"
-                            class="fuse-mat-dense fuse-mat-emphasized-affix w-full"
+                            class="fuse-mat-dense shrink-0"
                             [color]="'primary'"
-                        >
-                            <mat-label class="toggle-label text-md">
-                                Kích hoạt Lazada Affiliate
-                                <span class="text-gray-400">
-                                    (Tự động chèn mã theo dõi đối tác và tạo đường dẫn rút gọn s.lazada.vn cho sản phẩm Lazada)
-                                </span>
-                            </mat-label>
-                        </mat-slide-toggle>
+                        ></mat-slide-toggle>
                     </div>
 
-                    <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-                        <mat-form-field
-                            class="w-full fuse-mat-dense fuse-mat-emphasized-affix"
-                            [subscriptSizing]="'dynamic'"
-                        >
-                            <mat-label class="ml-2">Member ID / App Key Lazada</mat-label>
-                            <mat-icon class="icon-size-4" matPrefix [svgIcon]="'feather:shopping-cart'"></mat-icon>
-                            <input
-                                matInput
-                                type="text"
-                                [formControlName]="'lazadaAppKey'"
-                                placeholder="Nhập Member ID hoặc Open Platform App Key..."
-                            />
-                        </mat-form-field>
+                    @if (affiliateForm.get('lazadaEnabled')?.value) {
+                        <div class="mt-4 pt-4 border-t">
+                            <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                                <mat-form-field
+                                    class="w-full fuse-mat-dense fuse-mat-emphasized-affix"
+                                    [subscriptSizing]="'dynamic'"
+                                >
+                                    <mat-label class="ml-2">Member ID / App Key Lazada</mat-label>
+                                    <mat-icon class="icon-size-4" matPrefix [svgIcon]="'feather:shopping-cart'"></mat-icon>
+                                    <input
+                                        matInput
+                                        type="text"
+                                        [formControlName]="'lazadaAppKey'"
+                                        placeholder="Nhập Member ID hoặc Open Platform App Key..."
+                                    />
+                                </mat-form-field>
 
-                        <mat-form-field
-                            class="w-full fuse-mat-dense fuse-mat-emphasized-affix"
-                            [subscriptSizing]="'dynamic'"
-                        >
-                            <mat-label class="ml-2">App Secret / User Token Lazada</mat-label>
-                            <mat-icon class="icon-size-4" matPrefix [svgIcon]="'feather:key'"></mat-icon>
-                            <input
-                                matInput
-                                [type]="showLazadaSecret ? 'text' : 'password'"
-                                [formControlName]="'lazadaAppSecret'"
-                                placeholder="Nhập App Secret hoặc User Token Lazada Affiliate..."
-                            />
-                            <button
-                                type="button"
-                                mat-icon-button
-                                matSuffix
-                                (click)="showLazadaSecret = !showLazadaSecret"
-                            >
-                                <mat-icon
-                                    class="icon-size-4"
-                                    [svgIcon]="showLazadaSecret ? 'feather:eye-off' : 'feather:eye'"
-                                ></mat-icon>
-                            </button>
-                        </mat-form-field>
+                                <mat-form-field
+                                    class="w-full fuse-mat-dense fuse-mat-emphasized-affix"
+                                    [subscriptSizing]="'dynamic'"
+                                >
+                                    <mat-label class="ml-2">App Secret / User Token Lazada</mat-label>
+                                    <mat-icon class="icon-size-4" matPrefix [svgIcon]="'feather:key'"></mat-icon>
+                                    <input
+                                        matInput
+                                        [type]="showLazadaSecret ? 'text' : 'password'"
+                                        [formControlName]="'lazadaAppSecret'"
+                                        placeholder="Nhập App Secret hoặc User Token Lazada Affiliate..."
+                                    />
+                                    <button
+                                        type="button"
+                                        mat-icon-button
+                                        matSuffix
+                                        (click)="showLazadaSecret = !showLazadaSecret"
+                                    >
+                                        <mat-icon
+                                            class="icon-size-4"
+                                            [svgIcon]="showLazadaSecret ? 'feather:eye-off' : 'feather:eye'"
+                                        ></mat-icon>
+                                    </button>
+                                </mat-form-field>
 
-                        <mat-form-field
-                            class="w-full fuse-mat-dense fuse-mat-emphasized-affix"
-                            [subscriptSizing]="'dynamic'"
-                        >
-                            <mat-label class="ml-2">Tracking ID / Sub ID mặc định (sub_aff_id)</mat-label>
-                            <mat-icon class="icon-size-4" matPrefix [svgIcon]="'feather:tag'"></mat-icon>
-                            <input
-                                matInput
-                                type="text"
-                                [formControlName]="'lazadaTrackingId'"
-                                placeholder="Ví dụ: aitype_lazada, blog_review..."
-                            />
-                        </mat-form-field>
+                                <mat-form-field
+                                    class="w-full fuse-mat-dense fuse-mat-emphasized-affix"
+                                    [subscriptSizing]="'dynamic'"
+                                >
+                                    <mat-label class="ml-2">Tracking ID / Sub ID mặc định (sub_aff_id)</mat-label>
+                                    <mat-icon class="icon-size-4" matPrefix [svgIcon]="'feather:tag'"></mat-icon>
+                                    <input
+                                        matInput
+                                        type="text"
+                                        [formControlName]="'lazadaTrackingId'"
+                                        placeholder="Ví dụ: aitype_lazada, blog_review..."
+                                    />
+                                </mat-form-field>
 
-                        <mat-form-field
-                            class="w-full fuse-mat-dense fuse-mat-emphasized-affix"
-                            [subscriptSizing]="'dynamic'"
-                        >
-                            <mat-label class="ml-2">Mẫu câu kêu gọi mua hàng (CTA) Lazada</mat-label>
-                            <mat-icon class="icon-size-4" matPrefix [svgIcon]="'feather:message-square'"></mat-icon>
-                            <input
-                                matInput
-                                type="text"
-                                [formControlName]="'lazadaCtaTemplate'"
-                                placeholder="Săn deal Lazada giá hời tại đây: {link}"
-                            />
-                        </mat-form-field>
-                    </div>
+                                <mat-form-field
+                                    class="w-full fuse-mat-dense fuse-mat-emphasized-affix"
+                                    [subscriptSizing]="'dynamic'"
+                                >
+                                    <mat-label class="ml-2">Mẫu câu kêu gọi mua hàng (CTA) Lazada</mat-label>
+                                    <mat-icon class="icon-size-4" matPrefix [svgIcon]="'feather:message-square'"></mat-icon>
+                                    <input
+                                        matInput
+                                        type="text"
+                                        [formControlName]="'lazadaCtaTemplate'"
+                                        placeholder="Săn deal Lazada giá hời tại đây: {link}"
+                                    />
+                                </mat-form-field>
+                            </div>
 
-                    <div class="mt-4">
-                        <mat-form-field
-                            class="w-full fuse-mat-dense fuse-mat-emphasized-affix"
-                            [subscriptSizing]="'dynamic'"
-                        >
-                            <mat-label class="ml-2">Cookie phiên Lazada Affiliate (tùy chọn)</mat-label>
-                            <mat-icon class="icon-size-4" matPrefix [svgIcon]="'feather:shield'"></mat-icon>
-                            <input
-                                matInput
-                                type="text"
-                                [formControlName]="'lazadaCookie'"
-                                placeholder="Dán Cookie phiên Lazada nếu sử dụng trình tạo link trực tiếp..."
-                            />
-                        </mat-form-field>
-                        <div class="mt-1.5 text-sm text-hint">
-                            Hệ thống hỗ trợ tự động gắn tham số <code>sub_aff_id</code> và tạo link tiếp thị Lazada khi xuất bản nội dung.
+                            <div class="mt-4">
+                                <mat-form-field
+                                    class="w-full fuse-mat-dense fuse-mat-emphasized-affix"
+                                    [subscriptSizing]="'dynamic'"
+                                >
+                                    <mat-label class="ml-2">Cookie phiên Lazada Affiliate (tùy chọn)</mat-label>
+                                    <mat-icon class="icon-size-4" matPrefix [svgIcon]="'feather:shield'"></mat-icon>
+                                    <input
+                                        matInput
+                                        type="text"
+                                        [formControlName]="'lazadaCookie'"
+                                        placeholder="Dán Cookie phiên Lazada nếu sử dụng trình tạo link trực tiếp..."
+                                    />
+                                </mat-form-field>
+                                <div class="mt-1.5 text-sm text-hint">
+                                    Hệ thống hỗ trợ tự động gắn tham số <code>sub_aff_id</code> và tạo link tiếp thị Lazada khi xuất bản nội dung.
+                                </div>
+                            </div>
                         </div>
-                    </div>
+                    }
                 </div>
             </mat-tab>
 
             <!-- TAB 3: TIKTOK SHOP AFFILIATE -->
             <mat-tab label="TikTok Shop Affiliate">
                 <div class="w-full">
-                    <div class="flex items-center justify-between flex-wrap gap-2">
-                        <div class="text-secondary">
-                            Cấu hình tài khoản Nhà sáng tạo & Đối tác TikTok Shop Affiliate
+                    <div class="flex items-center justify-between flex-wrap gap-3">
+                        <div class="flex items-center flex-wrap gap-x-2 gap-y-0.5 min-w-0">
+                            <span class="font-medium text-md">Kích hoạt TikTok Shop Affiliate</span>
+                            <span class="text-sm text-gray-400">
+                                (Đồng bộ Showcase &amp; gắn giỏ hàng khi đăng video)
+                            </span>
                         </div>
-                        <a
-                            href="https://affiliate.tiktok.com"
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            class="text-sm font-medium text-primary hover:underline flex items-center gap-1"
-                        >
-                            <span>Mở TikTok Shop Affiliate Center</span>
-                            <mat-icon class="icon-size-3.5" [svgIcon]="'feather:external-link'"></mat-icon>
-                        </a>
-                    </div>
-                    <div class="mt-2 mb-4 border-t"></div>
-                </div>
-
-                <div class="w-full mt-4">
-                    <div class="full-width-toggle mb-6">
                         <mat-slide-toggle
                             [formControlName]="'tiktokShopEnabled'"
-                            [labelPosition]="'before'"
-                            class="fuse-mat-dense fuse-mat-emphasized-affix w-full"
+                            class="fuse-mat-dense shrink-0"
                             [color]="'primary'"
-                        >
-                            <mat-label class="toggle-label text-md">
-                                Kích hoạt TikTok Shop Affiliate
-                                <span class="text-gray-400">
-                                    (Đồng bộ giỏ hàng trưng bày Showcase và tự động chèn lời nhắc mua hàng khi đăng video TikTok)
-                                </span>
-                            </mat-label>
-                        </mat-slide-toggle>
+                        ></mat-slide-toggle>
                     </div>
 
-                    <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-                        <mat-form-field
-                            class="w-full fuse-mat-dense fuse-mat-emphasized-affix"
-                            [subscriptSizing]="'dynamic'"
-                        >
-                            <mat-label class="ml-2">TikTok Creator ID / Username</mat-label>
-                            <mat-icon class="icon-size-4" matPrefix [svgIcon]="'feather:user'"></mat-icon>
-                            <input
-                                matInput
-                                type="text"
-                                [formControlName]="'tiktokCreatorId'"
-                                placeholder="Ví dụ: @ten_kenh_tiktok"
-                            />
-                        </mat-form-field>
+                    @if (affiliateForm.get('tiktokShopEnabled')?.value) {
+                        <div class="mt-4 pt-4 border-t">
+                            <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                                <mat-form-field
+                                    class="w-full fuse-mat-dense fuse-mat-emphasized-affix"
+                                    [subscriptSizing]="'dynamic'"
+                                >
+                                    <mat-label class="ml-2">TikTok Creator ID / Username</mat-label>
+                                    <mat-icon class="icon-size-4" matPrefix [svgIcon]="'feather:user'"></mat-icon>
+                                    <input
+                                        matInput
+                                        type="text"
+                                        [formControlName]="'tiktokCreatorId'"
+                                        placeholder="Ví dụ: @ten_kenh_tiktok"
+                                    />
+                                </mat-form-field>
 
-                        <mat-form-field
-                            class="w-full fuse-mat-dense fuse-mat-emphasized-affix"
-                            [subscriptSizing]="'dynamic'"
-                        >
-                            <mat-label class="ml-2">App Key / Partner ID TikTok Shop</mat-label>
-                            <mat-icon class="icon-size-4" matPrefix [svgIcon]="'feather:briefcase'"></mat-icon>
-                            <input
-                                matInput
-                                type="text"
-                                [formControlName]="'tiktokAppKey'"
-                                placeholder="Nhập App Key từ TikTok Shop Partner Center..."
-                            />
-                        </mat-form-field>
+                                <mat-form-field
+                                    class="w-full fuse-mat-dense fuse-mat-emphasized-affix"
+                                    [subscriptSizing]="'dynamic'"
+                                >
+                                    <mat-label class="ml-2">App Key / Partner ID TikTok Shop</mat-label>
+                                    <mat-icon class="icon-size-4" matPrefix [svgIcon]="'feather:briefcase'"></mat-icon>
+                                    <input
+                                        matInput
+                                        type="text"
+                                        [formControlName]="'tiktokAppKey'"
+                                        placeholder="Nhập App Key từ TikTok Shop Partner Center..."
+                                    />
+                                </mat-form-field>
 
-                        <mat-form-field
-                            class="w-full fuse-mat-dense fuse-mat-emphasized-affix"
-                            [subscriptSizing]="'dynamic'"
-                        >
-                            <mat-label class="ml-2">App Secret / Access Token TikTok Shop</mat-label>
-                            <mat-icon class="icon-size-4" matPrefix [svgIcon]="'feather:key'"></mat-icon>
-                            <input
-                                matInput
-                                [type]="showTiktokSecret ? 'text' : 'password'"
-                                [formControlName]="'tiktokAppSecret'"
-                                placeholder="Nhập App Secret hoặc Access Token..."
-                            />
-                            <button
-                                type="button"
-                                mat-icon-button
-                                matSuffix
-                                (click)="showTiktokSecret = !showTiktokSecret"
-                            >
-                                <mat-icon
-                                    class="icon-size-4"
-                                    [svgIcon]="showTiktokSecret ? 'feather:eye-off' : 'feather:eye'"
-                                ></mat-icon>
-                            </button>
-                        </mat-form-field>
+                                <mat-form-field
+                                    class="w-full fuse-mat-dense fuse-mat-emphasized-affix"
+                                    [subscriptSizing]="'dynamic'"
+                                >
+                                    <mat-label class="ml-2">App Secret / Access Token TikTok Shop</mat-label>
+                                    <mat-icon class="icon-size-4" matPrefix [svgIcon]="'feather:key'"></mat-icon>
+                                    <input
+                                        matInput
+                                        [type]="showTiktokSecret ? 'text' : 'password'"
+                                        [formControlName]="'tiktokAppSecret'"
+                                        placeholder="Nhập App Secret hoặc Access Token..."
+                                    />
+                                    <button
+                                        type="button"
+                                        mat-icon-button
+                                        matSuffix
+                                        (click)="showTiktokSecret = !showTiktokSecret"
+                                    >
+                                        <mat-icon
+                                            class="icon-size-4"
+                                            [svgIcon]="showTiktokSecret ? 'feather:eye-off' : 'feather:eye'"
+                                        ></mat-icon>
+                                    </button>
+                                </mat-form-field>
 
-                        <mat-form-field
-                            class="w-full fuse-mat-dense fuse-mat-emphasized-affix"
-                            [subscriptSizing]="'dynamic'"
-                        >
-                            <mat-label class="ml-2">Shop Cipher / Mã giỏ hàng Showcase</mat-label>
-                            <mat-icon class="icon-size-4" matPrefix [svgIcon]="'feather:hash'"></mat-icon>
-                            <input
-                                matInput
-                                type="text"
-                                [formControlName]="'tiktokShopCipher'"
-                                placeholder="Nhập Shop Cipher hoặc Product ID mặc định..."
-                            />
-                        </mat-form-field>
-                    </div>
+                                <mat-form-field
+                                    class="w-full fuse-mat-dense fuse-mat-emphasized-affix"
+                                    [subscriptSizing]="'dynamic'"
+                                >
+                                    <mat-label class="ml-2">Shop Cipher / Mã giỏ hàng Showcase</mat-label>
+                                    <mat-icon class="icon-size-4" matPrefix [svgIcon]="'feather:hash'"></mat-icon>
+                                    <input
+                                        matInput
+                                        type="text"
+                                        [formControlName]="'tiktokShopCipher'"
+                                        placeholder="Nhập Shop Cipher hoặc Product ID mặc định..."
+                                    />
+                                </mat-form-field>
+                            </div>
 
-                    <div class="mt-4">
-                        <mat-form-field
-                            class="w-full fuse-mat-dense fuse-mat-emphasized-affix"
-                            [subscriptSizing]="'dynamic'"
-                        >
-                            <mat-label class="ml-2">Mẫu câu gắn giỏ hàng / Bio Link TikTok Shop</mat-label>
-                            <mat-icon class="icon-size-4" matPrefix [svgIcon]="'feather:message-square'"></mat-icon>
-                            <input
-                                matInput
-                                type="text"
-                                [formControlName]="'tiktokCtaTemplate'"
-                                placeholder="Sản phẩm có trong giỏ hàng góc trái màn hình hoặc tại: {link}"
-                            />
-                        </mat-form-field>
-                        <div class="mt-1.5 text-sm text-hint">
-                            Cấu hình này sẽ được lưu đồng bộ theo tài khoản trên máy chủ và sử dụng cho các luồng tạo nội dung, đăng video và kịch bản bán hàng.
+                            <div class="mt-4">
+                                <mat-form-field
+                                    class="w-full fuse-mat-dense fuse-mat-emphasized-affix"
+                                    [subscriptSizing]="'dynamic'"
+                                >
+                                    <mat-label class="ml-2">Mẫu câu gắn giỏ hàng / Bio Link TikTok Shop</mat-label>
+                                    <mat-icon class="icon-size-4" matPrefix [svgIcon]="'feather:message-square'"></mat-icon>
+                                    <input
+                                        matInput
+                                        type="text"
+                                        [formControlName]="'tiktokCtaTemplate'"
+                                        placeholder="Sản phẩm có trong giỏ hàng góc trái màn hình hoặc tại: {link}"
+                                    />
+                                </mat-form-field>
+                                <div class="mt-1.5 text-sm text-hint">
+                                    Cấu hình này sẽ được lưu đồng bộ theo tài khoản trên máy chủ và sử dụng cho các luồng tạo nội dung, đăng video và kịch bản bán hàng.
+                                </div>
+                            </div>
                         </div>
+                    }
+
+                    <!-- KHO SẢN PHẨM TIKTOK SHOP AFFILIATE (GẮN LINK THỦ CÔNG) -->
+                    <div
+                        class="pt-5 border-t"
+                        [class.mt-6]="affiliateForm.get('tiktokShopEnabled')?.value"
+                        [class.mt-4]="!affiliateForm.get('tiktokShopEnabled')?.value"
+                    >
+                        <div class="flex flex-wrap items-center justify-between gap-3 mb-4">
+                            <div>
+                                <div class="text-xl font-semibold flex items-center gap-2">
+                                    <span>Kho sản phẩm TikTok Shop Affiliate</span>
+                                    <span class="px-2.5 py-0.5 text-base font-semibold rounded-full bg-slate-100 text-slate-800 dark:bg-slate-800 dark:text-slate-200">
+                                        {{ tiktokOfferTotalDocs }} sản phẩm
+                                    </span>
+                                </div>
+                                <div class="text-lg text-secondary mt-0.5">
+                                    Gắn link tiếp thị liên kết TikTok Shop (vt.tiktok.com, shop.tiktok.com...) để tự động lấy thông tin sản phẩm và lưu kho cục bộ
+                                </div>
+                            </div>
+
+                            <div class="flex flex-wrap items-center gap-2">
+                                <button
+                                    type="button"
+                                    mat-flat-button
+                                    class="btn-tiktok-attach"
+                                    (click)="openAttachTiktokLinkDialog()"
+                                    matTooltip="Dán link Affiliate TikTok Shop để tự động trích xuất tên, ảnh sản phẩm và lưu vào kho"
+                                >
+                                    <mat-icon class="icon-size-4 !text-white" [svgIcon]="'feather:link-2'"></mat-icon>
+                                    <mat-label class="ml-2">Gắn link</mat-label>
+                                </button>
+                            </div>
+                        </div>
+
+                        <!-- Thanh tìm kiếm & sắp xếp -->
+                        <div class="grid grid-cols-1 md:grid-cols-3 gap-3 mb-4">
+                            <mat-form-field
+                                class="md:col-span-2 w-full fuse-mat-dense"
+                                [subscriptSizing]="'dynamic'"
+                            >
+                                <mat-label class="ml-2">Tìm kiếm theo tên sản phẩm, tên shop, Product ID hoặc link</mat-label>
+                                <mat-icon class="icon-size-4" matPrefix [svgIcon]="'feather:search'"></mat-icon>
+                                <input
+                                    matInput
+                                    type="text"
+                                    [(ngModel)]="tiktokOfferKeyword"
+                                    [ngModelOptions]="{ standalone: true }"
+                                    (keyup.enter)="loadTiktokOffers()"
+                                    placeholder="Nhập từ khóa rồi nhấn Enter..."
+                                />
+                                @if (tiktokOfferKeyword) {
+                                    <button
+                                        type="button"
+                                        mat-icon-button
+                                        matSuffix
+                                        (click)="tiktokOfferKeyword = ''; loadTiktokOffers()"
+                                    >
+                                        <mat-icon class="icon-size-4" [svgIcon]="'feather:x'"></mat-icon>
+                                    </button>
+                                }
+                            </mat-form-field>
+
+                            <mat-form-field
+                                class="w-full fuse-mat-dense"
+                                [subscriptSizing]="'dynamic'"
+                            >
+                                <mat-label class="ml-2">Sắp xếp theo</mat-label>
+                                <mat-select
+                                    [(ngModel)]="tiktokOfferSortBy"
+                                    [ngModelOptions]="{ standalone: true }"
+                                    (selectionChange)="loadTiktokOffers()"
+                                >
+                                    <mat-option value="updatedAt">Mới gắn nhất</mat-option>
+                                    <mat-option value="livestream_in_progress">Đang làm video livestream</mat-option>
+                                    <mat-option value="commission_rate">Hoa hồng (%) cao nhất</mat-option>
+                                    <mat-option value="price_asc">Giá thấp đến cao</mat-option>
+                                    <mat-option value="price_desc">Giá cao đến thấp</mat-option>
+                                </mat-select>
+                            </mat-form-field>
+                        </div>
+
+                        <!-- Danh sách sản phẩm TikTok đã gắn link -->
+                        @if (tiktokOfferLoading && tiktokOffers.length === 0) {
+                            <div class="py-8 text-center text-lg text-secondary">
+                                Đang tải danh sách sản phẩm TikTok Shop Affiliate...
+                            </div>
+                        } @else if (tiktokOffers.length === 0) {
+                            <div class="py-8 px-4 text-center rounded-lg border border-dashed text-lg text-secondary">
+                                @if (tiktokOfferSortBy === 'livestream_in_progress') {
+                                    Chưa có sản phẩm TikTok nào đang làm video livestream. Hãy bấm nút <strong>Livestream</strong> ở một sản phẩm để tạo kịch bản.
+                                } @else {
+                                    Chưa có sản phẩm TikTok Shop Affiliate nào. Nhấn nút <strong>Gắn link</strong> ở trên và dán đường dẫn dạng <code>https://vt.tiktok.com/...</code> để thêm nhanh sản phẩm.
+                                }
+                            </div>
+                        } @else {
+                            <div class="border rounded-lg overflow-hidden divide-y">
+                                @for (item of tiktokOffers; track trackByOfferId($index, item)) {
+                                    <div class="shopee-offer-row flex items-center gap-4 px-3.5 hover:bg-gray-50 dark:hover:bg-hover transition-colors">
+                                        <img
+                                            [src]="item.image_url || './assets/images/logo/favicon.svg'"
+                                            [alt]="item.product_name"
+                                            loading="lazy"
+                                            referrerpolicy="no-referrer"
+                                            class="w-20 h-20 rounded-lg object-cover shrink-0 border-0"
+                                            onerror="this.src = './assets/images/logo/favicon.svg'"
+                                        />
+                                        <div class="flex-1 min-w-0">
+                                            <div
+                                                class="text-lg font-medium leading-snug line-clamp-2"
+                                                [title]="item.product_name"
+                                            >
+                                                {{ item.product_name }}
+                                            </div>
+                                            <div class="flex flex-wrap items-center gap-x-3 gap-y-1 text-base text-secondary mt-1.5">
+                                                @if (item.price > 0) {
+                                                    <span class="font-semibold text-red-600 dark:text-red-400">
+                                                        {{ formatVnd(item.price) }}
+                                                    </span>
+                                                }
+                                                @if (item.commission_rate > 0) {
+                                                    <span class="px-1.5 py-0.5 rounded bg-emerald-50 dark:bg-emerald-900/30 text-emerald-700 dark:text-emerald-300 font-semibold">
+                                                        HH {{ item.commission_rate }}%
+                                                    </span>
+                                                }
+                                                @if (item.commission_amount > 0) {
+                                                    <span class="text-emerald-600 dark:text-emerald-400 font-medium">
+                                                        ~{{ formatVnd(item.commission_amount) }}
+                                                    </span>
+                                                }
+                                                @if (item.shop_name) {
+                                                    <span class="truncate max-w-[200px]" [title]="item.shop_name">{{ item.shop_name }}</span>
+                                                }
+                                                @if (item.item_id) {
+                                                    <span class="text-sm text-hint font-mono">ID: {{ item.item_id }}</span>
+                                                }
+                                                @if (item.short_link || item.offer_link) {
+                                                    <span
+                                                        class="px-1.5 py-0.5 rounded bg-sky-50 dark:bg-sky-900/30 text-sky-700 dark:text-sky-300 font-mono truncate max-w-[260px] cursor-pointer hover:underline"
+                                                        (click)="copyTiktokOfferLink(item)"
+                                                        [matTooltip]="'Link Affiliate TikTok · Bấm để sao chép: ' + (item.short_link || item.offer_link)"
+                                                    >
+                                                        {{ item.short_link || item.offer_link }}
+                                                    </span>
+                                                }
+                                            </div>
+                                        </div>
+                                        <div class="flex items-center gap-1 shrink-0">
+                                            <button
+                                                type="button"
+                                                mat-icon-button
+                                                class="relative"
+                                                (click)="openLivestreamScriptDialog(item)"
+                                                [matTooltip]="
+                                                    hasLivestreamDraft(item)
+                                                        ? 'Livestream (Đã có kịch bản nháp · Bấm để mở)'
+                                                        : 'Tạo kịch bản và kiểm thử Livestream cho sản phẩm này'
+                                                "
+                                                aria-label="Livestream"
+                                            >
+                                                <mat-icon class="icon-size-4 text-primary" [svgIcon]="'feather:radio'"></mat-icon>
+                                                @if (hasLivestreamDraft(item)) {
+                                                    <span
+                                                        class="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-emerald-500 pointer-events-none"
+                                                    ></span>
+                                                }
+                                            </button>
+                                            <button
+                                                type="button"
+                                                mat-icon-button
+                                                (click)="copyTiktokOfferLink(item)"
+                                                [matTooltip]="'Sao chép link Affiliate: ' + (item.short_link || item.offer_link)"
+                                            >
+                                                <mat-icon class="icon-size-4 text-primary" [svgIcon]="'feather:copy'"></mat-icon>
+                                            </button>
+                                            <button
+                                                type="button"
+                                                mat-icon-button
+                                                (click)="openOfferLink(item)"
+                                                matTooltip="Mở link sản phẩm trên Web Tools"
+                                            >
+                                                <mat-icon class="icon-size-4" [svgIcon]="'feather:external-link'"></mat-icon>
+                                            </button>
+                                            <button
+                                                type="button"
+                                                mat-icon-button
+                                                (click)="reloadTiktokOfferData(item)"
+                                                [disabled]="reloadingTiktokOfferId === trackByOfferId(0, item)"
+                                                [matTooltip]="
+                                                    reloadingTiktokOfferId === trackByOfferId(0, item)
+                                                        ? 'Đang tải lại dữ liệu mới nhất từ TikTok Shop...'
+                                                        : 'Tải lại dữ liệu mới nhất (ảnh, giá, mô tả, thông số) từ TikTok Shop'
+                                                "
+                                                aria-label="Tải lại dữ liệu sản phẩm"
+                                            >
+                                                <mat-icon
+                                                    class="icon-size-4"
+                                                    [class.animate-spin]="reloadingTiktokOfferId === trackByOfferId(0, item)"
+                                                    [class.text-primary]="reloadingTiktokOfferId === trackByOfferId(0, item)"
+                                                    [svgIcon]="'feather:refresh-cw'"
+                                                ></mat-icon>
+                                            </button>
+                                            <button
+                                                type="button"
+                                                mat-icon-button
+                                                (click)="openAttachTiktokLinkDialog(item)"
+                                                [disabled]="reloadingTiktokOfferId === trackByOfferId(0, item)"
+                                                matTooltip="Chỉnh sửa thông tin sản phẩm"
+                                            >
+                                                <mat-icon class="icon-size-4" [svgIcon]="'feather:edit-2'"></mat-icon>
+                                            </button>
+                                            <button
+                                                type="button"
+                                                mat-icon-button
+                                                (click)="deleteTiktokOffer(item)"
+                                                matTooltip="Xóa khỏi kho TikTok"
+                                            >
+                                                <mat-icon class="icon-size-4 text-red-500" [svgIcon]="'feather:trash-2'"></mat-icon>
+                                            </button>
+                                        </div>
+                                    </div>
+                                }
+                            </div>
+                        }
                     </div>
                 </div>
             </mat-tab>
@@ -639,3 +906,519 @@
         </div>
     </form>
 </div>
+
+<!-- DIALOG GẮN LINK SẢN PHẨM TIKTOK SHOP AFFILIATE -->
+<ng-template #attachTiktokLinkDialog>
+    <div class="tiktok-attach-dialog">
+        <div class="tiktok-attach-dialog__header">
+            <div class="flex items-center gap-2.5 min-w-0">
+                <mat-icon class="icon-size-5 text-primary shrink-0" [svgIcon]="'feather:link-2'"></mat-icon>
+                <div class="min-w-0">
+                    <h2 class="text-lg font-bold m-0 leading-tight">
+                        {{ tiktokAttachEditingId ? 'Chỉnh sửa sản phẩm TikTok Shop Affiliate' : 'Gắn link sản phẩm TikTok Shop Affiliate' }}
+                    </h2>
+                    <div class="text-sm text-secondary mt-0.5">
+                        Dán link chia sẻ TikTok Shop (ví dụ: https://vt.tiktok.com/...) để tự động lấy tên &amp; ảnh sản phẩm
+                    </div>
+                </div>
+            </div>
+            <button
+                type="button"
+                mat-icon-button
+                (click)="closeAttachTiktokLinkDialog()"
+                matTooltip="Đóng"
+            >
+                <mat-icon class="icon-size-4" [svgIcon]="'feather:x'"></mat-icon>
+            </button>
+        </div>
+
+        <div class="tiktok-attach-dialog__body">
+            <!-- Ô dán link (tự động lấy thông tin khi dán hoặc nhập xong) -->
+            <mat-form-field
+                class="w-full fuse-mat-dense fuse-mat-emphasized-affix"
+                [subscriptSizing]="'dynamic'"
+            >
+                <mat-label class="ml-2">Link Affiliate TikTok Shop</mat-label>
+                <mat-icon class="icon-size-4" matPrefix [svgIcon]="'feather:link'"></mat-icon>
+                <input
+                    matInput
+                    type="text"
+                    [(ngModel)]="tiktokAttachForm.rawUrl"
+                    [ngModelOptions]="{ standalone: true }"
+                    (paste)="onTiktokLinkPaste()"
+                    (blur)="onTiktokLinkAutoResolve()"
+                    (keydown.enter)="$event.preventDefault(); resolveTiktokAttachLink(false, true)"
+                    placeholder="https://vt.tiktok.com/ZS9PpqajPhpjo-UblbV"
+                />
+                <button
+                    type="button"
+                    mat-icon-button
+                    matSuffix
+                    (click)="resolveTiktokAttachLink(false, true)"
+                    [disabled]="tiktokAttachResolving || !tiktokAttachForm.rawUrl?.trim()"
+                    matTooltip="Tải lại dữ liệu mới nhất từ TikTok Shop"
+                >
+                    <mat-icon
+                        class="icon-size-4"
+                        [class.animate-spin]="tiktokAttachResolving"
+                        [class.text-primary]="tiktokAttachResolving"
+                        [svgIcon]="'feather:refresh-cw'"
+                    ></mat-icon>
+                </button>
+            </mat-form-field>
+
+            @if (tiktokAttachError) {
+                <div class="px-3 py-2 rounded-lg bg-red-50 border border-red-200 text-sm text-red-700">
+                    {{ tiktokAttachError }}
+                </div>
+            }
+
+            <!-- Xem trước ảnh + chỉnh sửa thông tin sản phẩm -->
+            <div class="grid grid-cols-1 sm:grid-cols-[120px_minmax(0,1fr)] gap-4 items-start pt-1">
+                <div class="flex flex-col items-center gap-2">
+                    <div class="w-[120px] h-[120px] rounded-lg border-0 bg-gray-50 overflow-hidden flex items-center justify-center">
+                        @if (tiktokAttachForm.image_url) {
+                            <img
+                                [src]="tiktokAttachForm.image_url"
+                                [alt]="tiktokAttachForm.product_name || 'Ảnh sản phẩm TikTok'"
+                                referrerpolicy="no-referrer"
+                                class="w-full h-full object-cover border-0"
+                                onerror="this.src = './assets/images/logo/favicon.svg'"
+                            />
+                        } @else {
+                            <mat-icon class="icon-size-8 text-gray-300" [svgIcon]="'feather:image'"></mat-icon>
+                        }
+                    </div>
+                    @if (tiktokAttachForm.item_id) {
+                        <span class="text-xs font-mono text-secondary text-center break-all">
+                            ID: {{ tiktokAttachForm.item_id }}
+                        </span>
+                    }
+                    @if (tiktokAttachForm.creator_id) {
+                        <span class="text-xs font-mono text-hint text-center break-all">
+                            Creator: {{ tiktokAttachForm.creator_id }}
+                        </span>
+                    }
+                </div>
+
+                <div class="flex flex-col gap-3 min-w-0">
+                    <mat-form-field
+                        class="w-full fuse-mat-dense fuse-mat-emphasized-affix"
+                        [subscriptSizing]="'dynamic'"
+                    >
+                        <mat-label class="ml-2">Tên sản phẩm</mat-label>
+                        <mat-icon class="icon-size-4" matPrefix [svgIcon]="'feather:package'"></mat-icon>
+                        <input
+                            matInput
+                            type="text"
+                            [(ngModel)]="tiktokAttachForm.product_name"
+                            [ngModelOptions]="{ standalone: true }"
+                            placeholder="Tự động điền sau khi dán link TikTok..."
+                        />
+                    </mat-form-field>
+
+                    <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                        <mat-form-field
+                            class="w-full fuse-mat-dense fuse-mat-emphasized-affix"
+                            [subscriptSizing]="'dynamic'"
+                        >
+                            <mat-label class="ml-2">Giá bán (VNĐ)</mat-label>
+                            <mat-icon class="icon-size-4" matPrefix [svgIcon]="'feather:dollar-sign'"></mat-icon>
+                            <input
+                                matInput
+                                type="number"
+                                min="0"
+                                [(ngModel)]="tiktokAttachForm.price"
+                                [ngModelOptions]="{ standalone: true }"
+                                placeholder="Ví dụ: 299000"
+                            />
+                        </mat-form-field>
+
+                        <mat-form-field
+                            class="w-full fuse-mat-dense fuse-mat-emphasized-affix"
+                            [subscriptSizing]="'dynamic'"
+                        >
+                            <mat-label class="ml-2">Hoa hồng (%)</mat-label>
+                            <mat-icon class="icon-size-4" matPrefix [svgIcon]="'feather:percent'"></mat-icon>
+                            <input
+                                matInput
+                                type="number"
+                                min="0"
+                                max="100"
+                                step="0.5"
+                                [(ngModel)]="tiktokAttachForm.commission_rate"
+                                [ngModelOptions]="{ standalone: true }"
+                                placeholder="Ví dụ: 10"
+                            />
+                        </mat-form-field>
+
+                        <mat-form-field
+                            class="w-full fuse-mat-dense fuse-mat-emphasized-affix"
+                            [subscriptSizing]="'dynamic'"
+                        >
+                            <mat-label class="ml-2">Tên shop</mat-label>
+                            <mat-icon class="icon-size-4" matPrefix [svgIcon]="'feather:shopping-bag'"></mat-icon>
+                            <input
+                                matInput
+                                type="text"
+                                [(ngModel)]="tiktokAttachForm.shop_name"
+                                [ngModelOptions]="{ standalone: true }"
+                                placeholder="Tùy chọn..."
+                            />
+                        </mat-form-field>
+                    </div>
+
+                    <mat-form-field
+                        class="w-full fuse-mat-dense fuse-mat-emphasized-affix"
+                        [subscriptSizing]="'dynamic'"
+                    >
+                        <mat-label class="ml-2">Link ảnh sản phẩm</mat-label>
+                        <mat-icon class="icon-size-4" matPrefix [svgIcon]="'feather:image'"></mat-icon>
+                        <input
+                            matInput
+                            type="text"
+                            [(ngModel)]="tiktokAttachForm.image_url"
+                            [ngModelOptions]="{ standalone: true }"
+                            placeholder="Tự động điền từ link TikTok hoặc dán URL ảnh khác..."
+                        />
+                    </mat-form-field>
+                </div>
+            </div>
+
+            @if (tiktokAttachForm.images.length > 0) {
+                <div class="pt-2 border-t space-y-2">
+                    <div class="text-sm font-medium text-secondary">
+                        Hình ảnh sản phẩm đã lấy ({{ tiktokAttachForm.images.length }})
+                    </div>
+                    <div class="flex flex-wrap items-center gap-2">
+                        @for (img of tiktokAttachForm.images; track img + '_' + $index) {
+                            <div class="relative w-14 h-14 group">
+                                <img
+                                    [src]="img"
+                                    referrerpolicy="no-referrer"
+                                    (click)="tiktokAttachForm.image_url = img"
+                                    class="w-14 h-14 rounded-md object-cover border-0 cursor-pointer"
+                                    [class.ring-2]="img === tiktokAttachForm.image_url"
+                                    [class.ring-primary]="img === tiktokAttachForm.image_url"
+                                    matTooltip="Bấm để chọn làm ảnh đại diện"
+                                    onerror="this.src = './assets/images/logo/favicon.svg'"
+                                />
+                                <button
+                                    type="button"
+                                    class="absolute -top-1.5 -right-1.5 w-5 h-5 rounded-full bg-red-600 hover:bg-red-700 text-white flex items-center justify-center shadow opacity-0 group-hover:opacity-100 transition-opacity cursor-pointer border-0 p-0"
+                                    (click)="removeTiktokAttachImage($index, $event)"
+                                    matTooltip="Xóa ảnh sản phẩm này"
+                                    aria-label="Xóa ảnh sản phẩm này"
+                                >
+                                    <mat-icon class="icon-size-3" [svgIcon]="'feather:x'"></mat-icon>
+                                </button>
+                            </div>
+                        }
+                    </div>
+                </div>
+            }
+
+            @if ((tiktokAttachCapturingWebTools || tiktokAttachNeedWebTools) && tiktokAttachForm.rawUrl?.trim()) {
+                <div class="px-3 py-2 rounded-lg bg-amber-50 border border-amber-200 text-sm text-amber-900 flex items-center justify-between gap-2">
+                    <div class="flex items-center gap-2 min-w-0">
+                        @if (tiktokAttachCapturingWebTools) {
+                            <mat-icon class="icon-size-4 animate-spin shrink-0" [svgIcon]="'feather:refresh-cw'"></mat-icon>
+                            <span>Đang tự động mở TikTok Shop trên Web Tools để lấy đủ ảnh, giá và thông tin chi tiết. Nếu trang hiện xác minh, bạn thao tác trực tiếp trên cửa sổ Web Tools.</span>
+                        } @else {
+                            <span>Hết thời gian chờ trang TikTok Shop trên Web Tools.</span>
+                        }
+                    </div>
+                    @if (!tiktokAttachCapturingWebTools) {
+                        <button
+                            type="button"
+                            mat-button
+                            class="shrink-0 !h-8 !px-2 text-amber-900"
+                            (click)="captureTiktokAttachFromWebTools(false, !!tiktokAttachEditingId)"
+                        >
+                            Mở lại
+                        </button>
+                    }
+                </div>
+            }
+        </div>
+
+        <div class="tiktok-attach-dialog__footer">
+            <button
+                type="button"
+                mat-stroked-button
+                (click)="closeAttachTiktokLinkDialog()"
+                [disabled]="tiktokAttachSaving"
+            >
+                <mat-label>Hủy</mat-label>
+            </button>
+            <button
+                type="button"
+                mat-flat-button
+                [color]="'primary'"
+                [disabled]="tiktokAttachSaving || tiktokAttachResolving || !tiktokAttachForm.rawUrl?.trim()"
+                (click)="saveAttachedTiktokOffer()"
+            >
+                <mat-icon class="icon-size-4" [svgIcon]="'feather:check'"></mat-icon>
+                <mat-label class="ml-2">{{ tiktokAttachSaving ? 'Đang lưu...' : (tiktokAttachEditingId ? 'Cập nhật sản phẩm' : 'Lưu sản phẩm') }}</mat-label>
+            </button>
+        </div>
+    </div>
+</ng-template>
+
+<!-- DIALOG GẮN LINK SẢN PHẨM SHOPEE AFFILIATE -->
+<ng-template #attachShopeeLinkDialog>
+    <div class="tiktok-attach-dialog">
+        <div class="tiktok-attach-dialog__header">
+            <div class="flex items-center gap-2.5 min-w-0">
+                <mat-icon class="icon-size-5 text-orange-600 shrink-0" [svgIcon]="'feather:link-2'"></mat-icon>
+                <div class="min-w-0">
+                    <h2 class="text-lg font-bold m-0 leading-tight">
+                        {{ shopeeAttachEditingId ? 'Chỉnh sửa sản phẩm Shopee Affiliate' : 'Gắn link sản phẩm Shopee Affiliate' }}
+                    </h2>
+                    <div class="text-sm text-secondary mt-0.5">
+                        Dán link Affiliate hoặc link sản phẩm Shopee (ví dụ: https://s.shopee.vn/... hoặc https://shopee.vn/...) để tự động lấy ảnh, giá &amp; chi tiết
+                    </div>
+                </div>
+            </div>
+            <button
+                type="button"
+                mat-icon-button
+                (click)="closeAttachShopeeLinkDialog()"
+                matTooltip="Đóng"
+            >
+                <mat-icon class="icon-size-4" [svgIcon]="'feather:x'"></mat-icon>
+            </button>
+        </div>
+
+        <div class="tiktok-attach-dialog__body">
+            <!-- Ô dán link Shopee (tự động lấy thông tin khi dán hoặc nhập xong) -->
+            <mat-form-field
+                class="w-full fuse-mat-dense fuse-mat-emphasized-affix"
+                [subscriptSizing]="'dynamic'"
+            >
+                <mat-label class="ml-2">Link Affiliate / sản phẩm Shopee</mat-label>
+                <mat-icon class="icon-size-4" matPrefix [svgIcon]="'feather:link'"></mat-icon>
+                <input
+                    matInput
+                    type="text"
+                    [(ngModel)]="shopeeAttachForm.rawUrl"
+                    [ngModelOptions]="{ standalone: true }"
+                    (paste)="onShopeeLinkPaste()"
+                    (blur)="onShopeeLinkAutoResolve()"
+                    (keydown.enter)="$event.preventDefault(); resolveShopeeAttachLink(false, true)"
+                    placeholder="https://s.shopee.vn/... hoặc https://shopee.vn/..."
+                />
+                <button
+                    type="button"
+                    mat-icon-button
+                    matSuffix
+                    (click)="resolveShopeeAttachLink(false, true)"
+                    [disabled]="shopeeAttachResolving || !shopeeAttachForm.rawUrl?.trim()"
+                    matTooltip="Tải lại dữ liệu mới nhất từ Shopee"
+                >
+                    <mat-icon
+                        class="icon-size-4"
+                        [class.animate-spin]="shopeeAttachResolving"
+                        [class.text-primary]="shopeeAttachResolving"
+                        [svgIcon]="'feather:refresh-cw'"
+                    ></mat-icon>
+                </button>
+            </mat-form-field>
+
+            @if (shopeeAttachError) {
+                <div class="px-3 py-2 rounded-lg bg-red-50 border border-red-200 text-sm text-red-700">
+                    {{ shopeeAttachError }}
+                </div>
+            }
+
+            <!-- Xem trước ảnh + chỉnh sửa thông tin sản phẩm -->
+            <div class="grid grid-cols-1 sm:grid-cols-[120px_minmax(0,1fr)] gap-4 items-start pt-1">
+                <div class="flex flex-col items-center gap-2">
+                    <div class="w-[120px] h-[120px] rounded-lg border-0 bg-gray-50 overflow-hidden flex items-center justify-center">
+                        @if (shopeeAttachForm.image_url) {
+                            <img
+                                [src]="shopeeAttachForm.image_url"
+                                [alt]="shopeeAttachForm.product_name || 'Ảnh sản phẩm Shopee'"
+                                referrerpolicy="no-referrer"
+                                class="w-full h-full object-cover border-0"
+                                onerror="this.src = './assets/images/logo/favicon.svg'"
+                            />
+                        } @else {
+                            <mat-icon class="icon-size-8 text-gray-300" [svgIcon]="'feather:image'"></mat-icon>
+                        }
+                    </div>
+                    @if (shopeeAttachForm.item_id) {
+                        <span class="text-xs font-mono text-secondary text-center break-all">
+                            Item: {{ shopeeAttachForm.item_id }}
+                        </span>
+                    }
+                    @if (shopeeAttachForm.shop_id) {
+                        <span class="text-xs font-mono text-hint text-center break-all">
+                            Shop: {{ shopeeAttachForm.shop_id }}
+                        </span>
+                    }
+                </div>
+
+                <div class="flex flex-col gap-3 min-w-0">
+                    <mat-form-field
+                        class="w-full fuse-mat-dense fuse-mat-emphasized-affix"
+                        [subscriptSizing]="'dynamic'"
+                    >
+                        <mat-label class="ml-2">Tên sản phẩm</mat-label>
+                        <mat-icon class="icon-size-4" matPrefix [svgIcon]="'feather:package'"></mat-icon>
+                        <input
+                            matInput
+                            type="text"
+                            [(ngModel)]="shopeeAttachForm.product_name"
+                            [ngModelOptions]="{ standalone: true }"
+                            placeholder="Tự động điền sau khi dán link Shopee..."
+                        />
+                    </mat-form-field>
+
+                    <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                        <mat-form-field
+                            class="w-full fuse-mat-dense fuse-mat-emphasized-affix"
+                            [subscriptSizing]="'dynamic'"
+                        >
+                            <mat-label class="ml-2">Giá bán (VNĐ)</mat-label>
+                            <mat-icon class="icon-size-4" matPrefix [svgIcon]="'feather:dollar-sign'"></mat-icon>
+                            <input
+                                matInput
+                                type="number"
+                                min="0"
+                                [(ngModel)]="shopeeAttachForm.price"
+                                [ngModelOptions]="{ standalone: true }"
+                                placeholder="Ví dụ: 299000"
+                            />
+                        </mat-form-field>
+
+                        <mat-form-field
+                            class="w-full fuse-mat-dense fuse-mat-emphasized-affix"
+                            [subscriptSizing]="'dynamic'"
+                        >
+                            <mat-label class="ml-2">Hoa hồng (%)</mat-label>
+                            <mat-icon class="icon-size-4" matPrefix [svgIcon]="'feather:percent'"></mat-icon>
+                            <input
+                                matInput
+                                type="number"
+                                min="0"
+                                max="100"
+                                step="0.5"
+                                [(ngModel)]="shopeeAttachForm.commission_rate"
+                                [ngModelOptions]="{ standalone: true }"
+                                placeholder="Ví dụ: 10"
+                            />
+                        </mat-form-field>
+
+                        <mat-form-field
+                            class="w-full fuse-mat-dense fuse-mat-emphasized-affix"
+                            [subscriptSizing]="'dynamic'"
+                        >
+                            <mat-label class="ml-2">Tên shop</mat-label>
+                            <mat-icon class="icon-size-4" matPrefix [svgIcon]="'feather:shopping-bag'"></mat-icon>
+                            <input
+                                matInput
+                                type="text"
+                                [(ngModel)]="shopeeAttachForm.shop_name"
+                                [ngModelOptions]="{ standalone: true }"
+                                placeholder="Tùy chọn..."
+                            />
+                        </mat-form-field>
+                    </div>
+
+                    <mat-form-field
+                        class="w-full fuse-mat-dense fuse-mat-emphasized-affix"
+                        [subscriptSizing]="'dynamic'"
+                    >
+                        <mat-label class="ml-2">Link ảnh sản phẩm</mat-label>
+                        <mat-icon class="icon-size-4" matPrefix [svgIcon]="'feather:image'"></mat-icon>
+                        <input
+                            matInput
+                            type="text"
+                            [(ngModel)]="shopeeAttachForm.image_url"
+                            [ngModelOptions]="{ standalone: true }"
+                            placeholder="Tự động điền từ link Shopee hoặc dán URL ảnh khác..."
+                        />
+                    </mat-form-field>
+                </div>
+            </div>
+
+            @if (shopeeAttachForm.images.length > 0) {
+                <div class="pt-2 border-t space-y-2">
+                    <div class="text-sm font-medium text-secondary">
+                        Hình ảnh sản phẩm đã lấy ({{ shopeeAttachForm.images.length }})
+                    </div>
+                    <div class="flex flex-wrap items-center gap-2">
+                        @for (img of shopeeAttachForm.images; track img + '_' + $index) {
+                            <div class="relative w-14 h-14 group">
+                                <img
+                                    [src]="img"
+                                    referrerpolicy="no-referrer"
+                                    (click)="shopeeAttachForm.image_url = img"
+                                    class="w-14 h-14 rounded-md object-cover border-0 cursor-pointer"
+                                    [class.ring-2]="img === shopeeAttachForm.image_url"
+                                    [class.ring-primary]="img === shopeeAttachForm.image_url"
+                                    matTooltip="Bấm để chọn làm ảnh đại diện"
+                                    onerror="this.src = './assets/images/logo/favicon.svg'"
+                                />
+                                <button
+                                    type="button"
+                                    class="absolute -top-1.5 -right-1.5 w-5 h-5 rounded-full bg-red-600 hover:bg-red-700 text-white flex items-center justify-center shadow opacity-0 group-hover:opacity-100 transition-opacity cursor-pointer border-0 p-0"
+                                    (click)="removeShopeeAttachImage($index, $event)"
+                                    matTooltip="Xóa ảnh sản phẩm này"
+                                    aria-label="Xóa ảnh sản phẩm này"
+                                >
+                                    <mat-icon class="icon-size-3" [svgIcon]="'feather:x'"></mat-icon>
+                                </button>
+                            </div>
+                        }
+                    </div>
+                </div>
+            }
+
+            @if ((shopeeAttachCapturingWebTools || shopeeAttachNeedWebTools) && shopeeAttachForm.rawUrl?.trim()) {
+                <div class="px-3 py-2 rounded-lg bg-amber-50 border border-amber-200 text-sm text-amber-900 flex items-center justify-between gap-2">
+                    <div class="flex items-center gap-2 min-w-0">
+                        @if (shopeeAttachCapturingWebTools) {
+                            <mat-icon class="icon-size-4 animate-spin shrink-0" [svgIcon]="'feather:refresh-cw'"></mat-icon>
+                            <span>Đang tự động mở Shopee trên Web Tools để lấy đủ ảnh, giá và thông tin chi tiết. Nếu trang yêu cầu đăng nhập hoặc xác minh, bạn thao tác trực tiếp trên cửa sổ Web Tools.</span>
+                        } @else {
+                            <span>Hết thời gian chờ trang Shopee trên Web Tools.</span>
+                        }
+                    </div>
+                    @if (!shopeeAttachCapturingWebTools) {
+                        <button
+                            type="button"
+                            mat-button
+                            class="shrink-0 !h-8 !px-2 text-amber-900"
+                            (click)="captureShopeeAttachFromWebTools(false, !!shopeeAttachEditingId)"
+                        >
+                            Mở lại
+                        </button>
+                    }
+                </div>
+            }
+        </div>
+
+        <div class="tiktok-attach-dialog__footer">
+            <button
+                type="button"
+                mat-stroked-button
+                (click)="closeAttachShopeeLinkDialog()"
+                [disabled]="shopeeAttachSaving"
+            >
+                <mat-label>Hủy</mat-label>
+            </button>
+            <button
+                type="button"
+                mat-flat-button
+                [color]="'primary'"
+                [disabled]="shopeeAttachSaving || shopeeAttachResolving || !shopeeAttachForm.rawUrl?.trim()"
+                (click)="saveAttachedShopeeOffer()"
+            >
+                <mat-icon class="icon-size-4" [svgIcon]="'feather:check'"></mat-icon>
+                <mat-label class="ml-2">{{ shopeeAttachSaving ? 'Đang lưu...' : (shopeeAttachEditingId ? 'Cập nhật sản phẩm' : 'Lưu sản phẩm') }}</mat-label>
+            </button>
+        </div>
+    </div>
+</ng-template>

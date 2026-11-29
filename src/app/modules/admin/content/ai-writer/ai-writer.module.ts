@@ -21,6 +21,7 @@ import { MatBadgeModule } from '@angular/material/badge';
 import { MatSlideToggleModule } from '@angular/material/slide-toggle';
 import { ClipboardModule } from '@angular/cdk/clipboard';
 import { MatMenuModule } from '@angular/material/menu';
+import { MatProgressBarModule } from '@angular/material/progress-bar';
 import { FuseAlertModule } from '@fuse/components/alert';
 import { MatExpansionModule } from '@angular/material/expansion';
 import { NgSelectModule } from '@ng-select/ng-select';
@@ -108,6 +109,7 @@ const Routes: Route[] = [{
         ClipboardModule,
         MatExpansionModule,
         MatMenuModule,
+        MatProgressBarModule,
         FuseAlertModule,
         NgSelectModule,
         NgxCurrencyDirective,

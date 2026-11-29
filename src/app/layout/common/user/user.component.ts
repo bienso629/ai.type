@@ -5,6 +5,7 @@ import { Subject, takeUntil } from 'rxjs';
 import { User } from 'app/core/user/user.types';
 import { UserService } from 'app/core/user/user.service';
 import { MultiAccountService } from 'app/_services/multi-account.service';
+import { LicenseStateService } from 'app/core/auth/license-state.service';
 
 import { getSettings } from 'app/_services/user-settings.service';
 
@@ -26,11 +27,20 @@ export class UserComponent implements OnInit, OnDestroy {
     avatarLoadFailed: boolean = false;
 
     isAiAgentEnabled: boolean = false;
+    isLicenseLocked: boolean = false;
 
     private _unsubscribeAll: Subject<any> = new Subject<any>();
 
     goto(page: string = 'settings') {
+        if (this.isLicenseLocked) {
+            this._router.navigate(['/settings'], { queryParams: { tab: 'active' } });
+            return;
+        }
         this._router.navigateByUrl(page);
+    }
+
+    gotoRenewal() {
+        this._router.navigate(['/settings'], { queryParams: { tab: 'active' } });
     }
 
     onAvatarError(): void {
@@ -53,8 +63,10 @@ export class UserComponent implements OnInit, OnDestroy {
         private _changeDetectorRef: ChangeDetectorRef,
         private _router: Router,
         private _userService: UserService,
-        private multiAccountService: MultiAccountService
+        private multiAccountService: MultiAccountService,
+        private _licenseStateService: LicenseStateService
     ) {
+        this.isLicenseLocked = this._licenseStateService.isLicenseLocked();
     }
 
     // -----------------------------------------------------------------------------------------------------
@@ -98,6 +110,13 @@ export class UserComponent implements OnInit, OnDestroy {
             .pipe(takeUntil(this._unsubscribeAll))
             .subscribe(() => {
                 this._refreshAiAgentStatus(this.user || this._userService.user);
+            });
+
+        this._licenseStateService.licenseState$
+            .pipe(takeUntil(this._unsubscribeAll))
+            .subscribe((state) => {
+                this.isLicenseLocked = !state.valid;
+                this._changeDetectorRef.markForCheck();
             });
     }
 

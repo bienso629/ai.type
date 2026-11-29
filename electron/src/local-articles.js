@@ -2,6 +2,8 @@ const { ipcMain, dialog, app } = require('electron');
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
+const http = require('http');
+const https = require('https');
 
 let sqlite3;
 try {
@@ -340,6 +342,40 @@ function getArticlesDatabase(username) {
         dbInstance.run(`ALTER TABLE local_shopee_offers ADD COLUMN attributes TEXT DEFAULT '[]'`, () => {});
         dbInstance.run(`ALTER TABLE local_shopee_offers ADD COLUMN variations TEXT DEFAULT '[]'`, () => {});
         dbInstance.run(`ALTER TABLE local_shopee_offers ADD COLUMN description TEXT DEFAULT ''`, () => {});
+
+        dbInstance.run(`
+            CREATE TABLE IF NOT EXISTS local_tiktok_offers (
+                id TEXT PRIMARY KEY,
+                item_id TEXT,
+                shop_id TEXT,
+                creator_id TEXT DEFAULT '',
+                share_region TEXT DEFAULT 'VN',
+                username TEXT DEFAULT 'admin',
+                product_name TEXT,
+                shop_name TEXT DEFAULT '',
+                price REAL DEFAULT 0,
+                original_price REAL DEFAULT 0,
+                commission_rate REAL DEFAULT 0,
+                commission_amount REAL DEFAULT 0,
+                sales INTEGER DEFAULT 0,
+                rating_star REAL DEFAULT 0,
+                image_url TEXT DEFAULT '',
+                images TEXT DEFAULT '[]',
+                attributes TEXT DEFAULT '[]',
+                variations TEXT DEFAULT '[]',
+                description TEXT DEFAULT '',
+                product_link TEXT DEFAULT '',
+                offer_link TEXT DEFAULT '',
+                short_link TEXT DEFAULT '',
+                offer_type TEXT DEFAULT 'tiktok_affiliate',
+                source_url TEXT DEFAULT '',
+                created_at TEXT,
+                updated_at TEXT
+            )
+        `);
+        dbInstance.run(`CREATE INDEX IF NOT EXISTS idx_local_tiktok_offers_user ON local_tiktok_offers(username)`);
+        dbInstance.run(`CREATE INDEX IF NOT EXISTS idx_local_tiktok_offers_item ON local_tiktok_offers(item_id)`);
+        dbInstance.run(`CREATE INDEX IF NOT EXISTS idx_local_tiktok_offers_updated ON local_tiktok_offers(updated_at DESC)`);
 
         // Tự động nạp dữ liệu kịch bản scripts từ backup nếu bảng đang trống và đúng user admin
         if (sanitized === 'admin') {
@@ -5036,8 +5072,10 @@ function registerLocalArticlesHandlers() {
                 offers = [],
                 sourceUrl = 'https://affiliate.shopee.vn/offer/product_offer',
                 reconcile = false,
-                activeIds = []
+                activeIds = [],
+                replaceImages = false
             } = payload || {};
+            const shouldReplaceAllImages = replaceImages === true;
             const shouldReconcile = reconcile === true && Array.isArray(activeIds) && activeIds.length > 0;
             if ((!Array.isArray(offers) || offers.length === 0) && !shouldReconcile) {
                 return { success: true, saved: 0, pruned: 0, totalInDb: 0 };
@@ -5117,8 +5155,8 @@ function registerLocalArticlesHandlers() {
                             shopee_commission_rate = CASE WHEN excluded.shopee_commission_rate > 0 THEN excluded.shopee_commission_rate ELSE local_shopee_offers.shopee_commission_rate END,
                             sales = CASE WHEN excluded.sales > 0 THEN excluded.sales ELSE local_shopee_offers.sales END,
                             rating_star = CASE WHEN excluded.rating_star > 0 THEN excluded.rating_star ELSE local_shopee_offers.rating_star END,
-                            image_url = CASE WHEN excluded.image_url != '' THEN excluded.image_url ELSE local_shopee_offers.image_url END,
-                            images = CASE WHEN excluded.images != '' AND excluded.images != '[]' THEN excluded.images ELSE local_shopee_offers.images END,
+                            image_url = ${shouldReplaceAllImages ? 'excluded.image_url' : "CASE WHEN excluded.image_url != '' THEN excluded.image_url ELSE local_shopee_offers.image_url END"},
+                            images = ${shouldReplaceAllImages ? 'excluded.images' : "CASE WHEN excluded.images != '' AND excluded.images != '[]' THEN excluded.images ELSE local_shopee_offers.images END"},
                             attributes = CASE WHEN excluded.attributes != '' AND excluded.attributes != '[]' THEN excluded.attributes ELSE local_shopee_offers.attributes END,
                             variations = CASE WHEN excluded.variations != '' AND excluded.variations != '[]' THEN excluded.variations ELSE local_shopee_offers.variations END,
                             description = CASE WHEN length(excluded.description) > length(COALESCE(local_shopee_offers.description, '')) THEN excluded.description ELSE local_shopee_offers.description END,
@@ -5175,12 +5213,15 @@ function registerLocalArticlesHandlers() {
                             (itemId ? (shopId ? `offer_${shopId}_${itemId}` : `offer_${itemId}`) : `offer_h_${crypto.createHash('sha1').update(productLink || productName).digest('hex').slice(0, 20)}`);
 
                         const prevDetail = existingDetailMap.get(id) || { images: [], attributes: [], variations: [], description: '' };
+                        const rawImagesArr = Array.isArray(raw.images) ? raw.images : [];
                         const imgUrlStr = String(raw.image_url || raw.imageUrl || '').trim();
-                        const mergedImages = mergeShopeeImageList(
-                            Array.isArray(raw.images) ? raw.images : [],
-                            prevDetail.images,
-                            imgUrlStr
-                        );
+                        const shouldReplaceOfferImages = shouldReplaceAllImages || raw.replaceImages === true;
+                        const mergedImages = shouldReplaceOfferImages
+                            ? mergeShopeeImageList(rawImagesArr, [], imgUrlStr)
+                            : mergeShopeeImageList(rawImagesArr, prevDetail.images, imgUrlStr);
+                        const finalImgUrlStr = shouldReplaceOfferImages
+                            ? (imgUrlStr || mergedImages[0] || '')
+                            : imgUrlStr;
                         const mergedAttrs = (Array.isArray(raw.attributes) && raw.attributes.length > 0)
                             ? raw.attributes.slice(0, 40)
                             : prevDetail.attributes;
@@ -5207,7 +5248,7 @@ function registerLocalArticlesHandlers() {
                             Number(raw.shopee_commission_rate ?? raw.shopeeCommissionRate) || 0,
                             Math.max(0, Math.round(Number(raw.sales) || 0)),
                             Number(raw.rating_star ?? raw.ratingStar) || 0,
-                            imgUrlStr,
+                            finalImgUrlStr,
                             JSON.stringify(mergedImages),
                             JSON.stringify(mergedAttrs),
                             JSON.stringify(mergedVars),
@@ -5395,6 +5436,69 @@ function registerLocalArticlesHandlers() {
     });
 
     /**
+     * Xóa 1 sản phẩm Shopee Offer khỏi SQLite cục bộ theo id / item_id
+     */
+    ipcMain.handle('delete-local-shopee-offer', async (event, payload) => {
+        try {
+            const {
+                username = getActiveLocalUsername(),
+                id = '',
+                itemId = '',
+                item_id = '',
+                shopId = '',
+                shop_id = '',
+            } = payload || {};
+            const cleanId = String(id || '').trim();
+            const cleanItemId = String(itemId || item_id || '').trim();
+            const cleanShopId = String(shopId || shop_id || '').trim();
+            if (!cleanId && !cleanItemId) {
+                return { success: false, error: 'Thiếu mã sản phẩm cần xóa.' };
+            }
+
+            const db = getArticlesDatabase(username);
+            const whereClauses = [];
+            const params = [username];
+            if (cleanId) {
+                whereClauses.push('id = ?');
+                params.push(cleanId);
+            }
+            if (cleanItemId) {
+                if (cleanShopId) {
+                    whereClauses.push("(item_id = ? AND (shop_id = '' OR shop_id IS NULL OR shop_id = ?))");
+                    params.push(cleanItemId, cleanShopId);
+                } else {
+                    whereClauses.push('item_id = ?');
+                    params.push(cleanItemId);
+                }
+            }
+
+            const deleted = await new Promise((resolve, reject) => {
+                db.run(
+                    `DELETE FROM local_shopee_offers WHERE username = ? AND (${whereClauses.join(' OR ')})`,
+                    params,
+                    function (err) {
+                        if (err) reject(err);
+                        else resolve(this && typeof this.changes === 'number' ? this.changes : 0);
+                    }
+                );
+            });
+
+            const totalInDb = await new Promise((resolve) => {
+                db.get(
+                    'SELECT COUNT(*) as total FROM local_shopee_offers WHERE username = ?',
+                    [username],
+                    (err, r) => resolve(!err && r ? (r.total || 0) : 0)
+                );
+            });
+
+            return { success: true, deleted, totalInDb };
+        } catch (e) {
+            console.error('[delete-local-shopee-offer] Lỗi:', e);
+            return { success: false, error: e?.message || 'Không thể xóa sản phẩm Shopee.' };
+        }
+    });
+
+    /**
      * Lấy hàng loạt dữ liệu chi tiết cục bộ (images/attributes/variations/description) theo danh sách id/itemIds để gộp vào kết quả từ Server
      */
     ipcMain.handle('get-local-shopee-offers-by-ids', async (event, payload) => {
@@ -5463,19 +5567,31 @@ function registerLocalArticlesHandlers() {
                 productLink = '',
                 offerLink = '',
                 price = 0,
+                originalPrice = 0,
+                shopName = '',
+                sales = 0,
+                ratingStar = 0,
                 images = [],
                 attributes = null,
                 variations = null,
                 description = null,
+                replaceImages = false,
             } = payload || {};
+            const shouldReplaceImages = replaceImages === true;
             const cleanImages = Array.isArray(images)
                 ? Array.from(new Set(images.map((u) => String(u || '').trim()).filter(Boolean))).slice(0, 30)
                 : [];
             const hasAttrs = Array.isArray(attributes) && attributes.length > 0;
             const hasVars = Array.isArray(variations) && variations.length > 0;
             const hasDesc = typeof description === 'string' && description.trim().length > 0;
+            const cleanPrice = Math.max(0, Math.round(Number(price) || 0));
+            const cleanOrigPrice = Math.max(0, Math.round(Number(originalPrice) || 0));
+            const cleanSales = Math.max(0, Math.round(Number(sales) || 0));
+            const cleanRating = Number(ratingStar) > 0 && Number(ratingStar) <= 5 ? Number(ratingStar) : 0;
+            const cleanShopName = String(shopName || '').trim();
+            const cleanProductName = String(productName || '').trim();
 
-            if (cleanImages.length === 0 && !hasAttrs && !hasVars && !hasDesc) {
+            if (!shouldReplaceImages && cleanImages.length === 0 && !hasAttrs && !hasVars && !hasDesc && cleanPrice <= 0) {
                 return { success: true, updated: 0 };
             }
 
@@ -5515,19 +5631,49 @@ function registerLocalArticlesHandlers() {
                 prevDesc = typeof existingRow.description === 'string' ? existingRow.description : '';
             }
 
-            const mergedImages = mergeShopeeImageList(cleanImages, prevImgs, imageUrl || existingRow?.image_url || '');
+            const mergedImages = shouldReplaceImages
+                ? cleanImages
+                : mergeShopeeImageList(cleanImages, prevImgs, imageUrl || existingRow?.image_url || '');
+            const cleanImageUrl = String(imageUrl || '').trim();
+            const nextImageUrl = shouldReplaceImages
+                ? ((cleanImageUrl && mergedImages.includes(cleanImageUrl)) ? cleanImageUrl : (mergedImages[0] || ''))
+                : (String(existingRow?.image_url || '').trim() || cleanImageUrl || mergedImages[0] || '');
             const mergedAttrs = hasAttrs ? attributes.slice(0, 40) : (Array.isArray(prevAttrs) ? prevAttrs : []);
             const mergedVars = hasVars ? variations.slice(0, 10) : (Array.isArray(prevVars) ? prevVars : []);
             const incomingDesc = hasDesc ? description.trim().slice(0, 8000) : '';
             const mergedDesc = incomingDesc.length >= prevDesc.length ? incomingDesc : prevDesc;
 
             if (existingRow) {
+                const nextPrice = cleanPrice > 0 ? cleanPrice : (Number(existingRow.price) || 0);
+                const nextPriceMin = cleanPrice > 0 ? cleanPrice : (Number(existingRow.price_min) || nextPrice);
+                const nextPriceMax = cleanPrice > 0 ? cleanPrice : (Number(existingRow.price_max) || nextPrice);
+                const nextOrigPrice = cleanOrigPrice > 0 ? cleanOrigPrice : (Number(existingRow.original_price) || 0);
+                const nextCommRate = Number(existingRow.commission_rate) || 0;
+                const nextCommAmt =
+                    cleanPrice > 0 && nextCommRate > 0
+                        ? Math.round((cleanPrice * nextCommRate) / 100)
+                        : (Number(existingRow.commission_amount) || 0);
+                const nextShopName = cleanShopName || String(existingRow.shop_name || '').trim();
+                const nextProductName = cleanProductName || String(existingRow.product_name || '').trim();
+                const nextSales = cleanSales > 0 ? cleanSales : (Number(existingRow.sales) || 0);
+                const nextRating = cleanRating > 0 ? cleanRating : (Number(existingRow.rating_star) || 0);
                 await new Promise((resolve) => {
                     db.run(
                         `UPDATE local_shopee_offers
-                         SET images = ?, attributes = ?, variations = ?, description = ?, updated_at = ?
+                         SET product_name = ?, shop_name = ?, price = ?, price_min = ?, price_max = ?, original_price = ?, commission_amount = ?, sales = ?, rating_star = ?,
+                             image_url = ?, images = ?, attributes = ?, variations = ?, description = ?, updated_at = ?
                          WHERE id = ? AND username = ?`,
                         [
+                            nextProductName,
+                            nextShopName,
+                            nextPrice,
+                            nextPriceMin,
+                            nextPriceMax,
+                            nextOrigPrice,
+                            nextCommAmt,
+                            nextSales,
+                            nextRating,
+                            nextImageUrl,
                             JSON.stringify(mergedImages),
                             JSON.stringify(mergedAttrs),
                             JSON.stringify(mergedVars),
@@ -5575,6 +5721,740 @@ function registerLocalArticlesHandlers() {
             return { success: true, updated: mergedImages.length };
         } catch (e) {
             return { success: false, error: e.message };
+        }
+    });
+
+    // =========================================================================
+    // TIKTOK SHOP AFFILIATE — GẮN LINK THỦ CÔNG & KHO SẢN PHẨM TIKTOK CỤC BỘ
+    // =========================================================================
+
+    const formatLocalTiktokOfferRow = (r) => ({
+        _id: r.id,
+        id: r.id,
+        item_id: r.item_id || '',
+        shop_id: r.shop_id || '',
+        creator_id: r.creator_id || '',
+        share_region: r.share_region || 'VN',
+        product_name: r.product_name || '',
+        shop_name: r.shop_name || '',
+        price: Number(r.price) || 0,
+        price_min: Number(r.price) || 0,
+        price_max: Number(r.price) || 0,
+        original_price: Number(r.original_price) || 0,
+        commission_rate: Number(r.commission_rate) || 0,
+        commission_amount: Number(r.commission_amount) || 0,
+        sales: Number(r.sales) || 0,
+        rating_star: Number(r.rating_star) || 0,
+        image_url: r.image_url || '',
+        images: (() => {
+            try {
+                const parsed = typeof r.images === 'string' && r.images ? JSON.parse(r.images) : [];
+                return Array.isArray(parsed) ? parsed.filter(Boolean) : [];
+            } catch (_) {
+                return [];
+            }
+        })(),
+        attributes: (() => {
+            try {
+                const parsed = typeof r.attributes === 'string' && r.attributes ? JSON.parse(r.attributes) : [];
+                return Array.isArray(parsed) ? parsed : [];
+            } catch (_) {
+                return [];
+            }
+        })(),
+        variations: (() => {
+            try {
+                const parsed = typeof r.variations === 'string' && r.variations ? JSON.parse(r.variations) : [];
+                return Array.isArray(parsed) ? parsed : [];
+            } catch (_) {
+                return [];
+            }
+        })(),
+        description: typeof r.description === 'string' ? r.description : '',
+        product_link: r.product_link || '',
+        offer_link: r.offer_link || r.short_link || '',
+        short_link: r.short_link || r.offer_link || '',
+        offer_type: r.offer_type || 'tiktok_affiliate',
+        source_url: r.source_url || '',
+        syncedAt: r.updated_at,
+        createdAt: r.created_at,
+        updatedAt: r.updated_at,
+    });
+
+    function inspectSingleRedirectHop(targetUrl, timeoutMs = 10000) {
+        return new Promise((resolve) => {
+            try {
+                const parsed = new URL(targetUrl);
+                const client = parsed.protocol === 'http:' ? http : https;
+                const req = client.request(
+                    {
+                        protocol: parsed.protocol,
+                        hostname: parsed.hostname,
+                        port: parsed.port || undefined,
+                        path: `${parsed.pathname}${parsed.search}`,
+                        method: 'GET',
+                        headers: {
+                            'User-Agent':
+                                'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
+                            Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+                            'Accept-Language': 'vi-VN,vi;q=0.9,en-US;q=0.8,en;q=0.7',
+                        },
+                        timeout: timeoutMs,
+                    },
+                    (res) => {
+                        const statusCode = res.statusCode || 0;
+                        const location = res.headers?.location ? String(res.headers.location).trim() : '';
+                        // Chỉ cần đọc Location header của redirect 3xx; không tải body nếu đã có redirect
+                        res.resume();
+                        try {
+                            req.destroy();
+                        } catch (_) {}
+                        resolve({ statusCode, location });
+                    },
+                );
+                req.on('timeout', () => {
+                    try {
+                        req.destroy();
+                    } catch (_) {}
+                    resolve({ statusCode: 0, location: '' });
+                });
+                req.on('error', () => {
+                    resolve({ statusCode: 0, location: '' });
+                });
+                req.end();
+            } catch (_) {
+                resolve({ statusCode: 0, location: '' });
+            }
+        });
+    }
+
+    function parseTiktokMetadataFromUrl(rawUrl) {
+        const result = {
+            itemId: '',
+            shopId: '',
+            creatorId: '',
+            shareRegion: '',
+            title: '',
+            image: '',
+            description: '',
+            shopName: '',
+            price: 0,
+        };
+        if (!rawUrl) return result;
+        try {
+            const u = new URL(rawUrl);
+            const pathMatch =
+                u.pathname.match(/\/(?:view\/)?product\/(\d{6,})/i) ||
+                u.pathname.match(/\/pdp\/(\d{6,})/i);
+            if (pathMatch && pathMatch[1]) {
+                result.itemId = pathMatch[1];
+            }
+            if (!result.itemId) {
+                const qItem = u.searchParams.get('product_id') || u.searchParams.get('item_id') || u.searchParams.get('id') || '';
+                if (/^\d{6,}$/.test(qItem.trim())) {
+                    result.itemId = qItem.trim();
+                }
+            }
+            const qShop = u.searchParams.get('shop_id') || u.searchParams.get('seller_id') || '';
+            if (qShop.trim()) result.shopId = qShop.trim();
+
+            const qRegion = u.searchParams.get('share_region') || u.searchParams.get('region') || '';
+            if (qRegion.trim()) result.shareRegion = qRegion.trim().toUpperCase();
+
+            // Giải mã crm_scenario (ví dụ base64 -> "pdp_creator_7296380388082222081")
+            const crmRaw = u.searchParams.get('crm_scenario') || '';
+            if (crmRaw) {
+                try {
+                    const decoded = Buffer.from(crmRaw, 'base64').toString('utf8');
+                    const cm = decoded.match(/creator[_:-]?(\d{6,})/i) || decoded.match(/(\d{10,})/);
+                    if (cm && cm[1]) {
+                        result.creatorId = cm[1];
+                    }
+                } catch (_) {}
+            }
+
+            // Đọc og_info JSON được TikTok nhúng sẵn trong URL chuyển hướng (chứa title + image chuẩn 800x800)
+            const ogRaw = u.searchParams.get('og_info') || '';
+            if (ogRaw) {
+                try {
+                    const ogObj = JSON.parse(ogRaw);
+                    if (ogObj && typeof ogObj === 'object') {
+                        if (typeof ogObj.title === 'string' && ogObj.title.trim()) {
+                            result.title = ogObj.title.trim();
+                        }
+                        if (typeof ogObj.image === 'string' && ogObj.image.trim()) {
+                            result.image = ogObj.image.trim();
+                        }
+                        if (typeof ogObj.description === 'string' && ogObj.description.trim()) {
+                            result.description = ogObj.description.trim();
+                        }
+                        if (typeof ogObj.shop_name === 'string' && ogObj.shop_name.trim()) {
+                            result.shopName = ogObj.shop_name.trim();
+                        }
+                        const rawPrice = ogObj.price ?? ogObj.sale_price ?? 0;
+                        const numPrice = typeof rawPrice === 'number' ? rawPrice : Number(String(rawPrice).replace(/[^\d.]/g, ''));
+                        if (Number.isFinite(numPrice) && numPrice > 0) {
+                            result.price = Math.round(numPrice);
+                        }
+                    }
+                } catch (_) {}
+            }
+        } catch (_) {}
+        return result;
+    }
+
+    /**
+     * Phân tích link tiếp thị liên kết TikTok Shop (vt.tiktok.com, vm.tiktok.com, www.tiktok.com/view/product/...)
+     * bằng cách đọc header chuyển hướng 301/302 (nhanh ~50ms, không bị chặn trang) để trích xuất Product ID, tên sản phẩm, ảnh và Creator ID.
+     */
+    ipcMain.handle('resolve-tiktok-affiliate-link', async (_event, payload) => {
+        try {
+            const rawText = String(typeof payload === 'string' ? payload : payload?.url || '').trim();
+            if (!rawText) {
+                return { success: false, error: 'Vui lòng nhập hoặc dán link Affiliate TikTok.' };
+            }
+
+            const urlMatch = rawText.match(/https?:\/\/[^\s<>"']+/i);
+            if (!urlMatch) {
+                return { success: false, error: 'Không tìm thấy đường dẫn hợp lệ (cần bắt đầu bằng https://).' };
+            }
+            const originalUrl = urlMatch[0].replace(/[),.;!?]+$/, '');
+            let parsedStart;
+            try {
+                parsedStart = new URL(originalUrl);
+            } catch (_) {
+                return { success: false, error: 'Đường dẫn không đúng định dạng URL.' };
+            }
+
+            const host = parsedStart.hostname.toLowerCase();
+            if (!host.includes('tiktok.com') && !host.includes('tiktokv.com')) {
+                return { success: false, error: 'Vui lòng nhập link thuộc TikTok / TikTok Shop (ví dụ: https://vt.tiktok.com/...).' };
+            }
+
+            // Nếu người dùng dán cả đoạn chia sẻ có kèm tên sản phẩm trước link -> giữ làm tiêu đề dự phòng
+            const hintTitle = rawText
+                .replace(urlMatch[0], ' ')
+                .replace(/\s+/g, ' ')
+                .trim()
+                .slice(0, 260);
+
+            let currentUrl = originalUrl;
+            const visited = new Set([currentUrl]);
+            const mergedMeta = parseTiktokMetadataFromUrl(currentUrl);
+
+            const mergeMeta = (incoming) => {
+                if (!incoming) return;
+                if (!mergedMeta.itemId && incoming.itemId) mergedMeta.itemId = incoming.itemId;
+                if (!mergedMeta.shopId && incoming.shopId) mergedMeta.shopId = incoming.shopId;
+                if (!mergedMeta.creatorId && incoming.creatorId) mergedMeta.creatorId = incoming.creatorId;
+                if (!mergedMeta.shareRegion && incoming.shareRegion) mergedMeta.shareRegion = incoming.shareRegion;
+                if (!mergedMeta.title && incoming.title) mergedMeta.title = incoming.title;
+                if (!mergedMeta.image && incoming.image) mergedMeta.image = incoming.image;
+                if (!mergedMeta.description && incoming.description) mergedMeta.description = incoming.description;
+                if (!mergedMeta.shopName && incoming.shopName) mergedMeta.shopName = incoming.shopName;
+                if (!mergedMeta.price && incoming.price > 0) mergedMeta.price = incoming.price;
+            };
+
+            // Theo dõi tối đa 5 bước redirect 3xx (dừng ngay khi có đủ og_info + itemId)
+            for (let hop = 0; hop < 5; hop++) {
+                if (mergedMeta.itemId && mergedMeta.title && mergedMeta.image) {
+                    break;
+                }
+                const { statusCode, location } = await inspectSingleRedirectHop(currentUrl, 10000);
+                if (statusCode >= 300 && statusCode < 400 && location) {
+                    let nextUrl = location;
+                    try {
+                        nextUrl = new URL(location, currentUrl).toString();
+                    } catch (_) {}
+                    if (!nextUrl || visited.has(nextUrl)) break;
+                    visited.add(nextUrl);
+                    currentUrl = nextUrl;
+                    mergeMeta(parseTiktokMetadataFromUrl(nextUrl));
+                    if (mergedMeta.itemId && (mergedMeta.title || mergedMeta.image)) {
+                        break;
+                    }
+                } else {
+                    break;
+                }
+            }
+
+            const itemId = mergedMeta.itemId || '';
+            const shortHash = crypto
+                .createHash('sha1')
+                .update(itemId || originalUrl)
+                .digest('hex')
+                .slice(0, 16);
+            const id = itemId ? `tiktok_${itemId}` : `tiktok_${shortHash}`;
+            const productName =
+                mergedMeta.title ||
+                hintTitle ||
+                (itemId ? `Sản phẩm TikTok Shop #${itemId}` : 'Sản phẩm TikTok Shop');
+            const imageUrl = mergedMeta.image || '';
+            const productLink = itemId
+                ? `https://www.tiktok.com/view/product/${itemId}`
+                : currentUrl;
+
+            return {
+                success: true,
+                data: {
+                    _id: id,
+                    id,
+                    item_id: itemId,
+                    shop_id: mergedMeta.shopId || '',
+                    creator_id: mergedMeta.creatorId || '',
+                    share_region: mergedMeta.shareRegion || 'VN',
+                    product_name: productName,
+                    shop_name: mergedMeta.shopName || '',
+                    price: mergedMeta.price || 0,
+                    original_price: 0,
+                    commission_rate: 0,
+                    commission_amount: 0,
+                    sales: 0,
+                    rating_star: 0,
+                    image_url: imageUrl,
+                    images: imageUrl ? [imageUrl] : [],
+                    attributes: [],
+                    variations: [],
+                    description: mergedMeta.description || '',
+                    product_link: productLink,
+                    offer_link: originalUrl,
+                    short_link: originalUrl,
+                    offer_type: 'tiktok_affiliate',
+                    source_url: currentUrl,
+                },
+            };
+        } catch (e) {
+            console.error('[resolve-tiktok-affiliate-link] Lỗi:', e);
+            return { success: false, error: e?.message || 'Không thể phân tích link TikTok Affiliate.' };
+        }
+    });
+
+    function parseShopeeMetadataFromUrl(rawUrl) {
+        const result = {
+            shopId: '',
+            itemId: '',
+            title: '',
+            embeddedUrl: '',
+        };
+        if (!rawUrl) return result;
+        try {
+            const u = new URL(rawUrl);
+            const fullPath = `${u.pathname}${u.search}`;
+
+            // Kiểm tra link lồng trong tham số (vd: an_redir?origin_link=...)
+            for (const qKey of ['origin_link', 'redir', 'url', 'redirect', 'target_url']) {
+                const embedded = u.searchParams.get(qKey);
+                if (embedded && /https?:\/\//i.test(embedded)) {
+                    result.embeddedUrl = embedded.trim();
+                    break;
+                }
+            }
+
+            // Dạng 1: /product/<shopId>/<itemId> hoặc /opaanlp/<shopId>/<itemId>
+            const mProd = u.pathname.match(/\/(?:product|opaanlp)\/(\d{4,})\/(\d{4,})/i);
+            if (mProd) {
+                result.shopId = mProd[1];
+                result.itemId = mProd[2];
+            }
+
+            // Dạng 2: /Ten-san-pham-i.<shopId>.<itemId>
+            if (!result.shopId || !result.itemId) {
+                const mSlug = u.pathname.match(/\/([^/]*)-i\.(\d{4,})\.(\d{4,})/i);
+                if (mSlug) {
+                    result.shopId = result.shopId || mSlug[2];
+                    result.itemId = result.itemId || mSlug[3];
+                    if (mSlug[1]) {
+                        try {
+                            const decoded = decodeURIComponent(mSlug[1]).replace(/[-_+]+/g, ' ').replace(/\s+/g, ' ').trim();
+                            if (decoded.length >= 3) {
+                                result.title = decoded.slice(0, 260);
+                            }
+                        } catch (_) {}
+                    }
+                }
+            }
+
+            // Dạng 3: Query params shop_id / shopid & item_id / itemid
+            if (!result.shopId) {
+                const qShop = u.searchParams.get('shop_id') || u.searchParams.get('shopid') || '';
+                if (/^\d{4,}$/.test(qShop.trim())) result.shopId = qShop.trim();
+            }
+            if (!result.itemId) {
+                const qItem = u.searchParams.get('item_id') || u.searchParams.get('itemid') || '';
+                if (/^\d{4,}$/.test(qItem.trim())) result.itemId = qItem.trim();
+            }
+
+            // Quét thêm trong toàn bộ path+query đề phòng link mã hóa
+            if (!result.shopId || !result.itemId) {
+                let decodedFull = fullPath;
+                try {
+                    decodedFull = decodeURIComponent(fullPath);
+                } catch (_) {}
+                const mAny =
+                    decodedFull.match(/\/(?:product|opaanlp)\/(\d{4,})\/(\d{4,})/i) ||
+                    decodedFull.match(/-i\.(\d{4,})\.(\d{4,})/i);
+                if (mAny) {
+                    result.shopId = result.shopId || mAny[1];
+                    result.itemId = result.itemId || mAny[2];
+                }
+            }
+        } catch (_) {}
+        return result;
+    }
+
+    /**
+     * Phân tích link tiếp thị liên kết / sản phẩm Shopee (s.shopee.vn, shope.ee, vn.shp.ee, shopee.vn/...)
+     * bằng cách đọc header chuyển hướng 3xx để trích xuất shop_id, item_id, tên sơ bộ và giữ nguyên link Affiliate.
+     */
+    ipcMain.handle('resolve-shopee-affiliate-link', async (_event, payload) => {
+        try {
+            const rawText = String(typeof payload === 'string' ? payload : payload?.url || '').trim();
+            if (!rawText) {
+                return { success: false, error: 'Vui lòng nhập hoặc dán link Affiliate / sản phẩm Shopee.' };
+            }
+
+            const urlMatch = rawText.match(/https?:\/\/[^\s<>"']+/i);
+            if (!urlMatch) {
+                return { success: false, error: 'Không tìm thấy đường dẫn hợp lệ (cần bắt đầu bằng https://).' };
+            }
+            const originalUrl = urlMatch[0].replace(/[),.;!?]+$/, '');
+            let parsedStart;
+            try {
+                parsedStart = new URL(originalUrl);
+            } catch (_) {
+                return { success: false, error: 'Đường dẫn không đúng định dạng URL.' };
+            }
+
+            const host = parsedStart.hostname.toLowerCase();
+            if (!/(?:shopee\.|shope\.ee|shp\.ee)/i.test(host)) {
+                return {
+                    success: false,
+                    error: 'Vui lòng nhập link thuộc Shopee (ví dụ: https://s.shopee.vn/... hoặc https://shopee.vn/...).',
+                };
+            }
+
+            const hintTitle = rawText
+                .replace(urlMatch[0], ' ')
+                .replace(/\s+/g, ' ')
+                .trim()
+                .slice(0, 260);
+
+            let currentUrl = originalUrl;
+            const visited = new Set([currentUrl]);
+            const mergedMeta = parseShopeeMetadataFromUrl(currentUrl);
+
+            const mergeMeta = (incoming) => {
+                if (!incoming) return;
+                if (!mergedMeta.shopId && incoming.shopId) mergedMeta.shopId = incoming.shopId;
+                if (!mergedMeta.itemId && incoming.itemId) mergedMeta.itemId = incoming.itemId;
+                if (!mergedMeta.title && incoming.title) mergedMeta.title = incoming.title;
+            };
+
+            if (mergedMeta.embeddedUrl) {
+                mergeMeta(parseShopeeMetadataFromUrl(mergedMeta.embeddedUrl));
+            }
+
+            for (let hop = 0; hop < 6; hop++) {
+                if (mergedMeta.shopId && mergedMeta.itemId) break;
+                const { statusCode, location } = await inspectSingleRedirectHop(currentUrl, 10000);
+                if (statusCode >= 300 && statusCode < 400 && location) {
+                    let nextUrl = location;
+                    try {
+                        nextUrl = new URL(location, currentUrl).toString();
+                    } catch (_) {}
+                    if (!nextUrl || visited.has(nextUrl)) break;
+                    visited.add(nextUrl);
+                    currentUrl = nextUrl;
+                    const parsedHop = parseShopeeMetadataFromUrl(nextUrl);
+                    mergeMeta(parsedHop);
+                    if (parsedHop.embeddedUrl) {
+                        mergeMeta(parseShopeeMetadataFromUrl(parsedHop.embeddedUrl));
+                    }
+                } else {
+                    break;
+                }
+            }
+
+            const shopId = mergedMeta.shopId || '';
+            const itemId = mergedMeta.itemId || '';
+            const shortHash = crypto
+                .createHash('sha1')
+                .update(`${shopId}_${itemId}` !== '_' ? `${shopId}_${itemId}` : originalUrl)
+                .digest('hex')
+                .slice(0, 16);
+            const id = shopId && itemId ? `shopee_${shopId}_${itemId}` : itemId ? `shopee_${itemId}` : `shopee_${shortHash}`;
+
+            const isAffiliateShortOrTracked =
+                /(?:^|\.)(?:s\.shopee\.|shope\.ee|shp\.ee)/i.test(host) ||
+                /an_redir|aff_sid=|utm_medium=affiliates|mmp_pid=|uls_trackid=/i.test(originalUrl);
+
+            const productLink =
+                shopId && itemId
+                    ? `https://shopee.vn/product/${shopId}/${itemId}`
+                    : currentUrl;
+            const productName =
+                mergedMeta.title ||
+                hintTitle ||
+                (itemId ? `Sản phẩm Shopee #${itemId}` : 'Sản phẩm Shopee');
+
+            return {
+                success: true,
+                data: {
+                    _id: id,
+                    id,
+                    shop_id: shopId,
+                    item_id: itemId,
+                    product_name: productName,
+                    shop_name: '',
+                    price: 0,
+                    original_price: 0,
+                    commission_rate: 0,
+                    commission_amount: 0,
+                    sales: 0,
+                    rating_star: 0,
+                    image_url: '',
+                    images: [],
+                    attributes: [],
+                    variations: [],
+                    description: '',
+                    product_link: productLink,
+                    offer_link: isAffiliateShortOrTracked ? originalUrl : '',
+                    short_link: isAffiliateShortOrTracked ? originalUrl : '',
+                    offer_type: 'product_offer',
+                    source_url: currentUrl,
+                },
+            };
+        } catch (e) {
+            console.error('[resolve-shopee-affiliate-link] Lỗi:', e);
+            return { success: false, error: e?.message || 'Không thể phân tích link Shopee.' };
+        }
+    });
+
+    ipcMain.handle('save-local-tiktok-offer', async (_event, payload) => {
+        try {
+            const { username = getActiveLocalUsername(), offer = null } = payload || {};
+            if (!offer || typeof offer !== 'object') {
+                return { success: false, error: 'Dữ liệu sản phẩm TikTok không hợp lệ.' };
+            }
+            const db = getArticlesDatabase(username);
+            const now = new Date().toISOString();
+
+            const itemId = String(offer.item_id || '').trim();
+            const shortLink = String(offer.short_link || offer.offer_link || '').trim();
+            const offerLink = String(offer.offer_link || offer.short_link || '').trim();
+            const productLink = String(offer.product_link || '').trim() || (itemId ? `https://www.tiktok.com/view/product/${itemId}` : offerLink);
+            const productName = String(offer.product_name || '').trim() || (itemId ? `Sản phẩm TikTok Shop #${itemId}` : 'Sản phẩm TikTok Shop');
+            const id =
+                String(offer._id || offer.id || '').trim() ||
+                (itemId
+                    ? `tiktok_${itemId}`
+                    : `tiktok_${crypto.createHash('sha1').update(shortLink || productLink || productName).digest('hex').slice(0, 16)}`);
+
+            const price = Math.max(0, Number(offer.price) || 0);
+            const commissionRate = Math.max(0, Number(offer.commission_rate) || 0);
+            const commissionAmount =
+                Number(offer.commission_amount) > 0
+                    ? Math.round(Number(offer.commission_amount))
+                    : price > 0 && commissionRate > 0
+                      ? Math.round((price * commissionRate) / 100)
+                      : 0;
+
+            const imageUrl = String(offer.image_url || '').trim();
+            const imagesArr = Array.isArray(offer.images)
+                ? offer.images.map((x) => String(x || '').trim()).filter(Boolean)
+                : [];
+            if (imageUrl && !imagesArr.includes(imageUrl)) {
+                imagesArr.unshift(imageUrl);
+            }
+
+            await new Promise((resolve, reject) => {
+                db.run(
+                    `INSERT INTO local_tiktok_offers (
+                        id, item_id, shop_id, creator_id, share_region, username,
+                        product_name, shop_name, price, original_price,
+                        commission_rate, commission_amount, sales, rating_star,
+                        image_url, images, attributes, variations, description,
+                        product_link, offer_link, short_link, offer_type, source_url,
+                        created_at, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    ON CONFLICT(id) DO UPDATE SET
+                        item_id = CASE WHEN excluded.item_id != '' THEN excluded.item_id ELSE local_tiktok_offers.item_id END,
+                        shop_id = CASE WHEN excluded.shop_id != '' THEN excluded.shop_id ELSE local_tiktok_offers.shop_id END,
+                        creator_id = CASE WHEN excluded.creator_id != '' THEN excluded.creator_id ELSE local_tiktok_offers.creator_id END,
+                        share_region = CASE WHEN excluded.share_region != '' THEN excluded.share_region ELSE local_tiktok_offers.share_region END,
+                        product_name = excluded.product_name,
+                        shop_name = excluded.shop_name,
+                        price = excluded.price,
+                        original_price = excluded.original_price,
+                        commission_rate = excluded.commission_rate,
+                        commission_amount = excluded.commission_amount,
+                        sales = excluded.sales,
+                        rating_star = excluded.rating_star,
+                        image_url = excluded.image_url,
+                        images = excluded.images,
+                        attributes = excluded.attributes,
+                        variations = excluded.variations,
+                        description = excluded.description,
+                        product_link = excluded.product_link,
+                        offer_link = excluded.offer_link,
+                        short_link = excluded.short_link,
+                        source_url = CASE WHEN excluded.source_url != '' THEN excluded.source_url ELSE local_tiktok_offers.source_url END,
+                        updated_at = excluded.updated_at`,
+                    [
+                        id,
+                        itemId,
+                        String(offer.shop_id || '').trim(),
+                        String(offer.creator_id || '').trim(),
+                        String(offer.share_region || 'VN').trim(),
+                        username,
+                        productName,
+                        String(offer.shop_name || '').trim(),
+                        price,
+                        Math.max(0, Number(offer.original_price) || 0),
+                        commissionRate,
+                        commissionAmount,
+                        Math.max(0, Math.round(Number(offer.sales) || 0)),
+                        Math.max(0, Number(offer.rating_star) || 0),
+                        imageUrl,
+                        JSON.stringify(imagesArr),
+                        JSON.stringify(Array.isArray(offer.attributes) ? offer.attributes : []),
+                        JSON.stringify(Array.isArray(offer.variations) ? offer.variations : []),
+                        String(offer.description || '').trim(),
+                        productLink,
+                        offerLink,
+                        shortLink,
+                        String(offer.offer_type || 'tiktok_affiliate'),
+                        String(offer.source_url || '').trim(),
+                        String(offer.createdAt || now),
+                        now,
+                    ],
+                    (err) => (err ? reject(err) : resolve()),
+                );
+            });
+
+            const savedRow = await new Promise((resolve) => {
+                db.get(
+                    'SELECT * FROM local_tiktok_offers WHERE id = ? AND username = ? LIMIT 1',
+                    [id, username],
+                    (err, r) => resolve(!err && r ? formatLocalTiktokOfferRow(r) : null),
+                );
+            });
+
+            return { success: true, data: savedRow };
+        } catch (e) {
+            console.error('[save-local-tiktok-offer] Lỗi:', e);
+            return { success: false, error: e?.message || 'Không thể lưu sản phẩm TikTok.' };
+        }
+    });
+
+    ipcMain.handle('get-local-tiktok-offer', async (_event, payload) => {
+        try {
+            const {
+                username = getActiveLocalUsername(),
+                id = '',
+                itemId = '',
+            } = payload || {};
+            const db = getArticlesDatabase(username);
+            const cleanId = String(id || '').trim();
+            const cleanItemId = String(itemId || '').trim();
+
+            let row = null;
+            if (cleanId) {
+                row = await new Promise((resolve) => {
+                    db.get(
+                        'SELECT * FROM local_tiktok_offers WHERE id = ? AND username = ? LIMIT 1',
+                        [cleanId, username],
+                        (err, r) => resolve(!err && r ? r : null),
+                    );
+                });
+            }
+            if (!row && cleanItemId) {
+                row = await new Promise((resolve) => {
+                    db.get(
+                        'SELECT * FROM local_tiktok_offers WHERE item_id = ? AND username = ? ORDER BY updated_at DESC LIMIT 1',
+                        [cleanItemId, username],
+                        (err, r) => resolve(!err && r ? r : null),
+                    );
+                });
+            }
+            if (!row) {
+                return { success: true, data: null };
+            }
+            return { success: true, data: formatLocalTiktokOfferRow(row) };
+        } catch (e) {
+            return { success: false, error: e?.message || '', data: null };
+        }
+    });
+
+    ipcMain.handle('list-local-tiktok-offers', async (_event, payload) => {
+        try {
+            const {
+                username = getActiveLocalUsername(),
+                keyword = '',
+                sortBy = 'updatedAt',
+            } = payload || {};
+            const db = getArticlesDatabase(username);
+
+            const orderMap = {
+                commission_rate: 'commission_rate DESC, updated_at DESC',
+                commission_amount: 'commission_amount DESC, updated_at DESC',
+                price_asc: 'price ASC, updated_at DESC',
+                price_desc: 'price DESC, updated_at DESC',
+                updatedAt: 'updated_at DESC',
+            };
+            const orderClause = orderMap[sortBy] || 'updated_at DESC';
+
+            const trimmedKw = String(keyword || '').trim().toLowerCase();
+            const whereParts = ['username = ?'];
+            const params = [username];
+            if (trimmedKw) {
+                whereParts.push(
+                    '(LOWER(product_name) LIKE ? OR LOWER(shop_name) LIKE ? OR item_id LIKE ? OR LOWER(short_link) LIKE ? OR LOWER(product_link) LIKE ?)',
+                );
+                const likeVal = `%${trimmedKw}%`;
+                params.push(likeVal, likeVal, likeVal, likeVal, likeVal);
+            }
+            const whereSql = whereParts.join(' AND ');
+
+            const rows = await new Promise((resolve, reject) => {
+                db.all(
+                    `SELECT * FROM local_tiktok_offers WHERE ${whereSql} ORDER BY ${orderClause}`,
+                    params,
+                    (err, resultRows) => (err ? reject(err) : resolve(resultRows || [])),
+                );
+            });
+
+            const docs = rows.map(formatLocalTiktokOfferRow);
+            return {
+                success: true,
+                data: {
+                    docs,
+                    totalDocs: docs.length,
+                },
+            };
+        } catch (e) {
+            console.error('[list-local-tiktok-offers] Lỗi:', e);
+            return { success: false, error: e?.message || '', data: { docs: [], totalDocs: 0 } };
+        }
+    });
+
+    ipcMain.handle('delete-local-tiktok-offer', async (_event, payload) => {
+        try {
+            const { username = getActiveLocalUsername(), id = '' } = payload || {};
+            const cleanId = String(id || '').trim();
+            if (!cleanId) return { success: false, error: 'Thiếu mã sản phẩm cần xóa.' };
+            const db = getArticlesDatabase(username);
+            await new Promise((resolve, reject) => {
+                db.run(
+                    'DELETE FROM local_tiktok_offers WHERE id = ? AND username = ?',
+                    [cleanId, username],
+                    (err) => (err ? reject(err) : resolve()),
+                );
+            });
+            return { success: true };
+        } catch (e) {
+            console.error('[delete-local-tiktok-offer] Lỗi:', e);
+            return { success: false, error: e?.message || 'Không thể xóa sản phẩm.' };
         }
     });
 }

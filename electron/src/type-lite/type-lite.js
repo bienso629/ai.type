@@ -55,7 +55,7 @@ const getChromiumPath = () => {
 }
 
 const chrome = getChromiumPath();
-let port = 12345;
+let port = Number(process.env.TYPE_LITE_PORT) || 12345;
 let appToken;
 let username = os.userInfo().username;
 let args = ['--no-sandbox', '--lang=en-US'];
@@ -93,14 +93,19 @@ server.use(`/cdn`, createCDNRouter({ dataPath }));
 server.use(`/company`, createCrawlRouter({ puppeteerExtra, chrome, dirPath, username, args }));
 
 const start = (content) => {
-    server.listen(port, '127.0.0.1', async _ => {
+    const httpServer = server.listen(port, '127.0.0.1', async _ => {
         if (content === 'null') return;
         console.log(`Chạy Cáo nhỏ ${port} thành công!!!`);
         const config = JSON.parse(content);
         appToken = config['appToken'];
-        port = config['port'];
+        if (!process.env.TYPE_LITE_PORT && config['port']) {
+            port = config['port'];
+        }
         username = config['username'];
         const temp = config['defaultlinks'];
         if (temp) defaultlinks = temp.split('\n');
+    });
+    httpServer.on('error', (err) => {
+        console.warn(`[type-lite] Không thể mở cổng ${port}: ${err.message}`);
     });
 }

@@ -163,10 +163,7 @@ export class UserClientService {
             }
         }
 
-        let activeInfoStr = this.multiAccountService.getItem('active_info');
-        if (!activeInfoStr) {
-            try { activeInfoStr = localStorage.getItem('active_info'); } catch (e) { }
-        }
+        const activeInfoStr = this.multiAccountService.getItem('active_info');
         if (!activeInfoStr) {
             return of({ success: true, message: 'Đã lưu cấu hình người dùng cục bộ.', data: dataForm?.profile });
         }
@@ -223,10 +220,7 @@ export class UserClientService {
     }
 
     public profile(dataForm: any): Observable<any> {
-        let activeInfoStr = this.multiAccountService.getItem('active_info');
-        if (!activeInfoStr) {
-            try { activeInfoStr = localStorage.getItem('active_info'); } catch (e) { }
-        }
+        const activeInfoStr = this.multiAccountService.getItem('active_info');
         if (!activeInfoStr) {
             const localSettings = getSettings();
             const localEditor = this.multiAccountService.getItem('editor') || {};
@@ -508,10 +502,7 @@ export class UserClientService {
     }
 
     public backupDatabaseToLocal(dataForm: any): Observable<any> {
-        let activeInfoStr = this.multiAccountService.getItem('active_info');
-        if (!activeInfoStr) {
-            try { activeInfoStr = localStorage.getItem('active_info'); } catch (e) { }
-        }
+        const activeInfoStr = this.multiAccountService.getItem('active_info');
         if (!activeInfoStr) {
             return of({ success: false, message: 'Chưa đăng nhập hoặc không tìm thấy thông tin phiên làm việc.' });
         }
@@ -552,10 +543,7 @@ export class UserClientService {
     }
 
     public restoreDatabase(dataForm: any): Observable<any> {
-        let activeInfoStr = this.multiAccountService.getItem('active_info');
-        if (!activeInfoStr) {
-            try { activeInfoStr = localStorage.getItem('active_info'); } catch (e) { }
-        }
+        const activeInfoStr = this.multiAccountService.getItem('active_info');
         if (!activeInfoStr) {
             return of({ success: false, message: 'Chưa đăng nhập hoặc không tìm thấy thông tin phiên làm việc.' });
         }

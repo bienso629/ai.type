@@ -16,6 +16,7 @@ import {
 import { AnimationMode, Direction } from '@ecodev/fab-speed-dial';
 import { Navigation } from 'app/core/navigation/navigation.types';
 import { NavigationService } from 'app/core/navigation/navigation.service';
+import { LicenseStateService } from 'app/core/auth/license-state.service';
 
 @Component({
     selector: 'compact-layout',
@@ -27,6 +28,7 @@ import { NavigationService } from 'app/core/navigation/navigation.service';
 export class CompactLayoutComponent implements OnInit, OnDestroy {
     isScreenSmall: boolean;
     isRecording: boolean = false;
+    isLicenseLocked: boolean = false;
     private _recordingStateListener: any;
     navigation: Navigation;
     private _unsubscribeAll: Subject<any> = new Subject<any>();
@@ -55,7 +57,10 @@ export class CompactLayoutComponent implements OnInit, OnDestroy {
         private _fuseMediaWatcherService: FuseMediaWatcherService,
         private _fuseNavigationService: FuseNavigationService,
         private _changeDetectorRef: ChangeDetectorRef,
-    ) {}
+        private _licenseStateService: LicenseStateService,
+    ) {
+        this.isLicenseLocked = this._licenseStateService.isLicenseLocked();
+    }
 
     // -----------------------------------------------------------------------------------------------------
     // @ Accessors
@@ -81,6 +86,15 @@ export class CompactLayoutComponent implements OnInit, OnDestroy {
             .pipe(takeUntil(this._unsubscribeAll))
             .subscribe((navigation: Navigation) => {
                 this.navigation = navigation;
+                this._changeDetectorRef.markForCheck();
+            });
+
+        // Subscribe to license lock state
+        this._licenseStateService.licenseState$
+            .pipe(takeUntil(this._unsubscribeAll))
+            .subscribe((state) => {
+                this.isLicenseLocked = !state.valid;
+                this._changeDetectorRef.markForCheck();
             });
 
         // Subscribe to media changes
@@ -120,6 +134,9 @@ export class CompactLayoutComponent implements OnInit, OnDestroy {
     // -----------------------------------------------------------------------------------------------------
 
     startRecording() {
+        if (this.isLicenseLocked) {
+            return;
+        }
         window.dispatchEvent(new Event('start-recording'));
     }
 

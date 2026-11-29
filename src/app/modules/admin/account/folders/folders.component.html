@@ -377,11 +377,142 @@
 
                 <!-- NỘI DUNG CHÍNH: BẢNG DANH SÁCH TRONG THƯ MỤC HOẶC KHUNG XEM TRƯỚC TỆP -->
                 @if (selectedNode.isDirectory) {
-                    <div class="ws-table-wrap">
+                    @if (selectedTableItems.length > 0) {
+                        <div class="ws-bulk-bar">
+                            <div class="ws-bulk-bar__info">
+                                <mat-icon class="ws-bulk-bar__icon">check_circle</mat-icon>
+                                <span>
+                                    Đã chọn <b>{{ selectedTableItems.length }}</b> mục
+                                    @if (selectedTableTotalSize > 0) {
+                                        <span class="ws-bulk-bar__size">({{ formatBytes(selectedTableTotalSize) }})</span>
+                                    }
+                                </span>
+                            </div>
+                            <div class="ws-bulk-bar__actions">
+                                <div
+                                    class="ws-duration-range"
+                                    matTooltip="Chọn thời lượng video min – max (3s đến 30s)"
+                                >
+                                    <span class="ws-duration-range__label">
+                                        Thời lượng: <b>{{ promptDurationMin }}s – {{ promptDurationMax }}s</b>
+                                    </span>
+                                    <mat-slider
+                                        [min]="promptDurationSliderMin"
+                                        [max]="promptDurationSliderMax"
+                                        [step]="1"
+                                        color="primary"
+                                        [disabled]="isGeneratingPrompts"
+                                        class="ws-duration-slider"
+                                    >
+                                        <input
+                                            matSliderStartThumb
+                                            [(ngModel)]="promptDurationMin"
+                                            (ngModelChange)="onPromptDurationRangeChange()"
+                                        />
+                                        <input
+                                            matSliderEndThumb
+                                            [(ngModel)]="promptDurationMax"
+                                            (ngModelChange)="onPromptDurationRangeChange()"
+                                        />
+                                    </mat-slider>
+                                </div>
+
+                                <div
+                                    class="ws-aspect-range"
+                                    title="Chọn tỉ lệ khung hình video để điền vào prompt tạo video"
+                                >
+                                    <span class="ws-aspect-range__label">Tỉ lệ:</span>
+                                    <mat-select
+                                        [(ngModel)]="promptAspectRatio"
+                                        [disabled]="isGeneratingPrompts"
+                                        class="ws-aspect-select"
+                                    >
+                                        @for (opt of promptAspectRatioOptions; track opt.value) {
+                                            <mat-option [value]="opt.value">{{ opt.label }}</mat-option>
+                                        }
+                                    </mat-select>
+                                </div>
+
+                                <button
+                                    type="button"
+                                    class="ws-btn ws-btn--sm ws-btn--primary"
+                                    [disabled]="isGeneratingPrompts || selectedTableItems.length === 0"
+                                    (click)="generatePromptsForSelectedItems()"
+                                    title="AI Agent quét nội dung từng thư mục đã chọn để tạo prompt gợi ý video"
+                                >
+                                    <mat-icon class="!text-white">{{ isGeneratingPrompts ? 'hourglass_top' : 'auto_awesome' }}</mat-icon>
+                                    <span>{{ isGeneratingPrompts ? 'Đang tạo...' : 'Tạo prompt' }}</span>
+                                </button>
+
+                                @if (!isAllTableItemsSelected) {
+                                    <button
+                                        type="button"
+                                        class="ws-btn ws-btn--sm ws-btn--ghost"
+                                        (click)="selectAllTableItems()"
+                                    >
+                                        <span>Chọn tất cả</span>
+                                    </button>
+                                }
+                                <button
+                                    type="button"
+                                    class="ws-btn ws-btn--sm ws-btn--ghost"
+                                    (click)="copySelectedPaths()"
+                                    title="Sao chép danh sách đường dẫn các mục đã chọn"
+                                >
+                                    <mat-icon>content_copy</mat-icon>
+                                    <span>Copy đường dẫn</span>
+                                </button>
+                                <button
+                                    type="button"
+                                    class="ws-btn ws-btn--sm ws-btn--danger"
+                                    [disabled]="isBulkDeleting"
+                                    (click)="deleteSelectedTableItems()"
+                                >
+                                    <mat-icon>delete_outline</mat-icon>
+                                    <span>{{ isBulkDeleting ? 'Đang xóa...' : 'Xóa đã chọn (' + selectedTableItems.length + ')' }}</span>
+                                </button>
+                                <button
+                                    type="button"
+                                    class="ws-btn ws-btn--sm ws-btn--ghost"
+                                    (click)="clearTableSelection()"
+                                >
+                                    <span>Bỏ chọn</span>
+                                </button>
+                            </div>
+                        </div>
+                    }
+
+                    <div
+                        #tableWrapRef
+                        class="ws-table-wrap"
+                        [class.ws-table-wrap--selecting]="isMarqueeActive"
+                        (mousedown)="onTableWrapMouseDown($event)"
+                    >
+                        @if (isMarqueeActive && marqueeRect) {
+                            <div
+                                class="ws-marquee-box"
+                                [style.left.px]="marqueeRect.left"
+                                [style.top.px]="marqueeRect.top"
+                                [style.width.px]="marqueeRect.width"
+                                [style.height.px]="marqueeRect.height"
+                            ></div>
+                        }
+
                         @if (filteredCurrentDirItems.length > 0) {
                             <table class="ws-table">
                                 <thead>
                                     <tr>
+                                        <th class="ws-table__check-col">
+                                            <input
+                                                type="checkbox"
+                                                class="ws-checkbox"
+                                                [checked]="isAllTableItemsSelected"
+                                                [indeterminate]="isSomeTableItemsSelected"
+                                                (click)="$event.stopPropagation()"
+                                                (change)="toggleSelectAllTableItems()"
+                                                title="Chọn / Bỏ chọn tất cả"
+                                            />
+                                        </th>
                                         <th>Tên mục</th>
                                         <th class="w-40">Phân loại</th>
                                         <th class="w-36 text-right">SIZE</th>
@@ -390,11 +521,26 @@
                                     </tr>
                                 </thead>
                                 <tbody>
-                                    @for (item of filteredCurrentDirItems; track trackByPath($index, item)) {
+                                    @for (item of filteredCurrentDirItems; track trackByPath($index, item); let i = $index) {
                                         <tr
                                             class="ws-table__row"
-                                            (click)="openChildFromTable(item)"
+                                            [class.ws-table__row--selected]="isTableItemSelected(item)"
+                                            [attr.data-item-path]="item.path"
+                                            (click)="onTableRowClick(item, i, $event)"
+                                            (dblclick)="openChildFromTable(item)"
                                         >
+                                            <td
+                                                class="ws-table__check-cell"
+                                                (click)="onRowCheckboxClick(item, i, $event)"
+                                            >
+                                                <input
+                                                    type="checkbox"
+                                                    class="ws-checkbox"
+                                                    [checked]="isTableItemSelected(item)"
+                                                    (click)="$event.preventDefault()"
+                                                    tabindex="-1"
+                                                />
+                                            </td>
                                             <td>
                                                 <div class="ws-table__name-cell">
                                                     <mat-icon
@@ -882,3 +1028,228 @@
         </div>
     </div>
 </div>
+
+<!-- DIALOG KẾT QUẢ TẠO PROMPT & TẠO VIDEO NHANH BẰNG AI AGENT -->
+<ng-template #promptGeneratorDialog>
+    <div class="ws-prompt-dialog">
+        <div class="ws-prompt-dialog__header">
+            <div class="ws-prompt-dialog__title-wrap">
+                <mat-icon class="ws-prompt-dialog__icon">auto_awesome</mat-icon>
+                <div>
+                    <h2 class="ws-prompt-dialog__title">
+                        AI Agent tạo prompt video ({{ promptDurationMin }}s – {{ promptDurationMax }}s · {{ promptAspectRatio }})
+                    </h2>
+                    <div class="ws-prompt-dialog__sub">
+                        @if (isGeneratingPrompts) {
+                            Đang kiểm tra từng thư mục và tệp nội dung bên trong ({{ completedPromptCount }}/{{ promptResults.length }})...
+                        } @else if (isGeneratingQuickVideos) {
+                            Đang tạo video nhanh bằng Mì Tôm AI ({{ activeVideoModelLabel }}) — {{ completedQuickVideoCount }}/{{ completedPromptCount }}...
+                        } @else {
+                            Hoàn tất {{ completedPromptCount }}/{{ promptResults.length }} mục · Model video: {{ activeVideoModelLabel }}
+                        }
+                    </div>
+                </div>
+            </div>
+
+            <button
+                type="button"
+                mat-icon-button
+                (click)="closePromptDialog()"
+                matTooltip="Đóng"
+            >
+                <mat-icon [svgIcon]="'feather:x'"></mat-icon>
+            </button>
+        </div>
+
+        <div class="ws-prompt-dialog__body">
+            @for (job of promptResults; track job.id) {
+                <div class="ws-prompt-card" [class.ws-prompt-card--error]="job.status === 'error'">
+                    <div class="ws-prompt-card__head">
+                        <div class="ws-prompt-card__name-group">
+                            <mat-icon
+                                class="ws-tree-icon"
+                                [ngClass]="job.isDirectory ? 'ws-tree-icon--folder' : 'ws-tree-icon--document'"
+                            >
+                                {{ job.isDirectory ? 'folder' : 'description' }}
+                            </mat-icon>
+                            <div class="min-w-0">
+                                <div class="ws-prompt-card__name" [title]="job.path">{{ job.name }}</div>
+                                @if (job.fileStatsText) {
+                                    <div class="ws-prompt-card__stats">{{ job.fileStatsText }}</div>
+                                }
+                            </div>
+                        </div>
+
+                        <span
+                            class="ws-prompt-status"
+                            [ngClass]="'ws-prompt-status--' + job.status"
+                        >
+                            {{ job.statusText }}
+                        </span>
+                    </div>
+
+                    @if (job.summary) {
+                        <div class="ws-prompt-card__summary">
+                            <b>Nội dung phát hiện:</b> {{ job.summary }}
+                        </div>
+                    }
+
+                    @if (job.status === 'done') {
+                        <div
+                            class="ws-prompt-card__content"
+                            [class.ws-prompt-card__content--with-media]="job.videoPreviewSafeUrl || job.previewImageDataUrl"
+                        >
+                            @if (job.videoPreviewSafeUrl) {
+                                <div class="ws-prompt-card__media">
+                                    <video
+                                        [src]="job.videoPreviewSafeUrl"
+                                        controls
+                                        preload="metadata"
+                                        class="ws-prompt-card__video"
+                                    ></video>
+                                    <div class="ws-prompt-card__media-caption" [title]="job.videoFileName || ''">
+                                        {{ job.videoFileName || 'Video kết quả' }}
+                                    </div>
+                                </div>
+                            } @else if (job.previewImageDataUrl) {
+                                <div class="ws-prompt-card__media">
+                                    <img
+                                        [src]="job.previewImageDataUrl"
+                                        [alt]="job.previewImageName || 'Ảnh phác họa'"
+                                        class="ws-prompt-card__image"
+                                    />
+                                    <div class="ws-prompt-card__media-caption" [title]="job.previewImageName || ''">
+                                        Ảnh phác họa · {{ job.previewImageName }}
+                                    </div>
+                                </div>
+                            }
+
+                            <div class="ws-prompt-card__editor">
+                                <textarea
+                                    class="ws-prompt-card__textarea"
+                                    rows="6"
+                                    [(ngModel)]="job.prompt"
+                                    (blur)="onPromptTextBlur(job)"
+                                ></textarea>
+
+                                @if (job.videoStatus && job.videoStatus !== 'idle' && job.videoStatus !== 'done') {
+                                    <div
+                                        class="ws-prompt-video-box"
+                                        [class.ws-prompt-video-box--error]="job.videoStatus === 'error'"
+                                    >
+                                        <div class="ws-prompt-video-box__head">
+                                            <span class="ws-prompt-video-box__status">{{ job.videoStatusText }}</span>
+                                            @if (job.videoStatus === 'error') {
+                                                <button
+                                                    type="button"
+                                                    mat-stroked-button
+                                                    [disabled]="isGeneratingQuickVideos || isGeneratingPrompts"
+                                                    (click)="generateQuickVideoForSingleJob(job)"
+                                                >
+                                                    <mat-icon class="icon-size-4" [svgIcon]="'feather:refresh-cw'"></mat-icon>
+                                                    <mat-label class="ml-2">Thử lại</mat-label>
+                                                </button>
+                                            }
+                                        </div>
+                                        @if (job.videoError) {
+                                            <div class="ws-prompt-video-box__err">{{ job.videoError }}</div>
+                                        }
+                                    </div>
+                                }
+                            </div>
+                        </div>
+
+                        <div class="ws-prompt-card__footer">
+                            @if (job.savedFilePath) {
+                                <span class="ws-prompt-card__saved">
+                                    {{ job.loadedFromCache ? 'Đã tải từ:' : 'Đã tự lưu:' }} {{ job.savedFileName || 'prompt_video.txt' }}
+                                </span>
+                            }
+                            <div class="ws-prompt-card__btns">
+                                <button
+                                    type="button"
+                                    mat-icon-button
+                                    matTooltip="Tạo lại prompt"
+                                    [disabled]="isGeneratingPrompts || isGeneratingQuickVideos"
+                                    (click)="regenerateSingleFolderPrompt(job)"
+                                >
+                                    <mat-icon class="icon-size-4" [svgIcon]="'feather:refresh-cw'"></mat-icon>
+                                </button>
+                                <button
+                                    type="button"
+                                    mat-icon-button
+                                    [matTooltip]="job.videoStatus === 'done' ? 'Tạo lại video' : 'Tạo video'"
+                                    [disabled]="isGeneratingPrompts || isGeneratingQuickVideos || !job.prompt?.trim()"
+                                    (click)="generateQuickVideoForSingleJob(job)"
+                                >
+                                    <mat-icon class="icon-size-4" [svgIcon]="'feather:film'"></mat-icon>
+                                </button>
+                            </div>
+                        </div>
+                    } @else if (job.status === 'error') {
+                        <div class="ws-prompt-card__error">
+                            <span>{{ job.error }}</span>
+                            <button
+                                type="button"
+                                mat-icon-button
+                                matTooltip="Thử lại"
+                                [disabled]="isGeneratingPrompts"
+                                (click)="regenerateSingleFolderPrompt(job)"
+                            >
+                                <mat-icon class="icon-size-4" [svgIcon]="'feather:refresh-cw'"></mat-icon>
+                            </button>
+                        </div>
+                    }
+                </div>
+            }
+        </div>
+
+        <div class="ws-prompt-dialog__footer">
+            @if (isGeneratingPrompts) {
+                <button
+                    type="button"
+                    mat-flat-button
+                    [color]="'warn'"
+                    class="!bg-red-600 hover:!bg-red-700 !text-white"
+                    (click)="stopPromptGeneration()"
+                >
+                    <mat-icon class="icon-size-4 !text-white" [svgIcon]="'feather:square'"></mat-icon>
+                    <mat-label class="ml-2">Dừng lại</mat-label>
+                </button>
+            } @else if (isGeneratingQuickVideos) {
+                <button
+                    type="button"
+                    mat-flat-button
+                    [color]="'warn'"
+                    class="!bg-red-600 hover:!bg-red-700 !text-white"
+                    (click)="stopQuickVideoGeneration()"
+                >
+                    <mat-icon class="icon-size-4 !text-white" [svgIcon]="'feather:square'"></mat-icon>
+                    <mat-label class="ml-2">Dừng tạo video</mat-label>
+                </button>
+            }
+
+            <div class="ws-prompt-dialog__footer-right">
+                <button
+                    type="button"
+                    mat-stroked-button
+                    (click)="closePromptDialog()"
+                >
+                    <mat-label>Đóng</mat-label>
+                </button>
+                @if (pendingQuickVideoCount > 0 || isGeneratingQuickVideos) {
+                    <button
+                        type="button"
+                        mat-flat-button
+                        [color]="'primary'"
+                        [disabled]="isGeneratingPrompts || isGeneratingQuickVideos"
+                        (click)="generateQuickVideosForAllPrompts()"
+                    >
+                        <mat-icon class="icon-size-4" [svgIcon]="'feather:film'"></mat-icon>
+                        <mat-label class="ml-2">{{ isGeneratingQuickVideos ? 'Đang tạo video...' : 'Tạo video nhanh' }}</mat-label>
+                    </button>
+                }
+            </div>
+        </div>
+    </div>
+</ng-template>

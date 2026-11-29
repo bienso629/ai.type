@@ -6,6 +6,7 @@ import { FuseConfigService } from '@fuse/services/config';
 import { FuseConfirmationService } from '@fuse/services/confirmation';
 import { ActivatedRoute, Params, Router } from '@angular/router';
 import { UserService } from 'app/core/user/user.service';
+import { LicenseStateService } from 'app/core/auth/license-state.service';
 import { AppConfig } from 'app/core/config/app.config';
 import { User } from 'app/core/user/user.types';
 import { ToastrService } from 'ngx-toastr';
@@ -42,8 +43,16 @@ export class SettingsComponent implements OnInit, OnDestroy {
     };
     private _requestedTab: string | null = null;
     private _userLoaded: boolean = false;
+    isLicenseLocked: boolean = false;
 
-    panels: any[] = [
+    private readonly _activePanel = {
+        id: 'active',
+        icon: 'feather:calendar',
+        title: 'app.renewal',
+        description: 'app.maintain_operation'
+    };
+
+    private readonly _basePanels: any[] = [
         {
             id: 'account',
             icon: 'feather:user',
@@ -68,45 +77,57 @@ export class SettingsComponent implements OnInit, OnDestroy {
             title: 'Font chữ',
             description: 'Font chữ ứng dụng'
         },
-        {
-            id: 'active',
-            icon: 'feather:calendar',
-            title: 'app.renewal',
-            description: 'app.maintain_operation'
-        },
+        this._activePanel,
     ];
+
+    panels: any[] = [...this._basePanels];
 
     selectedPanel: string = 'account';
     private _unsubscribeAll: Subject<any> = new Subject<any>();
 
     get canUsePlugins(): boolean {
-        return this._userService.canAccessPlugins(this.user);
+        return !this.isLicenseLocked && this._userService.canAccessPlugins(this.user);
     }
 
     get canUseAffiliate(): boolean {
-        return this._userService.canAccessAffiliate(this.user);
+        return !this.isLicenseLocked && this._userService.canAccessAffiliate(this.user);
     }
 
     private _syncRestrictedPanels(user: User | null | undefined): void {
+        this.isLicenseLocked = this._licenseStateService.isLicenseLocked();
+
+        if (this.isLicenseLocked) {
+            this.panels = [this._activePanel];
+            this.selectedPanel = 'active';
+            this._requestedTab = 'active';
+
+            const currentTab = this.activatedRoute.snapshot.queryParamMap.get('tab');
+            if (currentTab !== 'active') {
+                this.router.navigate([], {
+                    relativeTo: this.activatedRoute,
+                    queryParams: { tab: 'active' },
+                    replaceUrl: true
+                });
+            }
+            return;
+        }
+
+        const nextPanels = [...this._basePanels];
         const allowPlugins = this._userService.canAccessPlugins(user);
-        const pluginsIdx = this.panels.findIndex(p => p.id === 'plugins');
-        if (allowPlugins && pluginsIdx === -1) {
-            const styleIdx = this.panels.findIndex(p => p.id === 'style');
+        if (allowPlugins) {
+            const styleIdx = nextPanels.findIndex(p => p.id === 'style');
             const insertAt = styleIdx >= 0 ? styleIdx + 1 : 3;
-            this.panels.splice(insertAt, 0, this._pluginsPanel);
-        } else if (!allowPlugins && pluginsIdx !== -1) {
-            this.panels.splice(pluginsIdx, 1);
+            nextPanels.splice(insertAt, 0, this._pluginsPanel);
         }
 
         const allowAffiliate = this._userService.canAccessAffiliate(user);
-        const affiliateIdx = this.panels.findIndex(p => p.id === 'affiliate');
-        if (allowAffiliate && affiliateIdx === -1) {
-            const activeIdx = this.panels.findIndex(p => p.id === 'active');
-            const insertAt = activeIdx >= 0 ? activeIdx + 1 : this.panels.length;
-            this.panels.splice(insertAt, 0, this._affiliatePanel);
-        } else if (!allowAffiliate && affiliateIdx !== -1) {
-            this.panels.splice(affiliateIdx, 1);
+        if (allowAffiliate) {
+            const activeIdx = nextPanels.findIndex(p => p.id === 'active');
+            const insertAt = activeIdx >= 0 ? activeIdx + 1 : nextPanels.length;
+            nextPanels.splice(insertAt, 0, this._affiliatePanel);
         }
+
+        this.panels = nextPanels;
 
         // Bảng quản trị (Admin) đã được tách hoàn toàn sang công cụ nội bộ Agent Coder
         if (this._requestedTab === 'admin' || this.selectedPanel === 'admin') {
@@ -132,6 +153,22 @@ export class SettingsComponent implements OnInit, OnDestroy {
             }
         } else if (this.selectedPanel === 'affiliate' && !allowAffiliate) {
             this._rejectAffiliateAccess();
+        }
+    }
+
+    private _rejectUnlicensedAccess(showWarning: boolean = true): void {
+        this.selectedPanel = 'active';
+        this._requestedTab = 'active';
+        if (showWarning) {
+            this._toastr.warning('Vui lòng kích hoạt hoặc gia hạn License Key để mở khóa các chức năng khác.');
+        }
+        const currentTab = this.activatedRoute.snapshot.queryParamMap.get('tab');
+        if (currentTab !== 'active') {
+            this.router.navigate([], {
+                relativeTo: this.activatedRoute,
+                queryParams: { tab: 'active' },
+                replaceUrl: true
+            });
         }
     }
 
@@ -169,6 +206,11 @@ export class SettingsComponent implements OnInit, OnDestroy {
      * @param panel
      */
     goToPanel(panel: string): void {
+        if (this.isLicenseLocked && panel !== 'active') {
+            this._rejectUnlicensedAccess(true);
+            this._changeDetectorRef.markForCheck();
+            return;
+        }
         if (panel === 'admin') {
             panel = 'account';
         }
@@ -244,11 +286,21 @@ export class SettingsComponent implements OnInit, OnDestroy {
         private router: Router,
         private _fuseMediaWatcherService: FuseMediaWatcherService,
         private _fuseNavigationService: FuseNavigationService,
-        private _toastr: ToastrService
+        private _toastr: ToastrService,
+        private _licenseStateService: LicenseStateService
     ) {
+        this._syncRestrictedPanels(this._userService.user);
+
         this.activatedRoute.queryParams
             .pipe(takeUntil(this._unsubscribeAll))
             .subscribe((params: Params) => {
+                if (this._licenseStateService.isLicenseLocked()) {
+                    this.isLicenseLocked = true;
+                    this.panels = [this._activePanel];
+                    this._rejectUnlicensedAccess(false);
+                    this._changeDetectorRef.markForCheck();
+                    return;
+                }
                 if (params && params.tab) {
                     this._requestedTab = params.tab;
                     if (params.tab === 'plugins') {
@@ -293,6 +345,14 @@ export class SettingsComponent implements OnInit, OnDestroy {
                 this.user = user;
                 this._userLoaded = true;
                 this._syncRestrictedPanels(user);
+                this._changeDetectorRef.markForCheck();
+            });
+
+        // Subscribe to license lock state changes
+        this._licenseStateService.licenseState$
+            .pipe(takeUntil(this._unsubscribeAll))
+            .subscribe(() => {
+                this._syncRestrictedPanels(this.user || this._userService.user);
                 this._changeDetectorRef.markForCheck();
             });
     }
@@ -359,7 +419,11 @@ export class SettingsComponent implements OnInit, OnDestroy {
 
         // Subscribe to afterClosed from the dialog reference
         dialogRef.afterClosed().subscribe((_) => {
-            this.router.navigate(['/tools']);
+            if (this.isLicenseLocked) {
+                this.router.navigate(['/settings'], { queryParams: { tab: 'active' } });
+            } else {
+                this.router.navigate(['/tools']);
+            }
         });
     }
 }

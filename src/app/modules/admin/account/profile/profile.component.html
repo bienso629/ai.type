@@ -1226,22 +1226,104 @@
                     </div>
 
                     <div class="prop-texture-studio__body">
-                        <!-- Trạng thái cấu hình Mì Tôm AI -->
-                        @if (!aiVideo3dMitomEnabled) {
-                            <div class="ai-video-3d__warn">
-                                Mì Tôm AI chưa được bật trong Cài đặt. Vui lòng bật proxy Mì Tôm AI và chọn Model Video trước khi tạo.
+                        <!-- Chọn động cơ render: Wan 2.2 Animate 1:1 (Colab GPU + DWPose 3D, không cần AI API) hoặc Mì Tôm AI -->
+                        <div class="prop-texture-studio__sec">
+                            <div class="prop-texture-studio__sec-head">
+                                <span>Động cơ đắp da thịt Video</span>
+                                @if (aiVideo3dEngine === 'wan_colab') {
+                                    <button
+                                        type="button"
+                                        class="prop-texture-studio__link-btn"
+                                        [disabled]="isColabGpuStarting || aiVideo3dGenerating"
+                                        (click)="isColabGpuConnected ? refreshAiVideo3dColabStatus() : startColabGpuForAiVideo3d()"
+                                    >
+                                        {{ isColabGpuStarting ? 'Đang bật Colab...' : (isColabGpuConnected ? 'Kiểm tra GPU' : 'Bật Colab GPU') }}
+                                    </button>
+                                }
                             </div>
-                        } @else {
-                            <div class="ai-video-3d__model-bar">
-                                <span class="ai-video-3d__model-label">Model Video đang bật</span>
-                                <strong class="ai-video-3d__model-name" [title]="aiVideo3dConfiguredModel">{{ aiVideo3dConfiguredModel }}</strong>
+                            <div class="ai-video-3d__params-row">
+                                <button
+                                    type="button"
+                                    class="prop-texture-studio__uv-pill"
+                                    [class.prop-texture-studio__uv-pill--active]="aiVideo3dEngine === 'mitom'"
+                                    title="Render nhanh qua Mì Tôm AI (Seedance 2.0/2.5 · Kling Motion Control)"
+                                    (click)="setAiVideo3dEngine('mitom')"
+                                >
+                                    Mì Tôm AI
+                                </button>
+                                <button
+                                    type="button"
+                                    class="prop-texture-studio__uv-pill"
+                                    [class.prop-texture-studio__uv-pill--active]="aiVideo3dEngine === 'wan_colab'"
+                                    title="Tùy chọn phụ: chạy Wan Animate trên Google Colab GPU (nên dùng L4/A100)"
+                                    (click)="setAiVideo3dEngine('wan_colab')"
+                                >
+                                    Wan 2.2 (Colab)
+                                </button>
                             </div>
-                            @if (!aiVideo3dConfiguredSupportsRefVideo) {
-                                <div class="ai-video-3d__warn">
-                                    Model {{ aiVideo3dConfiguredModel }} không hỗ trợ video tham chiếu (reference_video). Nên chọn Seedance 2.0/2.5 hoặc Kling Motion Control trong Cài đặt Mì Tôm AI để bám chuyển động 3D.
+
+                            @if (aiVideo3dEngine === 'wan_colab') {
+                                <div class="ai-video-3d__params-row" style="margin-top:6px;">
+                                    <button
+                                        type="button"
+                                        class="prop-texture-studio__uv-pill"
+                                        [class.prop-texture-studio__uv-pill--active]="aiVideo3dWanMode === 'fast_1_3b'"
+                                        title="Wan 2.1 Control 1.3B + Self-Forcing 6 bước: chỉ ~2.6GB nằm trọn trong VRAM T4, siêu nhanh (~25-45s mỗi đoạn 5s)"
+                                        (click)="setAiVideo3dWanMode('fast_1_3b')"
+                                    >
+                                        Siêu nhanh 1.3B (~30s)
+                                    </button>
+                                    <button
+                                        type="button"
+                                        class="prop-texture-studio__uv-pill"
+                                        [class.prop-texture-studio__uv-pill--active]="aiVideo3dWanMode === 'turbo_14b'"
+                                        title="Wan 2.2 Animate 14B + LightX2V 4 bước + FP8 VRAM: khóa mặt 512x512 chuẩn nhất, nhanh gấp ~15x so với bản 16 bước"
+                                        (click)="setAiVideo3dWanMode('turbo_14b')"
+                                    >
+                                        14B Turbo (4 bước)
+                                    </button>
+                                    <button
+                                        type="button"
+                                        class="prop-texture-studio__uv-pill"
+                                        [class.prop-texture-studio__uv-pill--active]="aiVideo3dWanMode === 'quality_14b'"
+                                        title="Wan 2.2 Animate 14B chuẩn 12 bước (khuyên dùng trên Colab L4 / A100)"
+                                        (click)="setAiVideo3dWanMode('quality_14b')"
+                                    >
+                                        14B Nét tối đa
+                                    </button>
                                 </div>
+                                @if (isColabGpuConnected && aiVideo3dColabWanReady) {
+                                    <div class="ai-video-3d__cam-badge">
+                                        <mat-icon>memory</mat-icon>
+                                        <span>Colab GPU sẵn sàng ({{ colabGpuName || 'Tesla T4' }}) &middot; {{ aiVideo3dWanMode === 'fast_1_3b' ? '1.3B Siêu nhanh (100% VRAM)' : (aiVideo3dWanMode === 'turbo_14b' ? '14B LightX2V 4 bước + FP8' : '14B Nét tối đa') }}</span>
+                                    </div>
+                                } @else if (isColabGpuConnected && !aiVideo3dColabWanReady) {
+                                    <div class="ai-video-3d__warn">
+                                        Colab GPU ({{ colabGpuName || 'T4' }}) đang chạy bản cũ chưa có Wan 2.2 Animate. Vào Cài đặt &gt; Plugins &gt; Colab GPU bấm Dừng rồi Khởi chạy lại GPU.
+                                    </div>
+                                } @else {
+                                    <div class="ai-video-3d__warn">
+                                        Chưa kết nối Colab GPU. Bấm <strong>Bật Colab GPU</strong> ở trên (hoặc bật trong Cài đặt &gt; Plugins) — không cần API Mì Tôm AI.
+                                    </div>
+                                }
+                            } @else {
+                                @if (!aiVideo3dMitomEnabled) {
+                                    <div class="ai-video-3d__warn">
+                                        Mì Tôm AI chưa được bật trong Cài đặt. Vui lòng bật proxy Mì Tôm AI và chọn Model Video trước khi tạo.
+                                    </div>
+                                } @else {
+                                    <div class="ai-video-3d__model-bar">
+                                        <span class="ai-video-3d__model-label">Model Video đang bật</span>
+                                        <strong class="ai-video-3d__model-name" [title]="aiVideo3dConfiguredModel">{{ aiVideo3dConfiguredModel }}</strong>
+                                    </div>
+                                    @if (!aiVideo3dConfiguredSupportsRefVideo) {
+                                        <div class="ai-video-3d__warn">
+                                            Model {{ aiVideo3dConfiguredModel }} không hỗ trợ video tham chiếu (reference_video). Nên chọn Seedance 2.0/2.5 hoặc Kling Motion Control trong Cài đặt Mì Tôm AI để bám chuyển động 3D.
+                                        </div>
+                                    }
+                                }
                             }
-                        }
+                        </div>
 
                         <!-- Tóm tắt thành phần 3D đang có trên cảnh (đồ vật + hiệu ứng FX) -->
                         <div class="ai-video-3d__scene-summary">
@@ -1312,7 +1394,7 @@
                                                 <select
                                                     class="ai-video-3d__ref-select"
                                                     [(ngModel)]="img.targetKey"
-                                                    (ngModelChange)="scheduleSaveAiVideo3dState()"
+                                                    (ngModelChange)="onAiVideo3dRefTargetChanged()"
                                                     title="Chọn đồ vật 3D hoặc bối cảnh mà ảnh này sẽ đắp lên"
                                                 >
                                                     @for (p of aiVideo3dSceneProps; track p.id) {
@@ -1338,19 +1420,29 @@
                             }
                         </div>
 
-                        <!-- 2. Video chuyển động ghi từ Canvas 3D -->
+                        <!-- 2. Video chuyển động ghi từ Canvas 3D (MoCap 3D phân vùng khớp / Cảnh 3D gốc / DWPose 2D) -->
                         <div class="prop-texture-studio__sec">
                             <div class="prop-texture-studio__sec-head">
-                                <span>Video cảnh 3D (&#64;Video 1)</span>
-                                @if (aiVideo3dCapturedPreviewUrl) {
-                                    <div class="ai-video-3d__head-links">
+                                <span>{{ aiVideo3dCaptureStyle === 'dwpose' ? 'Khung xương DWPose 3D' : (aiVideo3dCaptureStyle === 'mocap_suit' ? 'Video MoCap 3D (@Video 1)' : 'Video cảnh 3D (@Video 1)') }}</span>
+                                <div class="ai-video-3d__head-links">
+                                    @if (aiVideo3dCaptureStyle === 'mocap_suit') {
                                         <button
                                             type="button"
                                             class="prop-texture-studio__link-btn"
-                                            title="Tải xuống bản ghi 3D MP4 gốc"
+                                            title="Bật/tắt xem trực tiếp mốc phân vùng tay/chân trái-phải và hướng mặt trước-sau trên canvas 3D"
+                                            (click)="toggleAiVideo3dMocapPreview()"
+                                        >
+                                            {{ aiVideo3dMocapPreviewOnCanvas ? 'Ẩn khớp 3D' : 'Xem khớp 3D' }}
+                                        </button>
+                                    }
+                                    @if (aiVideo3dCapturedPreviewUrl) {
+                                        <button
+                                            type="button"
+                                            class="prop-texture-studio__link-btn"
+                                            [title]="aiVideo3dCapturedIsDwpose ? 'Tải xuống video khung xương DWPose MP4' : 'Tải xuống bản ghi 3D MP4 gốc'"
                                             (click)="downloadCaptured3dMotionVideo()"
                                         >
-                                            Tải MP4 3D
+                                            {{ aiVideo3dCapturedIsDwpose ? 'Tải DWPose MP4' : 'Tải MP4 3D' }}
                                         </button>
                                         <button
                                             type="button"
@@ -1359,22 +1451,203 @@
                                         >
                                             Xóa bản ghi
                                         </button>
-                                    </div>
-                                }
+                                    }
+                                </div>
+                            </div>
+
+                            <div class="ai-video-3d__params-row">
+                                <button
+                                    type="button"
+                                    class="prop-texture-studio__uv-pill"
+                                    [class.prop-texture-studio__uv-pill--active]="aiVideo3dCaptureStyle === 'mocap_suit'"
+                                    title="Tối ưu cho Kling Motion Control & Seedance: phân màu tay/chân Phải (đỏ/cam) - Trái (xanh dương/cyan), đánh dấu mắt/mũi 3D, ngực trước trắng & lưng sau tối để không bao giờ nhầm khớp hay quay ngược"
+                                    (click)="setAiVideo3dCaptureStyle('mocap_suit')"
+                                >
+                                    MoCap 3D (Khớp rõ)
+                                </button>
+                                <button
+                                    type="button"
+                                    class="prop-texture-studio__uv-pill"
+                                    [class.prop-texture-studio__uv-pill--active]="aiVideo3dCaptureStyle === 'scene'"
+                                    title="Ghi trực tiếp hình ảnh mô hình 3D gốc + bóng đổ + FX trên canvas"
+                                    (click)="setAiVideo3dCaptureStyle('scene')"
+                                >
+                                    Cảnh 3D gốc
+                                </button>
+                                <button
+                                    type="button"
+                                    class="prop-texture-studio__uv-pill"
+                                    [class.prop-texture-studio__uv-pill--active]="aiVideo3dCaptureStyle === 'dwpose'"
+                                    title="Xuất trực tiếp khung xương 2D chuẩn màu OpenPose/DWPose (dành cho Colab Wan 2.2)"
+                                    (click)="setAiVideo3dCaptureStyle('dwpose')"
+                                >
+                                    DWPose 2D
+                                </button>
                             </div>
 
                             @if (aiVideo3dCapturedPreviewUrl) {
                                 <video
+                                    #aiVideo3dCapturedVideo
                                     class="ai-video-3d__video"
                                     [src]="aiVideo3dCapturedPreviewUrl"
                                     controls
                                     loop
                                     muted
                                     playsinline
+                                    (loadedmetadata)="onAiVideo3dCapturedMetadata($event)"
+                                    (timeupdate)="onAiVideo3dCapturedTimeUpdate($event)"
+                                    (play)="onAiVideo3dCapturedPlayState(true)"
+                                    (pause)="onAiVideo3dCapturedPlayState(false)"
                                 ></video>
+
+                                <!-- Thanh cắt đầu / cuối (Trim Start / End) trực tiếp trên player -->
+                                @if (aiVideo3dTrimDuration > 0.4) {
+                                    <div class="av3t">
+                                        <div class="av3t-hd">
+                                            <span class="av3t-ttl">
+                                                <mat-icon>content_cut</mat-icon>
+                                                Cắt đầu / cuối
+                                            </span>
+                                            <span
+                                                class="av3t-dur"
+                                                [class.warn]="aiVideo3dTrimSelectedDuration < 4"
+                                                [title]="aiVideo3dTrimSelectedDuration < 4 ? 'Seedance khuyến nghị tối thiểu 4 giây' : 'Độ dài đoạn giữ lại'"
+                                            >
+                                                Giữ: {{ aiVideo3dTrimSelectedDuration.toFixed(1) }}s / {{ aiVideo3dTrimDuration.toFixed(1) }}s
+                                            </span>
+                                        </div>
+
+                                        <div class="av3t-trk">
+                                            <div class="av3t-rail"></div>
+                                            <div class="av3t-dim l" [style.width.%]="aiVideo3dTrimStartPct"></div>
+                                            <div class="av3t-dim r" [style.width.%]="100 - aiVideo3dTrimEndPct"></div>
+                                            <div
+                                                class="av3t-act"
+                                                [style.left.%]="aiVideo3dTrimStartPct"
+                                                [style.width.%]="aiVideo3dTrimEndPct - aiVideo3dTrimStartPct"
+                                            ></div>
+                                            <div class="av3t-ph" [style.left.%]="aiVideo3dTrimPlayheadPct"></div>
+                                            <input
+                                                type="range"
+                                                class="av3t-rng"
+                                                [style.zIndex]="aiVideo3dTrimStart > aiVideo3dTrimDuration * 0.85 ? 5 : 3"
+                                                [min]="0"
+                                                [max]="aiVideo3dTrimDuration"
+                                                step="0.1"
+                                                [ngModel]="aiVideo3dTrimStart"
+                                                (ngModelChange)="onAiVideo3dTrimStartChange($event)"
+                                                [disabled]="aiVideo3dTrimBusy"
+                                                title="Kéo để chọn điểm bắt đầu"
+                                            />
+                                            <input
+                                                type="range"
+                                                class="av3t-rng end"
+                                                [style.zIndex]="4"
+                                                [min]="0"
+                                                [max]="aiVideo3dTrimDuration"
+                                                step="0.1"
+                                                [ngModel]="aiVideo3dTrimEnd"
+                                                (ngModelChange)="onAiVideo3dTrimEndChange($event)"
+                                                [disabled]="aiVideo3dTrimBusy"
+                                                title="Kéo để chọn điểm kết thúc"
+                                            />
+                                        </div>
+
+                                        <div class="av3t-ins">
+                                            <div class="av3t-fld">
+                                                <span>Đầu</span>
+                                                <input
+                                                    type="number"
+                                                    [min]="0"
+                                                    [max]="aiVideo3dTrimEnd"
+                                                    step="0.1"
+                                                    [ngModel]="aiVideo3dTrimStart"
+                                                    (change)="onAiVideo3dTrimStartChange($any($event.target).value)"
+                                                    [disabled]="aiVideo3dTrimBusy"
+                                                />
+                                                <button
+                                                    type="button"
+                                                    class="av3t-pin"
+                                                    title="Đặt điểm đầu tại vị trí đang phát"
+                                                    [disabled]="aiVideo3dTrimBusy"
+                                                    (click)="setAiVideo3dTrimMarkFromPlayhead('start')"
+                                                >
+                                                    <mat-icon>first_page</mat-icon>
+                                                </button>
+                                            </div>
+                                            <div class="av3t-fld">
+                                                <span>Cuối</span>
+                                                <input
+                                                    type="number"
+                                                    [min]="aiVideo3dTrimStart"
+                                                    [max]="aiVideo3dTrimDuration"
+                                                    step="0.1"
+                                                    [ngModel]="aiVideo3dTrimEnd"
+                                                    (change)="onAiVideo3dTrimEndChange($any($event.target).value)"
+                                                    [disabled]="aiVideo3dTrimBusy"
+                                                />
+                                                <button
+                                                    type="button"
+                                                    class="av3t-pin"
+                                                    title="Đặt điểm cuối tại vị trí đang phát"
+                                                    [disabled]="aiVideo3dTrimBusy"
+                                                    (click)="setAiVideo3dTrimMarkFromPlayhead('end')"
+                                                >
+                                                    <mat-icon>last_page</mat-icon>
+                                                </button>
+                                            </div>
+                                        </div>
+
+                                        <div class="av3t-acts">
+                                            <button
+                                                type="button"
+                                                class="av3t-btn"
+                                                [disabled]="aiVideo3dTrimBusy"
+                                                title="Phát lặp đoạn đã chọn"
+                                                (click)="toggleAiVideo3dTrimPreview()"
+                                            >
+                                                <mat-icon>{{ aiVideo3dTrimPlaying ? 'pause' : 'play_arrow' }}</mat-icon>
+                                                <span>{{ aiVideo3dTrimPlaying ? 'Tạm dừng' : 'Xem đoạn' }}</span>
+                                            </button>
+                                            <button
+                                                type="button"
+                                                class="av3t-btn ok"
+                                                [disabled]="aiVideo3dTrimBusy || aiVideo3dCapturing || aiVideo3dGenerating || !aiVideo3dTrimHasChanges"
+                                                title="Cắt tệp MP4 3D theo đoạn đã chọn"
+                                                (click)="applyTrimCaptured3dVideo()"
+                                            >
+                                                <mat-icon>{{ aiVideo3dTrimBusy ? 'hourglass_top' : 'content_cut' }}</mat-icon>
+                                                <span>{{ aiVideo3dTrimBusy ? 'Đang cắt...' : 'Cắt video' }}</span>
+                                            </button>
+                                            @if (aiVideo3dTrimHasChanges) {
+                                                <button
+                                                    type="button"
+                                                    class="av3t-btn sm"
+                                                    [disabled]="aiVideo3dTrimBusy"
+                                                    title="Đưa hai đầu cắt về toàn bộ video"
+                                                    (click)="resetAiVideo3dTrimRange()"
+                                                >
+                                                    <mat-icon>restart_alt</mat-icon>
+                                                </button>
+                                            } @else if (aiVideo3dCanRestoreUntrimmed) {
+                                                <button
+                                                    type="button"
+                                                    class="av3t-btn sm"
+                                                    [disabled]="aiVideo3dTrimBusy"
+                                                    title="Khôi phục bản video 3D gốc trước khi cắt"
+                                                    (click)="restoreUntrimmedCaptured3dVideo()"
+                                                >
+                                                    <mat-icon>undo</mat-icon>
+                                                </button>
+                                            }
+                                        </div>
+                                    </div>
+                                }
                             } @else {
                                 <div class="ai-video-3d__hint">
-                                    Ghi đồng bộ tất cả đồ vật 3D, bóng đổ và hiệu ứng FX (tuyết rơi, hạt...) thành video dẫn hướng cho Mì Tôm AI.
+                                    {{ aiVideo3dCaptureStyle === 'mocap_suit'
+                                        ? 'Tự phủ mốc MoCap 3D phân màu Phải (đỏ/cam) — Trái (xanh dương/cyan), mắt mũi 3D & vạch ngực trước/lưng sau khi ghi để Kling / Seedance bám khớp chuẩn nhất.'
+                                        : 'Ghi đồng bộ tất cả đồ vật 3D, bóng đổ và hiệu ứng FX (tuyết rơi, hạt...) thành video dẫn hướng cho Mì Tôm AI.' }}
                                 </div>
                             }
 
@@ -1563,7 +1836,7 @@
                                     (click)="capture3dMotionVideo()"
                                 >
                                     <mat-icon>{{ aiVideo3dCapturing ? 'fiber_manual_record' : 'videocam' }}</mat-icon>
-                                    <span>{{ aiVideo3dCapturing ? ('Đang ghi (' + aiVideo3dCaptureSec + '/' + aiVideo3dDuration + 's)...') : (aiVideo3dCapturedPreviewUrl ? 'Ghi lại 3D' : 'Ghi 3D (' + aiVideo3dDuration + 's)') }}</span>
+                                    <span>{{ aiVideo3dCapturing ? ('Đang ghi (' + aiVideo3dCaptureSec + '/' + aiVideo3dDuration + 's)...') : (aiVideo3dCaptureStyle === 'dwpose' ? (aiVideo3dCapturedPreviewUrl ? 'Ghi lại DWPose' : 'Ghi DWPose (' + aiVideo3dDuration + 's)') : (aiVideo3dCaptureStyle === 'mocap_suit' ? (aiVideo3dCapturedPreviewUrl ? 'Ghi lại MoCap 3D' : 'Ghi MoCap 3D (' + aiVideo3dDuration + 's)') : (aiVideo3dCapturedPreviewUrl ? 'Ghi lại 3D' : 'Ghi 3D (' + aiVideo3dDuration + 's)'))) }}</span>
                                 </button>
                                 <button
                                     type="button"
@@ -1592,15 +1865,27 @@
                         <!-- 3. Mô tả bối cảnh & thông số xuất Video -->
                         <div class="prop-texture-studio__sec">
                             <div class="prop-texture-studio__sec-head">
-                                <span>Bối cảnh & Thông số Video</span>
+                                <span>Prompt tạo video</span>
+                                @if (aiVideo3dRefImages.length > 0) {
+                                    <button
+                                        type="button"
+                                        class="prop-texture-studio__link-btn"
+                                        [disabled]="aiVideo3dPromptGenerating || aiVideo3dCapturing || aiVideo3dGenerating"
+                                        title="Dùng Vision AI soi chi tiết ảnh mẫu để viết prompt đắp da thịt 1:1 lên video 3D (không mô tả động tác thừa)"
+                                        (click)="applySuggestedAiVideo3dPrompt()"
+                                    >
+                                        {{ aiVideo3dPromptGenerating ? 'Đang tạo prompt...' : 'AI tạo prompt' }}
+                                    </button>
+                                }
                             </div>
 
                             <textarea
                                 class="prop-texture-studio__prompt"
-                                rows="3"
+                                rows="7"
+                                spellcheck="false"
                                 [(ngModel)]="aiVideo3dPrompt"
                                 (ngModelChange)="scheduleSaveAiVideo3dState()"
-                                placeholder="Mô tả bối cảnh & phong cách (tuỳ chọn): VD: Phố mùa đông buổi tối tuyết rơi nhẹ, ánh đèn ấm phản chiếu lên lon nước đang xoay và trang phục nhân vật, ánh sáng điện ảnh..."
+                                placeholder="Prompt đắp da thịt 1:1 từ ảnh mẫu lên video 3D (tự động tạo bằng Vision AI khi chọn ảnh mẫu)..."
                             ></textarea>
 
                             <div class="studio-lighting__sublabel">Tỷ lệ khung hình</div>
@@ -1720,17 +2005,39 @@
                     </div>
 
                     <div class="prop-texture-studio__foot">
-                        <button
-                            type="button"
-                            mat-flat-button
-                            color="primary"
-                            class="prop-texture-studio__btn-save w-full"
-                            [disabled]="aiVideo3dGenerating || aiVideo3dCapturing || !aiVideo3dMitomEnabled || (aiVideo3dRefImages.length === 0 && !aiVideo3dPrompt.trim())"
-                            (click)="generateAiVideoFrom3dMotion()"
-                        >
-                            <mat-icon>{{ aiVideo3dGenerating ? 'hourglass_top' : 'auto_awesome' }}</mat-icon>
-                            <span class="ml-2">{{ aiVideo3dGenerating ? 'Mì Tôm AI đang tạo Video...' : 'Tạo Video AI từ 3D' }}</span>
-                        </button>
+                        @if (aiVideo3dEngine === 'wan_colab') {
+                            <button
+                                type="button"
+                                mat-flat-button
+                                [color]="aiVideo3dGenerating ? 'warn' : 'primary'"
+                                class="prop-texture-studio__btn-save w-full"
+                                [style.background]="aiVideo3dGenerating ? 'rgba(248, 113, 113, 0.22)' : null"
+                                [style.border]="aiVideo3dGenerating ? '1px solid rgba(248, 113, 113, 0.55)' : null"
+                                [style.color]="aiVideo3dGenerating ? '#fecaca' : null"
+                                [disabled]="!aiVideo3dGenerating && (aiVideo3dCapturing || aiVideo3dRefImages.length === 0)"
+                                [title]="aiVideo3dGenerating ? 'Bấm để hủy tác vụ Wan 2.2 trên Colab GPU' : 'Đắp da thịt 1:1 bằng Wan 2.2 trên Colab GPU'"
+                                (click)="aiVideo3dGenerating ? cancelAiVideo3dWanColab() : generateAiVideoFrom3dMotion()"
+                            >
+                                <mat-icon>{{ aiVideo3dGenerating ? 'stop_circle' : 'auto_awesome' }}</mat-icon>
+                                <span class="ml-2">
+                                    {{ aiVideo3dGenerating
+                                        ? ('Wan 2.2 đang đắp da thịt (' + aiVideo3dWanProgress + '%) · Hủy')
+                                        : 'Tạo Video 1:1 (Colab Wan 2.2)' }}
+                                </span>
+                            </button>
+                        } @else {
+                            <button
+                                type="button"
+                                mat-flat-button
+                                color="primary"
+                                class="prop-texture-studio__btn-save w-full"
+                                [disabled]="aiVideo3dGenerating || aiVideo3dCapturing || !aiVideo3dMitomEnabled || (aiVideo3dRefImages.length === 0 && !aiVideo3dPrompt.trim())"
+                                (click)="generateAiVideoFrom3dMotion()"
+                            >
+                                <mat-icon>{{ aiVideo3dGenerating ? 'hourglass_top' : 'auto_awesome' }}</mat-icon>
+                                <span class="ml-2">{{ aiVideo3dGenerating ? 'Mì Tôm AI đang tạo Video...' : 'Tạo Video AI từ 3D' }}</span>
+                            </button>
+                        }
                     </div>
                 </div>
             }
@@ -2450,8 +2757,8 @@
                             >
                                 <span class="glb-bone-item__dot" [class.glb-bone-item__dot--skinned]="b.isSkinnedBone"></span>
                                 <span class="truncate flex-1 text-left" [title]="b.name">{{ b.label }}</span>
-                                @if (getKeyframesForBone(b.name).length > 0) {
-                                    <span class="glb-bone-item__kf-count">{{ getKeyframesForBone(b.name).length }}</span>
+                                @if (getKeyframeCountForBone(b.name) > 0) {
+                                    <span class="glb-bone-item__kf-count">{{ getKeyframeCountForBone(b.name) }}</span>
                                 }
                             </button>
                         }
@@ -2912,6 +3219,61 @@
                                         <span class="truncate max-w-[140px]">{{ aiMotionVideoName }} ({{ aiMotionVideoDuration }}s)</span>
                                         <button type="button" (click)="clearMotionVideo()" title="Gỡ video mẫu">&times;</button>
                                     </span>
+
+                                    <select
+                                        class="glb-ai-detail-select"
+                                        [(ngModel)]="aiMotionDetailLevel"
+                                        [disabled]="isDesigningAiMotion"
+                                        title="Độ chi tiết phân tích khung hình 3D từ video mẫu (càng chi tiết càng khớp động tác)"
+                                    >
+                                        <option value="standard">Chuẩn (12 FPS)</option>
+                                        <option value="high">Chi tiết cao (18 FPS)</option>
+                                        <option value="ultra">Siêu chi tiết (30 FPS · TTA x3)</option>
+                                    </select>
+
+                                    @if (aiMotionMocapSummary && !isDesigningAiMotion) {
+                                        <span class="glb-ai-mocap-badge" [title]="aiMotionLastEngine">
+                                            {{ aiMotionMocapSummary }}
+                                        </span>
+                                    }
+                                }
+
+                                <select
+                                    class="glb-ai-detail-select glb-ai-compute-select"
+                                    [(ngModel)]="aiMotionComputeMode"
+                                    (ngModelChange)="onAiMotionComputeModeChange()"
+                                    [disabled]="isDesigningAiMotion"
+                                    title="Chọn nơi xử lý CUDA 3D MoCap: Google Colab GPU T4 (Tensor Core 16GB VRAM) hoặc GPU/CPU cục bộ"
+                                >
+                                    <option value="auto">GPU: Tự động (Ưu tiên Colab)</option>
+                                    <option value="colab">GPU: Colab T4 (CUDA mạnh)</option>
+                                    <option value="local">GPU: Máy cục bộ</option>
+                                </select>
+
+                                @if (aiMotionComputeMode !== 'local') {
+                                    @if (isColabGpuConnected) {
+                                        <button
+                                            type="button"
+                                            class="glb-ai-colab-pill glb-ai-colab-pill--online"
+                                            (click)="refreshColabGpuStatus()"
+                                            [disabled]="isDesigningAiMotion"
+                                            title="Colab GPU đang kết nối và sẵn sàng xử lý 3D MoCap (bấm để kiểm tra lại)"
+                                        >
+                                            <span class="glb-ai-colab-dot"></span>
+                                            <span>Colab: {{ colabGpuName || 'Tesla T4' }}</span>
+                                        </button>
+                                    } @else {
+                                        <button
+                                            type="button"
+                                            class="glb-ai-colab-pill"
+                                            (click)="startColabGpuForMocap()"
+                                            [disabled]="isDesigningAiMotion || isColabGpuStarting"
+                                            title="Khởi chạy nhanh máy ảo Google Colab GPU T4 (CUDA Tensor Core) để phân tích 3D MoCap siêu nhanh"
+                                        >
+                                            <mat-icon class="icon-size-3.5" [class.animate-spin]="isColabGpuStarting">bolt</mat-icon>
+                                            <span>{{ isColabGpuStarting ? 'Đang bật T4...' : 'Bật Colab T4' }}</span>
+                                        </button>
+                                    }
                                 }
 
                                 <div class="glb-ai-motion-input-wrap">
@@ -3112,8 +3474,8 @@
                                                     [style.left.%]="(timelineCurrentTime / (timelineData.duration || 1)) * 100"
                                                 ></div>
 
-                                                <!-- Các điểm neo Keyframe hình thoi -->
-                                                @for (kf of getKeyframesForBone(boneName); track kf.id) {
+                                                <!-- Các điểm neo Keyframe hình thoi (tự tối ưu mật độ khi clip MoCap có hàng trăm mốc) -->
+                                                @for (kf of getVisibleTimelineDotsForBone(boneName); track kf.id) {
                                                     <div
                                                         class="glb-kf-diamond"
                                                         [class.glb-kf-diamond--active]="(kf.time - timelineCurrentTime) <= 0.05 && (timelineCurrentTime - kf.time) <= 0.05"

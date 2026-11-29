@@ -5,7 +5,7 @@
             <mat-icon class="icon-size-5 text-primary shrink-0" [svgIcon]="'feather:radio'"></mat-icon>
             <div class="min-w-0">
                 <h2 class="text-2xl font-bold leading-tight m-0">
-                    Tạo kịch bản Livestream sản phẩm Affiliate
+                    {{ isDemo ? 'Tạo kịch bản Livestream (Demo)' : 'Tạo kịch bản Livestream sản phẩm Affiliate' }}
                 </h2>
                 <div class="text-lg text-secondary leading-snug mt-0.5">
                     Mô tả công việc và thời lượng phát để tạo kịch bản chi tiết, sau đó kiểm thử trực tiếp trên Livestream Studio
@@ -26,11 +26,223 @@
     <!-- Scrollable Body -->
     <div class="flex-1 overflow-y-auto px-6 py-5 space-y-6">
         <!-- Thẻ thông tin sản phẩm đang chọn & toàn bộ hình ảnh sản phẩm -->
+        @if (isDemo) {
+            <div class="p-4 rounded-lg bg-gray-50 dark:bg-gray-800/60 border space-y-3">
+                <div class="grid grid-cols-1 md:grid-cols-3 gap-3">
+                    <mat-form-field
+                        class="md:col-span-2 w-full fuse-mat-dense fuse-mat-emphasized-affix"
+                        [subscriptSizing]="'dynamic'"
+                    >
+                        <mat-label>Tên sản phẩm / Chủ đề livestream (tùy chọn)</mat-label>
+                        <input
+                            matInput
+                            type="text"
+                            [(ngModel)]="product.product_name"
+                            [disabled]="isGeneratingScript || isGeneratingBackdrop || isPreparingPreview"
+                            placeholder="Để trống hoặc nhập tên sản phẩm / chủ đề bạn muốn livestream..."
+                        />
+                    </mat-form-field>
+                    <mat-form-field
+                        class="w-full fuse-mat-dense fuse-mat-emphasized-affix"
+                        [subscriptSizing]="'dynamic'"
+                    >
+                        <mat-label>Giá bán (VNĐ · tùy chọn)</mat-label>
+                        <input
+                            matInput
+                            type="number"
+                            min="0"
+                            [ngModel]="demoPriceInput"
+                            (ngModelChange)="onDemoPriceChange($event)"
+                            [disabled]="isGeneratingScript || isGeneratingBackdrop || isPreparingPreview"
+                            placeholder="Để trống hoặc nhập giá..."
+                        />
+                    </mat-form-field>
+                </div>
+
+                <div class="pt-2 border-t border-gray-200 dark:border-gray-700/70 space-y-2.5">
+                    <div class="flex flex-wrap items-center justify-between gap-2">
+                        <div class="flex flex-wrap items-center gap-2 text-lg">
+                            <span class="font-medium text-secondary">
+                                Hình ảnh sản phẩm ({{ productImages.length }})
+                            </span>
+                            @if (productImages.length === 0) {
+                                <span class="text-base text-secondary">
+                                    · Trống — bạn có thể tải ảnh sản phẩm lên sau
+                                </span>
+                            } @else if (productImages.length > 1) {
+                                <span class="text-base text-secondary hidden sm:inline">
+                                    · Bấm chọn ảnh làm sản phẩm chính khi tạo khung nền
+                                </span>
+                            }
+                        </div>
+                        <div class="flex items-center gap-1">
+                            <input
+                                #demoProductFileInput
+                                type="file"
+                                accept="image/*"
+                                multiple
+                                class="hidden"
+                                (change)="onDemoProductFilesSelected($event)"
+                            />
+                            <button
+                                type="button"
+                                mat-button
+                                [color]="'primary'"
+                                class="!px-2.5 !min-w-0 !h-9"
+                                (click)="demoProductFileInput.click()"
+                                [disabled]="isGeneratingScript || isGeneratingBackdrop || isPreparingPreview"
+                            >
+                                <mat-icon class="icon-size-4" [svgIcon]="'feather:upload'"></mat-icon>
+                                <span class="ml-1.5">Tải ảnh sản phẩm lên</span>
+                            </button>
+                        </div>
+                    </div>
+
+                    @if (productImages.length > 0) {
+                        <div class="product-gallery-slider flex items-center gap-1.5">
+                            @if (productImages.length > 1) {
+                                <button
+                                    type="button"
+                                    class="product-gallery-nav-btn shrink-0"
+                                    (click)="scrollProductGallery(demoGalleryTrack, -1)"
+                                    matTooltip="Ảnh trước"
+                                    aria-label="Ảnh trước"
+                                >
+                                    <mat-icon class="icon-size-4" [svgIcon]="'feather:chevron-left'"></mat-icon>
+                                </button>
+                            }
+                            <div
+                                #demoGalleryTrack
+                                class="product-gallery-track flex-1 flex flex-nowrap items-center gap-2.5 overflow-x-auto scroll-smooth py-0.5 min-w-0"
+                            >
+                                @for (imgUrl of productImages; track imgUrl + '_' + idx; let idx = $index) {
+                                    <div
+                                        class="product-gallery-item relative w-32 h-32 rounded-lg overflow-hidden bg-white dark:bg-gray-900 cursor-pointer shrink-0 group"
+                                        [class.is-selected]="imgUrl === (selectedProductImageUrl || product.image_url)"
+                                        (click)="selectProductImage(imgUrl)"
+                                        [matTooltip]="'Ảnh sản phẩm #' + (idx + 1) + ' · Bấm để chọn làm ảnh chính'"
+                                    >
+                                        <img
+                                            [src]="imgUrl"
+                                            [alt]="'Ảnh sản phẩm #' + (idx + 1)"
+                                            class="w-full h-full object-cover border-0"
+                                        />
+                                        <span class="product-gallery-index">#{{ idx + 1 }}</span>
+                                        @if (imgUrl === (selectedProductImageUrl || product.image_url)) {
+                                            <span class="product-gallery-check">
+                                                <mat-icon class="icon-size-3.5" [svgIcon]="'feather:check-circle'"></mat-icon>
+                                            </span>
+                                        }
+                                        <button
+                                            type="button"
+                                            class="product-gallery-remove opacity-0 group-hover:opacity-100 transition-opacity"
+                                            (click)="removeDemoProductImage(idx, $event)"
+                                            matTooltip="Xóa ảnh sản phẩm này"
+                                            aria-label="Xóa ảnh sản phẩm này"
+                                        >
+                                            <mat-icon class="icon-size-3.5" [svgIcon]="'feather:trash-2'"></mat-icon>
+                                        </button>
+                                        <button
+                                            type="button"
+                                            class="product-gallery-zoom opacity-0 group-hover:opacity-100 transition-opacity"
+                                            (click)="openImageLightbox(imgUrl, $event)"
+                                            matTooltip="Xem ảnh lớn"
+                                        >
+                                            <mat-icon class="icon-size-3.5" [svgIcon]="'feather:eye'"></mat-icon>
+                                        </button>
+                                    </div>
+                                }
+                            </div>
+                            @if (productImages.length > 1) {
+                                <button
+                                    type="button"
+                                    class="product-gallery-nav-btn shrink-0"
+                                    (click)="scrollProductGallery(demoGalleryTrack, 1)"
+                                    matTooltip="Ảnh tiếp theo"
+                                    aria-label="Ảnh tiếp theo"
+                                >
+                                    <mat-icon class="icon-size-4" [svgIcon]="'feather:chevron-right'"></mat-icon>
+                                </button>
+                            }
+                        </div>
+                    }
+
+                    <!-- Mô tả & Chi tiết sản phẩm do AI Agent phân tích ở chế độ Demo -->
+                    @if (hasProductDetailContent) {
+                        <div class="pt-2 border-t border-gray-200/80 dark:border-gray-700/60 space-y-2">
+                            <button
+                                type="button"
+                                class="flex items-center justify-between w-full text-left text-lg font-medium text-primary hover:underline bg-transparent border-0 p-0 cursor-pointer"
+                                (click)="toggleProductDetailPanel()"
+                            >
+                                <span>
+                                    Mô tả &amp; Chi tiết sản phẩm (AI Agent)
+                                    @if (productAttributes.length > 0) {
+                                        <span class="text-base font-normal text-secondary ml-1">
+                                            · {{ productAttributes.length }} thuộc tính · Đã nạp vào ngữ cảnh kịch bản
+                                        </span>
+                                    }
+                                </span>
+                                <span class="text-base text-secondary shrink-0">
+                                    {{ showProductDetailPanel ? 'Thu gọn' : 'Xem chi tiết' }}
+                                </span>
+                            </button>
+
+                            @if (showProductDetailPanel) {
+                                <div class="p-3 rounded-md bg-white dark:bg-gray-900 border space-y-3 text-lg">
+                                    @if (productDescription) {
+                                        <div class="space-y-1">
+                                            <div class="font-semibold text-base uppercase tracking-wide text-secondary">
+                                                Mô tả sản phẩm
+                                            </div>
+                                            <div class="text-secondary whitespace-pre-line max-h-44 overflow-y-auto leading-relaxed">
+                                                {{ productDescription }}
+                                            </div>
+                                        </div>
+                                    }
+
+                                    @if (productVariations.length > 0) {
+                                        <div class="space-y-1">
+                                            <div class="font-semibold text-base uppercase tracking-wide text-secondary">
+                                                Phân loại / Phiên bản
+                                            </div>
+                                            @for (v of productVariations; track v.name + '_' + $index) {
+                                                <div>
+                                                    <span class="font-medium">{{ v.name }}:</span>
+                                                    <span class="text-secondary ml-1">{{ v.options.join(', ') }}</span>
+                                                </div>
+                                            }
+                                        </div>
+                                    }
+
+                                    @if (productAttributes.length > 0) {
+                                        <div class="space-y-1.5">
+                                            <div class="font-semibold text-base uppercase tracking-wide text-secondary">
+                                                Chi tiết sản phẩm
+                                            </div>
+                                            <div class="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-1">
+                                                @for (attr of productAttributes; track attr.name + '_' + $index) {
+                                                    <div class="flex gap-1.5 min-w-0">
+                                                        <span class="text-secondary shrink-0">{{ attr.name }}:</span>
+                                                        <span class="font-medium truncate" [title]="attr.value">{{ attr.value }}</span>
+                                                    </div>
+                                                }
+                                            </div>
+                                        </div>
+                                    }
+                                </div>
+                            }
+                        </div>
+                    }
+                </div>
+            </div>
+        } @else {
         <div class="p-4 rounded-lg bg-gray-50 dark:bg-gray-800/60 border space-y-3">
             <div class="flex items-center gap-4">
                 <img
                     [src]="selectedProductImageUrl || product.image_url || './assets/images/logo/favicon.svg'"
                     [alt]="product.product_name"
+                    referrerpolicy="no-referrer"
                     class="w-20 h-20 rounded-lg object-cover shrink-0 border-0 cursor-pointer"
                     (click)="openImageLightbox(selectedProductImageUrl || product.image_url)"
                     matTooltip="Bấm để xem ảnh lớn"
@@ -102,9 +314,13 @@
                                 </span>
                             }
                             @if (isLoadingProductImages) {
-                                <span class="text-base text-primary font-medium">Đang tải ảnh & chi tiết từ Shopee...</span>
+                                <span class="text-base text-primary font-medium">
+                                    Đang tải ảnh, giá &amp; chi tiết từ {{ isTiktokProduct ? 'TikTok Shop' : 'Shopee' }}...
+                                </span>
                             } @else if (isCapturingFromWebTools) {
-                                <span class="text-base text-primary font-medium">Đang chờ trang Shopee trên Web Tools tải xong...</span>
+                                <span class="text-base text-primary font-medium">
+                                    Đang chờ trang {{ isTiktokProduct ? 'TikTok Shop' : 'Shopee' }} trên Web Tools tải xong...
+                                </span>
                             }
                         </div>
                         @if (isElectronEnv) {
@@ -116,11 +332,19 @@
                                     class="!px-2.5 !min-w-0 !h-9"
                                     (click)="openProductInWebToolsAndCapture()"
                                     [disabled]="isLoadingProductImages"
-                                    matTooltip="Mở trang sản phẩm Shopee trên Web Tools để tự động lấy đủ ảnh gallery, Chi tiết sản phẩm và Mô tả sản phẩm"
+                                    [matTooltip]="
+                                        isTiktokProduct
+                                            ? 'Mở trang sản phẩm TikTok Shop trên Web Tools để tự động lấy đủ ảnh gallery, giá bán, chi tiết và mô tả sản phẩm'
+                                            : 'Mở trang sản phẩm Shopee trên Web Tools để tự động lấy đủ ảnh gallery, Chi tiết sản phẩm và Mô tả sản phẩm'
+                                    "
                                 >
                                     <mat-icon class="icon-size-3.5" [svgIcon]="'feather:external-link'"></mat-icon>
                                     <span class="ml-1.5">
-                                        {{ isCapturingFromWebTools ? 'Đang lấy từ Shopee...' : 'Lấy đủ ảnh & chi tiết từ Shopee' }}
+                                        {{
+                                            isCapturingFromWebTools
+                                                ? ('Đang lấy từ ' + (isTiktokProduct ? 'TikTok Shop' : 'Shopee') + '...')
+                                                : ('Lấy đủ ảnh & chi tiết từ ' + (isTiktokProduct ? 'TikTok Shop' : 'Shopee'))
+                                        }}
                                     </span>
                                 </button>
                                 <button
@@ -153,36 +377,73 @@
                         }
                     </div>
 
-                    <div class="flex flex-wrap items-center gap-2">
-                        @for (imgUrl of productImages; track imgUrl + '_' + idx; let idx = $index) {
-                            <div
-                                class="product-gallery-item relative w-16 h-16 rounded-md overflow-hidden bg-white dark:bg-gray-900 cursor-pointer shrink-0 group"
-                                [class.is-selected]="imgUrl === (selectedProductImageUrl || product.image_url)"
-                                (click)="selectProductImage(imgUrl)"
-                                [matTooltip]="'Ảnh sản phẩm #' + (idx + 1) + ' · Bấm để chọn làm ảnh chính'"
+                    <div class="product-gallery-slider flex items-center gap-1.5">
+                        @if (productImages.length > 1) {
+                            <button
+                                type="button"
+                                class="product-gallery-nav-btn shrink-0"
+                                (click)="scrollProductGallery(productGalleryTrack, -1)"
+                                matTooltip="Ảnh trước"
+                                aria-label="Ảnh trước"
                             >
-                                <img
-                                    [src]="imgUrl"
-                                    [alt]="product.product_name + ' #' + (idx + 1)"
-                                    class="w-full h-full object-cover border-0"
-                                    loading="lazy"
-                                    onerror="this.src = './assets/images/logo/favicon.svg'"
-                                />
-                                <span class="product-gallery-index">#{{ idx + 1 }}</span>
-                                @if (imgUrl === (selectedProductImageUrl || product.image_url)) {
-                                    <span class="product-gallery-check">
-                                        <mat-icon class="icon-size-3" [svgIcon]="'feather:check-circle'"></mat-icon>
-                                    </span>
-                                }
-                                <button
-                                    type="button"
-                                    class="product-gallery-zoom opacity-0 group-hover:opacity-100 transition-opacity"
-                                    (click)="openImageLightbox(imgUrl, $event)"
-                                    matTooltip="Xem ảnh lớn"
+                                <mat-icon class="icon-size-4" [svgIcon]="'feather:chevron-left'"></mat-icon>
+                            </button>
+                        }
+                        <div
+                            #productGalleryTrack
+                            class="product-gallery-track flex-1 flex flex-nowrap items-center gap-2.5 overflow-x-auto scroll-smooth py-0.5 min-w-0"
+                        >
+                            @for (imgUrl of productImages; track imgUrl + '_' + idx; let idx = $index) {
+                                <div
+                                    class="product-gallery-item relative w-32 h-32 rounded-lg overflow-hidden bg-white dark:bg-gray-900 cursor-pointer shrink-0 group"
+                                    [class.is-selected]="imgUrl === (selectedProductImageUrl || product.image_url)"
+                                    (click)="selectProductImage(imgUrl)"
+                                    [matTooltip]="'Ảnh sản phẩm #' + (idx + 1) + ' · Bấm để chọn làm ảnh chính'"
                                 >
-                                    <mat-icon class="icon-size-3" [svgIcon]="'feather:eye'"></mat-icon>
-                                </button>
-                            </div>
+                                    <img
+                                        [src]="imgUrl"
+                                        [alt]="product.product_name + ' #' + (idx + 1)"
+                                        referrerpolicy="no-referrer"
+                                        class="w-full h-full object-cover border-0"
+                                        loading="lazy"
+                                        onerror="this.src = './assets/images/logo/favicon.svg'"
+                                    />
+                                    <span class="product-gallery-index">#{{ idx + 1 }}</span>
+                                    @if (imgUrl === (selectedProductImageUrl || product.image_url)) {
+                                        <span class="product-gallery-check">
+                                            <mat-icon class="icon-size-3.5" [svgIcon]="'feather:check-circle'"></mat-icon>
+                                        </span>
+                                    }
+                                    <button
+                                        type="button"
+                                        class="product-gallery-remove opacity-0 group-hover:opacity-100 transition-opacity"
+                                        (click)="removeProductImage(idx, $event)"
+                                        matTooltip="Xóa ảnh sản phẩm này"
+                                        aria-label="Xóa ảnh sản phẩm này"
+                                    >
+                                        <mat-icon class="icon-size-3.5" [svgIcon]="'feather:trash-2'"></mat-icon>
+                                    </button>
+                                    <button
+                                        type="button"
+                                        class="product-gallery-zoom opacity-0 group-hover:opacity-100 transition-opacity"
+                                        (click)="openImageLightbox(imgUrl, $event)"
+                                        matTooltip="Xem ảnh lớn"
+                                    >
+                                        <mat-icon class="icon-size-3.5" [svgIcon]="'feather:eye'"></mat-icon>
+                                    </button>
+                                </div>
+                            }
+                        </div>
+                        @if (productImages.length > 1) {
+                            <button
+                                type="button"
+                                class="product-gallery-nav-btn shrink-0"
+                                (click)="scrollProductGallery(productGalleryTrack, 1)"
+                                matTooltip="Ảnh tiếp theo"
+                                aria-label="Ảnh tiếp theo"
+                            >
+                                <mat-icon class="icon-size-4" [svgIcon]="'feather:chevron-right'"></mat-icon>
+                            </button>
                         }
                     </div>
 
@@ -254,6 +515,7 @@
                 </div>
             }
         </div>
+        }
 
         <!-- Phần 1: Mô tả công việc & Thời lượng livestream -->
         <div class="space-y-4">
@@ -523,7 +785,11 @@
                         }
                     </button>
                     <span class="text-lg text-secondary">
-                        Ảnh sản phẩm gốc luôn được tự động kết hợp để dựng khung nền {{ aspectRatio }}.
+                        @if (isDemo && productImages.length === 0) {
+                            Đính kèm ảnh tham chiếu dựng khung nền {{ aspectRatio }}.
+                        } @else {
+                            Ảnh sản phẩm gốc luôn được tự động kết hợp để dựng khung nền {{ aspectRatio }}.
+                        }
                     </span>
                 </div>
                 <div class="flex flex-wrap items-center gap-3">
@@ -824,7 +1090,7 @@
                                         class="btn-save-draft w-full"
                                         (click)="downloadBackdropImage()"
                                         [disabled]="isGeneratingBackdrop"
-                                        matTooltip="Tải ảnh khung nền về máy để làm video"
+                                        matTooltip="Lưu ảnh khung nền vào đúng thư mục lưu trữ sản phẩm Affiliate để làm video"
                                     >
                                         <mat-icon class="icon-size-4" [svgIcon]="'feather:download'"></mat-icon>
                                         <span class="ml-1.5">Tải về</span>
@@ -1455,6 +1721,7 @@
                                 <img
                                     [src]="imgUrl"
                                     [alt]="product.product_name + ' #' + (idx + 1)"
+                                    referrerpolicy="no-referrer"
                                     class="w-full h-full object-cover border-0"
                                     loading="lazy"
                                     onerror="this.src = './assets/images/logo/favicon.svg'"
@@ -1465,6 +1732,15 @@
                                         <mat-icon class="icon-size-3" [svgIcon]="'feather:check-circle'"></mat-icon>
                                     </span>
                                 }
+                                <button
+                                    type="button"
+                                    class="product-gallery-remove opacity-0 group-hover:opacity-100 transition-opacity"
+                                    (click)="removeProductImageByUrl(imgUrl, $event)"
+                                    matTooltip="Xóa ảnh sản phẩm này"
+                                    aria-label="Xóa ảnh sản phẩm này"
+                                >
+                                    <mat-icon class="icon-size-3" [svgIcon]="'feather:trash-2'"></mat-icon>
+                                </button>
                                 <button
                                     type="button"
                                     class="product-gallery-zoom opacity-0 group-hover:opacity-100 transition-opacity"
@@ -1502,26 +1778,67 @@
         </div>
     }
 
-    <!-- Lightbox xem ảnh sản phẩm kích thước lớn -->
+    <!-- Lightbox xem ảnh sản phẩm kích thước lớn (slide Prev / Next) -->
     @if (previewLightboxUrl) {
         <div
             class="fixed inset-0 z-[1200] bg-black/80 backdrop-blur-sm flex items-center justify-center p-6"
             (click)="closeImageLightbox()"
         >
-            <div class="relative max-w-3xl max-h-[85vh] flex items-center justify-center" (click)="$event.stopPropagation()">
-                <img
-                    [src]="previewLightboxUrl"
-                    alt="Xem ảnh sản phẩm"
-                    class="max-w-full max-h-[82vh] rounded-xl shadow-2xl object-contain bg-black"
-                />
-                <button
-                    type="button"
-                    class="ref-remove-btn !w-9 !h-9 !-top-3 !-right-3"
-                    (click)="closeImageLightbox()"
-                    matTooltip="Đóng xem ảnh"
-                >
-                    <mat-icon class="icon-size-5" [svgIcon]="'feather:x'"></mat-icon>
-                </button>
+            <div class="relative flex items-center justify-center gap-4 max-w-[92vw] max-h-[88vh]" (click)="$event.stopPropagation()">
+                @if (previewLightboxImages.length > 1) {
+                    <button
+                        type="button"
+                        class="lightbox-nav-btn shrink-0"
+                        (click)="navigateImageLightbox(-1, $event)"
+                        matTooltip="Ảnh trước (←)"
+                        aria-label="Ảnh trước"
+                    >
+                        <mat-icon class="icon-size-6" [svgIcon]="'feather:chevron-left'"></mat-icon>
+                    </button>
+                }
+                <div class="relative max-w-3xl max-h-[85vh] flex items-center justify-center">
+                    <img
+                        [src]="previewLightboxUrl"
+                        referrerpolicy="no-referrer"
+                        alt="Xem ảnh sản phẩm"
+                        class="max-w-full max-h-[82vh] rounded-xl shadow-2xl object-contain bg-black"
+                    />
+                    @if (previewLightboxImages.length > 1 && previewLightboxIndex >= 0) {
+                        <span class="lightbox-counter">
+                            #{{ previewLightboxIndex + 1 }} / {{ previewLightboxImages.length }}
+                        </span>
+                    }
+                    @if (canDeleteCurrentLightboxImage) {
+                        <button
+                            type="button"
+                            class="lightbox-delete-btn"
+                            (click)="removeCurrentLightboxImage($event)"
+                            matTooltip="Xóa bỏ ảnh sản phẩm này"
+                        >
+                            <mat-icon class="icon-size-4" [svgIcon]="'feather:trash-2'"></mat-icon>
+                            <span>Xóa ảnh này</span>
+                        </button>
+                    }
+                    <button
+                        type="button"
+                        class="ref-remove-btn !w-9 !h-9 !-top-3 !-right-3"
+                        (click)="closeImageLightbox()"
+                        matTooltip="Đóng xem ảnh (Esc)"
+                    >
+                        <mat-icon class="icon-size-5" [svgIcon]="'feather:x'"></mat-icon>
+                    </button>
+                </div>
+                @if (previewLightboxImages.length > 1) {
+                    <button
+                        type="button"
+                        class="lightbox-nav-btn shrink-0"
+                        (click)="navigateImageLightbox(1, $event)"
+                        matTooltip="Ảnh tiếp theo (→)"
+                        aria-label="Ảnh tiếp theo"
+                    >
+                        <mat-icon class="icon-size-6" [svgIcon]="'feather:chevron-right'"></mat-icon>
+                    </button>
+                }
             </div>
         </div>
     }

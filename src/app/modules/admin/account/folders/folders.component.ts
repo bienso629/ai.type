@@ -1,7 +1,7 @@
-import { ChangeDetectionStrategy, ChangeDetectorRef, Component, OnInit } from '@angular/core';
+import { ChangeDetectionStrategy, ChangeDetectorRef, Component, ElementRef, HostListener, OnInit, TemplateRef, ViewChild } from '@angular/core';
 import { HttpClient } from '@angular/common/http';
 import { DomSanitizer, SafeUrl } from '@angular/platform-browser';
-import { MatDialog } from '@angular/material/dialog';
+import { MatDialog, MatDialogRef } from '@angular/material/dialog';
 import { firstValueFrom } from 'rxjs';
 import { ToastrService } from 'ngx-toastr';
 import * as uuid from 'uuid';
@@ -9,6 +9,8 @@ import { FuseConfirmationService } from '@fuse/services/confirmation';
 import { N8nService } from 'app/_services/n8n.service';
 import { MultiAccountService } from 'app/_services/multi-account.service';
 import { ProjectStoreService } from 'app/_services/project-store.service';
+import { PdfTextService } from 'app/_services/pdf-text.service';
+import { GenaiService } from 'app/genai.service';
 import { getSettings } from 'app/_services/user-settings.service';
 import { HelperService } from 'app/helper.service';
 import { VideoTimelineDialogComponent } from 'app/modules/admin/content/ai-tts/tools/video-timeline-dialog.component';
@@ -68,6 +70,36 @@ export interface WorkspaceBreadcrumbItem {
     isCurrent: boolean;
 }
 
+export interface FolderPromptResult {
+    id: string;
+    name: string;
+    path: string;
+    isDirectory: boolean;
+    sourceItems: WorkspaceTreeNode[];
+    status: 'pending' | 'scanning' | 'generating' | 'done' | 'error';
+    statusText: string;
+    fileStatsText: string;
+    totalFilesScanned: number;
+    summary: string;
+    recommendedDurationSec?: number;
+    prompt: string;
+    error?: string;
+    savedFilePath?: string;
+    savedFileName?: string;
+    loadedFromCache?: boolean;
+    isSaving?: boolean;
+    referenceImagePaths?: string[];
+    previewImageDataUrl?: string;
+    previewImageName?: string;
+    previewImagePath?: string;
+    videoStatus?: 'idle' | 'pending' | 'generating' | 'done' | 'error';
+    videoStatusText?: string;
+    videoPath?: string;
+    videoFileName?: string;
+    videoPreviewSafeUrl?: SafeUrl;
+    videoError?: string;
+}
+
 @Component({
     selector: 'app-workspace-folders',
     standalone: false,
@@ -76,10 +108,52 @@ export interface WorkspaceBreadcrumbItem {
     changeDetection: ChangeDetectionStrategy.OnPush
 })
 export class WorkspaceFoldersComponent implements OnInit {
+    @ViewChild('tableWrapRef') tableWrapRef?: ElementRef<HTMLElement>;
+    @ViewChild('promptGeneratorDialog') promptGeneratorDialog?: TemplateRef<any>;
+
     isLoadingRoots = false;
     treeRoots: WorkspaceTreeNode[] = [];
     selectedNode: WorkspaceTreeNode | null = null;
     currentDirItems: WorkspaceTreeNode[] = [];
+
+    // Multi-select bảng danh sách bằng chuột (kéo vùng marquee, Ctrl/Shift+Click, checkbox)
+    selectedTablePaths = new Set<string>();
+    private _lastSelectionAnchorIndex = -1;
+    isMarqueeActive = false;
+    marqueeRect: { left: number; top: number; width: number; height: number } | null = null;
+    private _isPointerDown = false;
+    private _marqueeMoved = false;
+    private _suppressNextClick = false;
+    private _marqueeStartClientX = 0;
+    private _marqueeStartClientY = 0;
+    private _marqueeStartContentX = 0;
+    private _marqueeStartContentY = 0;
+    private _marqueeInitialSelection = new Set<string>();
+    isBulkDeleting = false;
+
+    // Tạo prompt & tạo video nhanh bằng AI Agent cho các thư mục/tệp đã chọn
+    readonly promptDurationSliderMin = 3;
+    readonly promptDurationSliderMax = 30;
+    promptDurationMin = 5;
+    promptDurationMax = 15;
+    promptAspectRatio: '9:16' | '16:9' | '1:1' | '3:4' | '4:3' = '9:16';
+    readonly promptAspectRatioOptions: Array<{
+        value: '9:16' | '16:9' | '1:1' | '3:4' | '4:3';
+        label: string;
+        promptDesc: string;
+    }> = [
+        { value: '9:16', label: '9:16 (Dọc)', promptDesc: 'khung hình dọc 9:16 (chuẩn Reels/TikTok/Shorts)' },
+        { value: '16:9', label: '16:9 (Ngang)', promptDesc: 'khung hình ngang 16:9 (chuẩn YouTube/điện ảnh)' },
+        { value: '1:1', label: '1:1 (Vuông)', promptDesc: 'khung hình vuông 1:1' },
+        { value: '3:4', label: '3:4 (Dọc)', promptDesc: 'khung hình dọc 3:4' },
+        { value: '4:3', label: '4:3 (Ngang)', promptDesc: 'khung hình ngang 4:3' }
+    ];
+    isGeneratingPrompts = false;
+    isGeneratingQuickVideos = false;
+    private _promptGenAborted = false;
+    private _videoGenAborted = false;
+    promptResults: FolderPromptResult[] = [];
+    private _promptDialogRef: MatDialogRef<any> | null = null;
 
     searchQuery = '';
     activeCategoryFilter: string = 'all';
@@ -151,7 +225,9 @@ export class WorkspaceFoldersComponent implements OnInit {
         private _multiAccountService: MultiAccountService,
         private _helperService: HelperService,
         private _dialog: MatDialog,
-        private _projectStore: ProjectStoreService
+        private _projectStore: ProjectStoreService,
+        private _genaiService: GenaiService,
+        private _pdfTextService: PdfTextService
     ) {}
 
     private get _electron(): any {
@@ -468,8 +544,12 @@ export class WorkspaceFoldersComponent implements OnInit {
             event.stopPropagation();
         }
         const isSameFile = !node.isDirectory && this.selectedNode?.path === node.path && !!this.previewData;
+        const isDirChanged = this.selectedNode?.path !== node.path;
         this.selectedNode = node;
         this.cancelInlineAction();
+        if (isDirChanged || !node.isDirectory) {
+            this.clearTableSelection(false);
+        }
 
         if (node.isDirectory) {
             this.previewData = null;
@@ -502,12 +582,1418 @@ export class WorkspaceFoldersComponent implements OnInit {
     }
 
     async openChildFromTable(item: WorkspaceTreeNode): Promise<void> {
+        this.clearTableSelection(false);
         if (item.isDirectory && this.selectedNode) {
             this.selectedNode.expanded = true;
             await this.toggleNodeExpand(item, true);
             await this.selectNode(item);
         } else {
             await this.selectNode(item);
+        }
+    }
+
+    // ── Multi-select bằng chuột (Marquee drag-select, Ctrl/Shift+Click, Checkbox, Phím tắt) ──
+
+    get selectedTableItems(): WorkspaceTreeNode[] {
+        if (this.selectedTablePaths.size === 0) return [];
+        return this.filteredCurrentDirItems.filter(item => this.selectedTablePaths.has(item.path));
+    }
+
+    get selectedTableTotalSize(): number {
+        return this.selectedTableItems.reduce((sum, item) => sum + (item.isDirectory ? 0 : (item.size || 0)), 0);
+    }
+
+    get isAllTableItemsSelected(): boolean {
+        const items = this.filteredCurrentDirItems;
+        return items.length > 0 && items.every(item => this.selectedTablePaths.has(item.path));
+    }
+
+    get isSomeTableItemsSelected(): boolean {
+        const items = this.filteredCurrentDirItems;
+        if (items.length === 0) return false;
+        const count = items.filter(item => this.selectedTablePaths.has(item.path)).length;
+        return count > 0 && count < items.length;
+    }
+
+    isTableItemSelected(item: WorkspaceTreeNode): boolean {
+        return !!item && this.selectedTablePaths.has(item.path);
+    }
+
+    clearTableSelection(triggerDetect = true): void {
+        if (this.selectedTablePaths.size === 0 && this._lastSelectionAnchorIndex === -1) return;
+        this.selectedTablePaths = new Set<string>();
+        this._lastSelectionAnchorIndex = -1;
+        if (triggerDetect) {
+            this._cdr.markForCheck();
+        }
+    }
+
+    selectAllTableItems(): void {
+        const next = new Set<string>();
+        for (const item of this.filteredCurrentDirItems) {
+            next.add(item.path);
+        }
+        this.selectedTablePaths = next;
+        this._lastSelectionAnchorIndex = this.filteredCurrentDirItems.length > 0 ? 0 : -1;
+        this._cdr.markForCheck();
+    }
+
+    toggleSelectAllTableItems(): void {
+        if (this.isAllTableItemsSelected) {
+            this.clearTableSelection();
+        } else {
+            this.selectAllTableItems();
+        }
+    }
+
+    onRowCheckboxClick(item: WorkspaceTreeNode, index: number, event: MouseEvent): void {
+        event.stopPropagation();
+        const items = this.filteredCurrentDirItems;
+        if (event.shiftKey && this._lastSelectionAnchorIndex >= 0 && this._lastSelectionAnchorIndex < items.length) {
+            const next = new Set<string>(this.selectedTablePaths);
+            const start = Math.min(this._lastSelectionAnchorIndex, index);
+            const end = Math.max(this._lastSelectionAnchorIndex, index);
+            for (let i = start; i <= end; i++) {
+                next.add(items[i].path);
+            }
+            this.selectedTablePaths = next;
+        } else {
+            const next = new Set<string>(this.selectedTablePaths);
+            if (next.has(item.path)) {
+                next.delete(item.path);
+            } else {
+                next.add(item.path);
+            }
+            this.selectedTablePaths = next;
+            this._lastSelectionAnchorIndex = index;
+        }
+        this._cdr.markForCheck();
+    }
+
+    async onTableRowClick(item: WorkspaceTreeNode, index: number, event: MouseEvent): Promise<void> {
+        if (this._suppressNextClick) {
+            event.preventDefault();
+            event.stopPropagation();
+            return;
+        }
+
+        const items = this.filteredCurrentDirItems;
+
+        if (event.shiftKey) {
+            event.preventDefault();
+            const anchor = this._lastSelectionAnchorIndex >= 0 && this._lastSelectionAnchorIndex < items.length
+                ? this._lastSelectionAnchorIndex
+                : 0;
+            const next = (event.ctrlKey || event.metaKey)
+                ? new Set<string>(this.selectedTablePaths)
+                : new Set<string>();
+            const start = Math.min(anchor, index);
+            const end = Math.max(anchor, index);
+            for (let i = start; i <= end; i++) {
+                next.add(items[i].path);
+            }
+            this.selectedTablePaths = next;
+            if (this._lastSelectionAnchorIndex < 0) {
+                this._lastSelectionAnchorIndex = anchor;
+            }
+            this._cdr.markForCheck();
+            return;
+        }
+
+        if (event.ctrlKey || event.metaKey) {
+            event.preventDefault();
+            const next = new Set<string>(this.selectedTablePaths);
+            if (next.has(item.path)) {
+                next.delete(item.path);
+            } else {
+                next.add(item.path);
+            }
+            this.selectedTablePaths = next;
+            this._lastSelectionAnchorIndex = index;
+            this._cdr.markForCheck();
+            return;
+        }
+
+        // Nếu đang có danh sách chọn nhiều: bấm đơn vào 1 dòng sẽ chọn riêng dòng đó (nhấp đúp để mở)
+        if (this.selectedTablePaths.size > 0) {
+            this.selectedTablePaths = new Set<string>([item.path]);
+            this._lastSelectionAnchorIndex = index;
+            this._cdr.markForCheck();
+            return;
+        }
+
+        await this.openChildFromTable(item);
+    }
+
+    onTableWrapMouseDown(event: MouseEvent): void {
+        if (event.button !== 0 || !this.selectedNode?.isDirectory) return;
+        const target = event.target as HTMLElement | null;
+        if (!target) return;
+        if (target.closest('button, input, a, mat-checkbox, .ws-table__actions, .ws-table__check-cell, thead')) {
+            return;
+        }
+
+        const container = this.tableWrapRef?.nativeElement;
+        if (!container) return;
+
+        const rect = container.getBoundingClientRect();
+        this._isPointerDown = true;
+        this._marqueeMoved = false;
+        this._marqueeStartClientX = event.clientX;
+        this._marqueeStartClientY = event.clientY;
+        this._marqueeStartContentX = event.clientX - rect.left + container.scrollLeft;
+        this._marqueeStartContentY = event.clientY - rect.top + container.scrollTop;
+        this._marqueeInitialSelection = (event.ctrlKey || event.metaKey || event.shiftKey)
+            ? new Set<string>(this.selectedTablePaths)
+            : new Set<string>();
+    }
+
+    @HostListener('window:mousemove', ['$event'])
+    onWindowMouseMove(event: MouseEvent): void {
+        if (!this._isPointerDown) return;
+        const container = this.tableWrapRef?.nativeElement;
+        if (!container) {
+            this._isPointerDown = false;
+            return;
+        }
+
+        const dx = event.clientX - this._marqueeStartClientX;
+        const dy = event.clientY - this._marqueeStartClientY;
+        if (!this._marqueeMoved && Math.hypot(dx, dy) < 5) {
+            return;
+        }
+
+        if (!this._marqueeMoved) {
+            this._marqueeMoved = true;
+            this.isMarqueeActive = true;
+        }
+
+        const rect = container.getBoundingClientRect();
+
+        // Cuộn tự động nhẹ khi kéo chuột sát mép trên/dưới bảng
+        const edgeThreshold = 32;
+        if (event.clientY < rect.top + edgeThreshold) {
+            container.scrollTop = Math.max(0, container.scrollTop - 16);
+        } else if (event.clientY > rect.bottom - edgeThreshold) {
+            container.scrollTop += 16;
+        }
+
+        const clampedClientX = Math.max(rect.left, Math.min(rect.right, event.clientX));
+        const clampedClientY = Math.max(rect.top, Math.min(rect.bottom, event.clientY));
+        const curContentX = clampedClientX - rect.left + container.scrollLeft;
+        const curContentY = clampedClientY - rect.top + container.scrollTop;
+
+        const left = Math.min(this._marqueeStartContentX, curContentX);
+        const top = Math.min(this._marqueeStartContentY, curContentY);
+        const width = Math.abs(curContentX - this._marqueeStartContentX);
+        const height = Math.abs(curContentY - this._marqueeStartContentY);
+        this.marqueeRect = { left, top, width, height };
+
+        const mLeft = rect.left + left - container.scrollLeft;
+        const mTop = rect.top + top - container.scrollTop;
+        const mRight = mLeft + width;
+        const mBottom = mTop + height;
+
+        const nextSelected = new Set<string>(this._marqueeInitialSelection);
+        const rows = container.querySelectorAll('tbody tr[data-item-path]');
+        let lastMatchedIdx = -1;
+        rows.forEach((rowEl, idx) => {
+            const r = rowEl.getBoundingClientRect();
+            const intersects = r.right >= mLeft && r.left <= mRight && r.bottom >= mTop && r.top <= mBottom;
+            if (intersects) {
+                const itemPath = rowEl.getAttribute('data-item-path');
+                if (itemPath) {
+                    nextSelected.add(itemPath);
+                    lastMatchedIdx = idx;
+                }
+            }
+        });
+
+        this.selectedTablePaths = nextSelected;
+        if (lastMatchedIdx >= 0) {
+            this._lastSelectionAnchorIndex = lastMatchedIdx;
+        }
+        this._cdr.markForCheck();
+    }
+
+    @HostListener('window:mouseup', ['$event'])
+    onWindowMouseUp(event: MouseEvent): void {
+        if (!this._isPointerDown) return;
+        this._isPointerDown = false;
+
+        if (this._marqueeMoved) {
+            this._marqueeMoved = false;
+            this.isMarqueeActive = false;
+            this.marqueeRect = null;
+            this._suppressNextClick = true;
+            setTimeout(() => {
+                this._suppressNextClick = false;
+            }, 0);
+            this._cdr.markForCheck();
+            return;
+        }
+
+        // Bấm vào vùng trống bên ngoài các dòng bảng -> bỏ chọn
+        const target = event.target as HTMLElement | null;
+        if (
+            target &&
+            this.tableWrapRef?.nativeElement?.contains(target) &&
+            !target.closest('tbody tr') &&
+            !(event.ctrlKey || event.metaKey || event.shiftKey) &&
+            this.selectedTablePaths.size > 0
+        ) {
+            this.clearTableSelection();
+        }
+    }
+
+    @HostListener('window:keydown', ['$event'])
+    onWindowKeyDown(event: KeyboardEvent): void {
+        if (!this.selectedNode?.isDirectory || this.inlineActionMode !== 'none') return;
+        const active = document.activeElement as HTMLElement | null;
+        if (active && (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA' || active.isContentEditable)) {
+            return;
+        }
+
+        if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'a') {
+            if (this.filteredCurrentDirItems.length > 0) {
+                event.preventDefault();
+                this.selectAllTableItems();
+            }
+            return;
+        }
+
+        if (event.key === 'Escape' && this.selectedTablePaths.size > 0) {
+            event.preventDefault();
+            this.clearTableSelection();
+            return;
+        }
+
+        if (
+            (event.key === 'Delete' || (event.key === 'Backspace' && event.metaKey)) &&
+            this.selectedTablePaths.size > 0 &&
+            !this.isBulkDeleting
+        ) {
+            event.preventDefault();
+            this.deleteSelectedTableItems();
+        }
+    }
+
+    async copySelectedPaths(): Promise<void> {
+        const items = this.selectedTableItems;
+        if (items.length === 0) return;
+        try {
+            await navigator.clipboard.writeText(items.map(i => i.path).join('\n'));
+            this._toastr.info(`Đã sao chép ${items.length} đường dẫn vào bộ nhớ tạm.`);
+        } catch (_) {}
+    }
+
+    deleteSelectedTableItems(): void {
+        const items = this.selectedTableItems.filter(i => !i.isRoot);
+        if (items.length === 0 || !this._electron?.invoke || this.isBulkDeleting) return;
+
+        const confirmRef = this._confirmationService.open({
+            title: `Xóa ${items.length} mục đã chọn`,
+            message: `Bạn có chắc chắn muốn chuyển ${items.length} mục đã chọn vào thùng rác không?`,
+            icon: { name: 'delete_outline', color: 'warn' },
+            actions: {
+                confirm: { label: `Xóa (${items.length})` },
+                cancel: { label: 'Hủy' }
+            },
+            dismissible: true
+        });
+
+        confirmRef.afterClosed().subscribe(async (result) => {
+            if (result !== 'confirmed') return;
+            this.isBulkDeleting = true;
+            this._cdr.markForCheck();
+
+            let deletedCount = 0;
+            let failedCount = 0;
+            try {
+                for (const item of items) {
+                    try {
+                        const res = await this._electron.invoke('workspace:delete-item', { itemPath: item.path });
+                        if (res?.success) {
+                            deletedCount++;
+                        } else {
+                            failedCount++;
+                        }
+                    } catch {
+                        failedCount++;
+                    }
+                }
+
+                this.clearTableSelection(false);
+                if (this.selectedNode?.isDirectory) {
+                    await this.loadNodeChildren(this.selectedNode);
+                    this.currentDirItems = this.selectedNode.children || [];
+                } else {
+                    await this.loadWorkspaceRoots(false);
+                }
+
+                if (deletedCount > 0 && failedCount === 0) {
+                    this._toastr.success(`Đã xóa ${deletedCount} mục vào thùng rác.`);
+                } else if (deletedCount > 0) {
+                    this._toastr.warning(`Đã xóa ${deletedCount} mục, ${failedCount} mục không thể xóa.`);
+                } else {
+                    this._toastr.error('Không thể xóa các mục đã chọn.');
+                }
+            } finally {
+                this.isBulkDeleting = false;
+                this._cdr.markForCheck();
+            }
+        });
+    }
+
+    // ── AI Agent tạo prompt gợi ý video theo nội dung từng thư mục ──
+
+    onPromptDurationRangeChange(): void {
+        let minVal = Math.round(Number(this.promptDurationMin) || this.promptDurationSliderMin);
+        let maxVal = Math.round(Number(this.promptDurationMax) || this.promptDurationSliderMax);
+        minVal = Math.max(this.promptDurationSliderMin, Math.min(this.promptDurationSliderMax, minVal));
+        maxVal = Math.max(this.promptDurationSliderMin, Math.min(this.promptDurationSliderMax, maxVal));
+        if (minVal > maxVal) {
+            const tmp = minVal;
+            minVal = maxVal;
+            maxVal = tmp;
+        }
+        this.promptDurationMin = minVal;
+        this.promptDurationMax = maxVal;
+        this._cdr.markForCheck();
+    }
+
+    get completedPromptCount(): number {
+        return this.promptResults.filter(r => r.status === 'done' && !!r.prompt?.trim()).length;
+    }
+
+    get completedQuickVideoCount(): number {
+        return this.promptResults.filter(r => r.videoStatus === 'done').length;
+    }
+
+    get pendingQuickVideoCount(): number {
+        return this.promptResults.filter(
+            r => r.status === 'done' && !!r.prompt?.trim() && r.videoStatus !== 'done'
+        ).length;
+    }
+
+    get activeVideoModelLabel(): string {
+        return this._genaiService.umodelverseVideoModel || 'doubao-seedance-2-5-260628-global';
+    }
+
+    stopPromptGeneration(): void {
+        this._promptGenAborted = true;
+        this.isGeneratingPrompts = false;
+        this._cdr.markForCheck();
+    }
+
+    stopQuickVideoGeneration(): void {
+        this._videoGenAborted = true;
+        this.isGeneratingQuickVideos = false;
+        for (const job of this.promptResults) {
+            if (job.videoStatus === 'pending') {
+                job.videoStatus = 'idle';
+                job.videoStatusText = '';
+            }
+        }
+        this._cdr.markForCheck();
+    }
+
+    closePromptDialog(): void {
+        this._promptGenAborted = true;
+        this._videoGenAborted = true;
+        if (this._promptDialogRef) {
+            this._promptDialogRef.close();
+            this._promptDialogRef = null;
+        }
+    }
+
+    async generatePromptsForSelectedItems(): Promise<void> {
+        const selected = this.selectedTableItems;
+        if (selected.length === 0 || this.isGeneratingPrompts) return;
+        if (!this._electron?.invoke) {
+            this._toastr.warning('Tính năng đọc tệp thư mục yêu cầu chạy trên ứng dụng Desktop.');
+            return;
+        }
+
+        this.onPromptDurationRangeChange();
+
+        // Tách từng thư mục đã chọn thành 1 tác vụ riêng; các tệp lẻ (nếu có chọn) gom chung thành 1 nhóm
+        const jobs: FolderPromptResult[] = [];
+        const selectedDirs = selected.filter(i => i.isDirectory);
+        const selectedFiles = selected.filter(i => !i.isDirectory);
+
+        for (const dir of selectedDirs) {
+            jobs.push({
+                id: `prompt-${uuid.v4()}`,
+                name: dir.name,
+                path: dir.path,
+                isDirectory: true,
+                sourceItems: [dir],
+                status: 'pending',
+                statusText: 'Đang chờ quét thư mục...',
+                fileStatsText: '',
+                totalFilesScanned: 0,
+                summary: '',
+                prompt: ''
+            });
+        }
+
+        if (selectedFiles.length > 0) {
+            const parentDir = this.selectedNode;
+            jobs.push({
+                id: `prompt-${uuid.v4()}`,
+                name: selectedFiles.length === 1
+                    ? selectedFiles[0].name
+                    : `${parentDir?.name || 'Tệp đã chọn'} (${selectedFiles.length} tệp)`,
+                path: parentDir?.path || selectedFiles[0].parentPath || '',
+                isDirectory: false,
+                sourceItems: selectedFiles,
+                status: 'pending',
+                statusText: 'Đang chờ đọc tệp...',
+                fileStatsText: '',
+                totalFilesScanned: 0,
+                summary: '',
+                prompt: ''
+            });
+        }
+
+        if (jobs.length === 0) return;
+
+        this.promptResults = jobs;
+        this.isGeneratingPrompts = true;
+        this._promptGenAborted = false;
+        this._cdr.markForCheck();
+
+        if (this.promptGeneratorDialog) {
+            this._promptDialogRef = this._dialog.open(this.promptGeneratorDialog, {
+                width: '900px',
+                maxWidth: '94vw',
+                maxHeight: '88vh',
+                disableClose: false,
+                panelClass: 'custom-dialog-bulk'
+            });
+            this._promptDialogRef.afterClosed().subscribe(() => {
+                this._promptGenAborted = true;
+                this._videoGenAborted = true;
+                this._promptDialogRef = null;
+            });
+        }
+
+        try {
+            const maxPromptWorkers = Math.min(4, this.promptResults.length);
+            let cursor = 0;
+            const runWorker = async (): Promise<void> => {
+                while (cursor < this.promptResults.length) {
+                    if (this._promptGenAborted) return;
+                    const job = this.promptResults[cursor++];
+                    if (!job) continue;
+                    await this._runSingleFolderPromptJob(job, false);
+                }
+            };
+            await Promise.all(Array.from({ length: maxPromptWorkers }, () => runWorker()));
+        } finally {
+            this.isGeneratingPrompts = false;
+            this._cdr.markForCheck();
+        }
+    }
+
+    async regenerateSingleFolderPrompt(job: FolderPromptResult): Promise<void> {
+        if (!job || this.isGeneratingPrompts) return;
+        this.isGeneratingPrompts = true;
+        this._promptGenAborted = false;
+        this._cdr.markForCheck();
+        try {
+            await this._runSingleFolderPromptJob(job, true);
+        } finally {
+            this.isGeneratingPrompts = false;
+            this._cdr.markForCheck();
+        }
+    }
+
+    private _buildLocalMediaSafeUrl(filePath: string): SafeUrl {
+        const normalized = (filePath || '').replace(/\\/g, '/');
+        const mediaUrl = normalized.startsWith('/') ? `media://${normalized}` : `media:///${normalized}`;
+        return this._sanitizer.bypassSecurityTrustUrl(mediaUrl);
+    }
+
+    private async _collectFilesInDirectory(
+        dirPath: string,
+        relativePrefix = '',
+        depth = 0,
+        maxDepth = 3,
+        maxFiles = 80
+    ): Promise<Array<{ name: string; relPath: string; path: string; ext: string; category: string; size: number; mtimeMs: number }>> {
+        if (depth > maxDepth || !this._electron?.invoke) return [];
+        const collected: Array<{ name: string; relPath: string; path: string; ext: string; category: string; size: number; mtimeMs: number }> = [];
+        try {
+            const res = await this._electron.invoke('workspace:list-dir', { dirPath });
+            if (!res?.success || !Array.isArray(res.items)) return [];
+
+            for (const entry of res.items) {
+                if (collected.length >= maxFiles) break;
+                const name = entry?.name || '';
+                if (!name || name.startsWith('.') || name === 'Thumbs.db' || name === 'desktop.ini') continue;
+                const relPath = relativePrefix ? `${relativePrefix}/${name}` : name;
+
+                if (entry.isDirectory) {
+                    const nested = await this._collectFilesInDirectory(
+                        entry.path,
+                        relPath,
+                        depth + 1,
+                        maxDepth,
+                        maxFiles - collected.length
+                    );
+                    collected.push(...nested);
+                } else {
+                    collected.push({
+                        name,
+                        relPath,
+                        path: entry.path,
+                        ext: (entry.ext || '').toLowerCase(),
+                        category: entry.category || 'other',
+                        size: entry.size || 0,
+                        mtimeMs: entry.mtimeMs || 0
+                    });
+                }
+            }
+        } catch (err) {
+            console.warn('[FolderPrompt] Lỗi duyệt thư mục:', dirPath, err);
+        }
+        return collected;
+    }
+
+    private _findExistingPromptFile(
+        files: Array<{ name: string; relPath: string; path: string; ext: string; category: string; size: number; mtimeMs: number }>
+    ): { name: string; relPath: string; path: string; ext: string; category: string; size: number; mtimeMs: number } | null {
+        const textFiles = files.filter(f => f.ext === '.txt' || f.ext === '.md');
+        if (textFiles.length === 0) return null;
+
+        const directDefault = textFiles.find(f => !f.relPath.includes('/') && f.name.toLowerCase() === 'prompt_video.txt');
+        if (directDefault) return directDefault;
+
+        const nestedDefault = textFiles.find(f => f.name.toLowerCase() === 'prompt_video.txt');
+        if (nestedDefault) return nestedDefault;
+
+        const directNamedPrompt = textFiles
+            .filter(f => !f.relPath.includes('/') && /prompt|promtp/i.test(f.name))
+            .sort((a, b) => (b.mtimeMs || 0) - (a.mtimeMs || 0));
+        if (directNamedPrompt.length > 0) return directNamedPrompt[0];
+
+        return null;
+    }
+
+    private _findExistingResultVideo(
+        files: Array<{ name: string; relPath: string; path: string; ext: string; category: string; size: number; mtimeMs: number }>
+    ): { name: string; relPath: string; path: string; ext: string; category: string; size: number; mtimeMs: number } | null {
+        const vidFiles = files.filter(f => f.category === 'video');
+        if (vidFiles.length === 0) return null;
+
+        // Ưu tiên tệp video kết quả do tính năng Tạo video nhanh sinh ra ngay trong thư mục (mới nhất)
+        const directGenerated = vidFiles
+            .filter(f => !f.relPath.includes('/') && /^video_.+_\d+\./i.test(f.name))
+            .sort((a, b) => (b.mtimeMs || 0) - (a.mtimeMs || 0));
+        if (directGenerated.length > 0) return directGenerated[0];
+
+        const directVideoPrefix = vidFiles
+            .filter(f => !f.relPath.includes('/') && /^video_/i.test(f.name))
+            .sort((a, b) => (b.mtimeMs || 0) - (a.mtimeMs || 0));
+        if (directVideoPrefix.length > 0) return directVideoPrefix[0];
+
+        const directAnyVideo = vidFiles
+            .filter(f => !f.relPath.includes('/'))
+            .sort((a, b) => (b.mtimeMs || 0) - (a.mtimeMs || 0));
+        if (directAnyVideo.length > 0) return directAnyVideo[0];
+
+        return [...vidFiles].sort((a, b) => (b.mtimeMs || 0) - (a.mtimeMs || 0))[0] || null;
+    }
+
+    private _pickPreviewSketchImage(
+        imgFiles: Array<{ name: string; relPath: string; path: string; ext: string; category: string; size: number; mtimeMs: number }>
+    ): { name: string; relPath: string; path: string; ext: string; category: string; size: number; mtimeMs: number } | null {
+        if (imgFiles.length === 0) return null;
+        // Ưu tiên Ảnh phác họa / storyboard / preview nếu có đặt tên rõ ràng
+        const sketchNamed = imgFiles
+            .filter(f => /sketch|phac[_ -]?hoa|phác[_ -]?họa|storyboard|preview|cover/i.test(f.name))
+            .sort((a, b) => {
+                const aRoot = a.relPath.includes('/') ? 1 : 0;
+                const bRoot = b.relPath.includes('/') ? 1 : 0;
+                if (aRoot !== bRoot) return aRoot - bRoot;
+                return (b.mtimeMs || 0) - (a.mtimeMs || 0) || (b.size || 0) - (a.size || 0);
+            });
+        if (sketchNamed.length > 0) return sketchNamed[0];
+
+        // Fallback: ảnh đại diện chất lượng tốt nhất (dung lượng lớn nhất) trong thư mục
+        const sortedBySize = [...imgFiles].sort((a, b) => (b.size || 0) - (a.size || 0));
+        return sortedBySize[0] || null;
+    }
+
+    private async _loadPreviewImageForJob(
+        job: FolderPromptResult,
+        imgFiles: Array<{ name: string; relPath: string; path: string; ext: string; category: string; size: number; mtimeMs: number }>
+    ): Promise<void> {
+        const picked = this._pickPreviewSketchImage(imgFiles);
+        if (!picked || !this._electron?.invoke) {
+            job.previewImageDataUrl = undefined;
+            job.previewImageName = undefined;
+            job.previewImagePath = undefined;
+            return;
+        }
+        try {
+            const prevRes = await this._electron.invoke('workspace:preview-item', { itemPath: picked.path });
+            if (prevRes?.success && prevRes.dataUrl) {
+                job.previewImageDataUrl = String(prevRes.dataUrl);
+                job.previewImageName = picked.name;
+                job.previewImagePath = picked.path;
+            }
+        } catch (err) {
+            console.warn('[FolderPrompt] Không thể nạp ảnh phác họa:', picked.path, err);
+        }
+    }
+
+    private _base64ToFile(base64: string, fileName: string, mimeType: string): File {
+        const binary = atob(base64);
+        const bytes = new Uint8Array(binary.length);
+        for (let i = 0; i < binary.length; i++) {
+            bytes[i] = binary.charCodeAt(i);
+        }
+        return new File([bytes], fileName, { type: mimeType });
+    }
+
+    private _parseFolderPromptReply(rawText: string): { summary: string; recommendedDurationSec?: number; prompt: string } {
+        const cleaned = (rawText || '')
+            .replace(/<think>[\s\S]*?<\/think>/gi, '')
+            .trim();
+        const withoutFence = cleaned
+            .replace(/^```(?:json)?\s*/i, '')
+            .replace(/\s*```$/i, '')
+            .trim();
+
+        const candidates = [withoutFence];
+        const firstBrace = withoutFence.indexOf('{');
+        const lastBrace = withoutFence.lastIndexOf('}');
+        if (firstBrace >= 0 && lastBrace > firstBrace) {
+            candidates.push(withoutFence.slice(firstBrace, lastBrace + 1));
+        }
+
+        for (const cand of candidates) {
+            try {
+                const parsed = JSON.parse(cand);
+                if (parsed && typeof parsed === 'object' && typeof parsed.prompt === 'string' && parsed.prompt.trim()) {
+                    const dur = Number(parsed.recommendedDurationSec);
+                    return {
+                        summary: String(parsed.summary || '').trim(),
+                        recommendedDurationSec: Number.isFinite(dur) && dur >= 3 ? Math.round(dur) : undefined,
+                        prompt: parsed.prompt.trim()
+                    };
+                }
+            } catch {
+                // try next candidate
+            }
+        }
+
+        return {
+            summary: '',
+            recommendedDurationSec: Math.round((this.promptDurationMin + this.promptDurationMax) / 2),
+            prompt: withoutFence
+        };
+    }
+
+    private async _runSingleFolderPromptJob(job: FolderPromptResult, forceRegenerate = false): Promise<void> {
+        job.status = 'scanning';
+        job.error = undefined;
+        job.loadedFromCache = false;
+        job.statusText = 'Đang quét danh sách tệp bên trong...';
+        this._cdr.markForCheck();
+
+        try {
+            let files: Array<{ name: string; relPath: string; path: string; ext: string; category: string; size: number; mtimeMs: number }> = [];
+            if (job.isDirectory) {
+                files = await this._collectFilesInDirectory(job.path);
+            } else {
+                files = job.sourceItems.map(item => ({
+                    name: item.name,
+                    relPath: item.name,
+                    path: item.path,
+                    ext: (item.ext || '').toLowerCase(),
+                    category: item.category || 'other',
+                    size: item.size || 0,
+                    mtimeMs: item.mtimeMs || 0
+                }));
+            }
+
+            job.totalFilesScanned = files.length;
+            const imgFiles = files.filter(f => f.category === 'image');
+            const vidFiles = files.filter(f => f.category === 'video');
+            const audFiles = files.filter(f => f.category === 'audio');
+            const docOrTextFiles = files.filter(f =>
+                f.category === 'code' ||
+                f.category === 'document' ||
+                ['.txt', '.md', '.json', '.csv', '.srt', '.vtt', '.html', '.xml', '.yml', '.yaml', '.pdf', '.docx'].includes(f.ext)
+            );
+
+            const statParts: string[] = [];
+            if (imgFiles.length > 0) statParts.push(`${imgFiles.length} ảnh`);
+            if (vidFiles.length > 0) statParts.push(`${vidFiles.length} video`);
+            if (docOrTextFiles.length > 0) statParts.push(`${docOrTextFiles.length} tài liệu/văn bản`);
+            if (audFiles.length > 0) statParts.push(`${audFiles.length} âm thanh`);
+            const otherCount = Math.max(0, files.length - imgFiles.length - vidFiles.length - docOrTextFiles.length - audFiles.length);
+            if (otherCount > 0) statParts.push(`${otherCount} tệp khác`);
+            job.fileStatsText = files.length > 0
+                ? `${files.length} tệp (${statParts.join(', ')})`
+                : 'Thư mục trống';
+
+            const sortedImgFiles = [...imgFiles].sort((a, b) => (b.size || 0) - (a.size || 0));
+            job.referenceImagePaths = sortedImgFiles.map(im => im.path);
+            this._cdr.markForCheck();
+
+            if (this._promptGenAborted) return;
+
+            // Nếu đã có sẵn file prompt + video kết quả (hoặc prompt có sẵn) thì nạp thẳng ra dialog, không gọi AI tạo lại
+            const existingPromptFile = this._findExistingPromptFile(files);
+            const existingVideoFile = this._findExistingResultVideo(files);
+
+            if (!forceRegenerate && existingPromptFile) {
+                try {
+                    const prevPromptRes = await this._electron.invoke('workspace:preview-item', { itemPath: existingPromptFile.path });
+                    const existingPromptText = prevPromptRes?.success && prevPromptRes.type === 'text'
+                        ? String(prevPromptRes.content || '').trim()
+                        : '';
+
+                    if (existingPromptText) {
+                        job.prompt = existingPromptText;
+                        job.savedFilePath = existingPromptFile.path;
+                        job.savedFileName = existingPromptFile.name;
+                        job.loadedFromCache = true;
+                        job.summary = '';
+
+                        if (existingVideoFile) {
+                            job.videoPath = existingVideoFile.path;
+                            job.videoFileName = existingVideoFile.name;
+                            job.videoPreviewSafeUrl = this._buildLocalMediaSafeUrl(existingVideoFile.path);
+                            job.videoStatus = 'done';
+                            job.videoStatusText = `Video kết quả có sẵn: ${existingVideoFile.name}`;
+                            job.videoError = undefined;
+                            job.status = 'done';
+                            job.statusText = 'Đã có prompt & video kết quả';
+                        } else {
+                            await this._loadPreviewImageForJob(job, imgFiles);
+                            job.status = 'done';
+                            job.statusText = 'Đã có sẵn prompt';
+                        }
+                        this._cdr.markForCheck();
+                        return;
+                    }
+                } catch (cacheErr) {
+                    console.warn('[FolderPrompt] Lỗi đọc prompt có sẵn, chuyển sang tạo mới bằng AI:', cacheErr);
+                }
+            }
+
+            // Nạp ảnh phác họa / ảnh đại diện để hiển thị bên trái prompt (khi chưa có video kết quả)
+            await this._loadPreviewImageForJob(job, imgFiles);
+
+            // Đọc chi tiết nội dung từng nhóm tệp để Agent hiểu sâu nội dung thư mục
+            const textExcerpts: string[] = [];
+            const inlineParts: any[] = [];
+            let totalTextChars = 0;
+            const MAX_TEXT_BUDGET = 14000;
+
+            // 1. Đọc các tệp văn bản / tài liệu (ưu tiên không đọc đè file prompt_video.txt cũ nếu có)
+            const readableDocs = docOrTextFiles
+                .filter(f => f.name.toLowerCase() !== 'prompt_video.txt')
+                .slice(0, 8);
+            for (const f of readableDocs) {
+                if (this._promptGenAborted || totalTextChars >= MAX_TEXT_BUDGET) break;
+                job.statusText = `Đang đọc nội dung: ${f.name}...`;
+                this._cdr.markForCheck();
+
+                try {
+                    if (f.ext === '.pdf' || f.ext === '.docx') {
+                        const b64Res = await this._electron.invoke('read-file-base64', { filePath: f.path });
+                        if (b64Res?.success && b64Res.base64) {
+                            const mime = f.ext === '.pdf'
+                                ? 'application/pdf'
+                                : 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+                            const fileObj = this._base64ToFile(b64Res.base64, f.name, mime);
+                            const processed = await this._pdfTextService.processFileAttachment(fileObj);
+                            if (processed.textSection) {
+                                const slice = processed.textSection.slice(0, Math.min(3500, MAX_TEXT_BUDGET - totalTextChars));
+                                textExcerpts.push(slice);
+                                totalTextChars += slice.length;
+                            }
+                            for (const p of (processed.inlineParts || []).slice(0, 2)) {
+                                if (inlineParts.length < 10) {
+                                    inlineParts.push({ inlineData: { mimeType: p.mimeType, data: p.data } });
+                                }
+                            }
+                        }
+                    } else {
+                        const prevRes = await this._electron.invoke('workspace:preview-item', { itemPath: f.path });
+                        if (prevRes?.success && prevRes.type === 'text' && prevRes.content) {
+                            const snippet = String(prevRes.content).trim().slice(0, Math.min(3000, MAX_TEXT_BUDGET - totalTextChars));
+                            if (snippet) {
+                                textExcerpts.push(`--- TỆP: ${f.relPath} ---\n${snippet}`);
+                                totalTextChars += snippet.length;
+                            }
+                        }
+                    }
+                } catch (docErr) {
+                    console.warn('[FolderPrompt] Bỏ qua lỗi đọc tài liệu:', f.path, docErr);
+                }
+            }
+
+            // 2. Đọc tối đa 6 ảnh đại diện (ưu tiên ảnh dung lượng lớn / độ phân giải cao)
+            for (const img of sortedImgFiles.slice(0, 6)) {
+                if (this._promptGenAborted || inlineParts.length >= 10) break;
+                job.statusText = `Đang xem ảnh: ${img.name}...`;
+                this._cdr.markForCheck();
+                try {
+                    const prevRes = await this._electron.invoke('workspace:preview-item', { itemPath: img.path });
+                    if (prevRes?.success && prevRes.dataUrl) {
+                        const match = String(prevRes.dataUrl).match(/^data:(image\/[^;]+);base64,(.+)$/i);
+                        if (match && match[2]) {
+                            inlineParts.push({
+                                fileName: img.name,
+                                inlineData: { mimeType: match[1], data: match[2] }
+                            });
+                        }
+                    }
+                } catch (imgErr) {
+                    console.warn('[FolderPrompt] Bỏ qua lỗi đọc ảnh:', img.path, imgErr);
+                }
+            }
+
+            // 3. Nếu có video và còn slot hình ảnh, thử trích xuất tối đa 3 khung hình đại diện từ 1-2 video
+            for (const vid of vidFiles.slice(0, 2)) {
+                if (this._promptGenAborted || inlineParts.length >= 10) break;
+                job.statusText = `Đang trích xuất khung hình video: ${vid.name}...`;
+                this._cdr.markForCheck();
+                try {
+                    const vidRes = await this._electron.invoke('analyze-video-local', {
+                        url: vid.path,
+                        extractInterval: 4
+                    });
+                    if (vidRes?.success) {
+                        if (Array.isArray(vidRes.frames) && vidRes.frames.length > 0) {
+                            const maxFrames = Math.min(3, 10 - inlineParts.length);
+                            const step = Math.max(1, Math.floor(vidRes.frames.length / maxFrames));
+                            for (let k = 0; k < vidRes.frames.length && inlineParts.length < 10; k += step) {
+                                const rawB64 = String(vidRes.frames[k] || '');
+                                const data = rawB64.split(',')[1] || rawB64;
+                                if (data) {
+                                    inlineParts.push({
+                                        fileName: vid.name,
+                                        inlineData: { mimeType: 'image/jpeg', data }
+                                    });
+                                }
+                                if (k / step + 1 >= maxFrames) break;
+                            }
+                        }
+                        if (vidRes.subtitles && totalTextChars < MAX_TEXT_BUDGET) {
+                            const subSlice = String(vidRes.subtitles).trim().slice(0, 2000);
+                            if (subSlice) {
+                                textExcerpts.push(`--- PHỤ ĐỀ VIDEO: ${vid.relPath} ---\n${subSlice}`);
+                                totalTextChars += subSlice.length;
+                            }
+                        }
+                    }
+                } catch (vidErr) {
+                    console.warn('[FolderPrompt] Không thể trích xuất video:', vid.path, vidErr);
+                }
+            }
+
+            if (this._promptGenAborted) return;
+
+            job.status = 'generating';
+            job.statusText = 'AI Agent đang tổng hợp nội dung và viết câu prompt gợi ý...';
+            this._cdr.markForCheck();
+
+            const fileManifest = files.length > 0
+                ? files.slice(0, 60).map((f, idx) => `${idx + 1}. ${f.relPath} [${this.getCategoryLabel(f.category)}, ${this.formatBytes(f.size)}]`).join('\n')
+                : '(Thư mục hiện chưa có tệp nào, hãy tạo câu prompt gợi ý bám theo tên thư mục)';
+
+            const textSection = textExcerpts.length > 0
+                ? `\n\nNỘI DUNG TRÍCH XUẤT TỪ CÁC TỆP TRONG THƯ MỤC:\n${textExcerpts.join('\n\n')}`
+                : '';
+
+            const durationText = this.promptDurationMin === this.promptDurationMax
+                ? `đúng ${this.promptDurationMin} giây`
+                : `từ ${this.promptDurationMin} giây đến ${this.promptDurationMax} giây`;
+
+            const aspectOpt = this.promptAspectRatioOptions.find(o => o.value === this.promptAspectRatio) || this.promptAspectRatioOptions[0];
+
+            const agentInstruction = `Bạn là AI Agent chuyên phân tích tư liệu thư mục và sáng tạo câu prompt làm video ngắn cực cuốn, sát thực tế.
+
+THÔNG TIN THƯ MỤC ĐANG KIỂM TRA:
+- Tên thư mục: "${job.name}"
+- Đường dẫn: "${job.path}"
+- Thống kê tư liệu: ${job.fileStatsText}
+- Yêu cầu thời lượng video: ${durationText} (giới hạn min = ${this.promptDurationMin}s, max = ${this.promptDurationMax}s).
+- Yêu cầu tỉ lệ khung hình video: ${aspectOpt.value} (${aspectOpt.promptDesc}).
+
+DANH SÁCH CÁC TỆP BÊN TRONG THƯ MỤC:
+${fileManifest}${textSection}
+
+NHIỆM VỤ CỦA BẠN:
+1. Quan sát kỹ toàn bộ hình ảnh/khung hình video đính kèm (nếu có), đọc kỹ tên tệp và nội dung văn bản trích xuất ở trên để hiểu chính xác thư mục này đang chứa sản phẩm, chủ đề, phong cách hay câu chuyện gì.
+2. Đề xuất ĐÚNG 1 câu prompt gợi ý hoàn chỉnh bằng tiếng Việt, cụ thể, sinh động, dùng ngay được để tạo video (BẮT BUỘC ghi rõ tỉ lệ khung hình ${aspectOpt.value} và bố cục máy quay phù hợp với ${aspectOpt.promptDesc}; nêu rõ chủ thể/sản phẩm thấy trong thư mục, bối cảnh, hành động/chuyển động máy quay, ánh sáng, không khí, điểm nhấn cần làm nổi bật và nhịp dựng phù hợp đúng khung thời lượng ${durationText}).
+3. Chọn một thời lượng đề xuất hợp lý ("recommendedDurationSec") nằm trong khoảng [${this.promptDurationMin}, ${this.promptDurationMax}].
+
+ĐỊNH DẠNG ĐẦU RA BẮT BUỘC:
+Trả về duy nhất 1 đối tượng JSON hợp lệ (không bọc markdown code block, không giải thích ngoài JSON):
+{
+  "summary": "Tóm tắt ngắn gọn 1-2 câu về những tư liệu/nội dung Agent tìm thấy trong thư mục này",
+  "recommendedDurationSec": ${Math.round((this.promptDurationMin + this.promptDurationMax) / 2)},
+  "prompt": "Câu prompt gợi ý hoàn chỉnh bằng tiếng Việt (có ghi rõ tỉ lệ khung hình ${aspectOpt.value}) để tạo video bám sát nội dung thư mục và đúng thời lượng ${durationText}"
+}`;
+
+            const response = await this._genaiService.generateContent({
+                model: 'gemini-3.8-flash',
+                contents: [{ role: 'user', parts: [{ text: agentInstruction }, ...inlineParts] }]
+            });
+
+            const rawReply = response?.text || '';
+            if (!rawReply.trim()) {
+                throw new Error('AI chưa trả về nội dung prompt.');
+            }
+
+            const parsed = this._parseFolderPromptReply(rawReply);
+            const clampedDur = parsed.recommendedDurationSec
+                ? Math.max(this.promptDurationMin, Math.min(this.promptDurationMax, parsed.recommendedDurationSec))
+                : Math.round((this.promptDurationMin + this.promptDurationMax) / 2);
+
+            let finalGeneratedPrompt = (parsed.prompt || '').trim();
+            const ratioPattern = new RegExp(`\\b${aspectOpt.value.replace(':', '\\s*:\\s*')}\\b`, 'i');
+            if (finalGeneratedPrompt && !ratioPattern.test(finalGeneratedPrompt)) {
+                finalGeneratedPrompt = `${finalGeneratedPrompt.replace(/[.\s]+$/, '')}. Tỉ lệ khung hình ${aspectOpt.value} (${aspectOpt.promptDesc}).`;
+            }
+
+            job.summary = parsed.summary;
+            job.recommendedDurationSec = clampedDur;
+            job.prompt = finalGeneratedPrompt;
+            job.status = 'done';
+            job.statusText = `Hoàn tất · ${clampedDur}s · ${aspectOpt.value}`;
+            this._cdr.markForCheck();
+
+            // Tự động lưu tệp prompt_video.txt vào cùng thư mục ngay khi tạo xong
+            if (job.path) {
+                await this.savePromptToFolder(job, true);
+            }
+        } catch (err: any) {
+            job.status = 'error';
+            job.error = err?.message || String(err || 'Lỗi không xác định');
+            job.statusText = 'Thất bại';
+            this._cdr.markForCheck();
+        }
+    }
+
+    async onPromptTextBlur(job: FolderPromptResult): Promise<void> {
+        if (!job || job.status !== 'done' || !job.prompt?.trim() || !job.path) return;
+        await this.savePromptToFolder(job, true);
+    }
+
+    async savePromptToFolder(job: FolderPromptResult, silent = false): Promise<void> {
+        if (!job?.prompt?.trim() || !job.path || !this._electron?.invoke || job.isSaving) return;
+        job.isSaving = true;
+        this._cdr.markForCheck();
+        try {
+            const sep = job.path.includes('\\') ? '\\' : '/';
+            const cleanBase = job.path.replace(/[/\\]+$/, '');
+            const targetFilePath = job.savedFilePath || `${cleanBase}${sep}prompt_video.txt`;
+            const targetFileName = targetFilePath.split(/[/\\]/).pop() || 'prompt_video.txt';
+            const res = await this._electron.invoke('workspace:save-text-file', {
+                itemPath: targetFilePath,
+                content: job.prompt.trim()
+            });
+            if (res?.success) {
+                job.savedFilePath = targetFilePath;
+                job.savedFileName = targetFileName;
+                if (!silent) {
+                    this._toastr.success(`Đã lưu ${targetFileName} vào "${job.name}".`);
+                }
+                const matchedNode = this._findNodeByPath(this.treeRoots, job.path);
+                if (matchedNode?.isDirectory) {
+                    await this.loadNodeChildren(matchedNode);
+                }
+                if (this.selectedNode?.isDirectory) {
+                    await this.loadNodeChildren(this.selectedNode);
+                    this.currentDirItems = this.selectedNode.children || [];
+                }
+            } else if (!silent) {
+                this._toastr.error(res?.error || 'Không thể lưu tệp prompt.');
+            }
+        } catch (err: any) {
+            if (!silent) {
+                this._toastr.error('Lỗi lưu prompt: ' + (err?.message || err));
+            }
+        } finally {
+            job.isSaving = false;
+            this._cdr.markForCheck();
+        }
+    }
+
+    private _detectAspectRatioFromPrompt(prompt: string): string {
+        const text = (prompt || '').toLowerCase();
+        if (/\b16\s*:\s*9\b/.test(text)) return '16:9';
+        if (/\b9\s*:\s*16\b/.test(text)) return '9:16';
+        if (/\b3\s*:\s*4\b/.test(text)) return '3:4';
+        if (/\b4\s*:\s*3\b/.test(text)) return '4:3';
+        if (/\b1\s*:\s*1\b/.test(text)) return '1:1';
+        if (/khung hình ngang|video ngang|landscape/.test(text)) return '16:9';
+        if (/khung hình vuông/.test(text)) return '1:1';
+        if (/khung hình dọc|video dọc|portrait/.test(text)) return '9:16';
+        return this.promptAspectRatio || '9:16';
+    }
+
+    private _slugifyFilePart(input: string): string {
+        return (input || 'video')
+            .normalize('NFD')
+            .replace(/[\u0300-\u036f]/g, '')
+            .replace(/đ/g, 'd')
+            .replace(/Đ/g, 'D')
+            .replace(/[^a-zA-Z0-9]+/g, '_')
+            .replace(/^_+|_+$/g, '')
+            .toLowerCase()
+            .slice(0, 32) || 'video';
+    }
+
+    private _inspectAndNormalizeRefImage(
+        rawDataUrl: string,
+        rawMimeType: string
+    ): Promise<{
+        dataUrl: string;
+        mimeType: string;
+        origPixels: number;
+        origMinDim: number;
+        aspectRatio: number;
+    } | null> {
+        return new Promise((resolve) => {
+            const img = new Image();
+            img.onload = () => {
+                const w = img.naturalWidth || img.width || 0;
+                const h = img.naturalHeight || img.height || 0;
+                if (w <= 0 || h <= 0) {
+                    resolve(null);
+                    return;
+                }
+                const origPixels = w * h;
+                const origMinDim = Math.min(w, h);
+                const origMaxDim = Math.max(w, h);
+                const aspectRatio = w / h;
+
+                // Seedance 2.5 r2v yêu cầu tổng số pixel >= 90,000 (an toàn nhất >= 160,000 và cạnh nhỏ >= 320px)
+                const needsUpscale = origPixels < 120000 || origMinDim < 320;
+                const needsDownscale = origMaxDim > 1920;
+
+                if (!needsUpscale && !needsDownscale) {
+                    resolve({
+                        dataUrl: rawDataUrl,
+                        mimeType: rawMimeType,
+                        origPixels,
+                        origMinDim,
+                        aspectRatio
+                    });
+                    return;
+                }
+
+                try {
+                    let scale = 1;
+                    if (needsUpscale) {
+                        scale = Math.max(320 / origMinDim, Math.sqrt(160000 / origPixels));
+                    }
+                    if (origMaxDim * scale > 1920) {
+                        scale = 1920 / origMaxDim;
+                    }
+                    const targetW = Math.max(300, Math.round(w * scale));
+                    const targetH = Math.max(300, Math.round(h * scale));
+
+                    const canvas = document.createElement('canvas');
+                    canvas.width = targetW;
+                    canvas.height = targetH;
+                    const ctx = canvas.getContext('2d');
+                    if (!ctx) {
+                        resolve({
+                            dataUrl: rawDataUrl,
+                            mimeType: rawMimeType,
+                            origPixels,
+                            origMinDim,
+                            aspectRatio
+                        });
+                        return;
+                    }
+                    ctx.imageSmoothingEnabled = true;
+                    ctx.imageSmoothingQuality = 'high';
+                    ctx.drawImage(img, 0, 0, targetW, targetH);
+                    const normalizedUrl = canvas.toDataURL('image/jpeg', 0.92);
+                    resolve({
+                        dataUrl: normalizedUrl,
+                        mimeType: 'image/jpeg',
+                        origPixels,
+                        origMinDim,
+                        aspectRatio
+                    });
+                } catch {
+                    resolve({
+                        dataUrl: rawDataUrl,
+                        mimeType: rawMimeType,
+                        origPixels,
+                        origMinDim,
+                        aspectRatio
+                    });
+                }
+            };
+            img.onerror = () => resolve(null);
+            img.src = rawDataUrl;
+        });
+    }
+
+    private async _buildReferenceImagesForJob(job: FolderPromptResult): Promise<any[]> {
+        const paths = job.referenceImagePaths || [];
+        if (!this._electron?.invoke || paths.length === 0) return [];
+
+        const highResRefs: any[] = [];
+        const fallbackRefs: any[] = [];
+
+        for (const imgPath of paths) {
+            if (highResRefs.length >= 4) break;
+            try {
+                const prevRes = await this._electron.invoke('workspace:preview-item', { itemPath: imgPath });
+                if (!prevRes?.success || !prevRes.dataUrl || !String(prevRes.dataUrl).startsWith('data:image/')) {
+                    continue;
+                }
+                const rawDataUrl = String(prevRes.dataUrl);
+                const mimeMatch = rawDataUrl.match(/^data:(image\/[^;]+);base64,/i);
+                const rawMimeType = mimeMatch?.[1] || 'image/jpeg';
+                const inspected = await this._inspectAndNormalizeRefImage(rawDataUrl, rawMimeType);
+                if (!inspected) continue;
+
+                // Bỏ qua các dải ảnh quá dẹt / méo khung hình (tránh bị API từ chối tỷ lệ)
+                if (inspected.aspectRatio < 0.4 || inspected.aspectRatio > 2.5) {
+                    continue;
+                }
+
+                const name = imgPath.split(/[/\\]/).pop() || 'reference.jpg';
+                const refObj = {
+                    image: {
+                        imageBytes: inspected.dataUrl,
+                        mimeType: inspected.mimeType
+                    },
+                    referenceType: 'CHARACTER_REFERENCE',
+                    characterName: name
+                };
+
+                if (inspected.origPixels >= 90000 && inspected.origMinDim >= 300) {
+                    highResRefs.push(refObj);
+                } else if (fallbackRefs.length < 4) {
+                    fallbackRefs.push(refObj);
+                }
+            } catch (err) {
+                console.warn('[QuickVideo] Bỏ qua ảnh tham chiếu lỗi:', imgPath, err);
+            }
+        }
+
+        return highResRefs.length > 0 ? highResRefs : fallbackRefs;
+    }
+
+    private async _runSingleQuickVideoJob(job: FolderPromptResult, videoModel: string): Promise<void> {
+        if (!job?.prompt?.trim()) return;
+        job.videoStatus = 'generating';
+        job.videoError = undefined;
+        job.videoStatusText = `Đang tạo video (${videoModel})...`;
+        this._cdr.markForCheck();
+
+        try {
+            const referenceImages = await this._buildReferenceImagesForJob(job);
+            const aspectRatio = this._detectAspectRatioFromPrompt(job.prompt);
+            const durationSec = Math.max(
+                this.promptDurationSliderMin,
+                Math.min(
+                    this.promptDurationSliderMax,
+                    Math.round(job.recommendedDurationSec || this.promptDurationMax || 10)
+                )
+            );
+
+            let finalPrompt = job.prompt.trim();
+            if (referenceImages.length > 0 && !/@Image\s*1\b/i.test(finalPrompt)) {
+                const refTags = referenceImages.map((_, idx) => `@Image ${idx + 1}`).join(', ');
+                finalPrompt = `Sử dụng chính xác sản phẩm/chủ thể từ ảnh tham chiếu (${refTags}) làm trung tâm video.\n${finalPrompt}`;
+            }
+
+            const outMeta: { url?: string | null; duration?: number } = {};
+            const rawResult = await this._genaiService.generateVideoUModelverse(
+                finalPrompt,
+                aspectRatio,
+                referenceImages,
+                durationSec,
+                undefined,
+                videoModel,
+                '720p',
+                outMeta
+            );
+
+            if (this._videoGenAborted) return;
+
+            let pureBase64 = '';
+            if (typeof rawResult === 'string' && rawResult.trim()) {
+                if (rawResult.startsWith('data:')) {
+                    pureBase64 = rawResult.split(',')[1] || '';
+                } else if (/^https?:\/\//i.test(rawResult.trim())) {
+                    const resp = await fetch(rawResult.trim());
+                    if (!resp.ok) throw new Error(`Không tải được video kết quả (HTTP ${resp.status}).`);
+                    const buf = await resp.arrayBuffer();
+                    const bytes = new Uint8Array(buf);
+                    let bin = '';
+                    for (let i = 0; i < bytes.length; i += 8192) {
+                        bin += String.fromCharCode(...bytes.subarray(i, i + 8192));
+                    }
+                    pureBase64 = btoa(bin);
+                } else {
+                    pureBase64 = rawResult.trim();
+                }
+            } else if (outMeta.url && /^https?:\/\//i.test(outMeta.url)) {
+                const resp = await fetch(outMeta.url);
+                if (!resp.ok) throw new Error(`Không tải được video kết quả (HTTP ${resp.status}).`);
+                const buf = await resp.arrayBuffer();
+                const bytes = new Uint8Array(buf);
+                let bin = '';
+                for (let i = 0; i < bytes.length; i += 8192) {
+                    bin += String.fromCharCode(...bytes.subarray(i, i + 8192));
+                }
+                pureBase64 = btoa(bin);
+            }
+
+            if (!pureBase64) {
+                throw new Error('Mì Tôm AI không trả về dữ liệu video hợp lệ.');
+            }
+
+            // Lưu video .mp4 vào cùng thư mục
+            const sep = (job.path || '').includes('\\') ? '\\' : '/';
+            const cleanBase = (job.path || '').replace(/[/\\]+$/, '');
+            const fileName = `video_${this._slugifyFilePart(job.name)}_${Date.now()}.mp4`;
+            const targetVideoPath = `${cleanBase}${sep}${fileName}`;
+
+            const saveRes = await this._electron.invoke('overwrite-file-base64', {
+                filePath: targetVideoPath,
+                base64: pureBase64
+            });
+            if (!saveRes?.success) {
+                throw new Error(saveRes?.error || 'Không thể lưu tệp video vào thư mục.');
+            }
+
+            const normalizedPath = targetVideoPath.replace(/\\/g, '/');
+            const mediaUrl = normalizedPath.startsWith('/') ? `media://${normalizedPath}` : `media:///${normalizedPath}`;
+            job.videoPath = targetVideoPath;
+            job.videoFileName = fileName;
+            job.videoPreviewSafeUrl = this._sanitizer.bypassSecurityTrustUrl(mediaUrl);
+            job.videoStatus = 'done';
+            job.videoStatusText = `Đã tạo xong: ${fileName}`;
+            this._cdr.markForCheck();
+
+            // Làm mới cây thư mục & bảng danh sách để thấy ngay video vừa tạo
+            const matchedNode = this._findNodeByPath(this.treeRoots, job.path);
+            if (matchedNode?.isDirectory) {
+                await this.loadNodeChildren(matchedNode);
+            }
+            if (this.selectedNode?.isDirectory) {
+                await this.loadNodeChildren(this.selectedNode);
+                this.currentDirItems = this.selectedNode.children || [];
+            }
+            this._cdr.markForCheck();
+        } catch (err: any) {
+            job.videoStatus = 'error';
+            job.videoError = err?.message || String(err || 'Lỗi tạo video');
+            job.videoStatusText = 'Tạo video thất bại';
+            this._cdr.markForCheck();
+        }
+    }
+
+    async generateQuickVideoForSingleJob(job: FolderPromptResult): Promise<void> {
+        if (!job || job.status !== 'done' || !job.prompt?.trim() || this.isGeneratingQuickVideos || this.isGeneratingPrompts) {
+            return;
+        }
+        if (!this._genaiService.isUModelverseEnabled()) {
+            this._toastr.warning('Vui lòng bật Mì Tôm AI trong Cài đặt trước khi tạo video nhanh.');
+            return;
+        }
+        const videoModel = this._genaiService.umodelverseVideoModel || 'doubao-seedance-2-5-260628-global';
+        this.isGeneratingQuickVideos = true;
+        this._videoGenAborted = false;
+        this._cdr.markForCheck();
+        let shouldAutoClose = false;
+        try {
+            await this._runSingleQuickVideoJob(job, videoModel);
+            if (!this._videoGenAborted && job.videoStatus === 'done') {
+                this._toastr.success(`Đã tạo xong video cho "${job.name}".`);
+                const readyPromptJobs = this.promptResults.filter(j => j.status === 'done' && !!j.prompt?.trim());
+                if (readyPromptJobs.length > 0 && readyPromptJobs.every(j => j.videoStatus === 'done')) {
+                    shouldAutoClose = true;
+                }
+            } else if (job.videoError) {
+                this._toastr.error(`Lỗi tạo video "${job.name}": ${job.videoError}`);
+            }
+        } finally {
+            this.isGeneratingQuickVideos = false;
+            this._cdr.markForCheck();
+            if (shouldAutoClose) {
+                this.closePromptDialog();
+            }
+        }
+    }
+
+    async generateQuickVideosForAllPrompts(): Promise<void> {
+        if (this.isGeneratingQuickVideos || this.isGeneratingPrompts) return;
+        const readyJobs = this.promptResults.filter(j => j.status === 'done' && !!j.prompt?.trim() && j.videoStatus !== 'done');
+        if (readyJobs.length === 0) {
+            this._toastr.info('Tất cả các mục đã tạo video xong hoặc chưa có prompt sẵn sàng.');
+            return;
+        }
+        if (!this._genaiService.isUModelverseEnabled()) {
+            this._toastr.warning('Vui lòng bật Mì Tôm AI trong Cài đặt để sử dụng model tạo video đã cấu hình.');
+            return;
+        }
+
+        const videoModel = this._genaiService.umodelverseVideoModel || 'doubao-seedance-2-5-260628-global';
+        this.isGeneratingQuickVideos = true;
+        this._videoGenAborted = false;
+        for (const job of readyJobs) {
+            job.videoStatus = 'pending';
+            job.videoError = undefined;
+            job.videoStatusText = 'Đang chờ trong hàng đợi tạo video...';
+        }
+        this._cdr.markForCheck();
+
+        let okCount = 0;
+        let failCount = 0;
+        let shouldAutoClose = false;
+        try {
+            const maxVideoWorkers = Math.min(3, readyJobs.length);
+            let cursor = 0;
+            const runWorker = async (): Promise<void> => {
+                while (cursor < readyJobs.length) {
+                    if (this._videoGenAborted) return;
+                    const job = readyJobs[cursor++];
+                    if (!job) continue;
+                    await this._runSingleQuickVideoJob(job, videoModel);
+                    if (job.videoStatus === 'done') okCount++;
+                    else if (job.videoStatus === 'error') failCount++;
+                }
+            };
+            await Promise.all(Array.from({ length: maxVideoWorkers }, () => runWorker()));
+            if (!this._videoGenAborted) {
+                if (okCount > 0 && failCount === 0) {
+                    this._toastr.success(`Đã tạo xong ${okCount} video và lưu trực tiếp vào từng thư mục!`);
+                    shouldAutoClose = true;
+                } else if (okCount > 0) {
+                    this._toastr.warning(`Hoàn tất ${okCount} video, lỗi ${failCount} mục.`);
+                } else if (failCount > 0) {
+                    this._toastr.error('Không thể tạo video. Vui lòng kiểm tra lại cấu hình Mì Tôm AI.');
+                }
+            }
+        } finally {
+            this.isGeneratingQuickVideos = false;
+            this._cdr.markForCheck();
+            if (shouldAutoClose) {
+                this.closePromptDialog();
+            }
         }
     }
 

@@ -138,6 +138,20 @@ export interface GenerateAffiliateScriptResult {
     warning?: string;
 }
 
+export interface DescribeDemoProductParams {
+    product: ShopeeOfferItem;
+    productImageUrls: string[];
+    brief?: string;
+    backdropCustomPrompt?: string;
+}
+
+export interface DescribeDemoProductResult {
+    productName: string;
+    description: string;
+    attributes: Array<{ name: string; value: string }>;
+    variations: Array<{ name: string; options: string[] }>;
+}
+
 const LEGACY_STYLE_MAP: Record<string, string> = {
     energetic: 'Năng lượng cao, chốt đơn nhanh, tạo cảm giác khan hiếm và hào hứng',
     expert_review: 'Chuyên gia phân tích chân thật, đi sâu tính năng, so sánh thực tế',
@@ -267,6 +281,42 @@ export class AffiliateLivestreamService {
             updatedAt: new Date().toISOString(),
         };
         await this._multiAccountService.setItem(key, updated);
+    }
+
+    async deleteDraft(product: ShopeeOfferItem): Promise<void> {
+        if (!product) return;
+        try {
+            const keysToRemove = new Set<string>();
+            const primaryKey = this.getOfferKey(product);
+            if (primaryKey) {
+                keysToRemove.add(`${this.DRAFT_KEY_PREFIX}${primaryKey}`);
+            }
+            const rawId = String(product._id || product.id || '').trim();
+            if (rawId) {
+                keysToRemove.add(`${this.DRAFT_KEY_PREFIX}${rawId}`);
+                keysToRemove.add(`${this.DRAFT_KEY_PREFIX}${rawId.replace(/[^a-zA-Z0-9_-]/g, '_')}`);
+            }
+            const itemId = String(product.item_id || '').trim();
+            if (itemId) {
+                keysToRemove.add(`${this.DRAFT_KEY_PREFIX}offer_${itemId}`);
+                const shopId = String(product.shop_id || '').trim();
+                if (shopId) {
+                    keysToRemove.add(`${this.DRAFT_KEY_PREFIX}offer_${shopId}_${itemId}`);
+                }
+                const allDrafts = (this._multiAccountService.getItemsByPrefix(this.DRAFT_KEY_PREFIX) || []) as AffiliateLivestreamDraft[];
+                for (const d of allDrafts) {
+                    if (!d || typeof d !== 'object') continue;
+                    const dItemId = String(d.product?.item_id || '').trim();
+                    const dOfferId = String(d.offerId || '').trim();
+                    if (dItemId === itemId || (dOfferId && dOfferId.endsWith(`_${itemId}`))) {
+                        if (dOfferId) keysToRemove.add(`${this.DRAFT_KEY_PREFIX}${dOfferId}`);
+                    }
+                }
+            }
+            for (const key of keysToRemove) {
+                await this._multiAccountService.removeItem(key);
+            }
+        } catch (_) {}
     }
 
     public readonly MAX_SCENE_DURATION_SEC = 30;
@@ -705,6 +755,143 @@ export class AffiliateLivestreamService {
         };
     }
 
+    /**
+     * Chế độ Demo: dùng AI Agent (ưu tiên Tầng 1 AI Agent cục bộ -> dự phòng Mì Tôm AI / Gemini Vision)
+     * quan sát trực tiếp hình ảnh sản phẩm đã tải lên cùng ghi chú người dùng để tự động đặt tên và mô tả chi tiết sản phẩm.
+     */
+    async describeDemoProductWithAgent(
+        params: DescribeDemoProductParams,
+    ): Promise<DescribeDemoProductResult | null> {
+        const uniqueUrls = Array.from(
+            new Set((params.productImageUrls || []).map((u) => String(u || '').trim()).filter(Boolean)),
+        ).slice(0, 6);
+
+        const existingName = String(params.product?.product_name || '').trim();
+        const existingPrice = Number(params.product?.price) || 0;
+        const briefText = String(params.brief || '').trim();
+        const customPromptText = String(params.backdropCustomPrompt || '').trim();
+
+        if (uniqueUrls.length === 0 && !existingName && !briefText && !customPromptText) {
+            return null;
+        }
+
+        const imageParts: any[] = [];
+        for (let i = 0; i < uniqueUrls.length; i++) {
+            const resolved = await this.resolveImageUrlToBase64(uniqueUrls[i]);
+            if (resolved?.base64) {
+                const ext = resolved.mimeType?.includes('png')
+                    ? 'png'
+                    : resolved.mimeType?.includes('webp')
+                      ? 'webp'
+                      : 'jpg';
+                imageParts.push({
+                    inlineData: {
+                        data: resolved.base64,
+                        mimeType: resolved.mimeType || 'image/jpeg',
+                    },
+                    fileName: `demo_product_${i + 1}.${ext}`,
+                });
+            }
+        }
+
+        const contextLines: string[] = [];
+        if (existingName) contextLines.push(`- Tên sản phẩm người dùng đã nhập: ${existingName}`);
+        if (existingPrice > 0) contextLines.push(`- Giá bán tham khảo: ${existingPrice.toLocaleString('vi-VN')}đ`);
+        if (briefText) contextLines.push(`- Mô tả công việc livestream: ${briefText}`);
+        if (customPromptText) contextLines.push(`- Custom Prompt khung nền: ${customPromptText}`);
+        if (imageParts.length > 0) {
+            contextLines.push(`- Số lượng ảnh sản phẩm đính kèm: ${imageParts.length} ảnh (ảnh #1 là ảnh sản phẩm chính).`);
+        }
+
+        const prompt = `Bạn là AI Agent chuyên gia phân tích sản phẩm thương mại điện tử để chuẩn bị dữ liệu cho phiên livestream bán hàng tại Việt Nam.
+
+${
+    imageParts.length > 0
+        ? 'Hãy quan sát kỹ toàn bộ các tệp ảnh sản phẩm đính kèm (nếu chạy qua CLI Agent hãy đọc trực tiếp từng tệp ảnh bằng read_file) kết hợp với thông tin người dùng cung cấp bên dưới để nhận diện chính xác sản phẩm và viết mô tả sản phẩm thật tự nhiên, chi tiết, trung thực với hình ảnh.'
+        : 'Hãy dựa vào thông tin người dùng cung cấp bên dưới để hoàn thiện tên gọi và mô tả sản phẩm thật chi tiết, rõ ràng, phục vụ viết kịch bản livestream.'
+}
+
+THÔNG TIN ĐẦU VÀO:
+${contextLines.join('\n')}
+
+YÊU CẦU ĐẦU RA:
+Chỉ trả về DUY NHẤT một đối tượng JSON hợp lệ (tuyệt đối không thêm văn bản giải thích ngoài JSON) theo cấu trúc sau:
+{
+  "productName": "Tên sản phẩm thương mại ngắn gọn, rõ loại sản phẩm và điểm nổi bật (nếu người dùng đã nhập tên rõ ràng thì giữ sát tên đó và làm gọn đẹp)",
+  "description": "Đoạn mô tả sản phẩm đầy đủ bằng tiếng Việt (khoảng 4-6 câu mạch lạc: sản phẩm là gì, chất liệu/bề mặt, thiết kế/phom dáng/chi tiết nổi bật nhìn thấy trong ảnh, màu sắc/phiên bản, công dụng thực tế và lý do đáng mua trên sóng live)",
+  "attributes": [
+    { "name": "Loại sản phẩm", "value": "..." },
+    { "name": "Chất liệu", "value": "..." },
+    { "name": "Thiết kế / Phom dáng", "value": "..." },
+    { "name": "Màu sắc nổi bật", "value": "..." },
+    { "name": "Công dụng / Phong cách", "value": "..." }
+  ],
+  "variations": [
+    { "name": "Màu sắc / Phiên bản", "options": ["..."] }
+  ]
+}
+Lưu ý: Không bịa đặt thông số kỹ thuật hay chứng nhận không có căn cứ; nếu không thấy nhiều phiên bản màu sắc/kích cỡ thì trả mảng "variations": [].`;
+
+        try {
+            const response: any = await this._genaiService.generateContent({
+                model: 'gemini-3.8-flash',
+                contents: [{ role: 'user', parts: [{ text: prompt }, ...imageParts] }],
+                config: {
+                    systemInstruction:
+                        'Bạn là AI Agent chuyên gia phân tích hình ảnh và viết mô tả sản phẩm thương mại điện tử Việt Nam. Hãy đọc kỹ ảnh sản phẩm đính kèm nếu có và luôn trả về DUY NHẤT một đối tượng JSON thuần hợp lệ, không kèm văn bản giải thích ngoài JSON.',
+                    responseMimeType: 'application/json',
+                    skipTTS: true,
+                    disableThinking: true,
+                } as any,
+            });
+
+            const rawText =
+                response?.text ||
+                response?.candidates?.[0]?.content?.parts?.[0]?.text ||
+                '';
+            const parsed = this.extractJsonObject(rawText);
+            if (!parsed || typeof parsed !== 'object') {
+                return null;
+            }
+
+            const productName = String(parsed.productName || parsed.product_name || existingName || '').trim();
+            const description = String(parsed.description || '').trim();
+            const attributes = Array.isArray(parsed.attributes)
+                ? parsed.attributes
+                      .filter((a: any) => a && String(a.name || '').trim() && String(a.value || '').trim())
+                      .map((a: any) => ({
+                          name: String(a.name).trim(),
+                          value: String(a.value).trim(),
+                      }))
+                      .slice(0, 15)
+                : [];
+            const variations = Array.isArray(parsed.variations)
+                ? parsed.variations
+                      .filter((v: any) => v && String(v.name || '').trim() && Array.isArray(v.options))
+                      .map((v: any) => ({
+                          name: String(v.name).trim(),
+                          options: v.options.map((o: any) => String(o || '').trim()).filter(Boolean),
+                      }))
+                      .filter((v: any) => v.options.length > 0)
+                      .slice(0, 6)
+                : [];
+
+            if (!productName && !description && attributes.length === 0) {
+                return null;
+            }
+
+            return {
+                productName,
+                description,
+                attributes,
+                variations,
+            };
+        } catch (err) {
+            console.warn('[AffiliateLivestream] AI Agent mô tả sản phẩm Demo thất bại:', err);
+            return null;
+        }
+    }
+
     async generateScript(params: GenerateAffiliateScriptParams): Promise<GenerateAffiliateScriptResult> {
         const mins = Math.max(1, Math.min(180, Number(params.durationMinutes) || 5));
         const maxSceneSec = this.MAX_SCENE_DURATION_SEC;
@@ -1114,7 +1301,7 @@ QUY TẮC BẮT BUỘC:
 
     private isWearableApparelProduct(productName: string): boolean {
         const normalized = ` ${String(productName || '').toLowerCase()} `;
-        return /(?:^|[\s\[\(\-,/])(áo\s+(?:thun|phông|sơ\s*mi|kiểu|khoác|len|nỉ|hoodie|polo|croptop|crop\s*top|ba\s*lỗ|hai\s*dây|2\s*dây|dài|ngắn|tay|ôm|body|giữ\s*nhiệt|cardigan|blazer|vest|gile|tập|thể\s*thao|chống\s*nắng|nữ|nam)|váy|đầm|chân\s*váy|quần\s+(?:jean|jeans|tây|âu|kaki|short|sooc|đùi|dài|ống|jogger|legging|thể\s*thao|nữ|nam|suông|baggy)|set\s+(?:đồ|bộ|áo|váy)|bộ\s+(?:đồ|mặc\s*nhà|ngủ|thể\s*thao)|đồ\s+(?:bộ|ngủ|tập)|pijama|pyjama|hoodie|cardigan|blazer|jumpsuit|t-shirt|tee\b|dress\b|jacket\b)/i.test(
+        return /(?:^|[\s\[\(\-,/])(áo\s+(?:thun|phông|sơ\s*mi|kiểu|khoác|len|nỉ|hoodie|polo|croptop|crop\s*top|ba\s*lỗ|hai\s*dây|2\s*dây|sát\s*nách|tank\s*top|tanktop|yếm|ống|gân|cổ\s*(?:vuông|tròn|tim|lọ)|trễ\s*vai|bẹt\s*vai|babydoll|dài|ngắn|tay|ôm|body|giữ\s*nhiệt|cardigan|blazer|vest|gile|tập|thể\s*thao|chống\s*nắng|nữ|nam)|váy|đầm|chân\s*váy|quần\s+(?:jean|jeans|tây|âu|kaki|short|sooc|đùi|dài|ống|jogger|legging|thể\s*thao|nữ|nam|suông|baggy)|set\s+(?:đồ|bộ|áo|váy)|bộ\s+(?:đồ|mặc\s*nhà|ngủ|thể\s*thao)|đồ\s+(?:bộ|ngủ|tập)|pijama|pyjama|hoodie|cardigan|blazer|jumpsuit|tank\s*top|tanktop|t-shirt|tee\b|dress\b|jacket\b)/i.test(
             normalized,
         );
     }
@@ -1123,7 +1310,7 @@ QUY TẮC BẮT BUỘC:
      * Tạo ảnh khung nền livestream chuẩn tỉ lệ (9:16 hoặc 16:9) kết hợp:
      * - Diễn viên / MC (từ ảnh tham chiếu đính kèm nếu có)
      * - Sản phẩm affiliate thật (từ ảnh sản phẩm gốc + ảnh tham chiếu sản phẩm)
-     * - Bối cảnh phòng livestream thương mại điện tử chuyên nghiệp, sẵn sàng dùng làm video tiếp theo
+     * - Bối cảnh phòng livestream (sao chép đúng 100% bố cục, góc máy, tỉ lệ cơ thể và không gian từ ảnh Bối cảnh nếu người dùng đính kèm)
      */
     async generateLivestreamBackdropImage(
         params: GenerateBackdropImageParams,
@@ -1134,28 +1321,28 @@ QUY TẮC BẮT BUỘC:
         const isWearable = this.isWearableApparelProduct(params.product?.product_name || '');
 
         // 1. Luôn tự động gắn ảnh sản phẩm Affiliate thật trước để AI giữ đúng ngoại hình sản phẩm
+        let productRefIndex: number | null = null;
         const primaryProductImgUrl = params.selectedProductImageUrl || params.product?.image_url;
         if (primaryProductImgUrl) {
             const prodImg = await this.resolveImageUrlToBase64(primaryProductImgUrl);
             if (prodImg?.base64) {
                 refIndex += 1;
+                productRefIndex = refIndex;
                 requestParts.push({
                     inlineData: {
                         data: prodImg.base64,
                         mimeType: prodImg.mimeType || 'image/jpeg',
                     },
                 });
-                refDescriptions.push(
-                    `- Reference Image #${refIndex}: THE REAL SHOPEE AFFILIATE PRODUCT ("${params.product.product_name}"). CRITICAL 1:1 PRODUCT FIDELITY SOURCE: Inspect the MAIN HERO PRODUCT in this image (ignore surrounding Shopee promotional text/badges/size icons) and replicate its EXACT hero colorway, exact silhouette/cut, exact neckline/collar/cap/lid/hardware/trim details, exact fabric/surface texture, and exact proportions faithfully. DO NOT substitute a different colorway, DO NOT redesign the shape/collar/fit, and DO NOT replace it with a generic lookalike.`,
-                );
             }
         }
 
-        // 2. Gắn toàn bộ ảnh tham chiếu người dùng đính kèm (Diễn viên / Logo / Bối cảnh / Sản phẩm phụ)
+        // 2. Giải mã và đánh số toàn bộ ảnh tham chiếu người dùng đính kèm (Diễn viên / Logo / Bối cảnh / Sản phẩm phụ) trước khi dựng prompt
         const userRefs = Array.isArray(params.referenceImages) ? params.referenceImages : [];
-        let hasActorRef = false;
-        let hasBgRef = false;
-        let hasLogoRef = false;
+        const resolvedUserRefs: Array<{ refIndex: number; ref: AffiliateReferenceImage }> = [];
+        const actorRefIndices: number[] = [];
+        const bgRefIndices: number[] = [];
+        const logoRefIndices: number[] = [];
 
         for (const ref of userRefs) {
             const resolved = await this.resolveImageUrlToBase64(ref.dataUrl);
@@ -1167,25 +1354,60 @@ QUY TẮC BẮT BUỘC:
                     mimeType: resolved.mimeType || ref.mimeType || 'image/jpeg',
                 },
             });
-
+            resolvedUserRefs.push({ refIndex, ref });
             if (ref.role === 'actor') {
-                hasActorRef = true;
-                refDescriptions.push(
-                    `- Reference Image #${refIndex}: THE LIVESTREAM HOST / ACTOR (${ref.name}). Preserve this exact person's facial identity, hairstyle, skin tone, and warm expression as the main presenter${isWearable ? ' (REPLACE their original outfit from this reference with the exact featured garment from Reference Image #1, and REMOVE any green screen background)' : ' (remove any green screen background and place them naturally in the livestream studio)'}.`,
-                );
+                actorRefIndices.push(refIndex);
             } else if (ref.role === 'logo') {
-                hasLogoRef = true;
+                logoRefIndices.push(refIndex);
+            } else if (ref.role === 'background') {
+                bgRefIndices.push(refIndex);
+            }
+        }
+
+        const hasActorRef = actorRefIndices.length > 0;
+        const hasBgRef = bgRefIndices.length > 0;
+        const hasLogoRef = logoRefIndices.length > 0;
+
+        const formatRefList = (indices: number[], fallback: string): string => {
+            if (indices.length === 0) return fallback;
+            if (indices.length === 1) return `Reference Image #${indices[0]}`;
+            return `Reference Images #${indices.join(', #')}`;
+        };
+
+        const productRefLabel = productRefIndex ? `Reference Image #${productRefIndex}` : 'the featured Shopee product';
+        const actorRefLabel = formatRefList(actorRefIndices, 'the attached actor reference');
+        const bgRefLabel = formatRefList(bgRefIndices, 'the attached background reference');
+        const logoRefLabel = formatRefList(logoRefIndices, 'the attached logo reference');
+
+        if (productRefIndex) {
+            refDescriptions.push(
+                `- Reference Image #${productRefIndex}: THE REAL SHOPEE AFFILIATE PRODUCT ("${params.product.product_name}"). CRITICAL 1:1 PRODUCT FIDELITY SOURCE: Inspect the MAIN HERO PRODUCT in this image (ignore surrounding Shopee promotional text/badges/size icons) and replicate its EXACT hero colorway, exact silhouette/cut, exact neckline/collar/cap/lid/hardware/trim details, exact fabric/surface texture, and exact proportions faithfully. DO NOT substitute a different colorway, DO NOT redesign the shape/collar/fit, and DO NOT replace it with a generic lookalike.`,
+            );
+        }
+
+        for (const item of resolvedUserRefs) {
+            const { refIndex: idx, ref } = item;
+            if (ref.role === 'actor') {
+                if (hasBgRef) {
+                    refDescriptions.push(
+                        `- Reference Image #${idx}: THE LIVESTREAM HOST / ACTOR (${ref.name}). Preserve this exact person's facial identity, hairstyle, skin tone, body proportions, and warm expression as the main presenter. Place this exact actor into the EXACT subject position, body scale, stance, and camera framing of ${bgRefLabel} (if ${bgRefLabel} already shows a person/model, seamlessly replace ONLY that single person's face/hair/identity with this actor — NEVER duplicate people and NEVER alter or crop the body framing of ${bgRefLabel}; remove any green screen or character-sheet background)${isWearable ? `. REPLACE their outfit with the exact primary hero garment from ${productRefLabel}` : ''}.`,
+                    );
+                } else {
+                    refDescriptions.push(
+                        `- Reference Image #${idx}: THE LIVESTREAM HOST / ACTOR (${ref.name}). Preserve this exact person's facial identity, hairstyle, skin tone, and warm expression as the main presenter${isWearable ? ` (REPLACE their original outfit from this reference with the exact featured garment from ${productRefLabel}, and REMOVE any green screen background)` : ' (remove any green screen background and place them naturally in the livestream studio)'}.`,
+                    );
+                }
+            } else if (ref.role === 'logo') {
                 refDescriptions.push(
-                    `- Reference Image #${refIndex}: THE BRAND / CHANNEL LOGO (${ref.name}). MANDATORY LOGO GRAPHIC: Integrate this EXACT logo graphic crisply and faithfully onto the livestream broadcast frame (for example as a sleek corner badge, header emblem, or studio brand badge as requested in the Custom Graphic Prompt), preserving its exact artwork, colors, and clean silhouette without distorting it.`,
+                    `- Reference Image #${idx}: THE BRAND / CHANNEL LOGO (${ref.name}). MANDATORY LOGO GRAPHIC: Integrate this EXACT logo graphic crisply and faithfully onto the livestream broadcast frame (for example as a sleek corner badge, header emblem, or studio brand badge as requested in the Custom Graphic Prompt), preserving its exact artwork, colors, and clean silhouette without distorting it.`,
                 );
             } else if (ref.role === 'background') {
-                hasBgRef = true;
                 refDescriptions.push(
-                    `- Reference Image #${refIndex}: THE LIVESTREAM STUDIO / BACKGROUND (${ref.name}). Match this studio atmosphere, lighting, and decor style.`,
+                    `- Reference Image #${idx}: THE MASTER SCENE, CAMERA FRAMING & BACKGROUND TEMPLATE (${ref.name}). CRITICAL 1:1 SCENE & COMPOSITION LOCK (HIGHEST LAYOUT PRIORITY): Replicate this EXACT photograph verbatim as the master template — identical camera distance, identical lens angle and perspective, identical shot framing and body visibility (if Reference Image #${idx} shows a full-body or three-quarter standing person with BOTH upper body and lower body visible, you MUST keep BOTH upper body and lower body fully visible at the exact same scale and position), identical open foreground/floor area, identical room architecture, walls, floor, props, mannequins/racks, furniture, lighting, and color palette. STRICTLY DO NOT zoom in, DO NOT crop waist-up, and DO NOT invent or insert any presenter table, desk, counter, extra furniture, or pile of folded items that does not already exist in Reference Image #${idx}.`,
                 );
             } else {
                 refDescriptions.push(
-                    `- Reference Image #${refIndex}: ADDITIONAL REAL PRODUCT ANGLE / DETAIL (${ref.name}). Use together with Reference Image #1 to preserve exact 1:1 product appearance.`,
+                    `- Reference Image #${idx}: ADDITIONAL REAL PRODUCT ANGLE / DETAIL (${ref.name}). Use together with ${productRefLabel} to preserve exact 1:1 product appearance.`,
                 );
             }
         }
@@ -1200,26 +1422,47 @@ QUY TẮC BẮT BUỘC:
                 ? 'a charismatic, well-groomed young Vietnamese male livestream host'
                 : 'a charming, radiant young Vietnamese female livestream host';
 
-        const actorInstruction = isWearable
-            ? hasActorRef
-                ? 'The main host MUST have the exact face, hairstyle, and identity from the attached actor reference image(s), smiling warmly toward the camera, and MUST BE WEARING THE EXACT PRIMARY HERO GARMENT from Reference Image #1 (exact hero color, exact fit/silhouette, exact neckline/collar placket construction, exact sleeve length, exact fabric texture — replacing the actor reference\'s original clothes completely). Do NOT keep the actor\'s old outfit and do NOT hold a stiff boxy cutout shirt in front of them; if Reference Image #1 displays secondary color variants, those extra colors may be neatly folded on the presenter desk or hung on a tidy clothing rack nearby.'
-                : `Feature ${defaultActorDesc}, smiling warmly toward the camera while WEARING THE EXACT PRIMARY HERO GARMENT from Reference Image #1 (exact hero color, exact fit/silhouette, exact neckline/collar construction, exact sleeve length, exact fabric texture). Any extra color variants shown in Reference Image #1 may be neatly folded on the desk or hanging on a garment rack beside them.`
-            : hasActorRef
-              ? 'The main host MUST be the exact person shown in the attached actor reference image(s), naturally smiling toward the camera while holding or presenting the EXACT primary hero product from Reference Image #1 clearly near chest/desk height at realistic real-world scale.'
-              : `Feature ${defaultActorDesc} in neat modern studio attire, smiling warmly toward the camera while naturally holding or presenting the EXACT primary hero product from Reference Image #1 in hand or on a clean presenter table at realistic real-world scale.`;
+        const actorInstruction = hasBgRef
+            ? isWearable
+                ? hasActorRef
+                    ? `Replace the subject in ${bgRefLabel} (or position the host in the exact subject spot and framing of ${bgRefLabel} if empty) using the EXACT face, hairstyle, skin tone, and identity from ${actorRefLabel}, standing/posing with the EXACT same body scale, stance, and full/upper+lower body visibility shown in ${bgRefLabel}, smiling warmly toward the camera (there must be only ONE host matching ${bgRefLabel}'s layout — never duplicate people). The host MUST BE WEARING THE EXACT PRIMARY HERO GARMENT from ${productRefLabel} (exact hero color, exact fit/silhouette, exact neckline/collar placket construction, exact sleeve length, exact fabric texture — completely replacing the original outfit from both ${actorRefLabel} and ${bgRefLabel}). If the featured hero product is an upper-body garment (top/shirt) and ${bgRefLabel} shows both upper and lower body, keep the lower body completely visible and naturally dressed in matching bottoms consistent with ${bgRefLabel}'s styling (e.g. matching shorts, skirt, or pants as seen in ${bgRefLabel}). Do NOT keep the actor reference's old outfit, do NOT hold a stiff boxy cutout shirt, do NOT invent any foreground table/desk or clothing rack, and DO NOT place folded extra color variants on any invented table.`
+                    : `Match the EXACT subject position, body scale, pose, and full/upper+lower body visibility of ${bgRefLabel} (featuring ${defaultActorDesc} if ${bgRefLabel} contains no person, or preserving the subject framing and stance of ${bgRefLabel}), smiling warmly toward the camera while WEARING THE EXACT PRIMARY HERO GARMENT from ${productRefLabel} (exact hero color, exact fit/silhouette, exact neckline/collar construction, exact sleeve length, exact fabric texture). If the featured hero product is an upper-body garment and ${bgRefLabel} shows both upper and lower body, keep the lower body completely visible in matching bottoms consistent with ${bgRefLabel}. STRICTLY DO NOT add any presenter desk, table, extra clothing rack, or pile of folded variants that does not exist in ${bgRefLabel}.`
+                : hasActorRef
+                  ? `Replace the subject in ${bgRefLabel} (or position the host in the exact subject spot and framing of ${bgRefLabel} if empty) using the EXACT person from ${actorRefLabel}, preserving the EXACT body scale, stance, and full/upper+lower body visibility shown in ${bgRefLabel}, naturally smiling toward the camera while holding or presenting the EXACT primary hero product from ${productRefLabel} clearly in hand at realistic real-world scale. STRICTLY DO NOT invent any foreground presenter table, desk, or counter that does not exist in ${bgRefLabel}.`
+                  : `Feature ${defaultActorDesc} positioned in the EXACT spot, body scale, stance, and full/upper+lower body visibility of ${bgRefLabel}, smiling warmly toward the camera while naturally holding or presenting the EXACT primary hero product from ${productRefLabel} in hand at realistic real-world scale. STRICTLY DO NOT invent any foreground presenter table, desk, or counter that does not exist in ${bgRefLabel}.`
+            : isWearable
+              ? hasActorRef
+                  ? `The main host MUST have the exact face, hairstyle, and identity from ${actorRefLabel}, smiling warmly toward the camera, and MUST BE WEARING THE EXACT PRIMARY HERO GARMENT from ${productRefLabel} (exact hero color, exact fit/silhouette, exact neckline/collar placket construction, exact sleeve length, exact fabric texture — replacing the actor reference's original clothes completely). Do NOT keep the actor's old outfit and do NOT hold a stiff boxy cutout shirt in front of them; if ${productRefLabel} displays secondary color variants, those extra colors may be neatly folded on the presenter desk or hung on a tidy clothing rack nearby.`
+                  : `Feature ${defaultActorDesc}, smiling warmly toward the camera while WEARING THE EXACT PRIMARY HERO GARMENT from ${productRefLabel} (exact hero color, exact fit/silhouette, exact neckline/collar construction, exact sleeve length, exact fabric texture). Any extra color variants shown in ${productRefLabel} may be neatly folded on the desk or hanging on a garment rack beside them.`
+              : hasActorRef
+                ? `The main host MUST be the exact person shown in ${actorRefLabel}, naturally smiling toward the camera while holding or presenting the EXACT primary hero product from ${productRefLabel} clearly near chest/desk height at realistic real-world scale.`
+                : `Feature ${defaultActorDesc} in neat modern studio attire, smiling warmly toward the camera while naturally holding or presenting the EXACT primary hero product from ${productRefLabel} in hand or on a clean presenter table at realistic real-world scale.`;
 
         const productFidelityInstruction = isWearable
-            ? `MANDATORY 1:1 GARMENT FIDELITY FOR "${params.product?.product_name || 'the garment'}": Copy the MAIN HERO garment from Reference Image #1 (the primary garment worn by the model or largest featured garment in the Shopee listing) onto the host with exact accuracy — identical primary color, identical neckline/collar placket shape and trim width, identical sleeve length, identical slim/tailored fit, and identical ribbed/woven fabric texture. NEVER swap the hero color to a random color, NEVER widen or alter the silhouette into a loose boxy tee, and NEVER change the neckline cut.`
-            : `MANDATORY 1:1 PRODUCT FIDELITY FOR "${params.product?.product_name || 'the product'}": Copy the MAIN HERO physical product from Reference Image #1 with exact accuracy — identical color, identical shape and dimensions, identical lid/cap/handle/accessories/buttons, identical surface material/texture, and realistic physical scale in hands or on the desk. Strip only floating Shopee promotional banners/icons around the product, NEVER redesign or alter the product itself.`;
+            ? `MANDATORY 1:1 GARMENT FIDELITY FOR "${params.product?.product_name || 'the garment'}": Copy the MAIN HERO garment from ${productRefLabel} (the primary garment worn by the model or largest featured garment in the Shopee listing) onto the host with exact accuracy — identical primary color, identical neckline/collar placket shape and trim width, identical sleeve length, identical slim/tailored fit, and identical ribbed/woven fabric texture. NEVER swap the hero color to a random color, NEVER widen or alter the silhouette into a loose boxy tee, and NEVER change the neckline cut.${hasBgRef ? ` Display the hero garment naturally worn on the host inside the exact ${bgRefLabel} composition — DO NOT invent a table/desk or lay out extra folded product variants in the foreground.` : ''}`
+            : `MANDATORY 1:1 PRODUCT FIDELITY FOR "${params.product?.product_name || 'the product'}": Copy the MAIN HERO physical product from ${productRefLabel} with exact accuracy — identical color, identical shape and dimensions, identical lid/cap/handle/accessories/buttons, identical surface material/texture, and realistic physical scale ${hasBgRef ? `held naturally in the host's hands (or resting only on an existing surface already visible in ${bgRefLabel} — NEVER inventing a new desk or table)` : 'in hands or on the desk'}. Strip only floating Shopee promotional banners/icons around the product, NEVER redesign or alter the product itself.`;
 
         const bgInstruction = hasBgRef
-            ? 'Match the studio background, color palette, and lighting mood from the attached background reference image.'
+            ? `STRICT 1:1 FAITHFUL REPLICA OF ${bgRefLabel} (HIGHEST SCENE FIDELITY): Reproduce the EXACT environment, room architecture, walls, floor, open foreground space, camera distance, shot framing, full/partial body visibility (both upper body and lower body if visible in ${bgRefLabel}), props, racks/mannequins, furniture, lighting direction, and color palette directly from ${bgRefLabel}. Every room and prop detail must faithfully mirror ${bgRefLabel}. STRICTLY FORBIDDEN: DO NOT add a foreground livestream table, presenter desk, counter, folded-product pile, or any new furniture/objects that are NOT physically present in ${bgRefLabel}; DO NOT crop closer or obstruct the host's lower body behind an invented table.`
             : 'Modern bright Vietnamese e-commerce livestream studio background: clean soft-focus lifestyle room, warm LED accent lights, tidy display shelves with subtle depth-of-field bokeh, flattering studio ring-light on the host and crisp highlights on the product.';
 
         const styleSummary = [params.style, params.styleDescription].filter(Boolean).join(' - ').slice(0, 320);
         const briefSummary = String(params.brief || '').trim().slice(0, 400);
         const customBackdropPrompt = String(params.backdropCustomPrompt || '').trim().slice(0, 1200);
         const hasCustomGraphics = customBackdropPrompt.length > 0 || hasLogoRef;
+        const userRequestedLogoInPrompt =
+            /(?:^|[\s,.;:!?(\["'])(?:logo|emblem|biểu\s+tượng)(?:$|[\s,.;:!?)\]"'])/i.test(customBackdropPrompt) &&
+            !/(?:không|bỏ|đừng|tuyệt\s+đối\s+không|no|without)\s+(?:gắn|chèn|thêm|có|dùng|vẽ|đưa)?\s*(?:logo|emblem|biểu\s+tượng)/i.test(
+                customBackdropPrompt,
+            );
+        const userRequestedShopNameInPrompt = /(?:tên\s+shop|tên\s+kênh|gian\s+hàng|thương\s+hiệu|shop\s+name|channel\s+name|brand\s+name)/i.test(
+            customBackdropPrompt,
+        );
+        const allowLogoGraphic = hasLogoRef || userRequestedLogoInPrompt;
+
+        const framingInstruction = hasBgRef
+            ? `STRICT 1:1 REPLICA OF ${bgRefLabel} (OVERRIDES ALL DEFAULT LIVESTREAM CONVENTIONS): Copy the EXACT camera distance, lens perspective, shot framing, subject scale, and body visibility of ${bgRefLabel}. If ${bgRefLabel} shows a person with BOTH upper body and lower body visible (full-body or three-quarter standing/posing shot), the output MUST preserve that EXACT full upper+lower body visibility and distance — NEVER crop waist-up and NEVER zoom in. Replicate the exact room, floor, background props, and open foreground space of ${bgRefLabel} verbatim. Fit the complete scene of ${bgRefLabel} naturally into the ${params.aspectRatio} canvas by seamlessly extending existing floor/ceiling/wall edges if the aspect ratios differ slightly, instead of cropping the subject. STRICTLY PROHIBITED: DO NOT invent or insert any foreground presenter table, livestream desk, counter, stand, or pile of folded products/clothes if none exists in ${bgRefLabel}.${hasCustomGraphics ? ` Position any requested custom ${allowLogoGraphic ? 'logo, header, or promo graphics' : 'header or promo graphics'} cleanly along safe upper/corner edges without altering the scene geometry or obscuring the host or product.` : ''}`
+            : `Medium-close livestream broadcast shot from waist/hip up, host centered slightly above midline with a neat presenter desk in the foreground, leaving balanced studio headroom${hasCustomGraphics ? (allowLogoGraphic ? ' for the requested brand header, logo, and promotion graphics' : ' for the requested headline and promotion graphics') : ' and clean breathing space near the bottom for live captions and product pin overlays'}.`;
 
         const salePriceText =
             Number(params.product?.price) > 0
@@ -1240,7 +1483,9 @@ QUY TẮC BẮT BUỘC:
                 : 0;
         const verifiedFacts = [
             params.product?.product_name ? `Product Name: "${params.product.product_name}"` : '',
-            params.product?.shop_name ? `Shop: "${params.product.shop_name}"` : '',
+            params.product?.shop_name && (allowLogoGraphic || userRequestedShopNameInPrompt)
+                ? `Shop: "${params.product.shop_name}"`
+                : '',
             salePriceText ? `Sale Price: ${salePriceText}` : '',
             origPriceText ? `Original Price: ${origPriceText}` : '',
             discountPct > 0 ? `Discount: -${discountPct}%` : '',
@@ -1249,32 +1494,54 @@ QUY TẮC BẮT BUỘC:
             .join(' | ');
 
         const customGraphicsSection = hasCustomGraphics
-            ? `\n6. CUSTOM GRAPHIC OVERLAYS, TYPOGRAPHY EFFECTS, BRAND LOGO & PROMOTION DESIGN (MANDATORY — HIGHEST VISUAL PRIORITY):
+            ? `\n6. ${allowLogoGraphic ? 'CUSTOM GRAPHIC OVERLAYS, TYPOGRAPHY EFFECTS, BRAND LOGO & PROMOTION DESIGN' : 'CUSTOM GRAPHIC OVERLAYS, TYPOGRAPHY EFFECTS & PROMOTION DESIGN'} (MANDATORY — HIGHEST VISUAL PRIORITY):
 - USER CUSTOM PROMPT INSTRUCTIONS (EXECUTE FAITHFULLY): "${customBackdropPrompt || 'Integrate the attached brand logo cleanly in the upper corner of the livestream broadcast frame with polished commercial typography.'}"
 - VERIFIED PRODUCT & DEAL FACTS (use exact figures if displaying prices/discounts): ${verifiedFacts || 'Use details specified in the user custom prompt'}
 - GRAPHIC & TYPOGRAPHY EXECUTION RULES:
-  * Render all requested Vietnamese text, brand/shop names, promotional headlines, price tags, discount badges, voucher/freeship ribbons, and 3D / metallic / neon / glossy typography effects with professional commercial e-commerce broadcast graphic design quality (sharp strokes, clean drop shadows, vibrant contrast, cohesive studio palette).
+  * Render ONLY the explicitly requested Vietnamese text, ${allowLogoGraphic || userRequestedShopNameInPrompt ? 'brand/shop names, ' : ''}promotional headlines, price tags, discount badges, voucher/freeship ribbons, and 3D / metallic / neon / glossy typography effects with professional commercial e-commerce broadcast graphic design quality (sharp strokes, clean drop shadows, vibrant contrast, cohesive studio palette).
   * VIETNAMESE SPELLING ACCURACY IS CRITICAL: Spell every Vietnamese word and diacritic (ă, â, đ, ê, ô, ơ, ư and tone marks sắc, huyền, hỏi, ngã, nặng) 100% accurately with zero garbled or misspelled characters.
-  * SAFE-ZONE PLACEMENT: Position logos, headline typography, and promotional badges neatly in the upper header area, upper corners, or lower corner ribbons so they frame the shot cleanly and NEVER obscure the host's face, eyes, or the featured hero product.${
+  * SAFE-ZONE PLACEMENT: Position ${allowLogoGraphic ? 'logos, headline typography, and promotional badges' : 'headline typography and promotional badges'} neatly in the upper header area, upper corners, or lower corner ribbons so they frame the shot cleanly and NEVER obscure the host's face, eyes, or the featured hero product.${
       hasLogoRef
-          ? '\n  * LOGO FIDELITY: Use the exact attached LOGO reference image verbatim — do not invent a different logo.'
-          : ''
+          ? `\n  * LOGO FIDELITY: Use the exact attached ${logoRefLabel} verbatim — do not invent a different logo.`
+          : !allowLogoGraphic
+            ? `\n  * STRICTLY NO LOGO OR SHOP EMBLEM: The user did NOT attach or request any logo. NEVER invent, generate, or draw ANY circular logo icon, brand emblem, shop badge, channel watermark, or unrequested seller/shop name text anywhere in the frame (especially top-left or top-right corners).`
+            : ''
   }`
             : '';
 
         const textOverlayRule = hasCustomGraphics
-            ? '- Render ONLY the intentional brand logo, typography effects, product info, and promotional banners/badges requested in Section 6 (Custom Graphic Overlays) with crisp commercial Vietnamese graphic design. STRICTLY DO NOT copy unrequested shop corner logos, white square brand stickers/watermarks, messy size-chart tables, fake live chat comment lists, or split-screen collages from Reference Image #1.'
-            : '- ABSOLUTELY NO floating overlaid text, NO unrequested shop corner logos or white brand stickers from Reference Image #1, NO Shopee promo banners, NO price tags, NO size charts, NO watermarks, NO live chat UI icons, NO borders, NO split-screen collages (keep only authentic details physically belonging on the product itself).';
+            ? `- Render ONLY the intentional ${allowLogoGraphic ? 'brand logo, ' : ''}typography effects, product info, and promotional banners/badges explicitly requested in Section 6 (Custom Graphic Overlays) with crisp commercial Vietnamese graphic design. STRICTLY DO NOT ${allowLogoGraphic ? '' : 'invent or draw any brand logo, circular corner emblem, shop badge, or unrequested shop name, and DO NOT '}copy unrequested shop corner logos, white square brand stickers/watermarks, messy size-chart tables, fake live chat comment lists, or split-screen collages from ${productRefLabel}.`
+            : `- ABSOLUTELY NO floating overlaid text, NO invented or AI-generated brand logos, NO circular corner emblems, NO shop name badges or channel watermarks, NO unrequested shop corner logos or white brand stickers from ${productRefLabel}, NO Shopee promo banners, NO price tags, NO size charts, NO watermarks, NO live chat UI icons, NO borders, NO split-screen collages (keep only authentic details physically belonging on the product itself).`;
 
-        const selfCheckRule = hasCustomGraphics
-            ? '- CRITICAL SELF-CHECK: After generating the image, inspect it carefully against Reference Image #1 (the Shopee product), any attached Logo reference, and the User Custom Prompt. Verify BOTH that (a) the product hero color, exact cut/shape, collar/neckline/lid/accessories, and proportions faithfully match Reference Image #1, AND (b) every requested Vietnamese word/diacritic, text effect, logo graphic, and promotional banner from the Custom Prompt is rendered cleanly, accurately spelled, and does not cover the host\'s face or product; if anything noticeably differs or has spelling errors, refine and regenerate once before returning the final file path.'
-            : '- CRITICAL SELF-CHECK: After generating the image, inspect the generated image against Reference Image #1 (the Shopee product). Verify that the product\'s hero color, exact cut/shape, collar/neckline/lid/accessories, and proportions faithfully match Reference Image #1; if they noticeably differ, refine and regenerate once before returning the final file path.';
+        const selfCheckChecks: string[] = [
+            `the product hero color, exact cut/shape, collar/neckline/lid/accessories, and proportions faithfully match ${productRefLabel}`,
+        ];
+        if (hasBgRef) {
+            selfCheckChecks.push(
+                `the scene composition, camera distance, exact full/upper+lower body visibility, room walls/floor/props, and lighting faithfully match ${bgRefLabel} 1:1 — specifically confirming that ZERO unrequested foreground table, presenter desk, counter, or folded-item pile was invented if absent in ${bgRefLabel}, and that the host's lower body was NOT cropped or hidden behind an invented table`,
+            );
+        }
+        if (hasCustomGraphics) {
+            selfCheckChecks.push(
+                `every requested Vietnamese word/diacritic, text effect${allowLogoGraphic ? ', logo graphic' : ''}, and promotional banner from the Custom Prompt is rendered cleanly, accurately spelled, and does not cover the host's face or product`,
+            );
+        }
+        if (!allowLogoGraphic) {
+            selfCheckChecks.push(
+                `ZERO unrequested brand logos, circular corner emblems, shop icons, or seller shop name watermarks were invented or placed anywhere in the frame`,
+            );
+        }
+        const selfCheckRule = `- CRITICAL SELF-CHECK: After generating the image, inspect it carefully against ${productRefLabel}${hasBgRef ? `, ${bgRefLabel}` : ''}${hasLogoRef ? `, ${logoRefLabel}` : ''}${hasCustomGraphics ? ', and the User Custom Prompt' : ''}. Verify that ${selfCheckChecks.map((c, i) => `(${String.fromCharCode(97 + i)}) ${c}`).join('; AND ')}; if anything noticeably differs, refine and regenerate once before returning the final file path.`;
 
-        const promptText = `Create ONE ultra-clean, photorealistic commercial e-commerce livestream studio master keyframe image ready for AI video production.
+        const openingLine = hasBgRef
+            ? `Create ONE ultra-clean, photorealistic ${params.aspectRatio} keyframe image that STRICTLY REPLICATES the exact scene, camera framing, body visibility, open foreground space, and environment of ${bgRefLabel} while featuring the host showcasing the Shopee product from ${productRefLabel}, ready for AI video production.`
+            : 'Create ONE ultra-clean, photorealistic commercial e-commerce livestream studio master keyframe image ready for AI video production.';
+
+        const promptText = `${openingLine}
 
 MANDATORY COMPOSITION & ASPECT RATIO:
 - Aspect Ratio: ${aspectText}.
-- Framing: Medium-close livestream broadcast shot from waist/hip up, host centered slightly above midline with a neat presenter desk in the foreground, leaving balanced studio headroom${hasCustomGraphics ? ' for the requested brand header, logo, and promotion graphics' : ' and clean breathing space near the bottom for live captions and product pin overlays'}.
+- Framing: ${framingInstruction}
 
 ATTACHED REFERENCE IMAGES (PASS ALL REFERENCE IMAGE FILES DIRECTLY TO THE IMAGE GENERATOR):
 ${refDescriptions.length > 0 ? refDescriptions.join('\n') : `- Product to showcase: "${params.product?.product_name || 'Affiliate product'}"`}
@@ -1282,12 +1549,12 @@ ${refDescriptions.length > 0 ? refDescriptions.join('\n') : `- Product to showca
 SUBJECTS & SCENE REQUIREMENTS:
 1. HOST / ACTOR: ${actorInstruction}
 2. FEATURED PRODUCT (HIGHEST PRIORITY — MUST MATCH SHOPEE PRODUCT 1:1): ${productFidelityInstruction}
-3. STUDIO BACKGROUND: ${bgInstruction}
+3. STUDIO BACKGROUND${hasBgRef ? ' & EXACT SCENE LAYOUT (MUST MATCH ' + bgRefLabel.toUpperCase() + ' 1:1)' : ''}: ${bgInstruction}
 4. MOOD & PRESENTATION STYLE: ${styleSummary || 'Energetic, trustworthy Vietnamese live-commerce broadcast'}.
 ${briefSummary ? `5. LIVESTREAM BRIEF CONTEXT: ${briefSummary}` : ''}${customGraphicsSection}
 
 STRICT QUALITY & VERIFICATION RULES:
-- Photorealistic 4K DSLR broadcast camera look, natural skin tones, authentic hands, balanced studio key + fill lighting.
+- Photorealistic 4K DSLR broadcast camera look, natural skin tones, authentic hands, ${hasBgRef ? `lighting and color tone faithfully matching ${bgRefLabel}` : 'balanced studio key + fill lighting'}.
 ${textOverlayRule}
 ${selfCheckRule}`;
 

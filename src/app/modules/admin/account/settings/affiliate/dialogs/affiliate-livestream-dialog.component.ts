@@ -27,6 +27,8 @@ export interface AffiliateLivestreamDialogData {
     product: ShopeeOfferItem;
     username: string;
     ctaTemplate?: string;
+    isDemo?: boolean;
+    startBlank?: boolean;
 }
 
 export interface AffiliateLivestreamDialogResult {
@@ -57,6 +59,9 @@ export class AffiliateLivestreamDialogComponent implements OnInit, OnDestroy {
     product: ShopeeOfferItem;
     username = 'admin';
     ctaTemplate = '';
+    isDemo = false;
+    startBlank = false;
+    demoPriceInput: number | null = null;
 
     // Cấu hình người dùng nhập
     brief = '';
@@ -94,6 +99,9 @@ export class AffiliateLivestreamDialogComponent implements OnInit, OnDestroy {
     isCapturingFromWebTools = false;
     private _webToolsPollTimer: any = null;
     previewLightboxUrl = '';
+    previewLightboxImages: string[] = [];
+    previewLightboxIndex = -1;
+    private _lightboxKeyHandler: ((ev: KeyboardEvent) => void) | null = null;
     productPickerTarget: {
         scene: AffiliateLivestreamScene;
         sub: any;
@@ -360,6 +368,9 @@ export class AffiliateLivestreamDialogComponent implements OnInit, OnDestroy {
         this.product = data?.product || ({} as ShopeeOfferItem);
         this.username = data?.username || 'admin';
         this.ctaTemplate = data?.ctaTemplate || '';
+        this.isDemo = !!data?.isDemo;
+        this.startBlank = !!data?.startBlank;
+        this.demoPriceInput = Number(this.product?.price) > 0 ? Number(this.product.price) : null;
         if (!this.isElectronEnv) {
             this.voice = 'none';
             this.useTts = false;
@@ -377,68 +388,70 @@ export class AffiliateLivestreamDialogComponent implements OnInit, OnDestroy {
 
     ngOnInit(): void {
         let draft: AffiliateLivestreamDraft | null = null;
-        try {
-            draft = this._livestreamService.loadDraft(this.product);
-            if (draft) {
-                this.brief = draft.brief || '';
-                this.backdropCustomPrompt = draft.backdropCustomPrompt || '';
-                this.durationMinutes = draft.durationMinutes || 10;
-                this.maxSubtitleSeconds = this.subtitleDurationOptions.includes(Number(draft.maxSubtitleSeconds))
-                    ? Number(draft.maxSubtitleSeconds)
-                    : 15;
-                this.style = draft.style || '';
-                this.voice = this.isElectronEnv ? draft.voice || 'vi-VN-HoaiMyNeural' : 'none';
-                if (this.voice !== 'none') {
-                    this._lastSelectedTtsVoice = this.voice;
-                }
-                if (!this.isElectronEnv) {
-                    this.useTts = false;
-                } else if (typeof draft.useTts === 'boolean') {
-                    this.useTts = draft.useTts && this.voice !== 'none';
-                } else {
-                    this.useTts = this.voice !== 'none';
-                }
-                this.aspectRatio = draft.aspectRatio || '9:16';
-                this.scriptTitle = draft.title || '';
-                this.hookSummary = draft.hookSummary || '';
-                this.scenes = Array.isArray(draft.scenes)
-                    ? this._livestreamService.enforceMaxSceneDuration(
-                          draft.scenes.filter(Boolean).map((sc) => ({
-                              ...sc,
-                              videoUrl:
-                                  sc.videoUrl && this.isElectronEnv
-                                      ? this._livestreamService.toElectronMediaUrl(sc.videoUrl)
-                                      : sc.videoUrl || '',
-                              subtitles: (sc.subtitles || []).filter(Boolean).map((sub) => ({
-                                  ...sub,
+        if (!(this.isDemo && this.startBlank)) {
+            try {
+                draft = this._livestreamService.loadDraft(this.product);
+                if (draft) {
+                    this.brief = draft.brief || '';
+                    this.backdropCustomPrompt = draft.backdropCustomPrompt || '';
+                    this.durationMinutes = draft.durationMinutes || 10;
+                    this.maxSubtitleSeconds = this.subtitleDurationOptions.includes(Number(draft.maxSubtitleSeconds))
+                        ? Number(draft.maxSubtitleSeconds)
+                        : 15;
+                    this.style = draft.style || '';
+                    this.voice = this.isElectronEnv ? draft.voice || 'vi-VN-HoaiMyNeural' : 'none';
+                    if (this.voice !== 'none') {
+                        this._lastSelectedTtsVoice = this.voice;
+                    }
+                    if (!this.isElectronEnv) {
+                        this.useTts = false;
+                    } else if (typeof draft.useTts === 'boolean') {
+                        this.useTts = draft.useTts && this.voice !== 'none';
+                    } else {
+                        this.useTts = this.voice !== 'none';
+                    }
+                    this.aspectRatio = draft.aspectRatio || '9:16';
+                    this.scriptTitle = draft.title || '';
+                    this.hookSummary = draft.hookSummary || '';
+                    this.scenes = Array.isArray(draft.scenes)
+                        ? this._livestreamService.enforceMaxSceneDuration(
+                              draft.scenes.filter(Boolean).map((sc) => ({
+                                  ...sc,
                                   videoUrl:
-                                      sub.videoUrl && this.isElectronEnv
-                                          ? this._livestreamService.toElectronMediaUrl(sub.videoUrl)
-                                          : sub.videoUrl || '',
+                                      sc.videoUrl && this.isElectronEnv
+                                          ? this._livestreamService.toElectronMediaUrl(sc.videoUrl)
+                                          : sc.videoUrl || '',
+                                  subtitles: (sc.subtitles || []).filter(Boolean).map((sub) => ({
+                                      ...sub,
+                                      videoUrl:
+                                          sub.videoUrl && this.isElectronEnv
+                                              ? this._livestreamService.toElectronMediaUrl(sub.videoUrl)
+                                              : sub.videoUrl || '',
+                                  })),
                               })),
-                          })),
-                          this.maxSceneDurationSec,
-                          this.maxSceneDurationSec,
-                      )
-                    : [];
-                this.generatedBy = draft.generatedBy || 'ai';
-                this.referenceImages = Array.isArray(draft.referenceImages)
-                    ? draft.referenceImages.filter(Boolean).map((r) => ({ ...r }))
-                    : [];
-                const normalizedBackdropUrl = draft.backdropImageUrl
-                    ? this.isElectronEnv
-                        ? this._livestreamService.toElectronMediaUrl(draft.backdropImageUrl)
-                        : draft.backdropImageUrl
-                    : '';
-                this.backdropImageUrl = normalizedBackdropUrl;
-                this.backdropPreviewSrc = normalizedBackdropUrl;
-                this.backdropLocalPath = draft.backdropLocalPath || '';
-                this.backdropAspectRatio = draft.backdropAspectRatio || this.aspectRatio;
-                this.selectedProductImageUrl = draft.selectedProductImageUrl || '';
-                this.hasLoadedDraft = this.scenes.length > 0;
+                              this.maxSceneDurationSec,
+                              this.maxSceneDurationSec,
+                          )
+                        : [];
+                    this.generatedBy = draft.generatedBy || 'ai';
+                    this.referenceImages = Array.isArray(draft.referenceImages)
+                        ? draft.referenceImages.filter(Boolean).map((r) => ({ ...r }))
+                        : [];
+                    const normalizedBackdropUrl = draft.backdropImageUrl
+                        ? this.isElectronEnv
+                            ? this._livestreamService.toElectronMediaUrl(draft.backdropImageUrl)
+                            : draft.backdropImageUrl
+                        : '';
+                    this.backdropImageUrl = normalizedBackdropUrl;
+                    this.backdropPreviewSrc = normalizedBackdropUrl;
+                    this.backdropLocalPath = draft.backdropLocalPath || '';
+                    this.backdropAspectRatio = draft.backdropAspectRatio || this.aspectRatio;
+                    this.selectedProductImageUrl = draft.selectedProductImageUrl || '';
+                    this.hasLoadedDraft = this.scenes.length > 0;
+                }
+            } catch (err) {
+                console.warn('[AffiliateLivestreamDialog] Lỗi nạp bản nháp:', err);
             }
-        } catch (err) {
-            console.warn('[AffiliateLivestreamDialog] Lỗi nạp bản nháp:', err);
         }
 
         // Khởi tạo bộ ảnh, chi tiết & mô tả sản phẩm từ dữ liệu đã đồng bộ / bản nháp
@@ -459,7 +472,7 @@ export class AffiliateLivestreamDialogComponent implements OnInit, OnDestroy {
             this.selectedProductImageUrl = this.productImages[0] || this.product?.image_url || '';
         }
 
-        if (this.isElectronEnv) {
+        if (this.isElectronEnv && !this.isDemo) {
             this.hydrateFromLocalDbAndSync(initialServerImgCount, initialServerHasDesc);
         }
 
@@ -503,6 +516,7 @@ export class AffiliateLivestreamDialogComponent implements OnInit, OnDestroy {
         this.flushAutoSaveDraft();
         this.pausePlaylistPlayer();
         this.stopWebToolsCapture();
+        this._unbindLightboxKeys();
         this._unsubscribeAll.next();
         this._unsubscribeAll.complete();
     }
@@ -679,7 +693,7 @@ export class AffiliateLivestreamDialogComponent implements OnInit, OnDestroy {
 
         // Nếu chưa chọn phong cách hoặc đang mang mã cũ trước đây -> tự chọn phong cách bán hàng/review phù hợp hoặc mục đầu tiên
         const legacyCodes = ['energetic', 'expert_review', 'storytelling', 'luxury'];
-        if (normalized.length > 0 && (!this.style || legacyCodes.includes(this.style))) {
+        if (!this.isDemo && normalized.length > 0 && (!this.style || legacyCodes.includes(this.style))) {
             const preferred =
                 normalized.find((s) => /bán hàng|livestream|live|chốt đơn/i.test(s.name)) ||
                 normalized.find((s) => /review/i.test(s.name)) ||
@@ -1870,15 +1884,39 @@ export class AffiliateLivestreamDialogComponent implements OnInit, OnDestroy {
         } catch (_) {}
     }
 
+    get isTiktokProduct(): boolean {
+        const p = this.product;
+        if (!p) return false;
+        if (p.offer_type === 'tiktok_affiliate') return true;
+        if (String(p._id || p.id || '').startsWith('tiktok_')) return true;
+        const urls = `${p.short_link || ''} ${p.offer_link || ''} ${p.product_link || ''}`.toLowerCase();
+        return urls.includes('tiktok.com');
+    }
+
+    private _isSameProductImageUrl(a?: string | null, b?: string | null): boolean {
+        const sa = String(a || '').trim();
+        const sb = String(b || '').trim();
+        if (!sa || !sb) return false;
+        if (sa === sb) return true;
+        const ka = this._shopeeOffersService.getImageDedupeKey(sa);
+        const kb = this._shopeeOffersService.getImageDedupeKey(sb);
+        return !!ka && ka === kb;
+    }
+
     private mergeProductImages(candidates: string[]): void {
         const seen = new Set<string>();
         const merged: string[] = [];
+        const removedSet =
+            !this.isDemo && this.product
+                ? this._shopeeOffersService.getRemovedOfferImageKeySet(this.product, this.username)
+                : new Set<string>();
         const all = [...this.productImages, ...(candidates || [])];
         for (const raw of all) {
             const url = String(raw || '').trim();
             if (!url) continue;
-            const fileKey = url.split('/file/')[1] || url;
-            const dedupeKey = fileKey.replace(/_tn(?=\.[a-z0-9]+$|$)/i, '').replace(/\.(?:webp|jpg|jpeg|png)$/i, '').toLowerCase();
+            const dedupeKey = this._shopeeOffersService.getImageDedupeKey(url);
+            if (!dedupeKey) continue;
+            if (removedSet.has(dedupeKey)) continue;
             if (!seen.has(dedupeKey)) {
                 seen.add(dedupeKey);
                 merged.push(url);
@@ -1887,7 +1925,156 @@ export class AffiliateLivestreamDialogComponent implements OnInit, OnDestroy {
         this.productImages = merged.slice(0, 30);
         if (this.product) {
             this.product.images = [...this.productImages];
+            const currentCoverKey = this._shopeeOffersService.getImageDedupeKey(this.product.image_url);
+            if (!this.product.image_url || (currentCoverKey && removedSet.has(currentCoverKey))) {
+                this.product.image_url = this.productImages[0] || '';
+            }
         }
+    }
+
+    onDemoPriceChange(val: any): void {
+        const num = Number(val);
+        this.demoPriceInput = val === '' || val === null || val === undefined || !isFinite(num) || num <= 0 ? null : num;
+        if (this.product) {
+            this.product.price = this.demoPriceInput || 0;
+        }
+    }
+
+    async onDemoProductFilesSelected(event: Event): Promise<void> {
+        const input = event.target as HTMLInputElement | null;
+        const files = input?.files;
+        if (!files || files.length === 0) return;
+
+        const maxImages = 30;
+        const remaining = maxImages - this.productImages.length;
+        if (remaining <= 0) {
+            this._toastr.info(`Đã đạt tối đa ${maxImages} ảnh sản phẩm.`);
+            if (input) input.value = '';
+            return;
+        }
+
+        const picked = Array.from(files).slice(0, remaining);
+        for (const file of picked) {
+            if (!file.type.startsWith('image/')) continue;
+            try {
+                const compressed = await this._livestreamService.readAndCompressImageFile(file, 'product');
+                if (compressed?.dataUrl) {
+                    this.productImages = [...this.productImages, compressed.dataUrl];
+                    this.productImageFileNameMap[compressed.dataUrl] = file.name || compressed.name;
+                    if (!this.selectedProductImageUrl) {
+                        this.selectedProductImageUrl = compressed.dataUrl;
+                    }
+                    if (this.product) {
+                        this.product.images = [...this.productImages];
+                        if (!this.product.image_url) {
+                            this.product.image_url = this.selectedProductImageUrl;
+                        }
+                    }
+                    this._cdr.markForCheck();
+                }
+            } catch (err: any) {
+                this._toastr.error(`Không thể đọc ảnh "${file.name}": ${err?.message || 'Lỗi không xác định'}`);
+            }
+        }
+
+        if (input) input.value = '';
+        this._cdr.markForCheck();
+    }
+
+    removeProductImage(index: number, event?: Event): void {
+        event?.stopPropagation();
+        if (index < 0 || index >= this.productImages.length) return;
+        const removedUrl = this.productImages[index];
+        const removedNumber = index + 1;
+
+        this.productImages = this.productImages.filter((_, idx) => idx !== index);
+        if (removedUrl && this.productImageFileNameMap[removedUrl]) {
+            delete this.productImageFileNameMap[removedUrl];
+        }
+
+        if (!this.isDemo && this.product && removedUrl) {
+            this._shopeeOffersService.markOfferImageRemoved(this.product, removedUrl, this.username);
+        }
+
+        if (!this.selectedProductImageUrl || this._isSameProductImageUrl(this.selectedProductImageUrl, removedUrl)) {
+            this.selectedProductImageUrl = this.productImages[0] || '';
+        }
+
+        if (this.product) {
+            this.product.images = [...this.productImages];
+            if (!this.product.image_url || this._isSameProductImageUrl(this.product.image_url, removedUrl)) {
+                this.product.image_url = this.selectedProductImageUrl || this.productImages[0] || '';
+            }
+        }
+
+        // Cập nhật lại tham chiếu ảnh cầm tay trong các câu thoại kịch bản nếu đang trỏ vào ảnh vừa xóa
+        if (Array.isArray(this.scenes) && this.scenes.length > 0) {
+            for (const sc of this.scenes) {
+                for (const sub of sc?.subtitles || []) {
+                    if (!sub?.heldProductImageUrl) continue;
+                    if (this._isSameProductImageUrl(sub.heldProductImageUrl, removedUrl)) {
+                        delete sub.heldProductImageUrl;
+                        delete sub.heldProductImageIndex;
+                    } else {
+                        const newIdx = this.productImages.findIndex((u) => this._isSameProductImageUrl(u, sub.heldProductImageUrl));
+                        if (newIdx >= 0) {
+                            sub.heldProductImageIndex = newIdx + 1;
+                        }
+                    }
+                }
+            }
+        }
+
+        // Nếu đang mở Lightbox xem ảnh -> cập nhật danh sách slide trong Lightbox ngay lập tức
+        if (this.previewLightboxUrl) {
+            const nextLightboxImgs = this.previewLightboxImages.filter((u) => !this._isSameProductImageUrl(u, removedUrl));
+            if (nextLightboxImgs.length === 0) {
+                this.closeImageLightbox();
+            } else {
+                this.previewLightboxImages = nextLightboxImgs;
+                this.previewLightboxIndex = Math.max(0, Math.min(this.previewLightboxIndex, nextLightboxImgs.length - 1));
+                this.previewLightboxUrl = this.previewLightboxImages[this.previewLightboxIndex];
+            }
+        }
+
+        if (!this.isDemo) {
+            this.persistProductDetailsToLocalDb({ replaceImages: true, skipLocalFolderSave: true });
+        } else {
+            this.scheduleAutoSaveDraft();
+        }
+
+        this._toastr.info(`Đã xóa ảnh sản phẩm #${removedNumber}.`);
+        this._cdr.markForCheck();
+        try {
+            this._cdr.detectChanges();
+        } catch (_) {}
+    }
+
+    removeProductImageByUrl(url: string, event?: Event): void {
+        event?.stopPropagation();
+        if (!url) return;
+        const idx = this.productImages.findIndex((u) => this._isSameProductImageUrl(u, url));
+        if (idx >= 0) {
+            this.removeProductImage(idx, event);
+        }
+    }
+
+    get canDeleteCurrentLightboxImage(): boolean {
+        if (!this.previewLightboxUrl) return false;
+        return this.productImages.some((u) => this._isSameProductImageUrl(u, this.previewLightboxUrl));
+    }
+
+    removeCurrentLightboxImage(event?: Event): void {
+        event?.stopPropagation();
+        if (!this.previewLightboxUrl) return;
+        const idx = this.productImages.findIndex((u) => this._isSameProductImageUrl(u, this.previewLightboxUrl));
+        if (idx >= 0) {
+            this.removeProductImage(idx, event);
+        }
+    }
+
+    removeDemoProductImage(index: number, event?: Event): void {
+        this.removeProductImage(index, event);
     }
 
     selectProductImage(url: string): void {
@@ -1896,23 +2083,93 @@ export class AffiliateLivestreamDialogComponent implements OnInit, OnDestroy {
         this._cdr.markForCheck();
     }
 
+    scrollProductGallery(trackEl: HTMLElement | null, direction: -1 | 1): void {
+        if (!trackEl) return;
+        const maxScroll = Math.max(0, trackEl.scrollWidth - trackEl.clientWidth);
+        if (maxScroll <= 2) return;
+        const step = Math.max(240, Math.round(trackEl.clientWidth * 0.75));
+        if (direction < 0 && trackEl.scrollLeft <= 4) {
+            trackEl.scrollTo({ left: maxScroll, behavior: 'smooth' });
+        } else if (direction > 0 && trackEl.scrollLeft >= maxScroll - 4) {
+            trackEl.scrollTo({ left: 0, behavior: 'smooth' });
+        } else {
+            trackEl.scrollBy({ left: direction * step, behavior: 'smooth' });
+        }
+    }
+
     openImageLightbox(url: string, event?: Event): void {
         event?.stopPropagation();
         if (!url) return;
-        this.previewLightboxUrl = url;
+        const gallery = Array.isArray(this.productImages) ? this.productImages.filter(Boolean) : [];
+        const foundIdx = gallery.indexOf(url);
+        if (foundIdx >= 0) {
+            this.previewLightboxImages = [...gallery];
+            this.previewLightboxIndex = foundIdx;
+        } else {
+            this.previewLightboxImages = [url];
+            this.previewLightboxIndex = 0;
+        }
+        this.previewLightboxUrl = this.previewLightboxImages[this.previewLightboxIndex] || url;
+        this._bindLightboxKeys();
+        this._cdr.markForCheck();
+    }
+
+    navigateImageLightbox(step: -1 | 1, event?: Event): void {
+        event?.stopPropagation();
+        const total = this.previewLightboxImages.length;
+        if (total <= 1) return;
+        this.previewLightboxIndex = (this.previewLightboxIndex + step + total) % total;
+        this.previewLightboxUrl = this.previewLightboxImages[this.previewLightboxIndex];
         this._cdr.markForCheck();
     }
 
     closeImageLightbox(): void {
         this.previewLightboxUrl = '';
+        this.previewLightboxImages = [];
+        this.previewLightboxIndex = -1;
+        this._unbindLightboxKeys();
         this._cdr.markForCheck();
     }
 
-    private applyProductDetails(details: {
-        attributes?: Array<{ name: string; value: string }>;
-        variations?: Array<{ name: string; options: string[] }>;
-        description?: string;
-    }): void {
+    private _bindLightboxKeys(): void {
+        this._unbindLightboxKeys();
+        this._lightboxKeyHandler = (ev: KeyboardEvent) => {
+            if (!this.previewLightboxUrl) return;
+            if (ev.key === 'ArrowLeft') {
+                ev.preventDefault();
+                this.navigateImageLightbox(-1);
+            } else if (ev.key === 'ArrowRight') {
+                ev.preventDefault();
+                this.navigateImageLightbox(1);
+            } else if (ev.key === 'Escape') {
+                ev.preventDefault();
+                this.closeImageLightbox();
+            }
+        };
+        window.addEventListener('keydown', this._lightboxKeyHandler);
+    }
+
+    private _unbindLightboxKeys(): void {
+        if (this._lightboxKeyHandler) {
+            window.removeEventListener('keydown', this._lightboxKeyHandler);
+            this._lightboxKeyHandler = null;
+        }
+    }
+
+    private applyProductDetails(
+        details: {
+            attributes?: Array<{ name: string; value: string }>;
+            variations?: Array<{ name: string; options: string[] }>;
+            description?: string;
+            price?: number;
+            original_price?: number;
+            shop_name?: string;
+            sales?: number;
+            rating_star?: number;
+            product_name?: string;
+        },
+        forceOverwrite = false,
+    ): void {
         if (Array.isArray(details.attributes) && details.attributes.length > 0) {
             this.productAttributes = details.attributes
                 .filter((a) => a && a.name && a.value)
@@ -1929,14 +2186,92 @@ export class AffiliateLivestreamDialogComponent implements OnInit, OnDestroy {
             this.productDescription = details.description.trim();
             if (this.product) this.product.description = this.productDescription;
         }
+        if (this.product) {
+            if (Number(details.price) > 0 && (forceOverwrite || !this.product.price || this.product.price <= 0)) {
+                const nextP = Math.round(Number(details.price));
+                this.product.price = nextP;
+                this.product.price_min = nextP;
+                this.product.price_max = nextP;
+                const commRate = Number(this.product.commission_rate) || 0;
+                if (commRate > 0) {
+                    this.product.commission_amount = Math.round((nextP * commRate) / 100);
+                }
+            }
+            if (Number(details.original_price) > 0 && (forceOverwrite || !this.product.original_price || this.product.original_price <= 0)) {
+                this.product.original_price = Math.round(Number(details.original_price));
+            }
+            if (typeof details.shop_name === 'string' && details.shop_name.trim() && (forceOverwrite || !this.product.shop_name)) {
+                this.product.shop_name = details.shop_name.trim();
+            }
+            if (Number(details.sales) > 0 && (forceOverwrite || !this.product.sales || this.product.sales <= 0)) {
+                this.product.sales = Math.round(Number(details.sales));
+            }
+            if (Number(details.rating_star) > 0 && (forceOverwrite || !this.product.rating_star || this.product.rating_star <= 0)) {
+                this.product.rating_star = Number(details.rating_star);
+            }
+            if (
+                typeof details.product_name === 'string' &&
+                details.product_name.trim().length > (forceOverwrite ? 3 : (this.product.product_name || '').length)
+            ) {
+                this.product.product_name = details.product_name.trim();
+            }
+        }
     }
 
     private async hydrateFromLocalDbAndSync(initialServerImgCount: number, initialServerHasDesc: boolean): Promise<void> {
         const electron = (window as any).electron;
         let hydratedFromLocal = false;
 
-        // 1. Nạp ngay dữ liệu đầy đủ (images, attributes, variations, description) từ SQLite cục bộ trước
-        if (electron?.getLocalShopeeOffer || electron?.invoke) {
+        // 1. Nạp ngay dữ liệu đầy đủ (images, giá, shop, attributes, variations, description) từ SQLite cục bộ trước
+        if (this.isTiktokProduct && (electron?.getLocalTiktokOffer || electron?.invoke)) {
+            try {
+                const payload = {
+                    username: this.username,
+                    id: this.product?._id || this.product?.id || '',
+                    itemId: this.product?.item_id || '',
+                };
+                const localRes = electron.getLocalTiktokOffer
+                    ? await electron.getLocalTiktokOffer(payload)
+                    : await electron.invoke('get-local-tiktok-offer', payload);
+                const localOffer = localRes?.success ? localRes.data : null;
+                if (localOffer) {
+                    const prevImgCount = this.productImages.length;
+                    const prevAttrCount = this.productAttributes.length;
+                    const prevDescLen = this.productDescription.length;
+                    const prevPrice = this.product?.price || 0;
+
+                    this.mergeProductImages([
+                        localOffer.image_url || '',
+                        ...(Array.isArray(localOffer.images) ? localOffer.images : []),
+                    ]);
+                    this.applyProductDetails({
+                        attributes: localOffer.attributes,
+                        variations: localOffer.variations,
+                        description: localOffer.description,
+                        price: localOffer.price,
+                        original_price: localOffer.original_price,
+                        shop_name: localOffer.shop_name,
+                        sales: localOffer.sales,
+                        rating_star: localOffer.rating_star,
+                        product_name: localOffer.product_name,
+                    });
+                    if (!this.selectedProductImageUrl && this.productImages.length > 0) {
+                        this.selectedProductImageUrl = this.productImages[0];
+                    }
+                    hydratedFromLocal =
+                        this.productImages.length > prevImgCount ||
+                        this.productAttributes.length > prevAttrCount ||
+                        this.productDescription.length > prevDescLen ||
+                        (this.product?.price || 0) !== prevPrice;
+                    if (hydratedFromLocal) {
+                        this._cdr.markForCheck();
+                        try {
+                            this._cdr.detectChanges();
+                        } catch (_) {}
+                    }
+                }
+            } catch (_) {}
+        } else if (!this.isTiktokProduct && (electron?.getLocalShopeeOffer || electron?.invoke)) {
             try {
                 const payload = {
                     username: this.username,
@@ -1992,10 +2327,11 @@ export class AffiliateLivestreamDialogComponent implements OnInit, OnDestroy {
             this.saveProductImagesToLocalFolder();
         }
 
-        // 3. Nếu SQLite có dữ liệu phong phú hơn Server 3 -> đồng bộ ngược lên Server 3 để DB máy chủ luôn khớp
+        // 3. Nếu là Shopee và SQLite có dữ liệu phong phú hơn Server 3 -> đồng bộ ngược lên Server 3
         if (
-            (this.productImages.length > initialServerImgCount && this.productImages.length > 1) ||
-            (!initialServerHasDesc && this.hasProductDetailContent)
+            !this.isTiktokProduct &&
+            ((this.productImages.length > initialServerImgCount && this.productImages.length > 1) ||
+                (!initialServerHasDesc && this.hasProductDetailContent))
         ) {
             this._shopeeOffersService
                 .syncSingleOfferDetails(
@@ -2011,50 +2347,107 @@ export class AffiliateLivestreamDialogComponent implements OnInit, OnDestroy {
                 .catch(() => {});
         }
 
-        // 4. Chỉ tải thêm từ Shopee ở nền nếu sau khi nạp SQLite vẫn thiếu gallery ảnh hoặc thiếu mô tả sản phẩm
-        if (
-            (this.productImages.length <= 1 || !this.productDescription) &&
-            (this.product?.item_id || this.product?.product_link)
-        ) {
+        // 4. Chỉ tải thêm ở nền nếu sau khi nạp SQLite vẫn thiếu gallery ảnh hoặc thiếu giá/mô tả sản phẩm
+        const hasUserPrunedImages = this._shopeeOffersService.hasRemovedOfferImages(this.product, this.username);
+        const missingCoreInfo =
+            (!hasUserPrunedImages && this.productImages.length <= 1) ||
+            !this.productDescription ||
+            (this.isTiktokProduct && (!this.product?.price || this.product.price <= 0));
+        if (missingCoreInfo && (this.product?.item_id || this.product?.product_link || this.product?.offer_link)) {
             this.loadAllProductImages(false);
         }
     }
 
-    private persistProductDetailsToLocalDb(): void {
+    private persistProductDetailsToLocalDb(options?: {
+        replaceImages?: boolean;
+        skipLocalFolderSave?: boolean;
+        notifyList?: boolean;
+    }): void {
+        const replaceImages = !!options?.replaceImages;
+        const skipLocalFolderSave = !!options?.skipLocalFolderSave;
+        const shouldNotifyList = replaceImages || !!options?.notifyList;
         const electron = (window as any).electron;
-        if (electron?.invoke) {
-            electron
-                .invoke('update-local-shopee-offer-images', {
+        const resolvedCoverUrl =
+            this.product?.image_url && this.productImages.some((u) => this._isSameProductImageUrl(u, this.product.image_url))
+                ? this.product.image_url
+                : this.selectedProductImageUrl || this.productImages[0] || '';
+
+        if (this.isTiktokProduct) {
+            if (electron?.saveLocalTiktokOffer || electron?.invoke) {
+                const payload = {
                     username: this.username,
-                    id: this.product?._id || this.product?.id || '',
-                    itemId: this.product?.item_id || '',
-                    shopId: this.product?.shop_id || '',
-                    productName: this.product?.product_name || '',
-                    imageUrl: this.product?.image_url || this.productImages[0] || '',
-                    productLink: this.product?.product_link || '',
-                    offerLink: this.product?.offer_link || '',
-                    price: this.product?.price || 0,
-                    images: this.productImages,
-                    attributes: this.productAttributes,
-                    variations: this.productVariations,
-                    description: this.productDescription,
+                    offer: {
+                        ...this.product,
+                        image_url: resolvedCoverUrl,
+                        images: [...this.productImages],
+                        attributes: [...this.productAttributes],
+                        variations: [...this.productVariations],
+                        description: this.productDescription,
+                        offer_type: 'tiktok_affiliate',
+                    },
+                };
+                const p = electron.saveLocalTiktokOffer
+                    ? electron.saveLocalTiktokOffer(payload)
+                    : electron.invoke('save-local-tiktok-offer', payload);
+                Promise.resolve(p)
+                    .then(() => {
+                        window.dispatchEvent(new CustomEvent('tiktok-offers-updated'));
+                    })
+                    .catch(() => {});
+            }
+        } else {
+            if (electron?.invoke) {
+                electron
+                    .invoke('update-local-shopee-offer-images', {
+                        username: this.username,
+                        id: this.product?._id || this.product?.id || '',
+                        itemId: this.product?.item_id || '',
+                        shopId: this.product?.shop_id || '',
+                        productName: this.product?.product_name || '',
+                        shopName: this.product?.shop_name || '',
+                        imageUrl: resolvedCoverUrl,
+                        productLink: this.product?.product_link || '',
+                        offerLink: this.product?.offer_link || '',
+                        price: this.product?.price || 0,
+                        originalPrice: this.product?.original_price || 0,
+                        sales: this.product?.sales || 0,
+                        ratingStar: this.product?.rating_star || 0,
+                        images: this.productImages,
+                        attributes: this.productAttributes,
+                        variations: this.productVariations,
+                        description: this.productDescription,
+                        replaceImages,
+                    })
+                    .then(() => {
+                        if (shouldNotifyList) {
+                            window.dispatchEvent(new CustomEvent('shopee-offers-synced'));
+                        }
+                    })
+                    .catch(() => {});
+            }
+
+            // Đồng bộ luôn dữ liệu chi tiết/ảnh vừa cập nhật lên CouchDB máy chủ
+            this._shopeeOffersService
+                .syncSingleOfferDetails(
+                    {
+                        ...this.product,
+                        image_url: resolvedCoverUrl,
+                        images: [...this.productImages],
+                        attributes: [...this.productAttributes],
+                        variations: [...this.productVariations],
+                        description: this.productDescription,
+                        updatedAt: new Date().toISOString(),
+                    },
+                    this.username,
+                    { replaceImages },
+                )
+                .then(() => {
+                    if (shouldNotifyList) {
+                        window.dispatchEvent(new CustomEvent('shopee-offers-synced'));
+                    }
                 })
                 .catch(() => {});
         }
-
-        // Đồng bộ luôn dữ liệu chi tiết/ảnh vừa lấy được lên CouchDB máy chủ
-        this._shopeeOffersService
-            .syncSingleOfferDetails(
-                {
-                    ...this.product,
-                    images: [...this.productImages],
-                    attributes: [...this.productAttributes],
-                    variations: [...this.productVariations],
-                    description: this.productDescription,
-                },
-                this.username,
-            )
-            .catch(() => {});
 
         // Cập nhật kèm vào bản nháp hiện có (nếu đã từng tạo nháp) mà không làm mất kịch bản/ảnh nền
         try {
@@ -2065,12 +2458,21 @@ export class AffiliateLivestreamDialogComponent implements OnInit, OnDestroy {
                         ...existingDraft,
                         product: {
                             ...existingDraft.product,
+                            product_name: this.product?.product_name || existingDraft.product?.product_name || '',
+                            shop_name: this.product?.shop_name || existingDraft.product?.shop_name || '',
+                            price: this.product?.price || existingDraft.product?.price || 0,
+                            price_min: this.product?.price_min || this.product?.price || existingDraft.product?.price_min || 0,
+                            price_max: this.product?.price_max || this.product?.price || existingDraft.product?.price_max || 0,
+                            original_price: this.product?.original_price || existingDraft.product?.original_price || 0,
+                            commission_amount: this.product?.commission_amount || existingDraft.product?.commission_amount || 0,
+                            image_url: resolvedCoverUrl,
                             images: [...this.productImages],
                             attributes: [...this.productAttributes],
                             variations: [...this.productVariations],
                             description: this.productDescription,
                         },
                         productImages: [...this.productImages],
+                        selectedProductImageUrl: this.selectedProductImageUrl || resolvedCoverUrl,
                         productAttributes: [...this.productAttributes],
                         productVariations: [...this.productVariations],
                         productDescription: this.productDescription,
@@ -2079,7 +2481,9 @@ export class AffiliateLivestreamDialogComponent implements OnInit, OnDestroy {
             }
         } catch (_) {}
 
-        this.saveProductImagesToLocalFolder();
+        if (!skipLocalFolderSave) {
+            this.saveProductImagesToLocalFolder();
+        }
     }
 
     async saveProductImagesToLocalFolder(): Promise<string> {
@@ -2142,7 +2546,675 @@ export class AffiliateLivestreamDialogComponent implements OnInit, OnDestroy {
         this.isCapturingFromWebTools = false;
     }
 
+    private _openTiktokProductInWebToolsAndCapture(): void {
+        const itemId = String(this.product?.item_id || '').trim();
+        const productUrl = itemId
+            ? `https://www.tiktok.com/view/product/${itemId}?share_region=VN`
+            : String(this.product?.product_link || this.product?.offer_link || this.product?.short_link || '').trim();
+        if (!productUrl) {
+            this._toastr.warning('Sản phẩm chưa có đường dẫn TikTok Shop.');
+            return;
+        }
+
+        window.dispatchEvent(
+            new CustomEvent('open-web-tool', {
+                detail: {
+                    name: 'TikTok Shop Product',
+                    url: productUrl,
+                },
+            }),
+        );
+
+        this.stopWebToolsCapture();
+        this.isCapturingFromWebTools = true;
+        this._cdr.markForCheck();
+        this._toastr.info(
+            'Đang mở trang sản phẩm TikTok Shop trên Web Tools. Nếu TikTok hiện kiểm tra bảo mật hoặc đăng nhập, bạn thao tác trực tiếp trên cửa sổ Web Tools để hệ thống tự nạp đủ ảnh, giá và mô tả.',
+            'Lấy dữ liệu sản phẩm TikTok Shop',
+            { timeOut: 7000 },
+        );
+
+        const startedAt = Date.now();
+        const readTiktokScript = `
+            (function () {
+                try {
+                    var href = String(location.href || '');
+                    var title = String(document.title || '');
+                    var bodyText = (document.body && document.body.innerText) || '';
+                    if (
+                        document.getElementById('captcha_container') ||
+                        document.getElementById('captcha-config') ||
+                        /security check/i.test(title) ||
+                        /\\/verify|captcha|\\/login/i.test(href) ||
+                        /verify to continue|drag the slider|xác minh để tiếp tục/i.test(bodyText.slice(0, 1200))
+                    ) {
+                        return { ready: false, waitingAuth: true };
+                    }
+
+                    // Cài passive hook bắt phản hồi PDP JSON nếu TikTok tải thêm dữ liệu sản phẩm
+                    if (!window.__aiTypeTiktokPdpHooked) {
+                        window.__aiTypeTiktokPdpHooked = true;
+                        window.__aiTypeTiktokPdpPayloads = [];
+                        var origFetch = window.fetch;
+                        if (typeof origFetch === 'function') {
+                            window.fetch = function () {
+                                var p = origFetch.apply(this, arguments);
+                                try {
+                                    var reqUrl = typeof arguments[0] === 'string' ? arguments[0] : (arguments[0] && arguments[0].url) || '';
+                                    if (/\\/pdp|product_info|product_detail|oec\\/|shop\\/pdp/i.test(reqUrl)) {
+                                        p.then(function (resp) {
+                                            return resp.clone().json().then(function (j) {
+                                                if (window.__aiTypeTiktokPdpPayloads.length < 10) {
+                                                    window.__aiTypeTiktokPdpPayloads.push(j);
+                                                }
+                                            }).catch(function () {});
+                                        }).catch(function () {});
+                                    }
+                                } catch (_) {}
+                                return p;
+                            };
+                        }
+                    }
+
+                    var parseVndPrice = function (raw) {
+                        if (raw === null || raw === undefined || raw === '') return 0;
+                        if (typeof raw === 'number') return isFinite(raw) && raw > 0 ? Math.round(raw) : 0;
+                        var s = String(raw).trim();
+                        if (!s) return 0;
+                        if (s.includes('-') || s.includes('~') || s.includes('–')) s = s.split(/[-~–]/)[0].trim();
+                        s = s.replace(/[^\\d.,]/g, '');
+                        if (!s) return 0;
+                        if (/^\\d{1,3}(?:\\.\\d{3})+$/.test(s)) return parseInt(s.replace(/\\./g, ''), 10) || 0;
+                        if (/^\\d{1,3}(?:,\\d{3})+$/.test(s)) return parseInt(s.replace(/,/g, ''), 10) || 0;
+                        s = s.replace(/[.,]\\d{1,2}$/, '').replace(/[^\\d]/g, '');
+                        var n = parseInt(s, 10);
+                        return isFinite(n) && n > 0 ? n : 0;
+                    };
+
+                    var parseSales = function (raw) {
+                        if (typeof raw === 'number') return isFinite(raw) && raw > 0 ? Math.round(raw) : 0;
+                        var s = String(raw || '').trim().toLowerCase();
+                        var m = s.match(/([\\d.,]+)\\s*([km])?/);
+                        if (!m) return 0;
+                        var num = parseFloat(m[1].replace(',', '.'));
+                        if (!isFinite(num)) return 0;
+                        if (m[2] === 'k') num *= 1000;
+                        else if (m[2] === 'm') num *= 1000000;
+                        return Math.max(0, Math.round(num));
+                    };
+
+                    var imgMap = {};
+                    var imgKeys = [];
+                    var qualityScore = function (u) {
+                        var m = String(u || '').match(/:(\\d{3,4}):(\\d{3,4})/);
+                        if (m) return parseInt(m[1], 10) * parseInt(m[2], 10);
+                        if (/origin|orig/i.test(u)) return 2000000;
+                        return 100000;
+                    };
+                    var pushImg = function (raw) {
+                        if (!raw || typeof raw !== 'string') return;
+                        var s = raw.trim();
+                        if (!s || s.startsWith('data:') || s.startsWith('blob:')) return;
+                        if (s.startsWith('//')) s = 'https:' + s;
+                        if (!/^https?:\\/\\//i.test(s)) return;
+                        if (/(?:avatar|logo|icon|badge|flag|sprite|emoji|sticker|placeholder|captcha|ttwstatic)/i.test(s)) return;
+                        if (!/(?:ibyteimg\\.com|oecstatic\\.com|tiktokcdn|bytedimg)/i.test(s)) return;
+                        var clean = s.split('?')[0].split('@')[0];
+                        var last = clean.split('/').pop() || clean;
+                        var key = last.replace(/~tplv-.*$/i, '').replace(/\\.(?:webp|jpg|jpeg|png)$/i, '').toLowerCase();
+                        if (!key || key.length < 6) return;
+                        if (!imgMap[key]) {
+                            imgKeys.push(key);
+                            imgMap[key] = s;
+                        } else if (qualityScore(s) > qualityScore(imgMap[key])) {
+                            imgMap[key] = s;
+                        }
+                    };
+
+                    var attrs = [];
+                    var attrSet = {};
+                    var pushAttr = function (k, v) {
+                        var kk = String(k || '').trim().replace(/[:：]$/, '').trim();
+                        var vv = String(v || '').trim();
+                        if (!kk || !vv || kk.length > 80 || vv.length > 300) return;
+                        if (/^(?:xem thêm|thu gọn|view more|show less|mua ngay|thêm vào giỏ)/i.test(kk)) return;
+                        if (!attrSet[kk.toLowerCase()]) {
+                            attrSet[kk.toLowerCase()] = true;
+                            attrs.push({ name: kk, value: vv });
+                        }
+                    };
+
+                    var variations = [];
+                    var desc = '';
+                    var prodName = '';
+                    var shopName = '';
+                    var price = 0;
+                    var originalPrice = 0;
+                    var sales = 0;
+                    var ratingStar = 0;
+
+                    var collectDesc = function (rawDesc) {
+                        if (!rawDesc) return;
+                        var extractNode = function (node, lines, d) {
+                            if (!node || d > 10) return;
+                            if (typeof node === 'string') {
+                                var t = node.trim();
+                                if (t) lines.push(t);
+                                return;
+                            }
+                            if (Array.isArray(node)) {
+                                for (var i = 0; i < node.length; i++) extractNode(node[i], lines, d + 1);
+                                return;
+                            }
+                            if (typeof node === 'object') {
+                                if (typeof node.title === 'string' && node.title.trim()) lines.push(node.title.trim());
+                                if (typeof node.text === 'string' && node.text.trim()) lines.push(node.text.trim());
+                                if (typeof node.label === 'string' && typeof node.value === 'string' && node.label.trim() && node.value.trim()) {
+                                    pushAttr(node.label, node.value);
+                                    lines.push(node.label.trim() + ': ' + node.value.trim());
+                                } else if (typeof node.name === 'string' && typeof node.value === 'string' && node.name.trim() && node.value.trim()) {
+                                    pushAttr(node.name, node.value);
+                                    lines.push(node.name.trim() + ': ' + node.value.trim());
+                                }
+                                if (node.content !== undefined) extractNode(node.content, lines, d + 1);
+                                if (node.image && Array.isArray(node.image.url_list)) node.image.url_list.forEach(pushImg);
+                                if (Array.isArray(node.url_list)) node.url_list.forEach(pushImg);
+                                var nKeys = ['items', 'children', 'list', 'ul', 'ol', 'blocks', 'paragraphs', 'sections', 'details'];
+                                for (var nki = 0; nki < nKeys.length; nki++) {
+                                    if (node[nKeys[nki]] && typeof node[nKeys[nki]] === 'object') {
+                                        extractNode(node[nKeys[nki]], lines, d + 1);
+                                    }
+                                }
+                            }
+                        };
+                        if (typeof rawDesc === 'object') {
+                            var linesObj = [];
+                            extractNode(rawDesc, linesObj, 0);
+                            var jObj = linesObj.join('\\n').trim();
+                            if (jObj.length > desc.length) desc = jObj;
+                            return;
+                        }
+                        if (typeof rawDesc !== 'string') return;
+                        var t = rawDesc.trim();
+                        if (!t) return;
+                        if (t.startsWith('[') || t.startsWith('{')) {
+                            try {
+                                var p = JSON.parse(t);
+                                var lines = [];
+                                extractNode(p, lines, 0);
+                                var joined = lines.join('\\n').trim();
+                                if (joined.length > desc.length) desc = joined;
+                                return;
+                            } catch (_) {}
+                        }
+                        var plain = t
+                            .replace(/<br\\s*\\/?>/gi, '\\n')
+                            .replace(/<\\/(?:p|div|li|h[1-6]|tr)>/gi, '\\n')
+                            .replace(/<[^>]+>/g, ' ')
+                            .replace(/[ \\t]+\\n/g, '\\n')
+                            .replace(/\\n{3,}/g, '\\n\\n')
+                            .replace(/[ \\t]{2,}/g, ' ')
+                            .trim();
+                        if (plain.length > desc.length) desc = plain;
+                    };
+
+                    var targetId = ${JSON.stringify(itemId)};
+                    var seenNodes = typeof WeakSet === 'function' ? new WeakSet() : null;
+                    var walkJson = function (obj, depth) {
+                        if (!obj || typeof obj !== 'object' || depth > 18) return;
+                        if (seenNodes) {
+                            if (seenNodes.has(obj)) return;
+                            seenNodes.add(obj);
+                        }
+                        if (Array.isArray(obj)) {
+                            for (var i = 0; i < obj.length; i++) walkJson(obj[i], depth + 1);
+                            return;
+                        }
+                        var oid = obj.product_id || obj.productId || obj.item_id || obj.itemId;
+                        if (targetId && oid && String(oid) !== targetId && depth >= 2 && /^\\d{10,}$/.test(String(oid))) return;
+
+                        var ct = obj.title || obj.product_name || obj.productName;
+                        if (typeof ct === 'string' && ct.trim().length > prodName.length && ct.trim().length < 400 && !/tiktok|security check/i.test(ct)) {
+                            prodName = ct.trim();
+                        }
+
+                        var imgArrKeys = ['images', 'main_images', 'gallery_images', 'product_images', 'detail_images'];
+                        for (var k = 0; k < imgArrKeys.length; k++) {
+                            var arr = obj[imgArrKeys[k]];
+                            if (Array.isArray(arr)) {
+                                for (var j = 0; j < arr.length; j++) {
+                                    var it = arr[j];
+                                    if (typeof it === 'string') pushImg(it);
+                                    else if (it && typeof it === 'object') {
+                                        if (Array.isArray(it.url_list)) it.url_list.forEach(pushImg);
+                                        if (Array.isArray(it.thumb_url_list)) it.thumb_url_list.forEach(pushImg);
+                                        if (typeof it.url === 'string') pushImg(it.url);
+                                        if (typeof it.image_url === 'string') pushImg(it.image_url);
+                                    }
+                                }
+                            }
+                        }
+
+                        var po = (obj.price && typeof obj.price === 'object') ? obj.price : (obj.price_info || obj.product_price || null);
+                        if (po && typeof po === 'object') {
+                            var pc = parseVndPrice(po.real_price) || parseVndPrice(po.sale_price_val) || parseVndPrice(po.price_val) || parseVndPrice(po.sale_price) || parseVndPrice(po.min_price) || parseVndPrice(po.format_price);
+                            if (pc > 0 && (!price || pc < price)) price = pc;
+                            var oc = parseVndPrice(po.original_price) || parseVndPrice(po.origin_price) || parseVndPrice(po.market_price);
+                            if (oc > originalPrice) originalPrice = oc;
+                        }
+                        if (obj.sale_price !== undefined) {
+                            var sp = parseVndPrice(obj.sale_price);
+                            if (sp > 0 && (!price || sp < price)) price = sp;
+                        }
+                        if (obj.real_price !== undefined) {
+                            var rp = parseVndPrice(obj.real_price);
+                            if (rp > 0 && (!price || rp < price)) price = rp;
+                        }
+                        if (obj.original_price !== undefined) {
+                            var op = parseVndPrice(obj.original_price);
+                            if (op > originalPrice) originalPrice = op;
+                        }
+
+                        var sCands = [
+                            obj.seller && (obj.seller.name || obj.seller.shop_name),
+                            obj.seller_info && (obj.seller_info.name || obj.seller_info.shop_name),
+                            obj.shop && (obj.shop.name || obj.shop.shop_name),
+                            obj.shop_info && (obj.shop_info.shop_name || obj.shop_info.name),
+                            obj.shop_name,
+                            obj.seller_name,
+                            obj.store_name
+                        ];
+                        for (var sci = 0; sci < sCands.length && !shopName; sci++) {
+                            if (typeof sCands[sci] === 'string' && sCands[sci].trim() && sCands[sci].trim().length < 120) {
+                                shopName = sCands[sci].trim();
+                            }
+                        }
+
+                        if (obj.brand) {
+                            var bn = typeof obj.brand === 'string' ? obj.brand : (obj.brand.name || obj.brand.brand_name || '');
+                            if (String(bn).trim() && String(bn).trim() !== '0') pushAttr('Thương hiệu', String(bn).trim());
+                        }
+                        if (typeof obj.category_name === 'string' && obj.category_name.trim()) {
+                            pushAttr('Danh mục', obj.category_name.trim());
+                        }
+
+                        var sc = parseSales(obj.sold_count || obj.soldCount || obj.sales_count || obj.sales);
+                        if (sc > sales) sales = sc;
+                        var rc = Number(obj.product_rating || obj.rating_star || obj.rating || 0);
+                        if (isFinite(rc) && rc > 0 && rc <= 5 && rc > ratingStar) ratingStar = Number(rc.toFixed(2));
+
+                        var propLists = [obj.sale_props, obj.sku_props];
+                        for (var plIdx = 0; plIdx < propLists.length; plIdx++) {
+                            var pList = propLists[plIdx];
+                            if (!Array.isArray(pList)) continue;
+                            for (var s = 0; s < pList.length; s++) {
+                                var prop = pList[s];
+                                if (!prop || typeof prop !== 'object') continue;
+                                var pName = String(prop.prop_name || prop.name || prop.title || '').trim();
+                                var vals = Array.isArray(prop.sale_prop_values)
+                                    ? prop.sale_prop_values
+                                    : (Array.isArray(prop.values) ? prop.values : (Array.isArray(prop.sku_prop_values) ? prop.sku_prop_values : []));
+                                var opts = [];
+                                for (var vi = 0; vi < vals.length; vi++) {
+                                    var vv = vals[vi];
+                                    if (typeof vv === 'string' && vv.trim()) { opts.push(vv.trim()); continue; }
+                                    if (!vv) continue;
+                                    var lbl = String(vv.prop_value || vv.value || vv.name || vv.text || '').trim();
+                                    if (lbl) opts.push(lbl);
+                                    if (vv.image && Array.isArray(vv.image.url_list)) vv.image.url_list.forEach(pushImg);
+                                    if (vv.image && Array.isArray(vv.image.thumb_url_list)) vv.image.thumb_url_list.forEach(pushImg);
+                                }
+                                if (pName && opts.length > 0 && !variations.some(function (x) { return x.name === pName; })) {
+                                    variations.push({ name: pName, options: Array.from(new Set(opts)) });
+                                }
+                            }
+                        }
+
+                        var specLists = [obj.specifications, obj.specification_list, obj.spec_list, obj.specs, obj.spec_info, obj.product_attributes, obj.attributes, obj.attrs, obj.product_props, obj.key_attributes, obj.product_details];
+                        for (var sl = 0; sl < specLists.length; sl++) {
+                            var scNode = specLists[sl];
+                            var scArr = Array.isArray(scNode)
+                                ? scNode
+                                : (scNode && typeof scNode === 'object' ? (scNode.items || scNode.list || scNode.specs || scNode.attributes || scNode.specification_list || scNode.data || null) : null);
+                            if (Array.isArray(scArr)) {
+                                for (var a = 0; a < scArr.length; a++) {
+                                    var itemA = scArr[a];
+                                    if (itemA && typeof itemA === 'object') {
+                                        var ak = itemA.name || itemA.label || itemA.key || itemA.attr_name || itemA.prop_name || itemA.spec_name || itemA.title || '';
+                                        var av = itemA.value || itemA.val || itemA.attr_value || itemA.prop_value || itemA.spec_value || itemA.text || '';
+                                        if (!av && Array.isArray(itemA.values)) {
+                                            av = itemA.values.map(function (x) { return typeof x === 'string' ? x : (x && (x.name || x.value)) || ''; }).filter(Boolean).join(', ');
+                                        }
+                                        if (!av && Array.isArray(itemA.value_list)) {
+                                            av = itemA.value_list.map(function (x) { return typeof x === 'string' ? x : (x && (x.name || x.value)) || ''; }).filter(Boolean).join(', ');
+                                        }
+                                        pushAttr(ak, av);
+                                    }
+                                }
+                            }
+                        }
+
+                        if (obj.desc_detail) collectDesc(obj.desc_detail);
+                        if (obj.product_desc) collectDesc(obj.product_desc);
+                        if (obj.rich_desc) collectDesc(obj.rich_desc);
+                        if (obj.detail_desc) collectDesc(obj.detail_desc);
+                        if (obj.description) collectDesc(obj.description);
+                        if (obj.product_details) collectDesc(obj.product_details);
+
+                        var keys = Object.keys(obj);
+                        for (var ki = 0; ki < keys.length; ki++) {
+                            var key = keys[ki];
+                            var ch = obj[key];
+                            if (!ch || typeof ch !== 'object') continue;
+                            if (Array.isArray(ch) && (imgArrKeys.indexOf(key) >= 0 || key === 'sale_props' || key === 'sku_props' || key === 'specifications')) continue;
+                            if (/recommend|related|similar|guess_you_like|review|comment|voucher|coupon|logistic/i.test(key)) continue;
+                            walkJson(ch, depth + 1);
+                        }
+                    };
+
+                    // 1. Đọc từ mọi nguồn JSON SSR, window globals, inline scripts & passive fetch cache
+                    var scriptIds = ['__UNIVERSAL_DATA_FOR_REHYDRATION__', '__NEXT_DATA__', 'SIGI_STATE', 'RENDER_DATA', '__MODERN_ROUTER_DATA__', '__INITIAL_DATA__'];
+                    for (var si = 0; si < scriptIds.length; si++) {
+                        var el = document.getElementById(scriptIds[si]);
+                        if (el && el.textContent && el.textContent.length > 20) {
+                            try { walkJson(JSON.parse(el.textContent), 0); } catch (_) {}
+                        }
+                    }
+                    var ldNodes = Array.from(document.querySelectorAll('script[type="application/ld+json"]'));
+                    for (var li = 0; li < ldNodes.length; li++) {
+                        try { walkJson(JSON.parse(ldNodes[li].textContent || '{}'), 0); } catch (_) {}
+                    }
+                    var winGlobals = ['_ROUTER_DATA', '__MODERN_ROUTER_DATA__', '__INIT_PROPS__', '__INITIAL_STATE__', '__INITIAL_DATA__', '__SSR_DATA__', '__PRELOADED_STATE__'];
+                    for (var wi = 0; wi < winGlobals.length; wi++) {
+                        try {
+                            if (window[winGlobals[wi]] && typeof window[winGlobals[wi]] === 'object') {
+                                walkJson(window[winGlobals[wi]], 0);
+                            }
+                        } catch (_) {}
+                    }
+                    try {
+                        if (Array.isArray(window.__aiTypeTiktokPdpPayloads)) {
+                            window.__aiTypeTiktokPdpPayloads.forEach(function (pl) { walkJson(pl, 0); });
+                        }
+                    } catch (_) {}
+                    var inlineScripts = Array.from(document.querySelectorAll('script:not([src])'));
+                    for (var is = 0; is < inlineScripts.length; is++) {
+                        var stxt = inlineScripts[is].textContent || '';
+                        if (stxt.length < 400 || stxt.length > 2500000) continue;
+                        if (!/(?:desc_detail|product_base|sale_props|specifications|product_info)/i.test(stxt)) continue;
+                        var ts = stxt.trim();
+                        if (ts.startsWith('{') && ts.endsWith('}')) {
+                            try { walkJson(JSON.parse(ts), 0); } catch (_) {}
+                        } else {
+                            var fi = ts.indexOf('{');
+                            var lb = ts.lastIndexOf('}');
+                            if (fi > 0 && lb > fi) {
+                                try { walkJson(JSON.parse(ts.slice(fi, lb + 1)), 0); } catch (_) {}
+                            }
+                        }
+                    }
+
+                    // 2. Đọc ảnh (loại trừ khu vực review/gợi ý), giá, shop, thông số và mô tả trực tiếp từ DOM
+                    var allImgs = Array.from(document.querySelectorAll('img'));
+                    for (var i = 0; i < allImgs.length; i++) {
+                        var im = allImgs[i];
+                        if (im.closest && im.closest('[class*="review" i], [class*="comment" i], [class*="recommend" i], [class*="similar" i], [class*="related" i], footer, header')) continue;
+                        var rect = im.getBoundingClientRect();
+                        if ((im.naturalWidth && im.naturalWidth < 80) || (rect.width > 0 && rect.width < 36)) continue;
+                        var src = im.currentSrc || im.src || im.getAttribute('data-src') || '';
+                        if (src && /(?:ibyteimg\\.com|oecstatic\\.com|tiktokcdn)/i.test(src)) {
+                            pushImg(src);
+                        }
+                    }
+
+                    if (!price) {
+                        var pMatches = bodyText.slice(0, 2500).match(/(?:₫|đ|VND)\\s*[\\d.,]+|[\\d.,]+\\s*(?:₫|đ|VND)/gi) || [];
+                        if (pMatches.length > 0) price = parseVndPrice(pMatches[0]);
+                        if (pMatches.length > 1 && !originalPrice) {
+                            var op2 = parseVndPrice(pMatches[1]);
+                            if (op2 > price) originalPrice = op2;
+                        }
+                    }
+                    if (!sales) {
+                        var sm = bodyText.slice(0, 3000).match(/(?:Đã bán|sold)[ \\t]*[:：]?[ \\t]*([\\d.,]+(?:[ \\t]*[kKmM])?(?![a-zA-Z]))|([\\d.,]+(?:[ \\t]*[kKmM])?)[ \\t]*(?:đã bán|sold)/i);
+                        if (sm) sales = parseSales(sm[1] || sm[2]);
+                    }
+                    if (!prodName) {
+                        var h1 = document.querySelector('h1');
+                        if (h1 && h1.innerText) prodName = String(h1.innerText).trim();
+                    }
+                    if (!shopName) {
+                        var shopEls = Array.from(document.querySelectorAll('a[href*="/shop/"], [data-e2e*="shop-name"], [data-e2e*="seller-name"], a[href*="/@"]'));
+                        for (var sei = 0; sei < shopEls.length && !shopName; sei++) {
+                            var sFirst = String(shopEls[sei].innerText || '').trim().split('\\n')[0].trim();
+                            if (sFirst && sFirst.length >= 2 && sFirst.length < 90 && !/visit|ghé thăm|xem shop|xem cửa hàng|view shop|follow|theo dõi|đăng nhập|log in/i.test(sFirst)) {
+                                shopName = sFirst;
+                            }
+                        }
+                        if (!shopName && bodyText) {
+                            var bLines = bodyText.split('\\n').map(function (l) { return l.trim(); }).filter(Boolean);
+                            for (var bli = 1; bli < bLines.length && !shopName; bli++) {
+                                if (/^(?:Ghé thăm cửa hàng|Xem cửa hàng|Visit store|Visit shop)$/i.test(bLines[bli])) {
+                                    for (var back = 1; back <= 3 && bli - back >= 0; back++) {
+                                        var cand = bLines[bli - back];
+                                        if (cand.length >= 2 && cand.length < 85 && !/^(?:[\\d.,\\s★%]+|đã bán|sold|đánh giá|reviews?|sản phẩm|products?|tỷ lệ|phản hồi|người theo dõi|followers?)/i.test(cand)) {
+                                            shopName = cand;
+                                            break;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    var findSecContainer = function (el, minLen) {
+                        if (el.nextElementSibling && String(el.nextElementSibling.innerText || '').trim().length >= minLen) {
+                            return el.nextElementSibling;
+                        }
+                        var cur = el.parentElement;
+                        for (var up = 0; up < 4 && cur; up++) {
+                            var len = String(cur.innerText || '').trim().length;
+                            if (len >= minLen && len < 20000) return cur;
+                            cur = cur.parentElement;
+                        }
+                        return cur;
+                    };
+
+                    // Đọc mục Chi tiết sản phẩm / Thông số, Phân loại & Giới thiệu sản phẩm / Mô tả từ DOM
+                    var headEls = Array.from(document.querySelectorAll('h2, h3, h4, h5, div, span, p'));
+                    for (var hi = 0; hi < headEls.length; hi++) {
+                        var hel = headEls[hi];
+                        if (hel.children && hel.children.length > 2) continue;
+                        var ht = String(hel.innerText || '').trim();
+                        if (!ht || ht.length > 70) continue;
+                        if (/^(?:chi tiết sản phẩm|thông số kỹ thuật|thông số sản phẩm|thông số|đặc điểm kỹ thuật|chi tiết|product details|specifications|key attributes|details)$/i.test(ht) && attrs.length === 0) {
+                            var sec = findSecContainer(hel, 35);
+                            if (sec) {
+                                var rows = Array.from(sec.querySelectorAll('tr, li, dl > div, div')).filter(function (r) {
+                                    return r.children && r.children.length === 2 && String(r.innerText || '').length < 300;
+                                });
+                                for (var ri = 0; ri < rows.length; ri++) {
+                                    pushAttr(rows[ri].children[0].innerText, rows[ri].children[1].innerText);
+                                }
+                            }
+                        } else if (/^(?:giới thiệu về sản phẩm này|giới thiệu sản phẩm|mô tả sản phẩm|thông tin sản phẩm|thông tin chi tiết|mô tả|about this product|product description|description)$/i.test(ht) && !desc) {
+                            var secD = findSecContainer(hel, 60);
+                            if (secD) {
+                                var rawD = String(secD.innerText || '')
+                                    .replace(new RegExp('^' + ht.replace(/[.*+?^$()|[\\]\\\\]/g, '\\\\$&') + '\\\\s*', 'i'), '')
+                                    .replace(/(?:^|\\n)(?:xem thêm|thu gọn|view more|show less|read more)(?:\\n|$)/gi, '\\n')
+                                    .trim();
+                                if (rawD.length > 25 && rawD.length < 15000) desc = rawD;
+                            }
+                        } else if (variations.length === 0 && /^(?:màu sắc|màu|kích cỡ|kích thước|phân loại|phiên bản|dung lượng|loại|kiểu|mẫu|color|colour|size|style|model|option|variant)(?:\\s*[:：].*)?$/i.test(ht)) {
+                            var varName = ht.split(/[:：]/)[0].trim();
+                            var vSec = findSecContainer(hel, 20);
+                            if (vSec && !variations.some(function (x) { return x.name.toLowerCase() === varName.toLowerCase(); })) {
+                                var optBtns = Array.from(vSec.querySelectorAll('button, [role="radio"], [role="option"], li, span'))
+                                    .map(function (b) { return String(b.innerText || '').trim(); })
+                                    .filter(function (t) { return t && t.length <= 60 && t.toLowerCase() !== varName.toLowerCase() && t !== ht && !/mua ngay|thêm vào giỏ|xem thêm/i.test(t); });
+                                var uniqOpts = Array.from(new Set(optBtns)).slice(0, 20);
+                                if (uniqOpts.length >= 2) {
+                                    variations.push({ name: varName, options: uniqOpts });
+                                }
+                            }
+                        }
+                    }
+
+                    // Fallback cắt đoạn văn bản mô tả từ bodyText (hoạt động kể cả khi TikTok đổi tên class CSS)
+                    if (!desc && bodyText) {
+                        var startRe = /(?:^|\\n)(?:Giới thiệu về sản phẩm này|About this product|Mô tả sản phẩm|Product description|Thông tin sản phẩm|Chi tiết sản phẩm|Product details|Mô tả|Description)\\s*(?:\\n|$)/i;
+                        var smIdx = bodyText.search(startRe);
+                        if (smIdx >= 0) {
+                            var sub = bodyText.slice(smIdx).replace(startRe, '').trim();
+                            var stopRe = /\\n(?:Đánh giá của khách hàng|Đánh giá sản phẩm|Customer reviews|Reviews\\s*\\(|Có thể bạn cũng thích|Sản phẩm tương tự|You may also like|Similar products|More from this shop|Đề xuất cho bạn|Sản phẩm khác của shop)/i;
+                            var stIdx = sub.search(stopRe);
+                            if (stIdx > 20) sub = sub.slice(0, stIdx);
+                            sub = sub.replace(/(?:^|\\n)(?:xem thêm|thu gọn|view more|show less|read more)(?:\\n|$)/gi, '\\n').trim();
+                            if (sub.length > 25) desc = sub.slice(0, 8000);
+                        }
+                    }
+
+                    // Nếu đã có mô tả nhưng chưa tách được thuộc tính -> tự nhận diện các dòng "Tên thông số: Giá trị"
+                    if (desc && attrs.length === 0) {
+                        var dLines = desc.split('\\n');
+                        for (var dl = 0; dl < dLines.length && attrs.length < 15; dl++) {
+                            var line = dLines[dl].trim();
+                            var kv = line.match(/^([^:：\\n]{2,40})[:：]\\s*(.{1,160})$/);
+                            if (kv && !/^https?/i.test(kv[1])) {
+                                pushAttr(kv[1], kv[2]);
+                            }
+                        }
+                    }
+
+                    // Nếu chưa thấy mô tả/chi tiết, cuộn nhẹ tối đa 2 nhịp để kích hoạt lazy-render mục Giới thiệu sản phẩm của TikTok
+                    var scrollCount = Number(window.__aiTypeTiktokScrollCount || 0);
+                    if (!desc && attrs.length === 0 && scrollCount < 2) {
+                        window.__aiTypeTiktokScrollCount = scrollCount + 1;
+                        try { window.scrollBy(0, 800); } catch (_) {}
+                    }
+
+                    var images = imgKeys.map(function (k) { return imgMap[k]; }).slice(0, 30);
+                    var hasEnough = images.length >= 2 || price > 0 || attrs.length > 0 || desc.length > 20 || variations.length > 0;
+                    return {
+                        ready: hasEnough,
+                        waitingAuth: false,
+                        images: images,
+                        price: price,
+                        original_price: originalPrice,
+                        shop_name: shopName,
+                        sales: sales,
+                        rating_star: ratingStar,
+                        product_name: prodName,
+                        attributes: attrs,
+                        variations: variations,
+                        description: desc
+                    };
+                } catch (e) {
+                    return { ready: false, error: String(e) };
+                }
+            })();
+        `;
+
+        let firstCapturedAt = 0;
+        let toastedFirst = false;
+        this._webToolsPollTimer = setInterval(async () => {
+            if (Date.now() - startedAt > 90000) {
+                this.stopWebToolsCapture();
+                this._cdr.markForCheck();
+                return;
+            }
+            try {
+                const container = document.getElementById('webview-container-div');
+                if (!container) return;
+                const webviews = Array.from(container.querySelectorAll('webview')) as any[];
+                const targetWv = webviews.find((wv) => {
+                    try {
+                        const u = (typeof wv.getURL === 'function' ? wv.getURL() : wv.getAttribute('src')) || '';
+                        return /tiktok\.com/i.test(u) && (u.includes('/product/') || (itemId && u.includes(itemId)) || u.includes('vt.tiktok.com'));
+                    } catch (_) {
+                        return false;
+                    }
+                });
+                if (!targetWv || typeof targetWv.executeJavaScript !== 'function') return;
+
+                const data = await targetWv.executeJavaScript(readTiktokScript);
+                if (data && data.ready) {
+                    const prevImgs = this.productImages.length;
+                    const prevAttrs = this.productAttributes.length;
+                    const prevVars = this.productVariations.length;
+                    const prevDescLen = this.productDescription.length;
+                    const prevPrice = this.product?.price || 0;
+                    const prevShop = this.product?.shop_name || '';
+
+                    if (Array.isArray(data.images) && data.images.length > 0) {
+                        this.mergeProductImages(data.images);
+                    }
+                    this.applyProductDetails({
+                        attributes: data.attributes,
+                        variations: data.variations,
+                        description: data.description,
+                        price: data.price,
+                        original_price: data.original_price,
+                        shop_name: data.shop_name,
+                        sales: data.sales,
+                        rating_star: data.rating_star,
+                        product_name: data.product_name,
+                    });
+
+                    const changed =
+                        this.productImages.length > prevImgs ||
+                        this.productAttributes.length > prevAttrs ||
+                        this.productVariations.length > prevVars ||
+                        this.productDescription.length > prevDescLen ||
+                        (this.product?.price || 0) !== prevPrice ||
+                        (this.product?.shop_name || '') !== prevShop;
+
+                    if (changed) {
+                        this.productFetchBlocked = false;
+                        this.persistProductDetailsToLocalDb();
+                        this._cdr.markForCheck();
+                        try {
+                            this._cdr.detectChanges();
+                        } catch (_) {}
+                    }
+
+                    if (!firstCapturedAt) firstCapturedAt = Date.now();
+                    const gotComplete =
+                        this.productImages.length >= 2 &&
+                        (this.product?.price || 0) > 0 &&
+                        this.hasProductDetailContent;
+                    const waitedEnough = Date.now() - firstCapturedAt >= 9000;
+
+                    if (gotComplete || waitedEnough) {
+                        this.stopWebToolsCapture();
+                        if (!toastedFirst || changed) {
+                            toastedFirst = true;
+                            const parts: string[] = [`${this.productImages.length} ảnh`];
+                            if ((this.product?.price || 0) > 0) parts.push(`giá ${this.formatVnd(this.product.price)}`);
+                            if (this.productAttributes.length > 0) parts.push(`${this.productAttributes.length} thông số`);
+                            if (this.productVariations.length > 0) parts.push(`${this.productVariations.length} phân loại`);
+                            if (this.productDescription) parts.push('mô tả sản phẩm');
+                            this._toastr.success(
+                                `Đã nạp ${parts.join(', ')} từ TikTok Shop.`,
+                                'Đã cập nhật sản phẩm TikTok Shop',
+                            );
+                        }
+                        this._cdr.markForCheck();
+                        try {
+                            this._cdr.detectChanges();
+                        } catch (_) {}
+                    }
+                }
+            } catch (_) {}
+        }, 1800);
+    }
+
     openProductInWebToolsAndCapture(): void {
+        if (this.isTiktokProduct) {
+            this._openTiktokProductInWebToolsAndCapture();
+            return;
+        }
         const shopId = String(this.product?.shop_id || '').trim();
         const itemId = String(this.product?.item_id || '').trim();
         const productUrl =
@@ -2186,10 +3258,10 @@ export class AffiliateLivestreamDialogComponent implements OnInit, OnDestroy {
                         return { ready: false, waitingAuth: true };
                     }
 
-                    // Cài passive hook bắt JSON /api/v4/pdp/get_pc nếu trang mới tải lại
+                    // Cài passive hook bắt JSON /api/v4/pdp/get_pc (cả fetch lẫn XHR) nếu trang mới tải lại
                     if (!window.__aiTypeShopeePdpHooked) {
                         window.__aiTypeShopeePdpHooked = true;
-                        window.__aiTypeShopeePdpCache = null;
+                        window.__aiTypeShopeePdpCache = window.__aiTypeShopeePdpCache || null;
                         var origFetch = window.fetch;
                         if (typeof origFetch === 'function') {
                             window.fetch = function () {
@@ -2203,6 +3275,24 @@ export class AffiliateLivestreamDialogComponent implements OnInit, OnDestroy {
                                     }
                                 } catch (_) {}
                                 return p;
+                            };
+                        }
+                        if (window.XMLHttpRequest && window.XMLHttpRequest.prototype) {
+                            var origOpen = window.XMLHttpRequest.prototype.open;
+                            var origSend = window.XMLHttpRequest.prototype.send;
+                            window.XMLHttpRequest.prototype.open = function (_m, u) {
+                                this.__aiTypeUrl = String(u || '');
+                                return origOpen.apply(this, arguments);
+                            };
+                            window.XMLHttpRequest.prototype.send = function () {
+                                try {
+                                    if (this.__aiTypeUrl && (this.__aiTypeUrl.includes('/api/v4/pdp/get_pc') || this.__aiTypeUrl.includes('/api/v4/item/get'))) {
+                                        this.addEventListener('load', function () {
+                                            try { window.__aiTypeShopeePdpCache = JSON.parse(this.responseText); } catch (_) {}
+                                        });
+                                    }
+                                } catch (_) {}
+                                return origSend.apply(this, arguments);
                             };
                         }
                     }
@@ -2243,15 +3333,92 @@ export class AffiliateLivestreamDialogComponent implements OnInit, OnDestroy {
 
                     var variations = [];
                     var desc = '';
+                    var price = 0;
+                    var voucherPrice = 0;
+                    var originalPrice = 0;
+                    var shopName = '';
+                    var prodName = '';
+                    var sales = 0;
+                    var ratingStar = 0;
 
-                    // 1. Đọc từ JSON PDP nếu bắt được
+                    var normalizePrice = function (raw) {
+                        if (raw === null || raw === undefined || raw === '') return 0;
+                        if (typeof raw === 'number') {
+                            if (!isFinite(raw) || raw <= 0) return 0;
+                            if (raw >= 100000000) return Math.round(raw / 100000);
+                            return Math.round(raw);
+                        }
+                        var s = String(raw).trim();
+                        if (!s) return 0;
+                        if (s.includes('-') || s.includes('~') || s.includes('–')) s = s.split(/[-~–]/)[0].trim();
+                        s = s.replace(/[^\\d.,]/g, '');
+                        if (!s) return 0;
+                        if (/^\\d{1,3}(?:\\.\\d{3})+$/.test(s)) return parseInt(s.replace(/\\./g, ''), 10) || 0;
+                        if (/^\\d{1,3}(?:,\\d{3})+$/.test(s)) return parseInt(s.replace(/,/g, ''), 10) || 0;
+                        var n = parseInt(s.replace(/[.,]\\d{1,2}$/, '').replace(/[^\\d]/g, ''), 10);
+                        if (!isFinite(n) || n <= 0) return 0;
+                        if (n >= 100000000) return Math.round(n / 100000);
+                        return n;
+                    };
+
+                    var parseSales = function (raw) {
+                        if (typeof raw === 'number') return isFinite(raw) && raw > 0 ? Math.round(raw) : 0;
+                        var s = String(raw || '').trim().toLowerCase();
+                        var m = s.match(/([\\d.,]+)[ \\t]*([km])?/);
+                        if (!m) return 0;
+                        var num = parseFloat(m[1].replace(',', '.'));
+                        if (!isFinite(num)) return 0;
+                        if (m[2] === 'k') num *= 1000;
+                        else if (m[2] === 'm') num *= 1000000;
+                        return Math.max(0, Math.round(num));
+                    };
+
+                    // 1. Đọc từ JSON PDP nếu bắt được (cả product_images, product_attributes & product_price)
                     var cached = window.__aiTypeShopeePdpCache;
                     var itemObj = cached && cached.data && (cached.data.item || cached.data.product);
-                    if (itemObj) {
-                        if (Array.isArray(itemObj.images)) itemObj.images.forEach(pushImg);
-                        if (cached.data.product_images && Array.isArray(cached.data.product_images.images)) {
-                            cached.data.product_images.images.forEach(pushImg);
+                    var shopObj = cached && cached.data && cached.data.shop_detailed;
+                    var prodImgs = cached && cached.data && cached.data.product_images;
+                    var prodAttrs = cached && cached.data && cached.data.product_attributes;
+                    var prodPrice = cached && cached.data && cached.data.product_price;
+                    if (shopObj && shopObj.name) shopName = String(shopObj.name).trim();
+                    if (prodPrice && typeof prodPrice === 'object') {
+                        var ppv =
+                            normalizePrice(prodPrice.price_after_voucher && (prodPrice.price_after_voucher.single_value || prodPrice.price_after_voucher.range_min) || prodPrice.price_after_voucher) ||
+                            normalizePrice(prodPrice.after_voucher_price && (prodPrice.after_voucher_price.single_value || prodPrice.after_voucher_price.range_min) || prodPrice.after_voucher_price) ||
+                            normalizePrice(prodPrice.final_price && (prodPrice.final_price.single_value || prodPrice.final_price.range_min) || prodPrice.final_price) ||
+                            normalizePrice(prodPrice.discount_price && (prodPrice.discount_price.single_value || prodPrice.discount_price.range_min) || prodPrice.discount_price);
+                        if (ppv >= 1000) voucherPrice = ppv;
+                        var ppb =
+                            normalizePrice(prodPrice.price && prodPrice.price.single_value) ||
+                            normalizePrice(prodPrice.price && prodPrice.price.range_min) ||
+                            normalizePrice(prodPrice.price);
+                        if (ppb >= 1000) price = ppb;
+                        var ppo =
+                            normalizePrice(prodPrice.price_before_discount && prodPrice.price_before_discount.single_value) ||
+                            normalizePrice(prodPrice.price_before_discount && prodPrice.price_before_discount.range_max) ||
+                            normalizePrice(prodPrice.price_before_discount);
+                        if (ppo > originalPrice) originalPrice = ppo;
+                    }
+                    if (prodImgs) {
+                        if (Array.isArray(prodImgs.images)) prodImgs.images.forEach(pushImg);
+                        if (Array.isArray(prodImgs.first_tier_variations)) {
+                            prodImgs.first_tier_variations.forEach(function (fv) {
+                                if (fv && typeof fv.image === 'string') pushImg(fv.image);
+                            });
                         }
+                    }
+                    if (prodAttrs && Array.isArray(prodAttrs.attrs)) {
+                        prodAttrs.attrs.forEach(function (a) { pushAttr(a && a.name, a && a.value); });
+                    }
+                    if (itemObj) {
+                        if (itemObj.title || itemObj.name) prodName = String(itemObj.title || itemObj.name).trim();
+                        if (!price) price = normalizePrice(itemObj.price_min) || normalizePrice(itemObj.price) || 0;
+                        if (!originalPrice) originalPrice = normalizePrice(itemObj.price_max_before_discount) || normalizePrice(itemObj.price_before_discount) || 0;
+                        sales = parseSales(itemObj.historical_sold || itemObj.global_sold_count || itemObj.sold || 0);
+                        if (itemObj.item_rating && itemObj.item_rating.rating_star) {
+                            ratingStar = Number(Number(itemObj.item_rating.rating_star).toFixed(2)) || 0;
+                        }
+                        if (Array.isArray(itemObj.images)) itemObj.images.forEach(pushImg);
                         if (Array.isArray(itemObj.tier_variations)) {
                             itemObj.tier_variations.forEach(function (tv) {
                                 if (tv && Array.isArray(tv.images)) tv.images.forEach(pushImg);
@@ -2266,7 +3433,70 @@ export class AffiliateLivestreamDialogComponent implements OnInit, OnDestroy {
                         if (typeof itemObj.description === 'string' && itemObj.description.trim()) {
                             desc = itemObj.description.trim();
                         }
+                        if (itemObj.rich_text_description && Array.isArray(itemObj.rich_text_description.paragraph_list)) {
+                            var rpLines = [];
+                            itemObj.rich_text_description.paragraph_list.forEach(function (p) {
+                                if (p && typeof p.text === 'string' && p.text.trim()) rpLines.push(p.text.trim());
+                                if (p && typeof p.img_id === 'string' && p.img_id.trim()) pushImg(p.img_id.trim());
+                            });
+                            var rpJoined = rpLines.join('\\n').trim();
+                            if (rpJoined.length > desc.length) desc = rpJoined;
+                        }
                     }
+
+                    // 1a. Đọc thêm từ React Fiber state đã nạp sẵn trên trang Shopee (lấy đủ toàn bộ mảng ảnh gallery)
+                    try {
+                        var walkShopeeState = function (o, d, seen) {
+                            if (!o || typeof o !== 'object' || d > 5) return;
+                            if (seen.has(o)) return;
+                            seen.add(o);
+                            if (Array.isArray(o)) {
+                                if (o.length <= 40) {
+                                    for (var ai = 0; ai < o.length; ai++) {
+                                        if (typeof o[ai] === 'string' && /^(?:vn-|sg-|cn-)?[a-zA-Z0-9_-]{18,}$/.test(o[ai])) pushImg(o[ai]);
+                                    }
+                                }
+                                return;
+                            }
+                            if (Array.isArray(o.images) && o.images.length > 0) o.images.forEach(function (u) { if (typeof u === 'string') pushImg(u); });
+                            if (o.product_images && Array.isArray(o.product_images.images)) o.product_images.images.forEach(pushImg);
+                            if (o.product_images && Array.isArray(o.product_images.first_tier_variations)) {
+                                o.product_images.first_tier_variations.forEach(function (fv) { if (fv && typeof fv.image === 'string') pushImg(fv.image); });
+                            }
+                            if (Array.isArray(o.tier_variations)) {
+                                o.tier_variations.forEach(function (tv) {
+                                    if (tv && Array.isArray(tv.images)) tv.images.forEach(pushImg);
+                                    if (tv && tv.name && Array.isArray(tv.options) && tv.options.length && !variations.some(function (x) { return x.name === String(tv.name).trim(); })) {
+                                        variations.push({ name: String(tv.name).trim(), options: tv.options.map(String).filter(Boolean) });
+                                    }
+                                });
+                            }
+                            if (Array.isArray(o.attributes)) o.attributes.forEach(function (a) { pushAttr(a && a.name, a && a.value); });
+                            if (o.product_attributes && Array.isArray(o.product_attributes.attrs)) {
+                                o.product_attributes.attrs.forEach(function (a) { pushAttr(a && a.name, a && a.value); });
+                            }
+                            if (typeof o.description === 'string' && o.description.trim().length > desc.length && o.description.trim().length < 15000) {
+                                desc = o.description.trim();
+                            }
+                            var subKeys = ['item', 'product', 'data', 'pdp', 'productData', 'itemData', 'product_images', 'product_attributes', 'media', 'gallery'];
+                            for (var sk = 0; sk < subKeys.length; sk++) {
+                                if (o[subKeys[sk]] && typeof o[subKeys[sk]] === 'object') walkShopeeState(o[subKeys[sk]], d + 1, seen);
+                            }
+                        };
+                        var fSeeds = [document.querySelector('h1'), document.querySelector('section img'), document.getElementById('main')].filter(Boolean);
+                        var fSeen = typeof WeakSet === 'function' ? new WeakSet() : { has: function () { return false; }, add: function () {} };
+                        for (var fsi = 0; fsi < fSeeds.length; fsi++) {
+                            var dNode = fSeeds[fsi];
+                            var fKey = Object.keys(dNode).find(function (k) { return k.startsWith('__reactFiber$') || k.startsWith('__reactInternalInstance$'); });
+                            if (!fKey) continue;
+                            var fb = dNode[fKey];
+                            for (var hop = 0; hop < 18 && fb; hop++) {
+                                if (fb.memoizedProps) walkShopeeState(fb.memoizedProps, 0, fSeen);
+                                if (fb.memoizedState && fb.memoizedState.memoizedState) walkShopeeState(fb.memoizedState.memoizedState, 0, fSeen);
+                                fb = fb.return;
+                            }
+                        }
+                    } catch (_) {}
 
                     // 1b. Đọc JSON-LD Product schema nếu trang có nhúng
                     try {
@@ -2294,7 +3524,7 @@ export class AffiliateLivestreamDialogComponent implements OnInit, OnDestroy {
                     for (var i = 0; i < allImgs.length; i++) {
                         var im = allImgs[i];
                         var rect = im.getBoundingClientRect();
-                        if (rect.top > 1300 || rect.top < -300) continue;
+                        if (rect.top > 1300 || rect.top < -950) continue;
                         if ((im.naturalWidth && im.naturalWidth < 60) || (rect.width > 0 && rect.width < 32)) continue;
                         var src = im.currentSrc || im.src || im.getAttribute('data-src') || '';
                         if (src && (src.includes('susercontent.com/file/') || src.includes('shopee.vn/file/'))) {
@@ -2305,19 +3535,84 @@ export class AffiliateLivestreamDialogComponent implements OnInit, OnDestroy {
                     for (var si = 0; si < allSources.length; si++) {
                         var srcEl = allSources[si];
                         var pRect = srcEl.parentElement ? srcEl.parentElement.getBoundingClientRect() : null;
-                        if (pRect && (pRect.top > 1300 || pRect.top < -300)) continue;
+                        if (pRect && (pRect.top > 1300 || pRect.top < -950)) continue;
                         var srcset = srcEl.getAttribute('srcset') || '';
                         var matches = srcset.match(/https?:\\/\\/[^\\s,]+(?:susercontent\\.com|shopee\\.vn)\\/file\\/[^\\s,]+/gi) || [];
                         for (var mi = 0; mi < matches.length; mi++) pushImg(matches[mi]);
                     }
+                    var bgEls = Array.from(document.querySelectorAll('[style*="susercontent.com/file/"], [style*="shopee.vn/file/"]'));
+                    for (var bi = 0; bi < bgEls.length; bi++) {
+                        var bRect = bgEls[bi].getBoundingClientRect();
+                        if (bRect.top > 1300 || bRect.top < -950) continue;
+                        var bStyle = bgEls[bi].getAttribute('style') || '';
+                        var bMatches = bStyle.match(/https?:\\/\\/[^"'()\\s]+(?:susercontent\\.com|shopee\\.vn)\\/file\\/[^"'()\\s]+/gi) || [];
+                        for (var bmi = 0; bmi < bMatches.length; bmi++) pushImg(bMatches[bmi]);
+                    }
 
-                    // Đọc CHI TIẾT SẢN PHẨM & MÔ TẢ SẢN PHẨM từ DOM
+                    // Đọc giá hiển thị thực tế trên DOM (ưu tiên After Voucher / Sau voucher / giá chữ lớn màu đỏ)
+                    var topTxt = String(bodyText || '').slice(0, 4000);
+                    var avMatch =
+                        topTxt.match(/(?:₫|đ)\\s*([\\d.,]+)\\s*(?:After Voucher|Sau voucher|Sau khi áp dụng voucher)/i) ||
+                        topTxt.match(/([\\d.,]+)\\s*(?:₫|đ)\\s*(?:After Voucher|Sau voucher|Sau khi áp dụng voucher)/i) ||
+                        topTxt.match(/(?:Buy With Voucher|Mua với voucher)[\\s\\S]{0,35}?(?:(?:₫|đ)\\s*([\\d.,]+)|([\\d.,]+)\\s*(?:₫|đ))/i);
+                    var domVoucherPrice = avMatch ? normalizePrice(avMatch[1] || avMatch[2] || '') : 0;
+                    if (domVoucherPrice < 1000) domVoucherPrice = 0;
+
+                    var largePriceCands = [];
+                    var strikePriceCands = [];
+                    var priceNodes = Array.from(document.querySelectorAll('div, span, p, strong, b, h2, h3, del, s'));
+                    for (var pi = 0; pi < priceNodes.length; pi++) {
+                        var pel = priceNodes[pi];
+                        if (!pel || pel.children.length > 3) continue;
+                        var ptxt = String(pel.innerText || '').trim();
+                        if (!ptxt || ptxt.length > 60 || !/[₫đ]/i.test(ptxt)) continue;
+                        if (/\\d\\s*k\\s*[₫đ]/i.test(ptxt)) continue;
+                        if (/off|giảm|free\\s*ship|miễn\\s*phí|hoàn\\s*xu|get up to|tối đa|đơn tối thiểu|voucher\\s*của/i.test(ptxt)) continue;
+                        if (pel.closest && pel.closest('header, nav, footer, [class*="recommend" i], [class*="similar" i], [class*="review" i], [class*="comment" i]')) continue;
+                        var prect = pel.getBoundingClientRect();
+                        if (!prect || prect.width <= 0 || prect.height <= 0 || prect.top < 40 || prect.top > 1100) continue;
+                        var pm = ptxt.match(/(?:₫|đ)\\s*([\\d.,]+)|([\\d.,]+)\\s*(?:₫|đ)/i);
+                        if (!pm) continue;
+                        var pval = normalizePrice(pm[1] || pm[2] || '');
+                        if (pval < 1000) continue;
+                        var pstyle = window.getComputedStyle ? window.getComputedStyle(pel) : null;
+                        var pfs = pstyle ? parseFloat(pstyle.fontSize || '0') : 0;
+                        var pdeco = pstyle ? String(pstyle.textDecorationLine || pstyle.textDecoration || '') : '';
+                        var isStrike = pel.tagName === 'DEL' || pel.tagName === 'S' || !!(pel.closest && pel.closest('del, s')) || pdeco.includes('line-through');
+                        if (isStrike) strikePriceCands.push({ val: pval, fs: pfs, top: prect.top });
+                        else if (pfs >= 20) largePriceCands.push({ val: pval, fs: pfs, top: prect.top });
+                    }
+                    largePriceCands.sort(function (a, b) { return (b.fs - a.fs) || (a.top - b.top); });
+                    strikePriceCands.sort(function (a, b) { return b.val - a.val; });
+                    var domDisplayPrice = domVoucherPrice || (largePriceCands.length > 0 ? largePriceCands[0].val : 0);
+                    var domOrigPrice = strikePriceCands.length > 0 ? strikePriceCands[0].val : 0;
+
+                    if (domDisplayPrice >= 1000) {
+                        if (price > domDisplayPrice && !originalPrice) originalPrice = price;
+                        price = domDisplayPrice;
+                    } else if (voucherPrice >= 1000 && (!price || voucherPrice < price)) {
+                        if (price > voucherPrice && !originalPrice) originalPrice = price;
+                        price = voucherPrice;
+                    }
+                    if (domOrigPrice > price && domOrigPrice > originalPrice) {
+                        originalPrice = domOrigPrice;
+                    }
+                    if (!prodName) {
+                        var h1 = document.querySelector('h1');
+                        if (h1 && h1.innerText) prodName = String(h1.innerText).trim();
+                    }
+                    if (!sales) {
+                        var sm = bodyText.slice(0, 3000).match(/(?:Đã bán|sold)[ \\t]*[:：]?[ \\t]*([\\d.,]+(?:[ \\t]*[kKmM])?(?![a-zA-Z]))|([\\d.,]+(?:[ \\t]*[kKmM])?)[ \\t]*(?:đã bán|sold)/i);
+                        if (sm) sales = parseSales(sm[1] || sm[2]);
+                    }
+
+                    // Đọc CHI TIẾT SẢN PHẨM & MÔ TẢ SẢN PHẨM từ DOM (Tiếng Việt & Tiếng Anh)
                     var headings = Array.from(document.querySelectorAll('h2, h3, div'));
                     for (var h = 0; h < headings.length; h++) {
                         var el = headings[h];
                         if (el.children.length > 1) continue;
                         var t = (el.innerText || '').trim().toUpperCase();
-                        if (t === 'CHI TIẾT SẢN PHẨM' && attrs.length === 0) {
+                        if ((t === 'CHI TIẾT SẢN PHẨM' || t === 'PRODUCT SPECIFICATIONS') && attrs.length === 0) {
                             var sec = el.parentElement;
                             if (sec) {
                                 var pairs = Array.from(sec.querySelectorAll('div')).filter(function (d) {
@@ -2328,17 +3623,45 @@ export class AffiliateLivestreamDialogComponent implements OnInit, OnDestroy {
                                     pushAttr(lbl && lbl.innerText, pairs[p].children[1] && pairs[p].children[1].innerText);
                                 }
                             }
-                        } else if (t === 'MÔ TẢ SẢN PHẨM' && !desc) {
+                        } else if ((t === 'MÔ TẢ SẢN PHẨM' || t === 'PRODUCT DESCRIPTION') && !desc) {
                             var secD = el.parentElement;
                             if (secD) {
-                                var txt = (secD.innerText || '').replace(/^MÔ TẢ SẢN PHẨM\\s*/i, '').trim();
+                                var txt = (secD.innerText || '').replace(/^(?:MÔ TẢ SẢN PHẨM|PRODUCT DESCRIPTION)\\s*/i, '').trim();
                                 if (txt.length > 15) desc = txt;
                             }
                         }
                     }
 
-                    var hasEnough = images.length >= 2 || attrs.length > 0 || desc.length > 20;
-                    return { ready: hasEnough, waitingAuth: false, images: images, attributes: attrs, variations: variations, description: desc };
+                    if (!desc && bodyText) {
+                        var dIdx = bodyText.search(/(?:^|\\n)(?:MÔ TẢ SẢN PHẨM|PRODUCT DESCRIPTION)\\s*(?:\\n|$)/i);
+                        if (dIdx >= 0) {
+                            var dSub = bodyText.slice(dIdx).replace(/(?:^|\\n)(?:MÔ TẢ SẢN PHẨM|PRODUCT DESCRIPTION)\\s*(?:\\n|$)/i, '').trim();
+                            var eIdx = dSub.search(/\\n(?:ĐÁNH GIÁ SẢN PHẨM|PRODUCT RATINGS|CÁC SẢN PHẨM KHÁC CỦA SHOP|FROM THE SAME SHOP|CÓ THỂ BẠN CŨNG THÍCH|YOU MAY ALSO LIKE)/i);
+                            if (eIdx > 15) dSub = dSub.slice(0, eIdx).trim();
+                            if (dSub.length > 15) desc = dSub.slice(0, 8000);
+                        }
+                    }
+                    var shScroll = Number(window.__aiTypeShopeeScrollCount || 0);
+                    if (!desc && attrs.length === 0 && shScroll < 2) {
+                        window.__aiTypeShopeeScrollCount = shScroll + 1;
+                        try { window.scrollBy(0, 850); } catch (_) {}
+                    }
+
+                    var hasEnough = images.length >= 2 || price > 0 || attrs.length > 0 || desc.length > 20;
+                    return {
+                        ready: hasEnough,
+                        waitingAuth: false,
+                        images: images,
+                        price: price,
+                        original_price: originalPrice,
+                        shop_name: shopName,
+                        product_name: prodName,
+                        sales: sales,
+                        rating_star: ratingStar,
+                        attributes: attrs,
+                        variations: variations,
+                        description: desc
+                    };
                 } catch (e) {
                     return { ready: false, error: String(e) };
                 }
@@ -2372,24 +3695,36 @@ export class AffiliateLivestreamDialogComponent implements OnInit, OnDestroy {
                     const prevImgs = this.productImages.length;
                     const prevAttrs = this.productAttributes.length;
                     const prevDescLen = this.productDescription.length;
+                    const prevPrice = this.product?.price || 0;
 
                     if (Array.isArray(data.images) && data.images.length > 0) {
                         this.mergeProductImages(data.images);
                     }
-                    this.applyProductDetails({
-                        attributes: data.attributes,
-                        variations: data.variations,
-                        description: data.description,
-                    });
+                    this.applyProductDetails(
+                        {
+                            price: data.price,
+                            original_price: data.original_price,
+                            shop_name: data.shop_name,
+                            product_name: data.product_name,
+                            sales: data.sales,
+                            rating_star: data.rating_star,
+                            attributes: data.attributes,
+                            variations: data.variations,
+                            description: data.description,
+                        },
+                        true,
+                    );
 
+                    const priceChanged = (this.product?.price || 0) !== prevPrice;
                     const changed =
                         this.productImages.length > prevImgs ||
                         this.productAttributes.length > prevAttrs ||
-                        this.productDescription.length > prevDescLen;
+                        this.productDescription.length > prevDescLen ||
+                        priceChanged;
 
                     if (changed) {
                         this.productFetchBlocked = false;
-                        this.persistProductDetailsToLocalDb();
+                        this.persistProductDetailsToLocalDb({ notifyList: priceChanged });
                         this._cdr.markForCheck();
                         try {
                             this._cdr.detectChanges();
@@ -2397,7 +3732,7 @@ export class AffiliateLivestreamDialogComponent implements OnInit, OnDestroy {
                     }
 
                     if (!firstCapturedAt) firstCapturedAt = Date.now();
-                    const gotComplete = this.productImages.length >= 2 && this.hasProductDetailContent;
+                    const gotComplete = this.productImages.length >= 2 && (this.hasProductDetailContent || (this.product?.price || 0) > 0);
                     const waitedEnough = Date.now() - firstCapturedAt >= 8000;
 
                     if (gotComplete || waitedEnough) {
@@ -2405,7 +3740,7 @@ export class AffiliateLivestreamDialogComponent implements OnInit, OnDestroy {
                         if (!toastedFirst || changed) {
                             toastedFirst = true;
                             this._toastr.success(
-                                `Đã nạp ${this.productImages.length} ảnh${this.productAttributes.length ? `, ${this.productAttributes.length} thông số chi tiết` : ''}${this.productDescription ? ' và mô tả sản phẩm' : ''} từ Shopee.`,
+                                `Đã nạp ${this.productImages.length} ảnh${(this.product?.price || 0) > 0 ? `, giá ${this.formatVnd(this.product.price)}` : ''}${this.productAttributes.length ? `, ${this.productAttributes.length} thông số chi tiết` : ''}${this.productDescription ? ' và mô tả sản phẩm' : ''} từ Shopee.`,
                                 'Đã cập nhật sản phẩm',
                             );
                         }
@@ -2424,21 +3759,34 @@ export class AffiliateLivestreamDialogComponent implements OnInit, OnDestroy {
         const electron = (window as any).electron;
         if (!electron?.invoke) return;
 
+        const platformLabel = this.isTiktokProduct ? 'TikTok Shop' : 'Shopee';
         this.isLoadingProductImages = true;
         this._cdr.markForCheck();
         try {
-            const res = await electron.invoke('fetch-shopee-product-images', {
-                shopId: this.product?.shop_id || '',
-                itemId: this.product?.item_id || '',
-                offerId: this.product?._id || this.product?.id || '',
-                productName: this.product?.product_name || '',
-                productLink: this.product?.product_link || '',
-                offerLink: this.product?.offer_link || '',
-                coverImageUrl: this.product?.image_url || '',
-                existingImages: this.productImages,
-            });
+            const res = this.isTiktokProduct
+                ? await electron.invoke('fetch-tiktok-product-details', {
+                      itemId: this.product?.item_id || '',
+                      offerId: this.product?._id || this.product?.id || '',
+                      productName: this.product?.product_name || '',
+                      productLink: this.product?.product_link || '',
+                      offerLink: this.product?.offer_link || this.product?.short_link || '',
+                      coverImageUrl: this.product?.image_url || '',
+                      existingImages: this.productImages,
+                  })
+                : await electron.invoke('fetch-shopee-product-images', {
+                      shopId: this.product?.shop_id || '',
+                      itemId: this.product?.item_id || '',
+                      offerId: this.product?._id || this.product?.id || '',
+                      productName: this.product?.product_name || '',
+                      productLink: this.product?.product_link || '',
+                      offerLink: this.product?.offer_link || '',
+                      coverImageUrl: manual ? '' : (this.product?.image_url || ''),
+                      existingImages: manual ? [] : this.productImages,
+                      forceFresh: manual,
+                  });
             if (res?.success) {
                 const beforeCount = this.productImages.length;
+                const beforePrice = this.product?.price || 0;
                 if (res.localFolderPath) {
                     this.productImagesFolderPath = res.localFolderPath;
                 }
@@ -2448,27 +3796,46 @@ export class AffiliateLivestreamDialogComponent implements OnInit, OnDestroy {
                 if (Array.isArray(res.images) && res.images.length > 0) {
                     this.mergeProductImages(res.images);
                 }
-                this.applyProductDetails({
-                    attributes: res.attributes,
-                    variations: res.variations,
-                    description: res.description,
-                });
+                this.applyProductDetails(
+                    {
+                        attributes: res.attributes,
+                        variations: res.variations,
+                        description: res.description,
+                        price: res.price,
+                        original_price: res.original_price,
+                        shop_name: res.shop_name,
+                        sales: res.sales,
+                        rating_star: res.rating_star,
+                        product_name: res.product_name,
+                    },
+                    manual,
+                );
                 if (!this.selectedProductImageUrl && this.productImages.length > 0) {
                     this.selectedProductImageUrl = this.productImages[0];
                 }
+                const priceChanged = (this.product?.price || 0) !== beforePrice;
                 this.productFetchBlocked = !!res.blocked || (this.productImages.length <= 1 && !this.productDescription);
-                if (this.productImages.length > 1 || this.hasProductDetailContent) {
-                    this.persistProductDetailsToLocalDb();
+                if (
+                    this.productImages.length > 1 ||
+                    this.hasProductDetailContent ||
+                    priceChanged
+                ) {
+                    this.persistProductDetailsToLocalDb({ notifyList: priceChanged });
                 }
                 if (manual) {
-                    if (this.productImages.length > beforeCount || this.hasProductDetailContent) {
+                    if (
+                        this.productImages.length > beforeCount ||
+                        priceChanged ||
+                        res.freshFetched === true ||
+                        (Number(res.price) > 0 && !res.blocked)
+                    ) {
                         this._toastr.success(
-                            `Đã tải ${this.productImages.length} hình ảnh${this.hasProductDetailContent ? ' cùng chi tiết và mô tả sản phẩm' : ''}.`,
+                            `Đã tải ${this.productImages.length} hình ảnh${(this.product?.price || 0) > 0 ? `, giá ${this.formatVnd(this.product.price)}` : ''}${this.hasProductDetailContent ? ' cùng chi tiết và mô tả sản phẩm' : ''} từ ${platformLabel}.`,
                         );
                     } else {
                         this._toastr.info(
-                            'Shopee yêu cầu mở trực tiếp trang sản phẩm để xem đủ ảnh & chi tiết. Hãy bấm nút "Lấy từ Shopee" bên cạnh.',
-                            'Cần mở trang Shopee',
+                            `${platformLabel} yêu cầu mở trực tiếp trang sản phẩm để xem đủ ảnh, giá & chi tiết. Hãy bấm nút "Lấy đủ ảnh & chi tiết từ ${platformLabel}" bên cạnh.`,
+                            `Cần mở trang ${platformLabel}`,
                             { timeOut: 6000 },
                         );
                     }
@@ -2477,7 +3844,9 @@ export class AffiliateLivestreamDialogComponent implements OnInit, OnDestroy {
         } catch (_) {
             this.productFetchBlocked = true;
             if (manual) {
-                this._toastr.info('Hãy bấm nút "Lấy từ Shopee" để mở trang sản phẩm trên Web Tools và nạp đủ ảnh, chi tiết, mô tả.');
+                this._toastr.info(
+                    `Hãy bấm nút "Lấy đủ ảnh & chi tiết từ ${platformLabel}" để mở trang sản phẩm trên Web Tools và nạp đủ ảnh, giá, chi tiết và mô tả.`,
+                );
             }
         } finally {
             this.isLoadingProductImages = false;
@@ -2562,11 +3931,82 @@ export class AffiliateLivestreamDialogComponent implements OnInit, OnDestroy {
         let src = this.backdropPreviewSrc || this.backdropImageUrl;
         if (!src) return;
         const fileName = this.getBackdropImageFileName();
-        let blobUrlToRevoke = '';
+        const electron = (window as any).electron;
 
+        // Trên Electron: lưu thẳng ảnh khung nền vào đúng thư mục lưu trữ của sản phẩm Affiliate
+        // (Documents/ai.type/affiliate/Product Offer/<Tên_SP>_<itemId>/)
+        if (electron?.invoke) {
+            try {
+                let localSourcePath = String(this.backdropLocalPath || '').trim();
+                if (!localSourcePath && /^(?:media|file):\/\//i.test(this.backdropImageUrl || '')) {
+                    localSourcePath = this.backdropImageUrl;
+                }
+
+                let dataUrlPayload = src.startsWith('data:image/') ? src : '';
+                const remoteSourceUrl = /^https?:\/\//i.test(this.backdropImageUrl || '')
+                    ? this.backdropImageUrl
+                    : /^https?:\/\//i.test(src)
+                      ? src
+                      : '';
+
+                // Trường hợp nguồn chỉ có blob: URL thì chuyển sang data URL để truyền sang tiến trình Electron
+                if (!localSourcePath && !dataUrlPayload && !remoteSourceUrl && src.startsWith('blob:')) {
+                    try {
+                        const resp = await fetch(src);
+                        if (resp.ok) {
+                            const blob = await resp.blob();
+                            dataUrlPayload = await new Promise<string>((resolve, reject) => {
+                                const reader = new FileReader();
+                                reader.onloadend = () => resolve(String(reader.result || ''));
+                                reader.onerror = reject;
+                                reader.readAsDataURL(blob);
+                            });
+                        }
+                    } catch (_) {}
+                }
+
+                const saveRes = await electron.invoke('save-shopee-product-backdrop-local', {
+                    productName: this.product?.product_name || '',
+                    itemId: this.product?.item_id || '',
+                    shopId: this.product?.shop_id || '',
+                    offerId: this.product?._id || this.product?.id || '',
+                    productLink: this.product?.product_link || this.product?.offer_link || '',
+                    preferredFolderPath: this.productImagesFolderPath || '',
+                    fileName,
+                    sourcePath: localSourcePath,
+                    dataUrl: dataUrlPayload,
+                    sourceUrl: remoteSourceUrl,
+                });
+
+                if (saveRes?.success && saveRes.filePath) {
+                    if (saveRes.folderPath) {
+                        this.productImagesFolderPath = saveRes.folderPath;
+                        this._cdr.markForCheck();
+                    }
+                    this._toastr.success(
+                        `Đã lưu "${saveRes.fileName}" vào thư mục sản phẩm: ${saveRes.folderPath}`,
+                        'Đã tải ảnh khung nền',
+                        { timeOut: 6000 },
+                    );
+                    electron.invoke('show-item-in-folder', saveRes.filePath).catch(() => {});
+                    return;
+                }
+
+                if (saveRes?.error) {
+                    this._toastr.warning(
+                        `Không thể lưu thẳng vào thư mục sản phẩm (${saveRes.error}), chuyển sang tải về mặc định.`,
+                        'Tải ảnh khung nền',
+                    );
+                }
+            } catch (err: any) {
+                console.warn('[AffiliateLivestream] Lưu ảnh khung nền vào thư mục sản phẩm thất bại:', err);
+            }
+        }
+
+        // Dự phòng cho trình duyệt web (không chạy trong Electron)
+        let blobUrlToRevoke = '';
         try {
             if (!src.startsWith('data:')) {
-                const electron = (window as any).electron;
                 const electronAPI = (window as any).electronAPI;
                 if ((electron || electronAPI) && this.backdropLocalPath) {
                     const res = electronAPI?.readFileBase64
@@ -2638,7 +4078,7 @@ export class AffiliateLivestreamDialogComponent implements OnInit, OnDestroy {
             voice: this.voice,
             useTts: this.isTtsActive,
             aspectRatio: this.aspectRatio,
-            title: (this.scriptTitle || '').trim() || `Livestream ${this.durationMinutes} phút - ${this.product.product_name}`,
+            title: (this.scriptTitle || '').trim() || `Livestream ${this.durationMinutes} phút - ${this.product.product_name || 'Demo'}`,
             hookSummary: (this.hookSummary || '').trim(),
             scenes: cleanScenes,
             productImages: [...this.productImages],
@@ -2717,12 +4157,70 @@ export class AffiliateLivestreamDialogComponent implements OnInit, OnDestroy {
         this.onDurationInputChange();
 
         this.isGeneratingScript = true;
-        this.generationPhaseText = 'Đang tạo kịch bản bằng AI...';
+        this.generationPhaseText = this.isDemo
+            ? 'Đang dùng AI Agent phân tích và mô tả sản phẩm...'
+            : 'Đang tạo kịch bản bằng AI...';
         this._cdr.markForCheck();
 
         try {
+            // Ở chế độ Demo: luôn dùng AI Agent phân tích ảnh sản phẩm / thông tin đã tải lên để tạo mô tả sản phẩm trước khi viết kịch bản
+            if (this.isDemo) {
+                const demoImageUrls = Array.from(
+                    new Set(
+                        [
+                            this.selectedProductImageUrl,
+                            ...this.productImages,
+                            ...this.referenceImages
+                                .filter((r) => r.role === 'product')
+                                .map((r) => r.dataUrl),
+                        ]
+                            .map((u) => String(u || '').trim())
+                            .filter(Boolean),
+                    ),
+                );
+
+                const described = await this._livestreamService.describeDemoProductWithAgent({
+                    product: this.product,
+                    productImageUrls: demoImageUrls,
+                    brief: this.brief,
+                    backdropCustomPrompt: this.backdropCustomPrompt,
+                });
+
+                if (described) {
+                    if (!String(this.product?.product_name || '').trim() && described.productName) {
+                        this.product.product_name = described.productName;
+                    }
+                    if (described.description) {
+                        this.productDescription = described.description;
+                        this.product.description = described.description;
+                    }
+                    if (described.attributes.length > 0) {
+                        this.productAttributes = [...described.attributes];
+                        this.product.attributes = [...described.attributes];
+                    }
+                    if (described.variations.length > 0) {
+                        this.productVariations = [...described.variations];
+                        this.product.variations = [...described.variations];
+                    }
+                    if (this.hasProductDetailContent) {
+                        this.showProductDetailPanel = true;
+                    }
+                    this._cdr.markForCheck();
+                    try {
+                        this._cdr.detectChanges();
+                    } catch (_) {}
+                }
+
+                this.generationPhaseText = 'Đang tạo kịch bản bằng AI...';
+                this._cdr.markForCheck();
+            }
+
+            const effectiveProduct: ShopeeOfferItem =
+                this.isDemo && !String(this.product?.product_name || '').trim()
+                    ? { ...this.product, product_name: 'Sản phẩm Livestream Demo' }
+                    : this.product;
             const res = await this._livestreamService.generateScript({
-                product: this.product,
+                product: effectiveProduct,
                 brief: this.brief,
                 durationMinutes: this.durationMinutes,
                 maxSubtitleSeconds: this.maxSubtitleSeconds,

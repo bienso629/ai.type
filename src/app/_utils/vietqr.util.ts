@@ -37,7 +37,7 @@ export const DEFAULT_DIRECT_BANK_CONFIG: DirectBankPaymentConfig = {
     bankName: 'Vietcombank',
     accountNumber: '0441000725568',
     accountHolder: 'NGUYEN QUANG YEN',
-    pricePerMonth: 2000,
+    pricePerMonth: 225000,
 };
 
 function tlv(id: string, value: string): string {

@@ -18,6 +18,7 @@ import { Router } from '@angular/router';
 import { FuseConfigService } from '@fuse/services/config';
 import { FuseConfirmationService } from '@fuse/services/confirmation';
 import { AuthUtils } from 'app/core/auth/auth.utils';
+import { LicenseStateService } from 'app/core/auth/license-state.service';
 import { AppConfig } from 'app/core/config/app.config';
 import { UserService } from 'app/core/user/user.service';
 import { Clipboard } from '@angular/cdk/clipboard';
@@ -54,26 +55,21 @@ export class SettingsActiveComponent implements OnInit, OnDestroy {
     }
 
     get isFreeLicense(): boolean {
-        if (!this.activeInfo || !this.activeInfo.user) {
-            return true;
-        }
-        const user = this.activeInfo.user;
-        const appId = (user.appId || this.activeInfo.appId || '').toLowerCase();
-        const plan = (user.plan || user.type || this.activeInfo.plan || this.activeInfo.type || '').toLowerCase();
-        const customerName = (user.info?.customerName || '').toLowerCase();
+        return AuthUtils.isFreeOrInvalidLicensePayload(this.activeInfo);
+    }
 
-        // Kiểm tra từ khóa free trực tiếp
-        if (appId.includes('free') || plan.includes('free') || customerName.includes('miễn phí') || customerName.includes('free')) {
-            return true;
+    get isLicenseExpired(): boolean {
+        if (!this.activeInfo || !this.activeInfo.user || this.isFreeLicense) {
+            return false;
         }
+        const expDate = AuthUtils.parseLicenseExpirationDate(
+            this.activeInfo.user.expirationDate,
+        );
+        return !expDate || expDate.getTime() <= Date.now();
+    }
 
-        // Nếu không có email người mua hàng chính hãng hoặc email không hợp lệ -> Tài khoản miễn phí
-        const customerEmail = String(user.info?.email || '').trim().toLowerCase();
-        if (!customerEmail || customerEmail === '0' || customerEmail === 'null' || !customerEmail.includes('@')) {
-            return true;
-        }
-
-        return false;
+    get canShowLicenseKeyForm(): boolean {
+        return this.isFreeLicense || this.isLicenseExpired;
     }
 
     get canShowPaymentButton(): boolean {
@@ -167,6 +163,7 @@ export class SettingsActiveComponent implements OnInit, OnDestroy {
                 .subscribe({
                     next: async (result) => {
                         if (result && result.success && result.data) {
+                            const wasLocked = this._licenseStateService.isLicenseLocked();
                             // Gắn định danh tài khoản kích hoạt vào data để không bao giờ bị owner mismatch
                             const activatedDoc = {
                                 ...result.data,
@@ -197,7 +194,9 @@ export class SettingsActiveComponent implements OnInit, OnDestroy {
                                     activeInfo,
                                 );
                                 try {
-                                    localStorage.setItem('active_info', activeInfo);
+                                    // Dọn key global cũ để không lây chéo active_info sang tài khoản khác
+                                    localStorage.removeItem('active_info');
+                                    localStorage.removeItem('ai_type_backup_active_info');
                                 } catch (e) {}
                                 await this.multiAccountService.forceSave();
                                 this.activeInfo =
@@ -209,8 +208,22 @@ export class SettingsActiveComponent implements OnInit, OnDestroy {
                                     );
                                 }
                             }
+                            const postEval = this._licenseStateService.refresh();
                             this.refreshActiveInfo();
                             this._cdr.detectChanges();
+
+                            if (!postEval.valid) {
+                                if (postEval.reason === 'expired') {
+                                    this.toastr.warning(
+                                        'License Key này đã hết hạn sử dụng. Vui lòng bấm Gia hạn ngay để thêm ngày sử dụng hoặc nhập License Key còn hạn.',
+                                    );
+                                } else {
+                                    this.toastr.warning(
+                                        'License Key chưa đủ điều kiện kích hoạt bản quyền chính hãng.',
+                                    );
+                                }
+                                return;
+                            }
 
                             this.toastr.success(
                                 this._translocoService.translate(
@@ -218,7 +231,7 @@ export class SettingsActiveComponent implements OnInit, OnDestroy {
                                 ),
                             );
 
-                            if (relaunchApp) {
+                            if (relaunchApp || wasLocked) {
                                 const targetAccountId = email || this.multiAccountService.currentAccountId;
                                 if (targetAccountId) {
                                     try {
@@ -359,6 +372,7 @@ export class SettingsActiveComponent implements OnInit, OnDestroy {
         private multiAccountService: MultiAccountService,
         private _translocoService: TranslocoService,
         private _cdr: ChangeDetectorRef,
+        private _licenseStateService: LicenseStateService,
     ) {
         this.titleService.setTitle(
             `kích hoạt phần mềm | ai.type - công cụ tạo content`,
@@ -402,6 +416,12 @@ export class SettingsActiveComponent implements OnInit, OnDestroy {
             });
 
         this.multiAccountService.activeAccount$
+            .pipe(takeUntil(this._unsubscribeAll))
+            .subscribe(() => {
+                this.refreshActiveInfo();
+            });
+
+        this._licenseStateService.licenseState$
             .pipe(takeUntil(this._unsubscribeAll))
             .subscribe(() => {
                 this.refreshActiveInfo();
@@ -499,7 +519,11 @@ export class SettingsActiveComponent implements OnInit, OnDestroy {
 
         // Subscribe to afterClosed from the dialog reference
         dialogRef.afterClosed().subscribe((_) => {
-            this.router.navigate(['/tools']);
+            if (this._licenseStateService.isLicenseLocked()) {
+                this.router.navigate(['/settings'], { queryParams: { tab: 'active' } });
+            } else {
+                this.router.navigate(['/tools']);
+            }
         });
     }
 
@@ -528,7 +552,12 @@ export class SettingsActiveComponent implements OnInit, OnDestroy {
                     this.activeInfo?.user?.licenseKey ||
                     this.activeInfo?.licenseKey ||
                     (formKey.length > 30 ? formKey : null),
-                isActivated: !!(this.activeInfo && this.activeInfo.user && !this.isFreeLicense),
+                isActivated: !!(
+                    this.activeInfo &&
+                    this.activeInfo.user &&
+                    !this.isFreeLicense &&
+                    !this.isLicenseExpired
+                ),
             },
             width: '740px',
             maxWidth: '95vw',
@@ -554,12 +583,15 @@ export class SettingsActiveComponent implements OnInit, OnDestroy {
                         clipboardData: { getData: () => generatedKey },
                     });
 
-                    const isAlreadyActivated = !!(
-                        this.activeInfo && this.activeInfo.user
+                    const isAlreadyActivatedAndValid = !!(
+                        this.activeInfo &&
+                        this.activeInfo.user &&
+                        !this.isFreeLicense &&
+                        !this.isLicenseExpired
                     );
                     // Tự động Active luôn cho tài khoản
                     setTimeout(() => {
-                        this.save(!isAlreadyActivated);
+                        this.save(!isAlreadyActivatedAndValid);
                     }, 500);
                 }
 
@@ -847,7 +879,7 @@ export class MomoQrDialog implements OnInit, OnDestroy {
     public vietQrData: string = '';
 
     get totalAmount(): number {
-        return this.selectedMonths * (this.bankConfig.pricePerMonth || 2000);
+        return this.selectedMonths * (this.bankConfig.pricePerMonth || 225000);
     }
 
     constructor(

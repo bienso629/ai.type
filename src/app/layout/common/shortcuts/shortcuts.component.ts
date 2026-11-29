@@ -189,6 +189,11 @@ export class ShortcutsComponent implements OnInit, OnDestroy {
 
         // Attach the portal to the overlay
         this._overlayRef.attach(new TemplatePortal(this._shortcutsPanel, this._viewContainerRef));
+
+        // Đảm bảo luôn đồng bộ dữ liệu mới nhất từ cơ sở dữ liệu API Server khi mở bảng
+        if (!this._shortcutsService.isSyncedForCurrentUser()) {
+            this._shortcutsService.getAll().subscribe();
+        }
     }
 
     /**
@@ -210,8 +215,8 @@ export class ShortcutsComponent implements OnInit, OnDestroy {
      * Prepare for a new shortcut
      */
     newShortcut(): void {
-        // Reset the form
-        this.shortcutForm.reset();
+        // Reset the form (mặc định dùng Angular Router cho đường dẫn nội bộ)
+        this.shortcutForm.reset({ useRouter: true });
 
         // Enter the add mode
         this.mode = 'add';

@@ -1,9 +1,10 @@
 import { Injectable } from '@angular/core';
 import { ActivatedRouteSnapshot, Route, Router, RouterStateSnapshot, UrlSegment, UrlTree } from '@angular/router';
-import { Observable, of, switchMap } from 'rxjs';
+import { catchError, from, Observable, of, switchMap } from 'rxjs';
 import { AuthService } from 'app/core/auth/auth.service';
 import { MultiAccountService } from 'app/_services/multi-account.service';
 import { AuthUtils } from 'app/core/auth/auth.utils';
+import { LicenseStateService } from 'app/core/auth/license-state.service';
 import { UserService } from 'app/core/user/user.service';
 
 @Injectable({
@@ -20,7 +21,8 @@ export class AuthGuard  {
         private _authService: AuthService,
         private _router: Router,
         private _multiAccountService: MultiAccountService,
-        private _userService: UserService
+        private _userService: UserService,
+        private _licenseStateService: LicenseStateService
     ) {
     }
 
@@ -68,31 +70,7 @@ export class AuthGuard  {
      * Check if current active license is free or invalid
      */
     private _isFreeOrInvalidLicense(parsed: any): boolean {
-        if (!parsed || !parsed.user) {
-            return true;
-        }
-        const user = parsed.user;
-        const appId = (user.appId || parsed.appId || '').toLowerCase();
-        const plan = (user.plan || user.type || parsed.plan || parsed.type || '').toLowerCase();
-        const customerName = (user.info?.customerName || '').toLowerCase();
-
-        // 1. Kiểm tra từ khóa free trực tiếp
-        if (appId.includes('free') || plan.includes('free') || customerName.includes('miễn phí') || customerName.includes('free')) {
-            return true;
-        }
-
-        // 2. Phải có email khách hàng hợp lệ (không phải rỗng, không phải '0', có chứa '@')
-        const customerEmail = String(user.info?.email || '').trim().toLowerCase();
-        if (!customerEmail || customerEmail === '0' || customerEmail === 'null' || !customerEmail.includes('@')) {
-            return true;
-        }
-
-        // 3. Phải có licenseKey hoặc appToken
-        if (!user.licenseKey && !user.appToken) {
-            return true;
-        }
-
-        return false;
+        return AuthUtils.isFreeOrInvalidLicensePayload(parsed);
     }
 
     /**
@@ -135,8 +113,30 @@ export class AuthGuard  {
                         );
                     }
 
-                    // Allow the access once authenticated
-                    return of(true);
+                    // Chờ IndexedDB nạp xong active_info trước khi đánh giá bản quyền lúc khởi động
+                    return from(this._multiAccountService.isReady).pipe(
+                        catchError(() => of(true)),
+                        switchMap(() => {
+                            const evaluation = this._licenseStateService.refresh();
+                            AuthGuard._cachedActiveInfoStr = this._multiAccountService.getItem('active_info') || null;
+                            AuthGuard._cachedHasValidLicense = evaluation.valid;
+
+                            // Chưa kích hoạt license key hoặc license key đã hết hạn -> chỉ cho phép màn hình Gia hạn
+                            if (!evaluation.valid) {
+                                if (this._licenseStateService.isRenewalRoute(redirectURL)) {
+                                    return of(true);
+                                }
+                                return of(
+                                    this._router.createUrlTree(['/settings'], {
+                                        queryParams: { tab: 'active' },
+                                    }),
+                                );
+                            }
+
+                            // Allow the access once authenticated and licensed
+                            return of(true);
+                        }),
+                    );
                 })
             );
     }

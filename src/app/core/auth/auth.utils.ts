@@ -9,6 +9,17 @@ import Utf8 from 'crypto-js/enc-utf8';
 // https://github.com/auth0/angular2-jwt
 // -----------------------------------------------------------------------------------------------------
 
+export type LicenseInvalidReason = 'ok' | 'missing' | 'mismatch' | 'invalid' | 'free' | 'expired';
+
+export interface LicenseEvaluation {
+    valid: boolean;
+    reason: LicenseInvalidReason;
+    isFree: boolean;
+    isExpired: boolean;
+    expirationDate: Date | null;
+    parsed: any | null;
+}
+
 export class AuthUtils {
     private static readonly _secret: any = 'sh-0hPYnFVwEa5ydU9zWP9ET3BlbkFJeb81DqndysS0Zun3pOmK';
 
@@ -399,26 +410,240 @@ export class AuthUtils {
     }
 
     /**
-     * Is token expired?
+     * Parse expirationDate từ payload license (hỗ trợ epoch ms/s, ISO string, DD/MM/YYYY [HH:mm[:ss]])
+     */
+    public static parseLicenseExpirationDate(rawExpiration: any): Date | null {
+        if (rawExpiration === null || rawExpiration === undefined || rawExpiration === '') {
+            return null;
+        }
+        if (rawExpiration instanceof Date) {
+            return isNaN(rawExpiration.getTime()) ? null : rawExpiration;
+        }
+        if (typeof rawExpiration === 'number') {
+            if (!Number.isFinite(rawExpiration) || rawExpiration <= 0) {
+                return null;
+            }
+            const date = new Date(rawExpiration > 1e11 ? rawExpiration : rawExpiration * 1000);
+            return isNaN(date.getTime()) ? null : date;
+        }
+        if (typeof rawExpiration === 'string') {
+            const trimmed = rawExpiration.trim();
+            if (!trimmed) {
+                return null;
+            }
+            if (/^\d+$/.test(trimmed)) {
+                const num = Number(trimmed);
+                if (!Number.isFinite(num) || num <= 0) {
+                    return null;
+                }
+                const date = new Date(num > 1e11 ? num : num * 1000);
+                return isNaN(date.getTime()) ? null : date;
+            }
+            // Hỗ trợ định dạng DD/MM/YYYY hoặc DD/MM/YYYY HH:mm[:ss]
+            const dmyMatch = trimmed.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})(?:\s+(\d{1,2}):(\d{2})(?::(\d{2}))?)?$/);
+            if (dmyMatch) {
+                const day = Number(dmyMatch[1]);
+                const month = Number(dmyMatch[2]) - 1;
+                const year = Number(dmyMatch[3]);
+                const hasTime = dmyMatch[4] !== undefined;
+                const hours = hasTime ? Number(dmyMatch[4]) : 23;
+                const minutes = hasTime ? Number(dmyMatch[5]) : 59;
+                const seconds = hasTime ? Number(dmyMatch[6] || 0) : 59;
+                const ms = hasTime ? 0 : 999;
+                const date = new Date(year, month, day, hours, minutes, seconds, ms);
+                return isNaN(date.getTime()) ? null : date;
+            }
+            const date = new Date(trimmed);
+            return isNaN(date.getTime()) ? null : date;
+        }
+        return null;
+    }
+
+    /**
+     * Kiểm tra payload đã giải mã có phải bản miễn phí hoặc thiếu thông tin kích hoạt hợp lệ không
+     */
+    public static isFreeOrInvalidLicensePayload(parsed: any): boolean {
+        if (!parsed || !parsed.user) {
+            return true;
+        }
+        const user = parsed.user;
+        const appId = String(user.appId || parsed.appId || '').toLowerCase();
+        const plan = String(user.plan || user.type || parsed.plan || parsed.type || '').toLowerCase();
+        const customerName = String(user.info?.customerName || '').toLowerCase();
+
+        // 1. Kiểm tra từ khóa free trực tiếp
+        if (appId.includes('free') || plan.includes('free') || customerName.includes('miễn phí') || customerName.includes('free')) {
+            return true;
+        }
+
+        // 2. Phải có email khách hàng hợp lệ (không phải rỗng, không phải '0', có chứa '@')
+        const customerEmail = String(user.info?.email || '').trim().toLowerCase();
+        if (!customerEmail || customerEmail === '0' || customerEmail === 'null' || !customerEmail.includes('@')) {
+            return true;
+        }
+
+        // 3. Phải có licenseKey hoặc appToken
+        if (!user.licenseKey && !user.appToken) {
+            return true;
+        }
+
+        return false;
+    }
+
+    /**
+     * Đánh giá toàn diện trạng thái license key (chưa kích hoạt / miễn phí / sai tài khoản / hết hạn / hợp lệ).
+     * Kiểm tra chính xác theo user.expirationDate (không dùng grace +7 ngày của JWT exp).
+     */
+    public static evaluateActiveInfo(
+        activeInfoStr: string | null | undefined,
+        options?: {
+            tokenMismatch?: any;
+            currentIdentifiers?: string[];
+            nowMs?: number;
+        }
+    ): LicenseEvaluation {
+        const nowMs = typeof options?.nowMs === 'number' ? options.nowMs : Date.now();
+        const tokenMismatch = options?.tokenMismatch;
+
+        if (tokenMismatch === true || tokenMismatch === 'true') {
+            return {
+                valid: false,
+                reason: 'mismatch',
+                isFree: true,
+                isExpired: false,
+                expirationDate: null,
+                parsed: null
+            };
+        }
+
+        if (!activeInfoStr || activeInfoStr === 'null' || activeInfoStr === 'undefined' || typeof activeInfoStr !== 'string') {
+            return {
+                valid: false,
+                reason: 'missing',
+                isFree: true,
+                isExpired: false,
+                expirationDate: null,
+                parsed: null
+            };
+        }
+
+        let parsed: any = null;
+        try {
+            parsed = this._getActiveInfo(activeInfoStr);
+        } catch (_) {
+            parsed = null;
+        }
+
+        if (!parsed || !parsed.user) {
+            return {
+                valid: false,
+                reason: 'invalid',
+                isFree: true,
+                isExpired: false,
+                expirationDate: null,
+                parsed: null
+            };
+        }
+
+        const userObj = parsed.user;
+        const currentIdentifiers = (options?.currentIdentifiers || [])
+            .filter((val) => typeof val === 'string' && val.trim().length > 0)
+            .map((v) => v.trim().toLowerCase());
+
+        if (currentIdentifiers.length > 0) {
+            const activeOwners = [
+                userObj?.username,
+                userObj?.name,
+                userObj?.email,
+                userObj?.info?.customerName,
+                userObj?.info?.email,
+            ]
+                .filter((val) => typeof val === 'string' && val.trim().length > 0)
+                .map((v: string) => v.trim().toLowerCase());
+
+            const hasValidKey = !!(userObj?.licenseKey || userObj?.appToken);
+            const isMatch =
+                hasValidKey ||
+                activeOwners.length === 0 ||
+                currentIdentifiers.some((id) => activeOwners.includes(id));
+
+            if (!isMatch) {
+                return {
+                    valid: false,
+                    reason: 'mismatch',
+                    isFree: true,
+                    isExpired: false,
+                    expirationDate: null,
+                    parsed: null
+                };
+            }
+        }
+
+        const isFree = this.isFreeOrInvalidLicensePayload(parsed);
+
+        const rawExpiration = userObj.expirationDate;
+        let expirationDate: Date | null = null;
+        if (rawExpiration !== null && rawExpiration !== undefined && rawExpiration !== '') {
+            expirationDate = this.parseLicenseExpirationDate(rawExpiration);
+        } else {
+            try {
+                expirationDate = this._getTokenExpirationDate(activeInfoStr);
+            } catch (_) {
+                expirationDate = null;
+            }
+        }
+
+        const isExpired = !expirationDate || expirationDate.getTime() <= nowMs;
+
+        if (isFree) {
+            return {
+                valid: false,
+                reason: 'free',
+                isFree: true,
+                isExpired,
+                expirationDate,
+                parsed
+            };
+        }
+
+        if (isExpired) {
+            return {
+                valid: false,
+                reason: 'expired',
+                isFree: false,
+                isExpired: true,
+                expirationDate,
+                parsed
+            };
+        }
+
+        return {
+            valid: true,
+            reason: 'ok',
+            isFree: false,
+            isExpired: false,
+            expirationDate,
+            parsed
+        };
+    }
+
+    /**
+     * Is license key expired?
+     * Kiểm tra trực tiếp theo user.expirationDate (không cộng grace 7 ngày của JWT exp).
      *
      * @param token
      * @param offsetSeconds
      */
     static isLicenseKeyExpired(token: string, offsetSeconds?: number): boolean {
-        // Return if there is no token
         if (!token || token === '') {
             return true;
         }
 
-        // Get the expiration date
-        const date = this._getTokenExpirationDate(token);
         offsetSeconds = offsetSeconds || 0;
+        const evaluation = this.evaluateActiveInfo(token, {
+            nowMs: Date.now() + offsetSeconds * 1000
+        });
 
-        if (date === null) {
-            return true;
-        }
-
-        // Check if the token is expired
-        return !(date.valueOf() > new Date().valueOf() + offsetSeconds * 1000);
+        return evaluation.isExpired || !evaluation.expirationDate;
     }
 }

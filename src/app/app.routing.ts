@@ -128,4 +128,7 @@ export const appRoutes: Route[] = [
             { path: 'schedule', redirectTo: 'amxh/schedule', pathMatch: 'full' },
         ]
     },
+
+    // Fallback route cho các đường dẫn không tồn tại -> đi qua AuthGuard (tự đẩy về /sign-in hoặc /settings?tab=active nếu chưa có bản quyền)
+    { path: '**', redirectTo: 'dashboard' },
 ];

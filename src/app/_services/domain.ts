@@ -105,12 +105,7 @@ export class DomainService {
     }
 
     private getActiveInfoObject(): any {
-        let activeInfo = this.multiAccountService.getItem('active_info');
-        if (!activeInfo) {
-            try {
-                activeInfo = localStorage.getItem('active_info');
-            } catch (e) {}
-        }
+        const activeInfo = this.multiAccountService.getItem('active_info');
         if (!activeInfo) return null;
         return AuthUtils._getActiveInfo(activeInfo);
     }

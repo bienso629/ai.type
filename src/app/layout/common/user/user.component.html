@@ -67,20 +67,27 @@
             </span>
         </a>
         <mat-divider class="my-2"></mat-divider>
-        <button (click)="goto('profile')" mat-menu-item>
-            <mat-icon [svgIcon]="'heroicons_outline:user-circle'"></mat-icon>
-            <span>{{ "user.profile" | transloco }}</span>
-        </button>
-        <button (click)="goto('settings')" mat-menu-item>
-            <mat-icon [svgIcon]="'heroicons_outline:cog'"></mat-icon>
-            <span>{{ "user.settings" | transloco }}</span>
-        </button>
-        <button mat-menu-item [matMenuTriggerFor]="userStatus">
-            <mat-icon
-                [svgIcon]="'heroicons_outline:dots-circle-horizontal'"
-            ></mat-icon>
-            <span>{{ "user.status" | transloco }}</span>
-        </button>
+        @if (!isLicenseLocked) {
+            <button (click)="goto('profile')" mat-menu-item>
+                <mat-icon [svgIcon]="'heroicons_outline:user-circle'"></mat-icon>
+                <span>{{ "user.profile" | transloco }}</span>
+            </button>
+            <button (click)="goto('settings')" mat-menu-item>
+                <mat-icon [svgIcon]="'heroicons_outline:cog'"></mat-icon>
+                <span>{{ "user.settings" | transloco }}</span>
+            </button>
+            <button mat-menu-item [matMenuTriggerFor]="userStatus">
+                <mat-icon
+                    [svgIcon]="'heroicons_outline:dots-circle-horizontal'"
+                ></mat-icon>
+                <span>{{ "user.status" | transloco }}</span>
+            </button>
+        } @else {
+            <button (click)="gotoRenewal()" mat-menu-item>
+                <mat-icon [svgIcon]="'feather:calendar'"></mat-icon>
+                <span>{{ "app.renewal" | transloco }}</span>
+            </button>
+        }
         <mat-divider class="my-2"></mat-divider>
         <a mat-menu-item (click)="signOut()" class="cursor-pointer">
             <mat-icon [svgIcon]="'heroicons_outline:logout'"></mat-icon>

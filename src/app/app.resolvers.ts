@@ -15,6 +15,7 @@ import { DomainService } from 'app/_services/domain';
 import { ForumService } from 'app/_services/forum';
 import { MultiAccountService } from 'app/_services/multi-account.service';
 import { AuthUtils } from 'app/core/auth/auth.utils';
+import { LicenseStateService } from 'app/core/auth/license-state.service';
 import { isAutoSaveLocalEnabled, updateUserSettingsCache } from 'app/_services/user-settings.service';
 import { appConfig } from 'app/core/config/app.config';
 
@@ -45,7 +46,8 @@ export class InitialDataResolver
         private _crawlService: CrawlService,
         private _domainService: DomainService,
         private _forumService: ForumService,
-        private _multiAccountService: MultiAccountService
+        private _multiAccountService: MultiAccountService,
+        private _licenseStateService: LicenseStateService
     ) { }
 
     // -----------------------------------------------------------------------------------------------------
@@ -61,8 +63,17 @@ export class InitialDataResolver
     resolve(route: ActivatedRouteSnapshot, state: RouterStateSnapshot): Observable<any>
     {
         // Nếu đã từng tải dữ liệu ban đầu 1 lần thành công thì trả về ngay lập tức,
-        // tuyệt đối KHÔNG block router navigation 5s mỗi khi người dùng đổi màn hình.
+        // nhưng nếu trước đó bị khóa bản quyền (chưa chạy đồng bộ nền) và nay đã mở khóa -> chạy đồng bộ nền ngay.
         if (InitialDataResolver._cachedResult) {
+            const currentUser = this._userService.user;
+            if (
+                currentUser?.name &&
+                !this._multiAccountService.getItem('token_mismatch') &&
+                !this._licenseStateService.isLicenseLocked() &&
+                InitialDataResolver._backgroundSyncKey !== currentUser.name
+            ) {
+                this._triggerBackgroundSync(currentUser);
+            }
             return of(InitialDataResolver._cachedResult);
         }
 
@@ -75,8 +86,11 @@ export class InitialDataResolver
             this._shortcutsService.getAll()
         ]);
 
-        // Nếu tài khoản bị token_mismatch, không tải API profile/crawl
-        if (this._multiAccountService.getItem('token_mismatch')) {
+        // Nếu tài khoản bị token_mismatch hoặc chưa kích hoạt/hết hạn bản quyền: không gọi đồng bộ dữ liệu nặng ở nền
+        if (
+            this._multiAccountService.getItem('token_mismatch') ||
+            this._licenseStateService.isLicenseLocked()
+        ) {
             return baseResolvers.pipe(
                 tap(res => {
                     InitialDataResolver._cachedResult = res;
@@ -89,8 +103,26 @@ export class InitialDataResolver
         return userSource$.pipe(
             switchMap(user => {
                 if (!user || !user.name) return baseResolvers;
-                
-                const selectedYear = (new Date()).getFullYear().toString();
+
+                if (InitialDataResolver._backgroundSyncKey !== user.name) {
+                    this._triggerBackgroundSync(user);
+                }
+
+                return baseResolvers.pipe(
+                    tap(res => {
+                        InitialDataResolver._cachedResult = res;
+                    })
+                );
+            })
+        );
+    }
+
+    private _triggerBackgroundSync(user: any): void {
+        if (!user || !user.name || InitialDataResolver._backgroundSyncKey === user.name) {
+            return;
+        }
+        InitialDataResolver._backgroundSyncKey = user.name;
+        const selectedYear = (new Date()).getFullYear().toString();
 
                 const profile$ = this._userClientService.profile({ name: user.name }).pipe(
                     tap(result => {
@@ -264,19 +296,8 @@ export class InitialDataResolver
 
                 // Chạy đồng bộ nền (non-blocking) cho profile / collections / statistics / groups
                 // để Router kích hoạt màn hình ngay lập tức, KHÔNG bao giờ treo giao diện chờ mạng/SQLite.
-                if (InitialDataResolver._backgroundSyncKey !== user.name) {
-                    InitialDataResolver._backgroundSyncKey = user.name;
-                    forkJoin([profile$, collections$, statistics$, groups$]).pipe(
-                        catchError(() => of(null))
-                    ).subscribe();
-                }
-
-                return baseResolvers.pipe(
-                    tap(res => {
-                        InitialDataResolver._cachedResult = res;
-                    })
-                );
-            })
-        );
+                forkJoin([profile$, collections$, statistics$, groups$]).pipe(
+                    catchError(() => of(null))
+                ).subscribe();
     }
 }

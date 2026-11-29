@@ -22,6 +22,18 @@ export interface CaptureSceneSummary {
   fxNames: string[];
 }
 
+export interface RigOpenPose2DFrame {
+  propId: string;
+  /** 18 điểm COCO-18 OpenPose/DWPose chuẩn hóa [0..1, 0..1] theo viewport PlayCanvas */
+  body: Array<[number, number] | null>;
+  /** 21 điểm bàn tay trái chuẩn hóa [0..1, 0..1] (rỗng nếu rig không có xương ngón tay) */
+  leftHand: Array<[number, number] | null>;
+  /** 21 điểm bàn tay phải chuẩn hóa [0..1, 0..1] (rỗng nếu rig không có xương ngón tay) */
+  rightHand: Array<[number, number] | null>;
+  headFacingDot: number;
+  camDepth: number;
+}
+
 export interface CameraKeyframe {
   id: string;
   time: number;
@@ -2235,6 +2247,7 @@ export class SontinhSceneService implements OnDestroy {
       try { this._boneHighlightEntity.destroy(); } catch (_) {}
       this._boneHighlightEntity = null;
     }
+    this.setMotionControlMannequinEnabled(false);
   }
 
   // ============================================================================
@@ -2291,7 +2304,88 @@ export class SontinhSceneService implements OnDestroy {
     animComp: any | null;
     timeline: GlbPropTimelineData;
     currentTime: number;
+    _kfCacheVersion?: number;
+    _lastTickWallMs?: number;
+    _kfCache?: {
+      sourceRef: GlbBoneKeyframe[];
+      sourceLen: number;
+      version: number;
+      byBone: Map<string, Array<{ kf: GlbBoneKeyframe; q: pc.Quat }>>;
+      byBoneRaw: Map<string, GlbBoneKeyframe[]>;
+      boneCursors: Map<string, number>;
+      hasRootPosMotion: boolean;
+    };
   }>();
+
+  private _kfScratchQuat = new pc.Quat();
+  private _kfScratchEuler = new pc.Vec3();
+
+  private _invalidateRigKeyframeCache(rig: any): void {
+    if (!rig) return;
+    rig._kfCacheVersion = (rig._kfCacheVersion || 0) + 1;
+    rig._kfCache = undefined;
+  }
+
+  private _getRigKeyframeCache(rig: any): {
+    byBone: Map<string, Array<{ kf: GlbBoneKeyframe; q: pc.Quat }>>;
+    byBoneRaw: Map<string, GlbBoneKeyframe[]>;
+    boneCursors: Map<string, number>;
+    hasRootPosMotion: boolean;
+  } {
+    const kfs: GlbBoneKeyframe[] = Array.isArray(rig?.timeline?.keyframes) ? rig.timeline.keyframes : [];
+    const ver = rig._kfCacheVersion || 0;
+    const cur = rig._kfCache;
+    if (cur && cur.sourceRef === kfs && cur.sourceLen === kfs.length && cur.version === ver) {
+      return cur;
+    }
+
+    const byBoneRaw = new Map<string, GlbBoneKeyframe[]>();
+    let hasRootPosMotion = false;
+    for (let i = 0; i < kfs.length; i++) {
+      const k = kfs[i];
+      if (!k || !k.boneName) continue;
+      let arr = byBoneRaw.get(k.boneName);
+      if (!arr) {
+        arr = [];
+        byBoneRaw.set(k.boneName, arr);
+      }
+      arr.push(k);
+      if (
+        !hasRootPosMotion &&
+        k.boneName === '__root__' &&
+        k.pos &&
+        (Math.abs(k.pos.x || 0) > 1e-4 || Math.abs(k.pos.y || 0) > 1e-4 || Math.abs(k.pos.z || 0) > 1e-4)
+      ) {
+        hasRootPosMotion = true;
+      }
+    }
+
+    const byBone = new Map<string, Array<{ kf: GlbBoneKeyframe; q: pc.Quat }>>();
+    byBoneRaw.forEach((arr, boneName) => {
+      arr.sort((a, b) => a.time - b.time);
+      const baked = new Array<{ kf: GlbBoneKeyframe; q: pc.Quat }>(arr.length);
+      for (let i = 0; i < arr.length; i++) {
+        const kf = arr[i];
+        baked[i] = {
+          kf,
+          q: new pc.Quat().setFromEulerAngles(kf.rot?.x || 0, kf.rot?.y || 0, kf.rot?.z || 0)
+        };
+      }
+      byBone.set(boneName, baked);
+    });
+
+    const built = {
+      sourceRef: kfs,
+      sourceLen: kfs.length,
+      version: ver,
+      byBone,
+      byBoneRaw,
+      boneCursors: new Map<string, number>(),
+      hasRootPosMotion
+    };
+    rig._kfCache = built;
+    return built;
+  }
 
   private _boneHighlightEntity: pc.Entity | null = null;
   private _highlightedBoneNode: pc.GraphNode | null = null;
@@ -4427,6 +4521,7 @@ export class SontinhSceneService implements OnDestroy {
       existing.time = clampedTime;
       existing.rot = cleanRot;
       existing.pos = cleanPos;
+      this._invalidateRigKeyframeCache(rig);
       return existing;
     }
 
@@ -4439,6 +4534,7 @@ export class SontinhSceneService implements OnDestroy {
     };
     rig.timeline.keyframes.push(created);
     rig.timeline.keyframes.sort((a, b) => a.time - b.time);
+    this._invalidateRigKeyframeCache(rig);
     return created;
   }
 
@@ -4448,6 +4544,7 @@ export class SontinhSceneService implements OnDestroy {
     const idx = rig.timeline.keyframes.findIndex((k) => k.id === kfId);
     if (idx >= 0) {
       rig.timeline.keyframes.splice(idx, 1);
+      this._invalidateRigKeyframeCache(rig);
       this.evaluatePropKeyframesAtTime(propId, rig.currentTime);
     }
   }
@@ -4457,11 +4554,12 @@ export class SontinhSceneService implements OnDestroy {
     if (!rig) return;
     this.clearPropHandGrabs(propId, true);
     rig.timeline.keyframes = [];
+    this._invalidateRigKeyframeCache(rig);
     rig.timeline.playing = false;
     this.resetBonePose(propId);
   }
 
-  /** Nội suy tư thế toàn bộ khớp xương tại thời điểm t bằng Quaternion Slerp trong Character Cardinal Space */
+  /** Nội suy tư thế toàn bộ khớp xương tại thời điểm t bằng Quaternion Slerp trong Character Cardinal Space (O(1)/O(log N) đã cache sẵn) */
   evaluatePropKeyframesAtTime(propId: string, time: number): void {
     const rig = this._propRigMap.get(propId);
     if (!rig) return;
@@ -4475,90 +4573,108 @@ export class SontinhSceneService implements OnDestroy {
     const kfs = rig.timeline.keyframes;
     if (!Array.isArray(kfs) || kfs.length === 0) return;
 
-    // Nhóm keyframes theo boneName
-    const byBone = new Map<string, GlbBoneKeyframe[]>();
-    for (const k of kfs) {
-      if (!byBone.has(k.boneName)) byBone.set(k.boneName, []);
-      byBone.get(k.boneName)!.push(k);
-    }
+    const cache = this._getRigKeyframeCache(rig);
+    const useTPose = rig.timeline.poseSpace === 'tpose';
+    const isLoop = !!rig.timeline.loop;
+    const qInterp = this._kfScratchQuat;
+    const eulerTmp = this._kfScratchEuler;
 
-    byBone.forEach((list, boneName) => {
+    cache.byBone.forEach((list, boneName) => {
       const bone = rig.bones.get(boneName);
-      if (!bone || list.length === 0) return;
-      list.sort((a, b) => a.time - b.time);
+      const len = list.length;
+      if (!bone || len === 0) return;
 
-      if (list.length === 1) {
-        const only = list[0];
-        this.setBonePoseDelta(propId, boneName, only.rot, only.pos);
+      if (len === 1) {
+        const only = list[0].kf;
+        this._applyCharacterSpaceBoneQuat(bone, list[0].q, only.rot, only.pos, useTPose);
         return;
       }
 
-      // Tìm cặp keyframe kề trước và kề sau thời điểm t
-      let kfA: GlbBoneKeyframe | null = null;
-      let kfB: GlbBoneKeyframe | null = null;
+      const first = list[0];
+      const last = list[len - 1];
+
+      if (Math.abs(t - first.kf.time) <= 0.0005) {
+        this._applyCharacterSpaceBoneQuat(bone, first.q, first.kf.rot, first.kf.pos, useTPose);
+        return;
+      }
+      if (Math.abs(t - last.kf.time) <= 0.0005) {
+        this._applyCharacterSpaceBoneQuat(bone, last.q, last.kf.rot, last.kf.pos, useTPose);
+        return;
+      }
+
+      let itemA: { kf: GlbBoneKeyframe; q: pc.Quat } | null = null;
+      let itemB: { kf: GlbBoneKeyframe; q: pc.Quat } | null = null;
       let span = 0;
       let localT = 0;
 
-      if (Math.abs(t - list[0].time) <= 0.0005) {
-        this.setBonePoseDelta(propId, boneName, list[0].rot, list[0].pos);
-        return;
-      }
-      if (Math.abs(t - list[list.length - 1].time) <= 0.0005) {
-        const last = list[list.length - 1];
-        this.setBonePoseDelta(propId, boneName, last.rot, last.pos);
-        return;
-      }
-
-      if (t < list[0].time) {
-        if (rig.timeline.loop && list.length >= 2) {
-          kfA = list[list.length - 1];
-          kfB = list[0];
-          span = (dur - kfA.time) + kfB.time;
-          localT = (dur - kfA.time) + t;
+      if (t < first.kf.time) {
+        if (isLoop) {
+          itemA = last;
+          itemB = first;
+          span = (dur - last.kf.time) + first.kf.time;
+          localT = (dur - last.kf.time) + t;
         } else {
-          this.setBonePoseDelta(propId, boneName, list[0].rot, list[0].pos);
+          this._applyCharacterSpaceBoneQuat(bone, first.q, first.kf.rot, first.kf.pos, useTPose);
           return;
         }
-      } else if (t > list[list.length - 1].time) {
-        if (rig.timeline.loop && list.length >= 2) {
-          kfA = list[list.length - 1];
-          kfB = list[0];
-          span = (dur - kfA.time) + kfB.time;
-          localT = t - kfA.time;
+      } else if (t > last.kf.time) {
+        if (isLoop) {
+          itemA = last;
+          itemB = first;
+          span = (dur - last.kf.time) + first.kf.time;
+          localT = t - last.kf.time;
         } else {
-          const last = list[list.length - 1];
-          this.setBonePoseDelta(propId, boneName, last.rot, last.pos);
+          this._applyCharacterSpaceBoneQuat(bone, last.q, last.kf.rot, last.kf.pos, useTPose);
           return;
         }
       } else {
-        for (let i = 0; i < list.length - 1; i++) {
-          if (t >= list[i].time && t <= list[i + 1].time) {
-            kfA = list[i];
-            kfB = list[i + 1];
-            span = kfB.time - kfA.time;
-            localT = t - kfA.time;
-            break;
+        // O(1) kiểm tra vị trí con trỏ liền trước (khi phát liên tục), fallback tìm kiếm nhị phân O(log N)
+        let idx = cache.boneCursors.get(boneName) ?? 0;
+        if (idx >= 0 && idx < len - 1 && t >= list[idx].kf.time && t <= list[idx + 1].kf.time) {
+          // hit O(1)
+        } else if (idx + 1 < len - 1 && t >= list[idx + 1].kf.time && t <= list[idx + 2].kf.time) {
+          idx = idx + 1;
+        } else {
+          let lo = 0;
+          let hi = len - 2;
+          while (lo <= hi) {
+            const mid = (lo + hi) >>> 1;
+            if (t < list[mid].kf.time) {
+              hi = mid - 1;
+            } else if (t > list[mid + 1].kf.time) {
+              lo = mid + 1;
+            } else {
+              idx = mid;
+              break;
+            }
+          }
+          if (lo > hi) {
+            idx = Math.max(0, Math.min(len - 2, hi));
           }
         }
+        cache.boneCursors.set(boneName, idx);
+        itemA = list[idx];
+        itemB = list[idx + 1];
+        span = itemB.kf.time - itemA.kf.time;
+        localT = t - itemA.kf.time;
       }
 
-      if (!kfA || !kfB || span <= 0.0001) {
-        const fallback = kfA || list[0];
-        this.setBonePoseDelta(propId, boneName, fallback.rot, fallback.pos);
+      if (!itemA || !itemB || span <= 0.0001) {
+        const fallback = itemA || first;
+        this._applyCharacterSpaceBoneQuat(bone, fallback.q, fallback.kf.rot, fallback.kf.pos, useTPose);
         return;
       }
 
-      const useTPose = rig.timeline.poseSpace === 'tpose';
       const rawAlpha = Math.max(0, Math.min(1, localT / span));
       // Với clip mocap/GLB mẫu dày (poseSpace === 'tpose') hoặc quỹ đạo cong dày (>= 12 điểm, vd: xe chạy vòng tròn)
       // dùng nội suy tuyến tính để giữ vận tốc đều mượt, không bị khựng giật tại từng mốc keyframe.
-      const useLinear = useTPose || list.length >= 12;
+      const useLinear = useTPose || len >= 12;
       const alpha = useLinear ? rawAlpha : (rawAlpha * rawAlpha * (3 - 2 * rawAlpha));
-      const qA = new pc.Quat().setFromEulerAngles(kfA.rot.x, kfA.rot.y, kfA.rot.z);
-      const qB = new pc.Quat().setFromEulerAngles(kfB.rot.x, kfB.rot.y, kfB.rot.z);
-      const qInterp = new pc.Quat().slerp(qA, qB, alpha);
-      const eulerInterp = qInterp.getEulerAngles();
+      qInterp.slerp(itemA.q, itemB.q, alpha);
+      qInterp.getEulerAngles(eulerTmp);
 
+      const kfA = itemA.kf;
+      const kfB = itemB.kf;
       const posInterp = {
         x: (kfA.pos?.x || 0) + ((kfB.pos?.x || 0) - (kfA.pos?.x || 0)) * alpha,
         y: (kfA.pos?.y || 0) + ((kfB.pos?.y || 0) - (kfA.pos?.y || 0)) * alpha,
@@ -4568,14 +4684,14 @@ export class SontinhSceneService implements OnDestroy {
       this._applyCharacterSpaceBoneQuat(
         bone,
         qInterp,
-        { x: eulerInterp.x, y: eulerInterp.y, z: eulerInterp.z },
+        { x: eulerTmp.x, y: eulerTmp.y, z: eulerTmp.z },
         posInterp,
         useTPose
       );
     });
 
     // Tự động quay bánh xe & đánh lái bánh trước theo đúng quãng đường lăn và bán kính cua thực tế của __root__
-    const rootList = byBone.get('__root__');
+    const rootList = cache.byBoneRaw.get('__root__');
     if (rig.autoWheels && rig.autoWheels.length > 0 && rootList && rootList.length >= 2) {
       this._updateAutoWheelsFromRootTrack(rig, rootList, t, dur);
     }
@@ -5869,20 +5985,37 @@ export class SontinhSceneService implements OnDestroy {
     lUpLeg: string;
     lLeg: string;
     lFoot: string;
+    lToe: string;
     rUpLeg: string;
     rLeg: string;
     rFoot: string;
+    rToe: string;
   } {
     const entries = Array.from(rig.bones.values()).filter((b) => b.name !== '__root__');
-    const findExactOrRegex = (exactList: RegExp[], fallback = '__root__'): string => {
+    const findExactOrRegex = (exactList: RegExp[], fallback = '__root__', preferSkinned = false): string => {
       for (const re of exactList) {
+        if (preferSkinned) {
+          const skinnedHit = entries.find((b) => b.isSkinnedBone && re.test(b.label.trim()));
+          if (skinnedHit) return skinnedHit.name;
+        }
         const hit = entries.find((b) => re.test(b.label.trim()));
         if (hit) return hit.name;
       }
       return fallback;
     };
 
-    const hips = findExactOrRegex([/^(hips|pelvis|hip|c_pos|root_bone|root)$/i, /^(?!.*[._-][lr]$).*(hips|pelvis)/i, /hips|pelvis/i], '__root__');
+    // Ưu tiên khớp chậu giải phẫu (hips / pelvis / hip) TRƯỚC các node gốc đặt sát sàn (Root / root_bone / c_pos)
+    // để các bộ xương chuẩn Unreal/Blender (Root tại y=0 -> pelvis tại y=0.9m) xoay đúng quanh tâm hông thay vì nghiêng quanh mắt cá chân!
+    const hips = findExactOrRegex(
+      [
+        /^(hips|pelvis|hip|bip01[_\s-]*pelvis)$/i,
+        /^(?!.*[._-][lr]$).*(hips|pelvis)/i,
+        /^(c_pos|root_bone|root[_\s-]*jnt|root)$/i,
+        /hips|pelvis/i
+      ],
+      '__root__',
+      true
+    );
 
     // Thu thập chuỗi xương sống theo thứ tự cây phân cấp (từ gần Hips lên tới ngực)
     const spineChain = entries
@@ -5909,10 +6042,20 @@ export class SontinhSceneService implements OnDestroy {
     const lUpLeg = findExactOrRegex([/^leftupleg$/i, /^thigh[._-]?l$/i, /^upperleg0?1[._-]?l$/i, /leftupleg|thigh.*l|upleg.*l|upperleg0?1.*l|upperleg.*l/i], hips);
     const lLeg = findExactOrRegex([/^leftleg$/i, /^calf[._-]?l$/i, /^shin[._-]?l$/i, /^lowerleg0?1[._-]?l$/i, /leftleg|calf.*l|shin.*l|lowerleg0?1.*l|lowerleg.*l/i], lUpLeg);
     const lFoot = findExactOrRegex([/^leftfoot$/i, /^foot[._-]?l$/i, /leftfoot|foot[._-]?l|l[._-]?foot/i], lLeg);
+    const lToeRaw = findExactOrRegex(
+      [/^lefttoebase$/i, /^toe[._-]?l$/i, /^toebase[._-]?l$/i, /^ball[._-]?l$/i, /^(?!.*end).*lefttoe|^(?!.*end).*toe[._-]?l|^(?!.*eye).*ball[._-]?l/i],
+      ''
+    );
+    const lToe = lToeRaw && lToeRaw !== lFoot ? lToeRaw : '';
 
     const rUpLeg = findExactOrRegex([/^rightupleg$/i, /^thigh[._-]?r$/i, /^upperleg0?1[._-]?r$/i, /rightupleg|thigh.*r|upleg.*r|upperleg0?1.*r|upperleg.*r/i], hips);
     const rLeg = findExactOrRegex([/^rightleg$/i, /^calf[._-]?r$/i, /^shin[._-]?r$/i, /^lowerleg0?1[._-]?r$/i, /rightleg|calf.*r|shin.*r|lowerleg0?1.*r|lowerleg.*r/i], rUpLeg);
     const rFoot = findExactOrRegex([/^rightfoot$/i, /^foot[._-]?r$/i, /rightfoot|foot[._-]?r|r[._-]?foot/i], rLeg);
+    const rToeRaw = findExactOrRegex(
+      [/^righttoebase$/i, /^toe[._-]?r$/i, /^toebase[._-]?r$/i, /^ball[._-]?r$/i, /^(?!.*end).*righttoe|^(?!.*end).*toe[._-]?r|^(?!.*eye).*ball[._-]?r/i],
+      ''
+    );
+    const rToe = rToeRaw && rToeRaw !== rFoot ? rToeRaw : '';
 
     return {
       hips,
@@ -5932,9 +6075,11 @@ export class SontinhSceneService implements OnDestroy {
       lUpLeg,
       lLeg,
       lFoot,
+      lToe,
       rUpLeg,
       rLeg,
-      rFoot
+      rFoot,
+      rToe
     };
   }
 
@@ -6068,12 +6213,13 @@ export class SontinhSceneService implements OnDestroy {
     this._stopRigClipAnim(rig);
     this.resetBonePose(propId);
     rig.timeline.keyframes = [];
+    this._invalidateRigKeyframeCache(rig);
     rig.timeline.mode = 'keyframes';
     rig.timeline.enabled = true;
     rig.timeline.poseSpace = spec.poseSpace || 'rest';
     const isTPoseClip = rig.timeline.poseSpace === 'tpose';
-    const dur = Math.max(0.5, Math.min(60, Number(spec.duration) || 2.4));
-    rig.timeline.duration = Math.round(dur * 100) / 100;
+    const dur = Math.max(0.5, Math.min(180, Number(spec.duration) || 2.4));
+    rig.timeline.duration = Math.round(dur * 1000) / 1000;
     rig.timeline.loop = spec.loop !== undefined ? !!spec.loop : true;
     if (typeof spec.speed === 'number' && spec.speed > 0) {
       rig.timeline.speed = spec.speed;
@@ -6125,7 +6271,9 @@ export class SontinhSceneService implements OnDestroy {
       rightshin: anat.rLeg,
       calf_r: anat.rLeg,
       leftfoot: anat.lFoot,
-      rightfoot: anat.rFoot
+      rightfoot: anat.rFoot,
+      ...(anat.lToe ? { lefttoebase: anat.lToe, lefttoe: anat.lToe } : {}),
+      ...(anat.rToe ? { righttoebase: anat.rToe, righttoe: anat.rToe } : {})
     };
 
     // Kiểm tra xem rig đích có thứ tự cột sống đảo ngược kiểu Meshy (Spine02 là lưng dưới, Spine là ngực) hay không
@@ -6138,6 +6286,9 @@ export class SontinhSceneService implements OnDestroy {
       if (!raw) return null;
       const trimmed = String(raw).trim();
       const clean = trimmed.replace(/^mixamorig:?/i, '').replace(/[\s_.-]+/g, '').toLowerCase();
+      // Nếu rig không có xương mũi bàn chân riêng, bỏ qua LeftToeBase/RightToeBase để tránh gộp nhầm lên Foot
+      if ((clean === 'lefttoebase' || clean === 'lefttoe') && !anat.lToe) return null;
+      if ((clean === 'righttoebase' || clean === 'righttoe') && !anat.rToe) return null;
       // Với các tên cột sống chuẩn hóa (Spine / Spine1 / Spine2) trên rig Meshy đảo ngược, ưu tiên ánh xạ theo giải phẫu chuẩn
       if (hasInvertedMeshySpine && (clean === 'spine' || clean === 'spine1' || clean === 'spine2')) {
         if (aliasMap[clean] && rig.bones.has(aliasMap[clean])) {
@@ -6232,6 +6383,35 @@ export class SontinhSceneService implements OnDestroy {
 
     const baseIdStamp = Date.now().toString(36);
     let seq = 0;
+
+    // Khi clip ở không gian Canonical T-Pose ('tpose') nhưng CHÂN TỰ DO (footLock === false: nhảy múa, chạy, đá...):
+    // vẫn PHẢI co giãn Hips.pos (x, y, z) theo đúng tỷ lệ chiều dài chân rig đích / người trong video (vd: trẻ em -> người lớn)
+    // để không bị lún sàn hay bay lơ lửng và giữ đúng biên độ bước ngang / lắc hông!
+    if (!spec.footLock && isTPoseClip && Number(spec.sourceLegLength) > 0.1 && anat.hips && anat.lUpLeg !== anat.hips && anat.lLeg !== anat.lUpLeg && anat.lFoot !== anat.lLeg && anat.rUpLeg !== anat.hips && anat.rLeg !== anat.rUpLeg && anat.rFoot !== anat.rLeg) {
+      const bLUp = rig.bones.get(anat.lUpLeg);
+      const bLLeg = rig.bones.get(anat.lLeg);
+      const bLFoot = rig.bones.get(anat.lFoot);
+      const bRUp = rig.bones.get(anat.rUpLeg);
+      const bRLeg = rig.bones.get(anat.rLeg);
+      const bRFoot = rig.bones.get(anat.rFoot);
+      if (bLUp?.node && bLLeg?.node && bLFoot?.node && bRUp?.node && bRLeg?.node && bRFoot?.node) {
+        const invGlb = rig.glbEntity.getWorldTransform().clone().invert();
+        const getLocal = (nd: pc.GraphNode): pc.Vec3 => invGlb.transformPoint(nd.getPosition(), new pc.Vec3());
+        const lThigh = 0.5 * (getLocal(bLUp.node).distance(getLocal(bLLeg.node)) + getLocal(bRUp.node).distance(getLocal(bRLeg.node)));
+        const lShin = 0.5 * (getLocal(bLLeg.node).distance(getLocal(bLFoot.node)) + getLocal(bRLeg.node).distance(getLocal(bRFoot.node)));
+        const rigLegLen = lThigh + lShin;
+        if (rigLegLen > 0.05) {
+          const posScaleRatio = Math.max(0.35, Math.min(2.6, rigLegLen / Number(spec.sourceLegLength)));
+          mergedByBoneTime.forEach((entry) => {
+            if (entry.boneName === anat.hips && entry.pos) {
+              entry.pos.x *= posScaleRatio;
+              entry.pos.y *= posScaleRatio;
+              entry.pos.z *= posScaleRatio;
+            }
+          });
+        }
+      }
+    }
 
     // Nếu clip có bật khóa 2 chân bám sàn (footLock) trên nền Canonical T-Pose:
     // đo chính xác tỷ lệ chiều dài đùi/cẳng chân của chính rig đích (nguoigo_rigged / Meshy / Mixamo...),
@@ -6462,6 +6642,7 @@ export class SontinhSceneService implements OnDestroy {
 
     if (addedCount > 0) {
       rig.timeline.keyframes.sort((a, b) => a.time - b.time);
+      this._invalidateRigKeyframeCache(rig);
       const hasRootTravel = rig.timeline.keyframes.some(
         (k) =>
           k.boneName === '__root__' &&
@@ -6472,6 +6653,7 @@ export class SontinhSceneService implements OnDestroy {
         rig.timeline.inPlace = false;
       }
       rig.currentTime = 0;
+      rig._lastTickWallMs = undefined;
       rig.timeline.playing = true;
       this.evaluatePropKeyframesAtTime(propId, 0);
     }
@@ -10835,16 +11017,35 @@ export class SontinhSceneService implements OnDestroy {
     }
 
     if (this._propRigMap.size === 0) return;
+    const nowWallMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    const useWallClock = !this.app || Math.abs((this.app.timeScale ?? 1) - 1) < 1e-3;
     this._propRigMap.forEach((rig) => {
       const tl = rig.timeline;
-      if (!tl || !tl.enabled) return;
+      if (!tl || !tl.enabled) {
+        rig._lastTickWallMs = undefined;
+        return;
+      }
+
+      // Tính bước thời gian thực (wall-clock) để tránh PlayCanvas clamp maxDeltaTime=0.1s làm chậm tốc độ nhân vật so với video gốc
+      let stepDt = dt;
+      if (useWallClock && tl.playing) {
+        if (typeof rig._lastTickWallMs === 'number' && rig._lastTickWallMs > 0) {
+          const wallDt = (nowWallMs - rig._lastTickWallMs) / 1000;
+          if (wallDt > 0 && wallDt <= 0.35) {
+            stepDt = wallDt;
+          }
+        }
+        rig._lastTickWallMs = nowWallMs;
+      } else {
+        rig._lastTickWallMs = undefined;
+      }
 
       if (tl.mode === 'clip') {
         const activeClip = rig.clips.find((c) => c.name === tl.activeClipName);
         if (activeClip?.isCustomKeyframeClip) {
           if (tl.playing && tl.keyframes.length > 0) {
             const dur = Math.max(0.1, tl.duration || 3.0);
-            rig.currentTime += dt * (tl.speed || 1.0);
+            rig.currentTime += stepDt * (tl.speed || 1.0);
             if (rig.currentTime >= dur) {
               if (tl.loop) {
                 rig.currentTime = rig.currentTime % dur;
@@ -10860,12 +11061,7 @@ export class SontinhSceneService implements OnDestroy {
           }
           // Với Clip Keyframe tùy chỉnh (đặc biệt MoCap 3D khóa 2 chân bám sàn), giữ nguyên dịch chuyển hông (Hips.pos x/y/z)
           // và chỉ khóa glbEntity tại gốc (0,0,0) khi clip KHÔNG di chuyển trực tiếp __root__ (vd: xe chạy vòng tròn)
-          const hasRootPosMotion = tl.keyframes.some(
-            (k) =>
-              k.boneName === '__root__' &&
-              k.pos &&
-              (Math.abs(k.pos.x || 0) > 1e-4 || Math.abs(k.pos.y || 0) > 1e-4 || Math.abs(k.pos.z || 0) > 1e-4)
-          );
+          const hasRootPosMotion = this._getRigKeyframeCache(rig).hasRootPosMotion;
           if (!hasRootPosMotion) {
             const lp = rig.glbEntity.getLocalPosition();
             if (Math.abs(lp.x) > 1e-5 || Math.abs(lp.y) > 1e-5 || Math.abs(lp.z) > 1e-5) {
@@ -10889,7 +11085,7 @@ export class SontinhSceneService implements OnDestroy {
 
       if (tl.mode === 'keyframes' && tl.playing && tl.keyframes.length > 0) {
         const dur = Math.max(0.1, tl.duration || 3.0);
-        rig.currentTime += dt * (tl.speed || 1.0);
+        rig.currentTime += stepDt * (tl.speed || 1.0);
         if (rig.currentTime >= dur) {
           if (tl.loop) {
             rig.currentTime = rig.currentTime % dur;
@@ -12460,6 +12656,18 @@ export class SontinhSceneService implements OnDestroy {
   private _restoreCameraSnapshotFn: ((snap: { pivot: { x: number; y: number; z: number }; yaw: number; pitch: number; distance: number }) => void) | null = null;
   private _autoFrameSceneForCaptureFn: ((mode: 'all' | 'selected', propId?: string | null, fillRatio?: number, aspectRatio?: string) => boolean) | null = null;
   private _getCaptureSceneSummaryFn: (() => CaptureSceneSummary) | null = null;
+  private _projectOpenPose2DFn: (() => { viewportWidth: number; viewportHeight: number; rigs: RigOpenPose2DFrame[] }) | null = null;
+  private _openPoseRigCache = new WeakMap<object, {
+    anat: ReturnType<SontinhSceneService['_resolveRigAnatomy']>;
+    leftSign: number;
+    leftFingers: string[][];
+    rightFingers: string[][];
+  }>();
+  private _mocapGuideEnabled = false;
+  private _mocapGuideRoot: pc.Entity | null = null;
+  private _mocapGuideMats: Record<string, pc.StandardMaterial> | null = null;
+  private _mocapRigParts = new Map<string, Record<string, pc.Entity>>();
+  private _mocapSavedMaterials = new Map<pc.StandardMaterial, { diffuse: pc.Color; emissive: pc.Color }>();
   private _getPropFloorElevationFn: ((propId: string) => number | null) | null = null;
   private _snapPropToFloorFn: ((propId: string) => { x: number; y: number; z: number } | null) | null = null;
 
@@ -12729,6 +12937,668 @@ export class SontinhSceneService implements OnDestroy {
     return null;
   }
 
+  /** Phân giải & lưu cache chuỗi xương 5 ngón tay (Thumb/Index/Middle/Ring/Pinky) cho 21 điểm bàn tay DWPose */
+  private _getCachedOpenPoseRigLayout(rig: any): {
+    anat: ReturnType<SontinhSceneService['_resolveRigAnatomy']>;
+    leftSign: number;
+    leftFingers: string[][];
+    rightFingers: string[][];
+  } {
+    const cached = this._openPoseRigCache.get(rig);
+    if (cached) return cached;
+
+    const anat = this._resolveRigAnatomy(rig);
+    const entries: Array<{ name: string; label: string; depth: number; isSkinnedBone: boolean }> =
+      Array.from(rig.bones.values()).filter((b: any) => b && b.name !== '__root__') as any;
+
+    const resolveSideFingers = (side: 'left' | 'right'): string[][] => {
+      const sideRe = side === 'left'
+        ? /(^|[^a-z])(left|l)[_.\s-]|[_.\s-](l|left)($|[^a-z])|^left/i
+        : /(^|[^a-z])(right|r)[_.\s-]|[_.\s-](r|right)($|[^a-z])|^right/i;
+      const fingerSpecs = [
+        /thumb/i,
+        /index/i,
+        /middle/i,
+        /ring/i,
+        /pinky|little/i
+      ];
+      const chains: string[][] = [];
+      for (const fRe of fingerSpecs) {
+        const matched = entries
+          .filter((b) => sideRe.test(b.label) && fRe.test(b.label) && !/end|tip|target|ik/i.test(b.label))
+          .sort((a, b) => a.depth - b.depth || a.label.localeCompare(b.label))
+          .slice(0, 3)
+          .map((b) => b.name);
+        chains.push(matched);
+      }
+      return chains;
+    };
+
+    // Xác định hướng +X (trái hay phải) theo tư thế nghỉ của vai
+    const lArmBone = rig.bones.get(anat.lArm);
+    const rArmBone = rig.bones.get(anat.rArm);
+    let leftSign = 1;
+    if (lArmBone?.node && rArmBone?.node && rig.wrapper) {
+      const invW = rig.wrapper.getRotation().clone().invert();
+      const dl = new pc.Vec3().sub2(lArmBone.node.getPosition(), rArmBone.node.getPosition());
+      invW.transformVector(dl, dl);
+      if (Math.abs(dl.x) > 1e-4) {
+        leftSign = dl.x < 0 ? -1 : 1;
+      }
+    }
+
+    const layout = {
+      anat,
+      leftSign,
+      leftFingers: resolveSideFingers('left'),
+      rightFingers: resolveSideFingers('right')
+    };
+    this._openPoseRigCache.set(rig, layout);
+    return layout;
+  }
+
+  /** Chiếu toàn bộ các nhân vật 3D có bộ xương đang hiển thị sang tọa độ khung xương 2D chuẩn OpenPose/DWPose */
+  projectActiveRigsToOpenPose2D(): { viewportWidth: number; viewportHeight: number; rigs: RigOpenPose2DFrame[] } {
+    if (this._projectOpenPose2DFn) {
+      return this._projectOpenPose2DFn();
+    }
+    return { viewportWidth: 1280, viewportHeight: 720, rigs: [] };
+  }
+
+  /**
+   * Vẽ khung hình khung xương 2D chuẩn OpenPose / DWPose (nền đen tuyệt đối #000, 18 điểm thân + 17 xương màu
+   * đúng bảng màu pose2d_utils.py của Wan2.2-Animate + 21 điểm bàn tay mỗi bên nếu có) lên Canvas 2D kích thước outW x outH,
+   * khớp pixel-for-pixel với phép crop tỷ lệ khung hình của FFmpeg khi ghi cảnh 3D.
+   */
+  renderOpenPose2DToCanvas(
+    ctx: CanvasRenderingContext2D,
+    outW: number,
+    outH: number,
+    projected?: { viewportWidth: number; viewportHeight: number; rigs: RigOpenPose2DFrame[] }
+  ): boolean {
+    const data = projected || this.projectActiveRigsToOpenPose2D();
+    ctx.save();
+    ctx.globalAlpha = 1;
+    ctx.fillStyle = '#000000';
+    ctx.fillRect(0, 0, outW, outH);
+
+    if (!data || data.rigs.length === 0) {
+      ctx.restore();
+      return false;
+    }
+
+    // Áp dụng đúng phép scale & center-crop giống FFmpeg: scale=W:H:force_original_aspect_ratio=increase,crop=W:H
+    const vw = Math.max(1, data.viewportWidth);
+    const vh = Math.max(1, data.viewportHeight);
+    const scale = Math.max(outW / vw, outH / vh);
+    const offsetX = (vw * scale - outW) * 0.5;
+    const offsetY = (vh * scale - outH) * 0.5;
+    const mapPt = (pt: [number, number] | null | undefined): [number, number] | null => {
+      if (!pt) return null;
+      return [pt[0] * vw * scale - offsetX, pt[1] * vh * scale - offsetY];
+    };
+
+    // Bảng kết nối 17 xương thân chuẩn COCO-18 OpenPose / DWPose (0-indexed)
+    const BODY_LIMBS: ReadonlyArray<[number, number]> = [
+      [1, 2], [1, 5], [2, 3], [3, 4], [5, 6], [6, 7],
+      [1, 8], [8, 9], [9, 10], [1, 11], [11, 12], [12, 13],
+      [1, 0], [0, 14], [14, 16], [0, 15], [15, 17]
+    ];
+    // Bảng 18 màu RGB chính thức của OpenPose / DWPose (Wan2.2 pose2d_utils.py)
+    const BODY_COLORS: ReadonlyArray<string> = [
+      'rgb(255, 0, 0)', 'rgb(255, 85, 0)', 'rgb(255, 170, 0)', 'rgb(255, 255, 0)',
+      'rgb(170, 255, 0)', 'rgb(85, 255, 0)', 'rgb(0, 255, 0)', 'rgb(0, 255, 85)',
+      'rgb(0, 255, 170)', 'rgb(0, 255, 255)', 'rgb(0, 170, 255)', 'rgb(0, 85, 255)',
+      'rgb(0, 0, 255)', 'rgb(85, 0, 255)', 'rgb(170, 0, 255)', 'rgb(255, 0, 255)',
+      'rgb(255, 0, 170)', 'rgb(255, 0, 85)'
+    ];
+    const HAND_EDGES: ReadonlyArray<[number, number]> = [
+      [0, 1], [1, 2], [2, 3], [3, 4],
+      [0, 5], [5, 6], [6, 7], [7, 8],
+      [0, 9], [9, 10], [10, 11], [11, 12],
+      [0, 13], [13, 14], [14, 15], [15, 16],
+      [0, 17], [17, 18], [18, 19], [19, 20]
+    ];
+
+    const stickWidth = Math.max(3, Math.round(Math.min(outW, outH) / 145));
+    const jointRadius = Math.max(3, Math.round(stickWidth * 1.05));
+    const handLineW = Math.max(1.5, Math.round(stickWidth * 0.48 * 10) / 10);
+    const handDotR = Math.max(1.5, Math.round(stickWidth * 0.52 * 10) / 10);
+
+    for (const rigFrame of data.rigs) {
+      const pts = rigFrame.body.map(mapPt);
+
+      // 1. Vẽ 17 thanh xương thân dạng ellipse đặc trưng của OpenPose / DWPose
+      ctx.globalAlpha = 0.68;
+      for (let i = 0; i < BODY_LIMBS.length; i++) {
+        const [aIdx, bIdx] = BODY_LIMBS[i];
+        const pa = pts[aIdx];
+        const pb = pts[bIdx];
+        if (!pa || !pb) continue;
+        const dx = pb[0] - pa[0];
+        const dy = pb[1] - pa[1];
+        const len = Math.hypot(dx, dy);
+        if (len < 1) continue;
+        const mx = (pa[0] + pb[0]) * 0.5;
+        const my = (pa[1] + pb[1]) * 0.5;
+        const angle = Math.atan2(dy, dx);
+        ctx.fillStyle = BODY_COLORS[i % BODY_COLORS.length];
+        ctx.beginPath();
+        ctx.ellipse(mx, my, len * 0.5, stickWidth, angle, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // 2. Vẽ 18 nút khớp tròn đậm màu chuẩn DWPose
+      ctx.globalAlpha = 0.96;
+      for (let i = 0; i < pts.length; i++) {
+        const p = pts[i];
+        if (!p) continue;
+        ctx.fillStyle = BODY_COLORS[i % BODY_COLORS.length];
+        ctx.beginPath();
+        ctx.arc(p[0], p[1], jointRadius, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // 3. Vẽ 21 khớp bàn tay trái & phải (bảng màu HSV cầu vồng chuẩn DWPose)
+      const drawHand = (rawHand: Array<[number, number] | null>) => {
+        if (!rawHand || rawHand.length < 21) return;
+        const hPts = rawHand.map(mapPt);
+        ctx.lineCap = 'round';
+        ctx.lineWidth = handLineW;
+        ctx.globalAlpha = 0.92;
+        for (let ei = 0; ei < HAND_EDGES.length; ei++) {
+          const [u, v] = HAND_EDGES[ei];
+          const pu = hPts[u];
+          const pv = hPts[v];
+          if (!pu || !pv) continue;
+          const hue = Math.round((ei / HAND_EDGES.length) * 360);
+          ctx.strokeStyle = `hsl(${hue}, 100%, 52%)`;
+          ctx.beginPath();
+          ctx.moveTo(pu[0], pu[1]);
+          ctx.lineTo(pv[0], pv[1]);
+          ctx.stroke();
+        }
+        ctx.fillStyle = 'rgb(0, 0, 255)';
+        for (let pi = 0; pi < hPts.length; pi++) {
+          const p = hPts[pi];
+          if (!p) continue;
+          ctx.beginPath();
+          ctx.arc(p[0], p[1], handDotR, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      };
+
+      drawHand(rigFrame.leftHand);
+      drawHand(rigFrame.rightHand);
+    }
+
+    ctx.restore();
+    return true;
+  }
+
+  /** Kiểm tra chế độ phân vùng khớp + hướng mặt MoCap 3D (tối ưu Kling Motion Control / Seedance) đang bật hay không */
+  isMotionControlMannequinEnabled(): boolean {
+    return this._mocapGuideEnabled;
+  }
+
+  /**
+   * Bật/tắt chế độ MoCap 3D trực tiếp trong không gian 3D PlayCanvas (có Z-buffer che khuất & ánh sáng thật):
+   * - Giảm chói nhẹ trên mô hình hình nộm trắng trơn (không có texture) để tách khối rõ nét.
+   * - Gắn các băng màu phân vùng Trái (Xanh dương/Cyan) — Phải (Đỏ san hô/Hổ phách) trên tay, chân, khớp khuỷu, gối, cổ tay, mũi bàn chân.
+   * - Gắn mắt, sống mũi 3D nổi, vạch ngực trước (trắng sáng) và sống lưng sau (xám đậm) + đai hông để Kling / Seedance nhận diện 100% hướng đầu và mặt trước/sau khi xoay 360 độ.
+   */
+  setMotionControlMannequinEnabled(enabled: boolean): void {
+    const next = !!enabled;
+    if (!next) {
+      this._mocapGuideEnabled = false;
+      this._restoreMocapBodyMaterials();
+      this._mocapRigParts.clear();
+      if (this._mocapGuideRoot) {
+        try { this._mocapGuideRoot.destroy(); } catch (_) {}
+        this._mocapGuideRoot = null;
+      }
+      if (this._mocapGuideMats) {
+        Object.values(this._mocapGuideMats).forEach((m) => {
+          try { m.destroy(); } catch (_) {}
+        });
+        this._mocapGuideMats = null;
+      }
+      return;
+    }
+
+    if (!this.app) return;
+    this._mocapGuideEnabled = true;
+    this._ensureMocapGuideResources();
+    this._applyMocapContrastToPlainMannequins();
+    this._updateMotionControlMannequinGuides();
+  }
+
+  private _ensureMocapGuideResources(): void {
+    if (!this.app) return;
+    if (!this._mocapGuideRoot) {
+      const root = new pc.Entity('MotionControlMannequinRoot');
+      this.app.root.addChild(root);
+      this._mocapGuideRoot = root;
+    }
+    if (!this._mocapGuideMats) {
+      const makeMat = (r: number, g: number, b: number, em = 0.16, gloss = 0.42): pc.StandardMaterial => {
+        const mat = new pc.StandardMaterial();
+        mat.diffuse = new pc.Color(r, g, b);
+        mat.emissive = new pc.Color(r * em, g * em, b * em);
+        mat.gloss = gloss;
+        mat.metalness = 0.05;
+        mat.useMetalness = true;
+        mat.update();
+        return mat;
+      };
+      this._mocapGuideMats = {
+        rightLimb: makeMat(0.92, 0.24, 0.22, 0.18, 0.35),   // Đỏ san hô: cánh tay & chân PHẢI
+        rightJoint: makeMat(0.98, 0.62, 0.08, 0.24, 0.55),  // Hổ phách: khớp vai/khuỷu/cổ tay/gối/mắt cá PHẢI
+        leftLimb: makeMat(0.15, 0.42, 0.94, 0.18, 0.35),    // Xanh cobalt: cánh tay & chân TRÁI
+        leftJoint: makeMat(0.04, 0.78, 0.88, 0.26, 0.55),   // Xanh cyan: khớp vai/khuỷu/cổ tay/gối/mắt cá TRÁI
+        frontChest: makeMat(0.97, 0.98, 1.0, 0.28, 0.45),   // Trắng sáng: vạch đánh dấu MẶT TRƯỚC ngực & khóa hông
+        backSpine: makeMat(0.14, 0.18, 0.26, 0.06, 0.3),    // Xám than đậm: sống lưng sau, sau đầu & đai hông
+        faceDark: makeMat(0.07, 0.09, 0.14, 0.06, 0.5),     // Đen xanh đậm: 2 mắt & chân mày
+        noseGold: makeMat(0.88, 0.48, 0.08, 0.22, 0.5)      // Cam đồng nổi: sống mũi 3D chỉ hướng nhìn
+      };
+    }
+  }
+
+  private _applyMocapContrastToPlainMannequins(): void {
+    for (const rig of this._propRigMap.values()) {
+      if (!rig?.wrapper?.enabled || !rig.glbEntity) continue;
+      const renders = (rig.glbEntity.findComponents('render') || []) as any[];
+      for (const rc of renders) {
+        const mis = rc?.meshInstances || [];
+        for (const mi of mis) {
+          const mat = mi?.material as pc.StandardMaterial | undefined;
+          if (!mat || this._mocapSavedMaterials.has(mat)) continue;
+          if ((mat as any).diffuseMap || (mat as any).emissiveMap) continue;
+          const d = mat.diffuse;
+          if (!d) continue;
+          const lum = d.r * 0.299 + d.g * 0.587 + d.b * 0.114;
+          if (lum > 0.72) {
+            this._mocapSavedMaterials.set(mat, {
+              diffuse: d.clone(),
+              emissive: (mat.emissive || new pc.Color(0, 0, 0)).clone()
+            });
+            mat.diffuse.set(0.73, 0.77, 0.84);
+            mat.update();
+          }
+        }
+      }
+    }
+  }
+
+  private _restoreMocapBodyMaterials(): void {
+    this._mocapSavedMaterials.forEach((orig, mat) => {
+      try {
+        if (mat.diffuse) mat.diffuse.copy(orig.diffuse);
+        if (mat.emissive) mat.emissive.copy(orig.emissive);
+        mat.update();
+      } catch (_) {}
+    });
+    this._mocapSavedMaterials.clear();
+  }
+
+  private _getOrCreateMocapRigParts(propId: string): Record<string, pc.Entity> {
+    const existing = this._mocapRigParts.get(propId);
+    if (existing) return existing;
+    this._ensureMocapGuideResources();
+    const root = this._mocapGuideRoot!;
+    const mats = this._mocapGuideMats!;
+
+    const mk = (name: string, type: 'sphere' | 'cylinder' | 'box', mat: pc.StandardMaterial): pc.Entity => {
+      const e = new pc.Entity(`MC_${propId}_${name}`);
+      e.addComponent('render', { type, castShadows: false, receiveShadows: false });
+      if (e.render) {
+        e.render.meshInstances.forEach((mi: any) => {
+          mi.material = mat;
+          mi.pick = false;
+        });
+      }
+      e.enabled = false;
+      root.addChild(e);
+      return e;
+    };
+
+    const parts: Record<string, pc.Entity> = {
+      // Khuôn mặt & hướng nhìn đầu 3D
+      eyeL: mk('eyeL', 'sphere', mats['faceDark']),
+      eyeR: mk('eyeR', 'sphere', mats['faceDark']),
+      brow: mk('brow', 'box', mats['faceDark']),
+      nose: mk('nose', 'box', mats['noseGold']),
+      earL: mk('earL', 'sphere', mats['leftJoint']),
+      earR: mk('earR', 'sphere', mats['rightJoint']),
+      headBack: mk('headBack', 'box', mats['backSpine']),
+      // Ngực trước / lưng sau / đai hông
+      chestFront: mk('chestFront', 'box', mats['frontChest']),
+      chestCollar: mk('chestCollar', 'box', mats['frontChest']),
+      spineBack: mk('spineBack', 'box', mats['backSpine']),
+      waistBelt: mk('waistBelt', 'cylinder', mats['backSpine']),
+      waistBuckle: mk('waistBuckle', 'box', mats['frontChest']),
+      // Tay PHẢI (Đỏ san hô + Hổ phách)
+      rShoulder: mk('rShoulder', 'sphere', mats['rightJoint']),
+      rUpperArm: mk('rUpperArm', 'cylinder', mats['rightLimb']),
+      rElbow: mk('rElbow', 'sphere', mats['rightJoint']),
+      rForeArm: mk('rForeArm', 'cylinder', mats['rightLimb']),
+      rWrist: mk('rWrist', 'sphere', mats['rightJoint']),
+      rHandTip: mk('rHandTip', 'box', mats['rightLimb']),
+      // Tay TRÁI (Xanh cobalt + Cyan)
+      lShoulder: mk('lShoulder', 'sphere', mats['leftJoint']),
+      lUpperArm: mk('lUpperArm', 'cylinder', mats['leftLimb']),
+      lElbow: mk('lElbow', 'sphere', mats['leftJoint']),
+      lForeArm: mk('lForeArm', 'cylinder', mats['leftLimb']),
+      lWrist: mk('lWrist', 'sphere', mats['leftJoint']),
+      lHandTip: mk('lHandTip', 'box', mats['leftLimb']),
+      // Chân PHẢI (Đỏ san hô + Hổ phách)
+      rHip: mk('rHip', 'sphere', mats['rightJoint']),
+      rThigh: mk('rThigh', 'cylinder', mats['rightLimb']),
+      rKnee: mk('rKnee', 'sphere', mats['rightJoint']),
+      rShin: mk('rShin', 'cylinder', mats['rightLimb']),
+      rAnkle: mk('rAnkle', 'sphere', mats['rightJoint']),
+      rFootToe: mk('rFootToe', 'box', mats['rightLimb']),
+      // Chân TRÁI (Xanh cobalt + Cyan)
+      lHip: mk('lHip', 'sphere', mats['leftJoint']),
+      lThigh: mk('lThigh', 'cylinder', mats['leftLimb']),
+      lKnee: mk('lKnee', 'sphere', mats['leftJoint']),
+      lShin: mk('lShin', 'cylinder', mats['leftLimb']),
+      lAnkle: mk('lAnkle', 'sphere', mats['leftJoint']),
+      lFootToe: mk('lFootToe', 'box', mats['leftLimb'])
+    };
+
+    this._mocapRigParts.set(propId, parts);
+    return parts;
+  }
+
+  /** Cập nhật vị trí/hướng 3D của các mốc MoCap theo bộ xương thực tế của từng nhân vật mỗi khung hình */
+  _updateMotionControlMannequinGuides(): void {
+    if (!this._mocapGuideEnabled || !this._mocapGuideRoot) return;
+    this._applyMocapContrastToPlainMannequins();
+
+    const upY = new pc.Vec3(0, 1, 0);
+    const tmpDir = new pc.Vec3();
+    const tmpAxis = new pc.Vec3();
+    const tmpMid = new pc.Vec3();
+    const tmpQuat = new pc.Quat();
+    const tmpMat = new pc.Mat4();
+
+    const orientYToDir = (dir: pc.Vec3, outQ: pc.Quat): pc.Quat => {
+      const len = dir.length();
+      if (len < 1e-5) {
+        outQ.set(0, 0, 0, 1);
+        return outQ;
+      }
+      const nx = dir.x / len;
+      const ny = dir.y / len;
+      const nz = dir.z / len;
+      const dot = Math.max(-1, Math.min(1, ny));
+      if (dot > 0.9999) {
+        outQ.set(0, 0, 0, 1);
+      } else if (dot < -0.9999) {
+        outQ.setFromAxisAngle(new pc.Vec3(1, 0, 0), 180);
+      } else {
+        tmpAxis.cross(upY, tmpDir.set(nx, ny, nz)).normalize();
+        outQ.setFromAxisAngle(tmpAxis, Math.acos(dot) * (180 / Math.PI));
+      }
+      return outQ;
+    };
+
+    const basisQuat = (xAxis: pc.Vec3, yAxis: pc.Vec3, zAxis: pc.Vec3, outQ: pc.Quat): pc.Quat => {
+      const m = tmpMat.data;
+      m[0] = xAxis.x; m[1] = xAxis.y; m[2] = xAxis.z; m[3] = 0;
+      m[4] = yAxis.x; m[5] = yAxis.y; m[6] = yAxis.z; m[7] = 0;
+      m[8] = zAxis.x; m[9] = zAxis.y; m[10] = zAxis.z; m[11] = 0;
+      m[12] = 0; m[13] = 0; m[14] = 0; m[15] = 1;
+      outQ.setFromMat4(tmpMat);
+      return outQ;
+    };
+
+    const placeSphere = (ent: pc.Entity, p: pc.Vec3 | null, radius: number) => {
+      if (!p) { ent.enabled = false; return; }
+      ent.enabled = true;
+      ent.setPosition(p.x, p.y, p.z);
+      const d = radius * 2;
+      ent.setLocalScale(d, d, d);
+    };
+
+    const placeBand = (ent: pc.Entity, pa: pc.Vec3 | null, pb: pc.Vec3 | null, radius: number, fracA = 0.2, fracB = 0.8) => {
+      if (!pa || !pb) { ent.enabled = false; return; }
+      tmpDir.sub2(pb, pa);
+      const fullLen = tmpDir.length();
+      if (fullLen < 1e-4) { ent.enabled = false; return; }
+      const tMid = (fracA + fracB) * 0.5;
+      const segLen = Math.max(radius * 0.8, fullLen * (fracB - fracA));
+      tmpMid.set(pa.x + tmpDir.x * tMid, pa.y + tmpDir.y * tMid, pa.z + tmpDir.z * tMid);
+      ent.enabled = true;
+      ent.setPosition(tmpMid.x, tmpMid.y, tmpMid.z);
+      ent.setRotation(orientYToDir(tmpDir, tmpQuat));
+      ent.setLocalScale(radius * 2, segLen, radius * 2);
+    };
+
+    const placeBoxOriented = (
+      ent: pc.Entity,
+      pos: pc.Vec3,
+      rightV: pc.Vec3,
+      upV: pc.Vec3,
+      fwdV: pc.Vec3,
+      sx: number,
+      sy: number,
+      sz: number
+    ) => {
+      ent.enabled = true;
+      ent.setPosition(pos.x, pos.y, pos.z);
+      ent.setRotation(basisQuat(rightV, upV, fwdV, tmpQuat));
+      ent.setLocalScale(sx, sy, sz);
+    };
+
+    const activeIds = new Set<string>();
+
+    for (const [pid, rig] of this._propRigMap.entries()) {
+      if (!rig?.wrapper?.enabled || !rig.bones) continue;
+      const layout = this._getCachedOpenPoseRigLayout(rig);
+      const anat = layout.anat;
+      const getPos = (k: string): pc.Vec3 | null => {
+        if (!k) return null;
+        const b = rig.bones.get(k);
+        return b?.node ? b.node.getPosition().clone() : null;
+      };
+
+      const pHips = getPos(anat.hips);
+      const pLArm = getPos(anat.lArm);
+      const pRArm = getPos(anat.rArm);
+      const pLFore = getPos(anat.lForeArm);
+      const pRFore = getPos(anat.rForeArm);
+      const pLHand = getPos(anat.lHand);
+      const pRHand = getPos(anat.rHand);
+      const pLUpLeg = getPos(anat.lUpLeg);
+      const pRUpLeg = getPos(anat.rUpLeg);
+      const pLLeg = getPos(anat.lLeg);
+      const pRLeg = getPos(anat.rLeg);
+      const pLFoot = getPos(anat.lFoot);
+      const pRFoot = getPos(anat.rFoot);
+      const pNeckBone = getPos(anat.neck);
+      const pHeadBone = getPos(anat.head);
+      const pNeck = (pLArm && pRArm)
+        ? new pc.Vec3((pLArm.x + pRArm.x) * 0.5, (pLArm.y + pRArm.y) * 0.5, (pLArm.z + pRArm.z) * 0.5)
+        : pNeckBone;
+
+      if (!pHips && !pNeck) continue;
+      activeIds.add(pid);
+      const parts = this._getOrCreateMocapRigParts(pid);
+
+      const rawShoulderDist = (pLArm && pRArm) ? pLArm.distance(pRArm) : 0.36;
+      const u = Math.max(0.12, Math.min(5.0, Number.isFinite(rawShoulderDist) && rawShoulderDist > 0.02 ? rawShoulderDist : 0.36));
+
+      // 1. Tính hệ trục thân trên (trước/sau/trái/trên) phổ quát: torsoFwd = normalize(torsoLeft × torsoUp)
+      let torsoUp = new pc.Vec3(0, 1, 0);
+      if (pNeck && pHips) {
+        const d = new pc.Vec3().sub2(pNeck, pHips);
+        if (d.lengthSq() > 1e-6) torsoUp = d.normalize();
+      }
+      let torsoLeft = new pc.Vec3(layout.leftSign, 0, 0);
+      if (pLArm && pRArm) {
+        const d = new pc.Vec3().sub2(pLArm, pRArm);
+        if (d.lengthSq() > 1e-6) torsoLeft = d.normalize();
+      }
+      let torsoFwd = new pc.Vec3().cross(torsoLeft, torsoUp);
+      if (torsoFwd.lengthSq() < 1e-6) torsoFwd.set(0, 0, layout.leftSign);
+      else torsoFwd.normalize();
+      const torsoRight = new pc.Vec3().cross(torsoUp, torsoFwd).normalize();
+
+      // 2. Đầu & Hướng nhìn 3D (Mắt + Chân mày + Mũi nổi + Tai trái/phải + Mảng sau đầu)
+      const headBoneEntry = rig.bones.get(anat.head) || rig.bones.get(anat.neck);
+      const headOrigin = pHeadBone || pNeck;
+      if (headOrigin && headBoneEntry?.node) {
+        const hu = u * 0.58;
+        const qWorld = headBoneEntry.node.getRotation().clone();
+        const qCharRestInv = (headBoneEntry.charRestQuat || new pc.Quat()).clone().invert();
+        const qHeadFromChar = new pc.Quat().mul2(qWorld, qCharRestInv).normalize();
+        const ls = layout.leftSign;
+        const hLeft = qHeadFromChar.transformVector(new pc.Vec3(ls, 0, 0), new pc.Vec3()).normalize();
+        const hRight = hLeft.clone().mulScalar(-1);
+        const hUp = qHeadFromChar.transformVector(new pc.Vec3(0, 1, 0), new pc.Vec3()).normalize();
+        const hFwd = qHeadFromChar.transformVector(new pc.Vec3(0, 0, ls), new pc.Vec3()).normalize();
+
+        const hPt = (upK: number, fwdK: number, leftK: number) =>
+          new pc.Vec3(
+            headOrigin.x + hUp.x * upK * hu + hFwd.x * fwdK * hu + hLeft.x * leftK * hu,
+            headOrigin.y + hUp.y * upK * hu + hFwd.y * fwdK * hu + hLeft.y * leftK * hu,
+            headOrigin.z + hUp.z * upK * hu + hFwd.z * fwdK * hu + hLeft.z * leftK * hu
+          );
+
+        placeSphere(parts['eyeL'], hPt(0.58, 0.50, 0.21), hu * 0.085);
+        placeSphere(parts['eyeR'], hPt(0.58, 0.50, -0.21), hu * 0.085);
+        placeBoxOriented(parts['brow'], hPt(0.70, 0.49, 0), hRight, hUp, hFwd, hu * 0.56, hu * 0.075, hu * 0.09);
+        placeBoxOriented(parts['nose'], hPt(0.45, 0.60, 0), hRight, hUp, hFwd, hu * 0.13, hu * 0.20, hu * 0.24);
+        placeSphere(parts['earL'], hPt(0.50, 0.02, 0.47), hu * 0.09);
+        placeSphere(parts['earR'], hPt(0.50, 0.02, -0.47), hu * 0.09);
+        placeBoxOriented(parts['headBack'], hPt(0.54, -0.45, 0), hRight, hUp, hFwd, hu * 0.34, hu * 0.36, hu * 0.10);
+      } else {
+        ['eyeL', 'eyeR', 'brow', 'nose', 'earL', 'earR', 'headBack'].forEach((k) => { parts[k].enabled = false; });
+      }
+
+      // 3. Đánh dấu Mặt trước ngực (trắng sáng) / Sống lưng sau (xám đậm) / Đai hông
+      if (pNeck && pHips) {
+        const chestPos = new pc.Vec3(
+          pHips.x + (pNeck.x - pHips.x) * 0.66,
+          pHips.y + (pNeck.y - pHips.y) * 0.66,
+          pHips.z + (pNeck.z - pHips.z) * 0.66
+        );
+        const torsoLen = Math.max(u * 0.8, pNeck.distance(pHips));
+        const frontPos = new pc.Vec3(
+          chestPos.x + torsoFwd.x * u * 0.33,
+          chestPos.y + torsoFwd.y * u * 0.33,
+          chestPos.z + torsoFwd.z * u * 0.33
+        );
+        const collarPos = new pc.Vec3(
+          pHips.x + (pNeck.x - pHips.x) * 0.84 + torsoFwd.x * u * 0.31,
+          pHips.y + (pNeck.y - pHips.y) * 0.84 + torsoFwd.y * u * 0.31,
+          pHips.z + (pNeck.z - pHips.z) * 0.84 + torsoFwd.z * u * 0.31
+        );
+        const backPos = new pc.Vec3(
+          chestPos.x - torsoFwd.x * u * 0.30,
+          chestPos.y - torsoFwd.y * u * 0.30,
+          chestPos.z - torsoFwd.z * u * 0.30
+        );
+        placeBoxOriented(parts['chestFront'], frontPos, torsoRight, torsoUp, torsoFwd, u * 0.14, torsoLen * 0.42, u * 0.08);
+        placeBoxOriented(parts['chestCollar'], collarPos, torsoRight, torsoUp, torsoFwd, u * 0.56, u * 0.11, u * 0.08);
+        placeBoxOriented(parts['spineBack'], backPos, torsoRight, torsoUp, torsoFwd, u * 0.18, torsoLen * 0.54, u * 0.09);
+
+        parts['waistBelt'].enabled = true;
+        parts['waistBelt'].setPosition(pHips.x, pHips.y, pHips.z);
+        parts['waistBelt'].setRotation(orientYToDir(torsoUp, tmpQuat));
+        parts['waistBelt'].setLocalScale(u * 0.80, u * 0.14, u * 0.62);
+
+        const bucklePos = new pc.Vec3(
+          pHips.x + torsoFwd.x * u * 0.35,
+          pHips.y + torsoFwd.y * u * 0.35,
+          pHips.z + torsoFwd.z * u * 0.35
+        );
+        placeBoxOriented(parts['waistBuckle'], bucklePos, torsoRight, torsoUp, torsoFwd, u * 0.20, u * 0.15, u * 0.09);
+      } else {
+        ['chestFront', 'chestCollar', 'spineBack', 'waistBelt', 'waistBuckle'].forEach((k) => { parts[k].enabled = false; });
+      }
+
+      // 4. Tay PHẢI (Đỏ san hô + Hổ phách) & Tay TRÁI (Xanh cobalt + Cyan)
+      placeSphere(parts['rShoulder'], pRArm, u * 0.145);
+      placeBand(parts['rUpperArm'], pRArm, pRFore, u * 0.145, 0.22, 0.78);
+      placeSphere(parts['rElbow'], pRFore, u * 0.135);
+      placeBand(parts['rForeArm'], pRFore, pRHand, u * 0.125, 0.22, 0.78);
+      placeSphere(parts['rWrist'], pRHand, u * 0.115);
+
+      placeSphere(parts['lShoulder'], pLArm, u * 0.145);
+      placeBand(parts['lUpperArm'], pLArm, pLFore, u * 0.145, 0.22, 0.78);
+      placeSphere(parts['lElbow'], pLFore, u * 0.135);
+      placeBand(parts['lForeArm'], pLFore, pLHand, u * 0.125, 0.22, 0.78);
+      placeSphere(parts['lWrist'], pLHand, u * 0.115);
+
+      const placeHandBlade = (ent: pc.Entity, pElbow: pc.Vec3 | null, pWrist: pc.Vec3 | null) => {
+        if (!pElbow || !pWrist) { ent.enabled = false; return; }
+        const dir = new pc.Vec3().sub2(pWrist, pElbow);
+        if (dir.lengthSq() < 1e-6) { ent.enabled = false; return; }
+        dir.normalize();
+        const center = new pc.Vec3(
+          pWrist.x + dir.x * u * 0.18,
+          pWrist.y + dir.y * u * 0.18,
+          pWrist.z + dir.z * u * 0.18
+        );
+        ent.enabled = true;
+        ent.setPosition(center.x, center.y, center.z);
+        ent.setRotation(orientYToDir(dir, tmpQuat));
+        ent.setLocalScale(u * 0.16, u * 0.26, u * 0.11);
+      };
+      placeHandBlade(parts['rHandTip'], pRFore, pRHand);
+      placeHandBlade(parts['lHandTip'], pLFore, pLHand);
+
+      // 5. Chân PHẢI (Đỏ san hô + Hổ phách) & Chân TRÁI (Xanh cobalt + Cyan)
+      placeSphere(parts['rHip'], pRUpLeg, u * 0.16);
+      placeBand(parts['rThigh'], pRUpLeg, pRLeg, u * 0.215, 0.24, 0.76);
+      placeSphere(parts['rKnee'], pRLeg, u * 0.175);
+      placeBand(parts['rShin'], pRLeg, pRFoot, u * 0.155, 0.22, 0.78);
+      placeSphere(parts['rAnkle'], pRFoot, u * 0.13);
+
+      placeSphere(parts['lHip'], pLUpLeg, u * 0.16);
+      placeBand(parts['lThigh'], pLUpLeg, pLLeg, u * 0.215, 0.24, 0.76);
+      placeSphere(parts['lKnee'], pLLeg, u * 0.175);
+      placeBand(parts['lShin'], pLLeg, pLFoot, u * 0.155, 0.22, 0.78);
+      placeSphere(parts['lAnkle'], pLFoot, u * 0.13);
+
+      // Mũi bàn chân 3D chỉ rõ hướng bước & góc xoay cổ chân
+      const placeFootToe = (ent: pc.Entity, footKey: string, pFoot: pc.Vec3 | null) => {
+        if (!pFoot) { ent.enabled = false; return; }
+        let fFwd = torsoFwd.clone();
+        let fUp = new pc.Vec3(0, 1, 0);
+        const fEntry = footKey ? rig.bones.get(footKey) : null;
+        if (fEntry?.node && fEntry.charRestQuat) {
+          const qW = fEntry.node.getRotation().clone();
+          const qInv = fEntry.charRestQuat.clone().invert();
+          const qFromChar = new pc.Quat().mul2(qW, qInv).normalize();
+          fFwd = qFromChar.transformVector(new pc.Vec3(0, 0, layout.leftSign), new pc.Vec3()).normalize();
+          fUp = qFromChar.transformVector(new pc.Vec3(0, 1, 0), new pc.Vec3()).normalize();
+        }
+        const fRight = new pc.Vec3().cross(fUp, fFwd);
+        if (fRight.lengthSq() < 1e-6) fRight.copy(torsoRight);
+        else fRight.normalize();
+        const toePos = new pc.Vec3(
+          pFoot.x + fFwd.x * u * 0.24 - fUp.x * u * 0.05,
+          pFoot.y + fFwd.y * u * 0.24 - fUp.y * u * 0.05,
+          pFoot.z + fFwd.z * u * 0.24 - fUp.z * u * 0.05
+        );
+        placeBoxOriented(ent, toePos, fRight, fUp, fFwd, u * 0.22, u * 0.13, u * 0.42);
+      };
+      placeFootToe(parts['rFootToe'], anat.rFoot, pRFoot);
+      placeFootToe(parts['lFootToe'], anat.lFoot, pLFoot);
+    }
+
+    // Ẩn mốc của các nhân vật đã bị tắt/xóa
+    this._mocapRigParts.forEach((parts, pid) => {
+      if (!activeIds.has(pid)) {
+        Object.values(parts).forEach((e) => { e.enabled = false; });
+      }
+    });
+  }
+
   /**
    * Kiểm tra nhân vật/đồ vật có thực sự đang được gắn & bật chạy một hành động chuyển động hay không.
    * Trả về false nếu nhân vật đang đứng yên ở một tư thế tĩnh (chưa gắn hành động, đang tạm dừng,
@@ -12950,6 +13820,168 @@ export class SontinhSceneService implements OnDestroy {
     }
 
     return result;
+  }
+
+  /**
+   * Chụp chuỗi khung hình 3D theo đúng tiến trình thời gian (0 -> durationSec) của toàn bộ nhân vật đang chạy
+   * hành động và đường Camera Keyframes (nếu có), sau đó khôi phục nguyên trạng toàn bộ rig & camera.
+   * Dùng để Vision AI quan sát trực tiếp từng chuyển động & góc máy thực tế khi tự viết prompt tạo Video AI.
+   */
+  async captureTimelineKeyframesBase64(
+    durationSec: number,
+    sampleCount = 6,
+    cameraKeyframes?: CameraKeyframe[],
+    maxDim = 448
+  ): Promise<Array<{ time: number; base64: string; mimeType: string }>> {
+    const frames: Array<{ time: number; base64: string; mimeType: string }> = [];
+    const T = Math.max(0.5, Number(durationSec) || 5);
+    const hasCamPath = Array.isArray(cameraKeyframes) && cameraKeyframes.length >= 2;
+    const prevCamSnap = this.getCameraSnapshot();
+
+    const savedGrabTargets: Array<{ wrapper: pc.Entity; pos: pc.Vec3; rot: pc.Quat }> = [];
+    const seenGrabTargetIds = new Set<string>();
+    for (const [, rig] of this._propRigMap.entries()) {
+      const grabs: GlbPropGrabConstraint[] = Array.isArray(rig?.timeline?.handGrabs) ? rig.timeline.handGrabs : [];
+      for (const g of grabs) {
+        if (!g?.targetPropId || seenGrabTargetIds.has(g.targetPropId)) continue;
+        seenGrabTargetIds.add(g.targetPropId);
+        const tw = this._findPropWrapperEntity(g.targetPropId);
+        if (tw) {
+          savedGrabTargets.push({ wrapper: tw, pos: tw.getPosition().clone(), rot: tw.getRotation().clone() });
+        }
+      }
+    }
+
+    const savedStates: Array<{
+      pid: string;
+      rig: any;
+      animating: boolean;
+      playing: boolean;
+      loop: boolean;
+      currentTime: number;
+      animSpeed: number | null;
+      animTime: number | null;
+      bones: Array<{ b: any; rot: pc.Quat; pos: pc.Vec3; rd: any; pd: any }>;
+    }> = [];
+
+    for (const [pid, rig] of this._propRigMap.entries()) {
+      if (!rig?.wrapper?.enabled || !rig.timeline) continue;
+      const tl = rig.timeline;
+      const animating = this.isPropActivelyAnimating(pid);
+      const state = {
+        pid,
+        rig,
+        animating,
+        playing: !!tl.playing,
+        loop: tl.loop !== false,
+        currentTime: Number(rig.currentTime) || 0,
+        animSpeed: rig.animComp ? (Number(rig.animComp.speed) || 0) : null,
+        animTime: rig.animComp?.baseLayer ? (Number(rig.animComp.baseLayer.activeStateCurrentTime) || 0) : null,
+        bones: [] as Array<{ b: any; rot: pc.Quat; pos: pc.Vec3; rd: any; pd: any }>
+      };
+      rig.bones.forEach((b: any) => {
+        if (!b?.node) return;
+        state.bones.push({
+          b,
+          rot: b.node.getLocalRotation().clone(),
+          pos: b.node.getLocalPosition().clone(),
+          rd: { ...b.curRotDelta },
+          pd: { ...b.curPosDelta }
+        });
+      });
+      savedStates.push(state);
+    }
+
+    const hasAnyAnim = savedStates.some((s) => s.animating);
+    this.setSelectionRingTempHidden(true);
+
+    try {
+      if (!hasAnyAnim && !hasCamPath) {
+        await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+        const snap = this.captureSceneSnapshotBase64(maxDim);
+        if (snap?.base64) {
+          frames.push({ time: 0, base64: snap.base64, mimeType: snap.mimeType });
+        }
+        return frames;
+      }
+
+      const count = Math.max(2, Math.min(8, Math.round(sampleCount) || 6));
+      for (let i = 0; i < count; i++) {
+        const ratio = count > 1 ? i / (count - 1) : 0;
+        const t = Math.round(ratio * T * 0.96 * 100) / 100;
+
+        for (const s of savedStates) {
+          if (!s.animating) continue;
+          const tl = s.rig.timeline;
+          const dur = Math.max(0.1, Number(tl.duration) || 3.0);
+          let evalT: number;
+          let holdLast = false;
+          if (s.loop) {
+            const m = t % dur;
+            evalT = (t > 0 && m < 1e-3) ? dur : m;
+            holdLast = t > 0 && m < 1e-3;
+          } else {
+            evalT = Math.min(t, dur);
+            holdLast = evalT >= dur - 1e-3;
+          }
+
+          tl.playing = false;
+          const activeClip = s.rig.clips.find((c: any) => c.name === tl.activeClipName);
+          const isNativeClip = tl.mode === 'clip' && !activeClip?.isCustomKeyframeClip && !!s.rig.animComp?.baseLayer;
+          if (isNativeClip) {
+            try {
+              s.rig.animComp.speed = 0;
+              s.rig.animComp.baseLayer.activeStateCurrentTime = holdLast ? Math.max(0, dur - 1 / 60) : evalT;
+            } catch (_) {}
+            s.rig.currentTime = evalT;
+          } else {
+            if (holdLast) tl.loop = false;
+            this.evaluatePropKeyframesAtTime(s.pid, evalT);
+            tl.loop = s.loop;
+          }
+        }
+
+        if (hasCamPath && cameraKeyframes) {
+          this.seekCameraKeyframesAtTime(cameraKeyframes, t);
+        }
+
+        await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+        const snap = this.captureSceneSnapshotBase64(maxDim);
+        if (snap?.base64) {
+          frames.push({ time: t, base64: snap.base64, mimeType: snap.mimeType });
+        }
+      }
+      return frames;
+    } finally {
+      this.setSelectionRingTempHidden(false);
+      for (const s of savedStates) {
+        const tl = s.rig.timeline;
+        tl.loop = s.loop;
+        tl.playing = s.playing;
+        s.rig.currentTime = s.currentTime;
+        if (s.rig.animComp) {
+          try {
+            if (s.animTime !== null && s.rig.animComp.baseLayer) {
+              s.rig.animComp.baseLayer.activeStateCurrentTime = s.animTime;
+            }
+            if (s.animSpeed !== null) s.rig.animComp.speed = s.animSpeed;
+          } catch (_) {}
+        }
+        for (const bs of s.bones) {
+          bs.b.node.setLocalRotation(bs.rot);
+          bs.b.node.setLocalPosition(bs.pos);
+          bs.b.curRotDelta = bs.rd;
+          bs.b.curPosDelta = bs.pd;
+        }
+      }
+      for (const gt of savedGrabTargets) {
+        gt.wrapper.setPosition(gt.pos);
+        gt.wrapper.setRotation(gt.rot);
+      }
+      if (hasCamPath && prevCamSnap) {
+        this.restoreCameraSnapshot(prevCamSnap);
+      }
+    }
   }
 
   /**
@@ -14523,6 +15555,179 @@ export class SontinhSceneService implements OnDestroy {
         .filter(Boolean);
 
       return { props, fxNames };
+    };
+
+    self._projectOpenPose2DFn = (): { viewportWidth: number; viewportHeight: number; rigs: RigOpenPose2DFrame[] } => {
+      const cw = Math.max(1, canvas.clientWidth || canvas.width || 1280);
+      const ch = Math.max(1, canvas.clientHeight || canvas.height || 720);
+      const outRigs: RigOpenPose2DFrame[] = [];
+      if (!camera?.camera) {
+        return { viewportWidth: cw, viewportHeight: ch, rigs: outRigs };
+      }
+
+      const camPos = camera.getPosition();
+      const camFwd = camera.forward;
+      const screenPt = new pc.Vec3();
+      const tmpVec = new pc.Vec3();
+
+      const projectWorld = (wp: pc.Vec3 | null): [number, number] | null => {
+        if (!wp) return null;
+        camera.camera!.worldToScreen(wp, screenPt);
+        if (!Number.isFinite(screenPt.x) || !Number.isFinite(screenPt.y) || screenPt.z <= 0) {
+          return null;
+        }
+        return [screenPt.x / cw, screenPt.y / ch];
+      };
+
+      for (const [pid, rig] of self._propRigMap.entries()) {
+        if (!rig?.wrapper?.enabled || !rig.bones) continue;
+        const layout = self._getCachedOpenPoseRigLayout(rig);
+        const anat = layout.anat;
+        const getBonePos = (key: string): pc.Vec3 | null => {
+          if (!key) return null;
+          const b = rig.bones.get(key);
+          return b?.node ? b.node.getPosition().clone() : null;
+        };
+
+        const pHips = getBonePos(anat.hips);
+        const pLArm = getBonePos(anat.lArm);
+        const pRArm = getBonePos(anat.rArm);
+        const pLFore = getBonePos(anat.lForeArm);
+        const pRFore = getBonePos(anat.rForeArm);
+        const pLHand = getBonePos(anat.lHand);
+        const pRHand = getBonePos(anat.rHand);
+        const pLUpLeg = getBonePos(anat.lUpLeg);
+        const pRUpLeg = getBonePos(anat.rUpLeg);
+        const pLLeg = getBonePos(anat.lLeg);
+        const pRLeg = getBonePos(anat.rLeg);
+        const pLFoot = getBonePos(anat.lFoot);
+        const pRFoot = getBonePos(anat.rFoot);
+        const pNeckBone = getBonePos(anat.neck);
+        const pHeadBone = getBonePos(anat.head);
+
+        // COCO-18 Neck (#1) là trung điểm 2 vai (khớp chuẩn DWPose)
+        const pNeck = (pLArm && pRArm)
+          ? new pc.Vec3((pLArm.x + pRArm.x) * 0.5, (pLArm.y + pRArm.y) * 0.5, (pLArm.z + pRArm.z) * 0.5)
+          : pNeckBone;
+
+        // Tính chính xác 5 điểm mặt (Mũi, Mắt trái/phải, Tai trái/phải) từ góc xoay 3D thực của xương Head
+        let pNose: pc.Vec3 | null = null;
+        let pREye: pc.Vec3 | null = null;
+        let pLEye: pc.Vec3 | null = null;
+        let pREar: pc.Vec3 | null = null;
+        let pLEar: pc.Vec3 | null = null;
+        let headFacingDot = 1;
+
+        const headBoneEntry = rig.bones.get(anat.head) || rig.bones.get(anat.neck);
+        const headOrigin = pHeadBone || pNeck;
+        if (headOrigin && headBoneEntry?.node) {
+          const shoulderDist = (pLArm && pRArm) ? pLArm.distance(pRArm) : 0.36;
+          const headUnit = Math.max(0.08, Math.min(shoulderDist * 0.58, shoulderDist * 0.9 || 0.22));
+          const qWorld = headBoneEntry.node.getRotation().clone();
+          const qCharRestInv = (headBoneEntry.charRestQuat || new pc.Quat()).clone().invert();
+          const qHeadFromChar = new pc.Quat().mul2(qWorld, qCharRestInv).normalize();
+
+          const ls = layout.leftSign;
+          const headLeft = qHeadFromChar.transformVector(new pc.Vec3(ls, 0, 0), new pc.Vec3()).normalize();
+          const headUp = qHeadFromChar.transformVector(new pc.Vec3(0, 1, 0), new pc.Vec3()).normalize();
+          const headFwd = qHeadFromChar.transformVector(new pc.Vec3(0, 0, ls), new pc.Vec3()).normalize();
+
+          const toCam = new pc.Vec3().sub2(camPos, headOrigin).normalize();
+          headFacingDot = headFwd.dot(toCam);
+          const sideDot = headLeft.dot(toCam); // > 0 camera ở bên trái mặt, < 0 camera ở bên phải mặt
+
+          const addScaled = (base: pc.Vec3, u: number, f: number, l: number): pc.Vec3 =>
+            new pc.Vec3(
+              base.x + headUp.x * u + headFwd.x * f + headLeft.x * l,
+              base.y + headUp.y * u + headFwd.y * f + headLeft.y * l,
+              base.z + headUp.z * u + headFwd.z * f + headLeft.z * l
+            );
+
+          // Khi nhân vật quay lưng (headFacingDot <= -0.18), ẩn mũi và 2 mắt đúng chuẩn DWPose thật
+          if (headFacingDot > -0.18) {
+            pNose = addScaled(headOrigin, 0.45 * headUnit, 0.62 * headUnit, 0);
+            if (sideDot < 0.82) {
+              pREye = addScaled(headOrigin, 0.60 * headUnit, 0.48 * headUnit, -0.23 * headUnit);
+            }
+            if (sideDot > -0.82) {
+              pLEye = addScaled(headOrigin, 0.60 * headUnit, 0.48 * headUnit, 0.23 * headUnit);
+            }
+          }
+          if (sideDot < 0.72) {
+            pREar = addScaled(headOrigin, 0.50 * headUnit, 0.04 * headUnit, -0.48 * headUnit);
+          }
+          if (sideDot > -0.72) {
+            pLEar = addScaled(headOrigin, 0.50 * headUnit, 0.04 * headUnit, 0.48 * headUnit);
+          }
+        }
+
+        const body: Array<[number, number] | null> = [
+          projectWorld(pNose),     // 0: Nose
+          projectWorld(pNeck),     // 1: Neck
+          projectWorld(pRArm),     // 2: RShoulder
+          projectWorld(pRFore),    // 3: RElbow
+          projectWorld(pRHand),    // 4: RWrist
+          projectWorld(pLArm),     // 5: LShoulder
+          projectWorld(pLFore),    // 6: LElbow
+          projectWorld(pLHand),    // 7: LWrist
+          projectWorld(pRUpLeg),   // 8: RHip
+          projectWorld(pRLeg),     // 9: RKnee
+          projectWorld(pRFoot),    // 10: RAnkle
+          projectWorld(pLUpLeg),   // 11: LHip
+          projectWorld(pLLeg),     // 12: LKnee
+          projectWorld(pLFoot),    // 13: LAnkle
+          projectWorld(pREye),     // 14: REye
+          projectWorld(pLEye),     // 15: LEye
+          projectWorld(pREar),     // 16: REar
+          projectWorld(pLEar)      // 17: LEar
+        ];
+
+        const buildHand21 = (wristPos: pc.Vec3 | null, fingerChains: string[][]): Array<[number, number] | null> => {
+          const validFingers = fingerChains.filter((ch) => ch.length >= 2).length;
+          if (!wristPos || validFingers < 2) return [];
+          const pts21: Array<[number, number] | null> = [projectWorld(wristPos)];
+          for (let fi = 0; fi < 5; fi++) {
+            const chain = fingerChains[fi] || [];
+            const p1 = getBonePos(chain[0] || '');
+            const p2 = getBonePos(chain[1] || '');
+            const p3 = getBonePos(chain[2] || '');
+            let p4: pc.Vec3 | null = null;
+            if (p3 && p2) {
+              p4 = new pc.Vec3(
+                p3.x + (p3.x - p2.x) * 0.72,
+                p3.y + (p3.y - p2.y) * 0.72,
+                p3.z + (p3.z - p2.z) * 0.72
+              );
+            } else if (p2 && p1) {
+              p4 = new pc.Vec3(
+                p2.x + (p2.x - p1.x) * 0.72,
+                p2.y + (p2.y - p1.y) * 0.72,
+                p2.z + (p2.z - p1.z) * 0.72
+              );
+            }
+            pts21.push(projectWorld(p1), projectWorld(p2), projectWorld(p3), projectWorld(p4));
+          }
+          return pts21;
+        };
+
+        const anchorPos = pHips || pNeck || rig.wrapper.getPosition();
+        tmpVec.sub2(anchorPos, camPos);
+        const projDepth = tmpVec.dot(camFwd);
+        const camDepth = Number.isFinite(projDepth) && projDepth > 0 ? projDepth : tmpVec.length();
+
+        outRigs.push({
+          propId: pid,
+          body,
+          leftHand: buildHand21(pLHand, layout.leftFingers),
+          rightHand: buildHand21(pRHand, layout.rightFingers),
+          headFacingDot,
+          camDepth
+        });
+      }
+
+      // Sắp xếp xa -> gần để vẽ đúng thứ tự che khuất khi có nhiều nhân vật
+      outRigs.sort((a, b) => b.camDepth - a.camDepth);
+      return { viewportWidth: cw, viewportHeight: ch, rigs: outRigs };
     };
     
     let isDragging = false;
@@ -19635,6 +20840,10 @@ export class SontinhSceneService implements OnDestroy {
 
       // 🌟 GLB SKELETAL RIG & BONE KEYFRAME TIMELINE TICKER
       try { _svc._tickAllPropTimelines(dt); } catch (_) {}
+      // 🎯 CẬP NHẬT MỐC PHÂN VÙNG KHỚP & HƯỚNG MẶT MOCAP 3D (nếu đang bật)
+      if (_svc._mocapGuideEnabled) {
+        try { _svc._updateMotionControlMannequinGuides(); } catch (_) {}
+      }
 
       // 🌟 CUSTOM EFFECT RUNTIME — tick script hieu ung moi khung hinh
       if (activeEffects.size > 0) {

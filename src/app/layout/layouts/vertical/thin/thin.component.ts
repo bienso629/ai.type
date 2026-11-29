@@ -38,6 +38,7 @@ import { DomSanitizer, SafeResourceUrl } from '@angular/platform-browser';
 import { ChangeDetectorRef } from '@angular/core';
 import { MultiAccountService } from 'app/_services/multi-account.service';
 import { AuthUtils } from 'app/core/auth/auth.utils';
+import { LicenseStateService } from 'app/core/auth/license-state.service';
 
 import { UserClientService } from 'app/_services/user';
 import { UserService } from 'app/core/user/user.service';
@@ -229,6 +230,7 @@ export class ThinLayoutComponent
     isRecording: boolean = false;
     appVersion: string = '1.0.0';
     activeInfo: any = {};
+    isLicenseLocked: boolean = false;
     private _recordingStateListener: any;
     private _visibilityListener: any;
 
@@ -289,6 +291,9 @@ export class ThinLayoutComponent
     // -----------------------------------------------------------------------------------------------------
 
     startRecording() {
+        if (this.isLicenseLocked) {
+            return;
+        }
         window.dispatchEvent(new Event('start-recording'));
     }
 
@@ -314,6 +319,9 @@ export class ThinLayoutComponent
      * Mở hướng dẫn
      */
     help() {
+        if (this.isLicenseLocked) {
+            return;
+        }
         this.dialog.open(HelpComponent, {
             width: '600px',
             maxWidth: '95vw',
@@ -322,6 +330,9 @@ export class ThinLayoutComponent
     }
 
     openPopup() {
+        if (this.isLicenseLocked) {
+            return;
+        }
         this.dialog.open(PopupComponent, {
             width: '666px',
             height: '666px',
@@ -356,11 +367,13 @@ export class ThinLayoutComponent
         private multiAccountService: MultiAccountService,
         private _userService: UserService,
         private _userClientService: UserClientService,
+        private _licenseStateService: LicenseStateService,
     ) {
         const activeInfo = this.multiAccountService.getItem('active_info');
         if (activeInfo && activeInfo != 'null' && activeInfo != 'undefined') {
             this.activeInfo = AuthUtils._getActiveInfo(activeInfo);
         }
+        this.isLicenseLocked = this._licenseStateService.isLicenseLocked();
     }
 
     ngAfterViewInit(): void {}
@@ -401,6 +414,25 @@ export class ThinLayoutComponent
             .pipe(takeUntil(this._unsubscribeAll))
             .subscribe((navigation: Navigation) => {
                 this.navigation = navigation;
+                this._changeDetectorRef.markForCheck();
+            });
+
+        // Subscribe to license lock state
+        this._licenseStateService.licenseState$
+            .pipe(takeUntil(this._unsubscribeAll))
+            .subscribe((state) => {
+                this.isLicenseLocked = !state.valid;
+                const activeInfo = this.multiAccountService.getItem('active_info');
+                if (activeInfo && activeInfo != 'null' && activeInfo != 'undefined') {
+                    try {
+                        this.activeInfo = AuthUtils._getActiveInfo(activeInfo);
+                    } catch (_) {
+                        this.activeInfo = {};
+                    }
+                } else {
+                    this.activeInfo = {};
+                }
+                this._changeDetectorRef.markForCheck();
             });
 
         // Subscribe to media changes

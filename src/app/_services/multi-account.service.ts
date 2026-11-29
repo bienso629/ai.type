@@ -321,14 +321,6 @@ export class MultiAccountService {
                 activeRecord = await db.sessions.where('isActive').equals(1).first();
             }
 
-            if (!activeRecord) {
-                activeRecord = await db.sessions.toCollection().first();
-                if (activeRecord) {
-                    await db.sessions.update(activeRecord.id, { isActive: 1 });
-                    activeRecord.isActive = 1;
-                }
-            }
-
             if (activeRecord && activeRecord.encryptedData) {
                 this.currentAccountId = activeRecord.id;
                 localStorage.setItem('ai_type_active_account_id', activeRecord.id);
@@ -341,9 +333,10 @@ export class MultiAccountService {
                 this.activeAccountSubject.next(this.currentSessionData);
                 return this.currentSessionData;
             }
-            
-            this.currentAccountId = 'default_user';
-            localStorage.setItem('ai_type_active_account_id', this.currentAccountId);
+
+            // Không tự động đăng nhập lại tài khoản cũ sau khi người dùng đã đăng xuất
+            this.currentAccountId = null;
+            localStorage.removeItem('ai_type_active_account_id');
             this.currentSessionData = {};
             this.syncActiveUserWithElectron(null);
             this.activeAccountSubject.next(null);
@@ -374,11 +367,31 @@ export class MultiAccountService {
     }
 
     /**
+     * Xóa localStorage dùng chung khi đăng xuất nhưng giữ nguyên các bản sao lưu
+     * active_info cô lập theo từng tài khoản (ai_type_active_info_*) để tránh mất key khi đổi tài khoản.
+     */
+    clearSessionLocalStorage(): void {
+        try {
+            const keysToRemove: string[] = [];
+            for (let i = 0; i < localStorage.length; i++) {
+                const key = localStorage.key(i);
+                if (key && !key.startsWith('ai_type_active_info_')) {
+                    keysToRemove.push(key);
+                }
+            }
+            for (const key of keysToRemove) {
+                localStorage.removeItem(key);
+            }
+        } catch (_) {}
+    }
+
+    /**
      * Lưu tài khoản mới (Khi đăng nhập thành công)
      */
     async saveAccount(accountId: string, rawData: any): Promise<void> {
+        const previousAccountId = this.currentAccountId;
         this.currentAccountId = accountId;
-        
+
         // Lấy dữ liệu cũ của account này (nếu có) để tránh dính data của account trước đó
         let existingData = await this.safeDbCall(async () => {
             const existingRecord = await db.sessions.get(accountId);
@@ -388,11 +401,18 @@ export class MultiAccountService {
             return {};
         }, {});
 
-        // Giữ lại accessToken nếu có trong existingData hoặc currentSessionData mà rawData không truyền
-        const preservedToken = rawData.accessToken || existingData.accessToken || this.currentSessionData?.accessToken;
-        this.currentSessionData = this.sanitizeAccountData(accountId, { ...existingData, ...rawData }); 
+        // Tôn trọng trường hợp truyền accessToken: null để thu hồi phiên; không bao giờ mượn token từ tài khoản khác
+        const hasExplicitToken = !!(rawData && Object.prototype.hasOwnProperty.call(rawData, 'accessToken'));
+        const isSameCurrentAccount = previousAccountId === accountId;
+        const preservedToken = hasExplicitToken
+            ? rawData.accessToken
+            : (existingData.accessToken || (isSameCurrentAccount ? this.currentSessionData?.accessToken : null));
+
+        this.currentSessionData = this.sanitizeAccountData(accountId, { ...existingData, ...rawData });
         if (preservedToken) {
             this.currentSessionData.accessToken = preservedToken;
+        } else if (hasExplicitToken) {
+            delete this.currentSessionData.accessToken;
         }
         
         await this.safeDbCall(async () => {

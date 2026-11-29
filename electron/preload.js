@@ -28,21 +28,21 @@ const ALLOWED_INVOKE_CHANNELS = new Set([
     'create-local-forum-topic', 'create-profile-dirs', 'crop-video-ffmpeg', 'db-all', 'db-get', 'db-run',
     'db-tiktok-clear', 'db-tiktok-list', 'db-tiktok-save', 'delete-custom-frame', 'delete-local-article',
     'delete-local-chat', 'delete-local-chatbot-thread', 'delete-local-file', 'delete-local-gologin-profile',
-    'delete-local-task', 'delete-project', 'designs:delete', 'designs:duplicate', 'designs:get',
+    'delete-local-shopee-offer', 'delete-local-task', 'delete-local-tiktok-offer', 'delete-project', 'designs:delete', 'designs:duplicate', 'designs:get',
     'designs:list', 'designs:patch-video', 'designs:rename', 'designs:save', 'designs:save-thumbnail',
     'desktop-capturer-get-sources', 'detect-video-scenes-and-frames', 'download-image',
     'download-rvc-models', 'download-single-video-temp', 'download-temp-pdf', 'download-video',
     'ensure-playable-video', 'exchange-colab-code', 'export-gsc-image', 'export-gsc-pdf',
     'export-local-article-dialog', 'export-project', 'export-subtitles', 'exports:convert-webm-to-mp4',
-    'exports:open-folder', 'exports:save-ai-video', 'exports:save-frame', 'exports:save-video',
+    'exports:open-folder', 'exports:save-ai-video', 'exports:save-frame', 'exports:save-video', 'exports:trim-mp4',
     'extract-audio', 'extract-last-frame', 'extract-last-frame-old', 'extract-online-video-stream',
     'extract-video-frames', 'fetch-domain-metadata',
-    'fetch-shopee-product-images', 'find-latest-analyzed-video', 'fonts:delete-file', 'fonts:delete-folder',
+    'fetch-shopee-product-images', 'fetch-tiktok-product-details', 'find-latest-analyzed-video', 'fonts:delete-file', 'fonts:delete-folder',
     'fonts:get-dir', 'fonts:import-file', 'fonts:import-zip', 'fonts:list', 'fonts:open-dir',
     'ga:report', 'generate-shopee-affiliate-links', 'get-ai-agent-context', 'get-app-version', 'get-colab-auth-status', 'get-colab-voices',
     'get-local-chat-total', 'get-local-chatbot-history', 'get-local-deleted-chatbot-threads',
     'get-local-faiss-context', 'get-local-faiss-metadata', 'get-local-links-in-collection',
-    'get-local-node-details', 'get-local-nodes-total', 'get-local-script', 'get-local-shopee-offer', 'get-local-shopee-offers-by-ids', 'get-local-statistics',
+    'get-local-node-details', 'get-local-nodes-total', 'get-local-script', 'get-local-shopee-offer', 'get-local-shopee-offers-by-ids', 'get-local-statistics', 'get-local-tiktok-offer',
     'get-local-wp2md-details', 'get-local-wp2md-total', 'get-media-duration', 'get-plugins-status',
     'gologin:start-traffic', 'gologin:stop-all', 'gologin:stop-profile', 'google-stealth-login',
     'gsc:query', 'import-project', 'init-system-audio', 'install-plugin', 'inventory:add-item',
@@ -51,8 +51,8 @@ const ALLOWED_INVOKE_CHANNELS = new Set([
     'list-local-chats', 'list-local-collections', 'list-local-comments', 'list-local-domains',
     'list-local-facebook-posts', 'list-local-forum-categories', 'list-local-gologin-tokens',
     'list-local-link-collections', 'list-local-links', 'list-local-nodes', 'list-local-scripts',
-    'list-local-shopee-offers', 'list-local-tasks', 'list-local-wp2md', 'livestream-window-status', 'login-colab-google', 'mcp-call-tool', 'mcp-connect',
-    'mcp-disconnect', 'mcp-status', 'merge-frames-to-video', 'mocap:extract-image-3d',
+    'list-local-shopee-offers', 'list-local-tasks', 'list-local-tiktok-offers', 'list-local-wp2md', 'livestream-window-status', 'login-colab-google', 'mcp-call-tool', 'mcp-connect',
+    'mcp-disconnect', 'mcp-status', 'merge-frames-to-video', 'mocap:cancel-video-3d', 'mocap:extract-image-3d',
     'mocap:extract-video-3d', 'mock-ai-edit-frames', 'open-external', 'open-file-path',
     'open-livestream-window', 'open-url-external', 'opera:check-ffmpeg', 'opera:install-ffmpeg', 'overwrite-file-base64',
     'probe-and-extract-frame', 'profile:check-character-glb', 'profile:get', 'profile:read-glb',
@@ -61,13 +61,13 @@ const ALLOWED_INVOKE_CHANNELS = new Set([
     'project-store:save', 'props:delete', 'props:list', 'props:read-texture', 'props:save',
     'props:save-texture', 'props:upload', 'read-file-base64', 'read-file-buffer', 'read-local-article',
     'read-text-file', 'register-license', 'remove-colab-account',
-    'remove-from-local-collection', 'render-custom-video', 'render-final-composition',
+    'remove-from-local-collection', 'render-custom-video', 'render-final-composition', 'resolve-shopee-affiliate-link', 'resolve-tiktok-affiliate-link',
     'render-video-with-frame', 'render-video-with-subtitles', 'room:get', 'room:save',
     'run-pdf-analysis', 'run-pdf-analysis-mcp', 'run-pdf-analysis-openai', 'save-base64',
     'save-custom-frame', 'save-local-article', 'save-local-chat', 'save-local-chatbot-history',
     'save-local-collection', 'save-local-comment', 'save-local-domain', 'save-local-faiss-data',
-    'save-local-node', 'save-local-script', 'save-local-shopee-offers', 'save-local-task',
-    'save-shopee-product-images-local', 'save-system-audio',
+    'save-local-node', 'save-local-script', 'save-local-shopee-offers', 'save-local-task', 'save-local-tiktok-offer',
+    'save-shopee-product-backdrop-local', 'save-shopee-product-images-local', 'save-system-audio',
     'scan-companion-video-assets', 'scan-subtitles-in-project', 'select-folder-dialog',
     'select-local-file', 'select-video-file', 'send-mass-emails', 'set-active-local-user',
     'settings-mirror:clear', 'settings-mirror:load', 'settings-mirror:save', 'setup-mineru-model',
@@ -78,6 +78,7 @@ const ALLOWED_INVOKE_CHANNELS = new Set([
     'trim-video', 'tts-ausync-generate', 'tts-generate', 'tts-type-generate', 'uninstall-plugin',
     'update-custom-frame-quad', 'update-local-collection', 'update-local-gologin-token',
     'update-local-link', 'update-local-shopee-offer-images', 'upload-temp-media', 'upload-to-archive-org', 'wall-photo:save',
+    'wan-animate:cancel', 'wan-animate:colab-status', 'wan-animate:run-colab',
     'workspace:add-custom-root', 'workspace:clean-temp-dirs', 'workspace:create-file',
     'workspace:create-folder', 'workspace:delete-item', 'workspace:ensure-root', 'workspace:get-roots',
     'workspace:list-dir', 'workspace:open-item', 'workspace:preview-item', 'workspace:remove-custom-root',
@@ -91,7 +92,7 @@ const ALLOWED_ON_CHANNELS = new Set([
     'dreamina:start', 'dreamina:stop', 'faiss-sync-progress', 'force-renewal', 'google-auth-synced',
     'livestream:closed', 'livestream:command', 'livestream:state',
     'mocap:progress', 'pdf-analysis-progress', 'secondary-data', 'send-email-progress',
-    'stt-caption', 'stt-message', 'tools-log', 'tools-response', 'webview-audio-chunk',
+    'stt-caption', 'stt-message', 'tools-log', 'tools-response', 'wan-animate:progress', 'webview-audio-chunk',
     'webview-download-complete', 'zalo-plugin:notify'
 ]);
 
@@ -264,7 +265,15 @@ if (isInternalAppOrigin) contextBridge.exposeInMainWorld('electron', {
     listLocalShopeeOffers: (payload) => ipcRenderer.invoke('list-local-shopee-offers', payload),
     getLocalShopeeOffer: (payload) => ipcRenderer.invoke('get-local-shopee-offer', payload),
     getLocalShopeeOffersByIds: (payload) => ipcRenderer.invoke('get-local-shopee-offers-by-ids', payload),
+    deleteLocalShopeeOffer: (payload) => ipcRenderer.invoke('delete-local-shopee-offer', payload),
     generateShopeeAffiliateLinks: (payload) => ipcRenderer.invoke('generate-shopee-affiliate-links', payload),
+    resolveShopeeAffiliateLink: (payload) => ipcRenderer.invoke('resolve-shopee-affiliate-link', payload),
+    resolveTiktokAffiliateLink: (payload) => ipcRenderer.invoke('resolve-tiktok-affiliate-link', payload),
+    fetchTiktokProductDetails: (payload) => ipcRenderer.invoke('fetch-tiktok-product-details', payload),
+    getLocalTiktokOffer: (payload) => ipcRenderer.invoke('get-local-tiktok-offer', payload),
+    saveLocalTiktokOffer: (payload) => ipcRenderer.invoke('save-local-tiktok-offer', payload),
+    listLocalTiktokOffers: (payload) => ipcRenderer.invoke('list-local-tiktok-offers', payload),
+    deleteLocalTiktokOffer: (payload) => ipcRenderer.invoke('delete-local-tiktok-offer', payload),
     listLocalDomains: (payload) => ipcRenderer.invoke('list-local-domains', payload),
     saveLocalDomain: (payload) => ipcRenderer.invoke('save-local-domain', payload),
     fetchDomainMetadata: (payload) => ipcRenderer.invoke('fetch-domain-metadata', payload),
@@ -356,16 +365,29 @@ if (isInternalAppOrigin) contextBridge.exposeInMainWorld('electron', {
     saveExportFrame:        (username, sessionFolder, frameIndex, buffer)        => ipcRenderer.invoke('exports:save-frame',         { username, sessionFolder, frameIndex, buffer }),
     openExportsFolder:      (username)                                           => ipcRenderer.invoke('exports:open-folder',        { username }),
     convertExportWebmToMp4: (username, buffer, aspectRatio, maxDurationSec)      => ipcRenderer.invoke('exports:convert-webm-to-mp4', { username, buffer, aspectRatio, maxDurationSec }),
+    trimExportMp4:          (username, payload)                                  => ipcRenderer.invoke('exports:trim-mp4',          { username, ...(payload || {}) }),
     saveAiExportVideo:      (username, base64, filename)                         => ipcRenderer.invoke('exports:save-ai-video',      { username, base64, filename }),
 
     // ── 3D Video/Image Motion & Pose Capture (NLF SMPL 3D) ──
     extractVideoMocap3d:    (payload) => ipcRenderer.invoke('mocap:extract-video-3d', payload),
+    cancelVideoMocap3d:     ()        => ipcRenderer.invoke('mocap:cancel-video-3d'),
     extractImagePose3d:     (payload) => ipcRenderer.invoke('mocap:extract-image-3d', payload),
     onMocapProgress:        (callback) => {
         if (typeof callback !== 'function') return () => {};
         const listener = (_event, data) => callback(data);
         ipcRenderer.on('mocap:progress', listener);
         return () => ipcRenderer.removeListener('mocap:progress', listener);
+    },
+
+    // ── Wan 2.2 Animate 1:1 (PlayCanvas DWPose 3D -> Colab GPU) ──
+    getWanAnimateColabStatus: ()        => ipcRenderer.invoke('wan-animate:colab-status'),
+    runWanAnimateColab:       (payload) => ipcRenderer.invoke('wan-animate:run-colab', payload),
+    cancelWanAnimateColab:    ()        => ipcRenderer.invoke('wan-animate:cancel'),
+    onWanAnimateProgress:     (callback) => {
+        if (typeof callback !== 'function') return () => {};
+        const listener = (_event, data) => callback(data);
+        ipcRenderer.on('wan-animate:progress', listener);
+        return () => ipcRenderer.removeListener('wan-animate:progress', listener);
     },
 
     // ── Props ──

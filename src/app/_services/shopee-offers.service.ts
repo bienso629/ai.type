@@ -10,7 +10,7 @@ import { MultiAccountService } from 'app/_services/multi-account.service';
 import { getSettings } from 'app/_services/user-settings.service';
 import { ToastrService } from 'ngx-toastr';
 import { BehaviorSubject, firstValueFrom, of } from 'rxjs';
-import { catchError } from 'rxjs/operators';
+import { catchError, timeout } from 'rxjs/operators';
 
 export interface ShopeeOfferItem {
     _id?: string;
@@ -51,6 +51,7 @@ export interface ShopeeOfferItem {
 
 export interface ShopeeOfferSyncState {
     isSyncing: boolean;
+    stopping?: boolean;
     currentPage: number;
     totalPages: number;
     pagesSynced: number;
@@ -65,6 +66,7 @@ export interface ShopeeOfferSyncState {
 
 const INITIAL_SYNC_STATE: ShopeeOfferSyncState = {
     isSyncing: false,
+    stopping: false,
     currentPage: 0,
     totalPages: 0,
     pagesSynced: 0,
@@ -1239,6 +1241,9 @@ export class ShopeeOffersService {
     private config: AppConfig;
     private user: User;
     private _cancelRequested = false;
+    private _syncRunId = 0;
+    private _syncAbortController: AbortController | null = null;
+    private _stopWatchdogTimer: any = null;
 
     private _syncStateSubject = new BehaviorSubject<ShopeeOfferSyncState>({
         ...INITIAL_SYNC_STATE,
@@ -1272,17 +1277,168 @@ export class ShopeeOffersService {
         });
     }
 
+    private clearStopWatchdog(): void {
+        if (this._stopWatchdogTimer) {
+            clearTimeout(this._stopWatchdogTimer);
+            this._stopWatchdogTimer = null;
+        }
+    }
+
     dismissStatusMessage(): void {
         this.updateState({ lastFinishedMessage: '', error: '' });
     }
 
-    stopSync(): void {
-        if (this._syncStateSubject.value.isSyncing) {
-            this._cancelRequested = true;
-            this.updateState({
-                statusText: 'Đang dừng và lưu các sản phẩm đã thu thập...',
-            });
+    stopSync(force = false): void {
+        const cur = this._syncStateSubject.value;
+        if (!cur.isSyncing) {
+            return;
         }
+        if (force || cur.stopping) {
+            this.forceStopSync('Đã ép dừng ngay tiến trình đồng bộ Shopee Offer.');
+            return;
+        }
+        this._cancelRequested = true;
+        try {
+            this._syncAbortController?.abort();
+        } catch (_) {}
+        this.updateState({
+            stopping: true,
+            statusText: 'Đang dừng và lưu sản phẩm đã thu thập... (bấm lần nữa để ép dừng ngay)',
+        });
+
+        // Watchdog: nếu Web Tools / mạng quá lag không kịp thoát sau 4 giây thì tự động ép dừng để không bị treo vĩnh viễn
+        this.clearStopWatchdog();
+        const targetRunId = this._syncRunId;
+        this._stopWatchdogTimer = setTimeout(() => {
+            if (this._syncRunId === targetRunId && this._syncStateSubject.value.isSyncing) {
+                this.forceStopSync('Đã tự động ép dừng đồng bộ do Web Tools phản hồi chậm.');
+            }
+        }, 4000);
+    }
+
+    forceStopSync(reason = 'Đã dừng đồng bộ Shopee Offer.', silent = false): void {
+        this.clearStopWatchdog();
+        this._syncRunId += 1;
+        this._cancelRequested = true;
+        try {
+            this._syncAbortController?.abort();
+        } catch (_) {}
+        this._syncAbortController = null;
+
+        const cur = this._syncStateSubject.value;
+        const savedCount = Math.max(cur.savedServerCount || 0, cur.savedLocalCount || 0);
+        const msg =
+            reason ||
+            (savedCount > 0
+                ? `Đã dừng đồng bộ (đã lưu ${savedCount} sản phẩm vào DB).`
+                : 'Đã dừng đồng bộ Shopee Offer.');
+
+        this.updateState({
+            isSyncing: false,
+            stopping: false,
+            statusText: '',
+            lastFinishedMessage: silent ? '' : msg,
+            error: '',
+        });
+
+        if (!silent && msg) {
+            this.toastr.info(msg, 'Đồng bộ Shopee Offer', { timeOut: 4500 });
+        }
+    }
+
+    async restartSyncFromWebview(webview: any, reloadPage = true): Promise<void> {
+        if (!webview || typeof webview.executeJavaScript !== 'function') {
+            this.forceStopSync('', true);
+            this.toastr.warning('Không tìm thấy cửa sổ Web Tools đang mở Shopee Affiliate.');
+            return;
+        }
+
+        // Hủy ngay tiến trình cũ (kể cả khi đang treo/lag)
+        this.forceStopSync('', true);
+
+        if (reloadPage && typeof webview.loadURL === 'function') {
+            try {
+                if (typeof webview.stop === 'function') {
+                    webview.stop();
+                }
+            } catch (_) {}
+            this.updateState({
+                statusText: 'Đang tải lại trang Shopee Affiliate để khởi động lại đồng bộ...',
+                lastFinishedMessage: '',
+                error: '',
+            });
+            try {
+                webview.loadURL('https://affiliate.shopee.vn/offer/product_offer');
+            } catch (_) {}
+            await this.sleep(1000);
+        }
+
+        await this.syncAllFromWebview(webview);
+    }
+
+    private raceWithAbortAndTimeout<T>(
+        promise: Promise<T>,
+        timeoutMs: number,
+        signal?: AbortSignal,
+        timeoutMsg = 'Hết thời gian chờ phản hồi từ Web Tools',
+    ): Promise<T> {
+        if (signal?.aborted) {
+            return Promise.reject(new Error('SYNC_ABORTED'));
+        }
+        return new Promise<T>((resolve, reject) => {
+            let settled = false;
+            const cleanup = () => {
+                if (timer) clearTimeout(timer);
+                if (signal && onAbort) {
+                    signal.removeEventListener('abort', onAbort);
+                }
+            };
+            const onAbort = () => {
+                if (settled) return;
+                settled = true;
+                cleanup();
+                reject(new Error('SYNC_ABORTED'));
+            };
+            const timer = setTimeout(() => {
+                if (settled) return;
+                settled = true;
+                cleanup();
+                reject(new Error(timeoutMsg));
+            }, timeoutMs);
+
+            if (signal) {
+                signal.addEventListener('abort', onAbort, { once: true });
+            }
+
+            Promise.resolve(promise).then(
+                (val) => {
+                    if (settled) return;
+                    settled = true;
+                    cleanup();
+                    resolve(val);
+                },
+                (err) => {
+                    if (settled) return;
+                    settled = true;
+                    cleanup();
+                    reject(err);
+                },
+            );
+        });
+    }
+
+    private execJsWithTimeout(
+        webview: any,
+        script: string,
+        timeoutMs = 15000,
+        signal?: AbortSignal,
+    ): Promise<any> {
+        return this.raceWithAbortAndTimeout(
+            webview.executeJavaScript(script),
+            timeoutMs,
+            signal,
+            'Trang Shopee Affiliate phản hồi quá chậm (timeout thực thi script).',
+        );
     }
 
     private getUsername(): string {
@@ -1307,12 +1463,12 @@ export class ShopeeOffersService {
         return this.config.settings.api[serverKey] || null;
     }
 
-    async installWebviewHook(webview: any): Promise<boolean> {
+    async installWebviewHook(webview: any, signal?: AbortSignal): Promise<boolean> {
         if (!webview || typeof webview.executeJavaScript !== 'function') {
             return false;
         }
         try {
-            const ok = await webview.executeJavaScript(SHOPEE_OFFER_HOOK_SCRIPT);
+            const ok = await this.execJsWithTimeout(webview, SHOPEE_OFFER_HOOK_SCRIPT, 10000, signal);
             return !!ok;
         } catch (_) {
             return false;
@@ -1323,10 +1479,15 @@ export class ShopeeOffersService {
         offers: ShopeeOfferItem[],
         username: string,
         sourceUrl: string,
+        timeoutMs = 15000,
+        replaceImages = false,
     ): Promise<{ serverSaved: number; localSaved: number; totalInDb: number; serverOk: boolean }> {
         if (!offers || offers.length === 0) {
             return { serverSaved: 0, localSaved: 0, totalInDb: 0, serverOk: false };
         }
+
+        // Gỡ khỏi danh sách đã xóa cục bộ nếu người dùng gắn lại / đồng bộ lại sản phẩm
+        this.unmarkOffersDeletedLocally(username, offers);
 
         let serverSaved = 0;
         let localSaved = 0;
@@ -1337,7 +1498,7 @@ export class ShopeeOffersService {
         const appToken = this.getActiveToken();
         if (apiBase && appToken && this.config?.settings?.gen) {
             try {
-                const payload = {
+                const payload: any = {
                     username,
                     year: this.year,
                     appId: 'ai.typing',
@@ -1345,6 +1506,9 @@ export class ShopeeOffersService {
                     sourceUrl,
                     offers,
                 };
+                if (replaceImages) {
+                    payload.replaceImages = true;
+                }
                 const res: any = await firstValueFrom(
                     this.http
                         .post<any>(
@@ -1352,7 +1516,10 @@ export class ShopeeOffersService {
                             { params: this._h.encrypt(payload, this.config.settings.gen) },
                             HTTP_OPTIONS,
                         )
-                        .pipe(catchError(() => of(null))),
+                        .pipe(
+                            timeout(timeoutMs),
+                            catchError(() => of(null)),
+                        ),
                 );
                 const data = res?.data || res;
                 if (data && (data.success || data.uniqueProcessed >= 0)) {
@@ -1368,11 +1535,20 @@ export class ShopeeOffersService {
         const electron = (window as any).electron;
         if (electron?.saveLocalShopeeOffers) {
             try {
-                const localRes = await electron.saveLocalShopeeOffers({
+                const localPayload: any = {
                     username,
                     sourceUrl,
                     offers,
-                });
+                };
+                if (replaceImages) {
+                    localPayload.replaceImages = true;
+                }
+                const localRes: any = await this.raceWithAbortAndTimeout(
+                    electron.saveLocalShopeeOffers(localPayload),
+                    timeoutMs,
+                    undefined,
+                    'Lưu SQLite cục bộ quá thời gian chờ',
+                );
                 if (localRes?.success) {
                     localSaved = localRes.saved || offers.length;
                     if (!totalInDb && typeof localRes.totalInDb === 'number') {
@@ -1383,6 +1559,20 @@ export class ShopeeOffersService {
         }
 
         return { serverSaved, localSaved, totalInDb, serverOk };
+    }
+
+    getImageDedupeKey(rawUrl?: string | null): string {
+        const u = String(rawUrl || '').trim();
+        if (!u) return '';
+        if (u.startsWith('data:')) {
+            return `data:${u.length}:${u.slice(0, 64)}:${u.slice(-32)}`;
+        }
+        const noQuery = u.split('?')[0].split('@')[0];
+        const fileKey = (noQuery.split('/file/')[1] || noQuery.split('/').pop() || noQuery).replace(/~tplv-.*$/i, '');
+        return fileKey
+            .replace(/_tn(?=\.[a-z0-9]+$|$)/i, '')
+            .replace(/\.(?:webp|jpg|jpeg|png)$/i, '')
+            .toLowerCase();
     }
 
     private mergeUniqueImageUrls(...lists: Array<string[] | string | undefined>): string[] {
@@ -1421,7 +1611,12 @@ export class ShopeeOffersService {
             s.includes('shp.ee/') ||
             s.includes('utm_source=an_') ||
             s.includes('utm_medium=affiliates') ||
-            s.includes('mmp_pid=an_')
+            s.includes('mmp_pid=an_') ||
+            s.includes('vt.tiktok.com/') ||
+            s.includes('vm.tiktok.com/') ||
+            s.includes('tiktok.com/t/') ||
+            s.includes('tiktok.com/view/product/') ||
+            s.includes('shop.tiktok.com/')
         );
     }
 
@@ -1635,7 +1830,7 @@ export class ShopeeOffersService {
         `;
 
         try {
-            const res = await webview.executeJavaScript(script);
+            const res = await this.execJsWithTimeout(webview, script, 15000);
             if (res && Array.isArray(res.links)) {
                 return {
                     links: res.links,
@@ -1797,8 +1992,15 @@ export class ShopeeOffersService {
         };
     }
 
-    private mergeServerWithLocalOffer(serverDoc: ShopeeOfferItem, localDoc?: ShopeeOfferItem): ShopeeOfferItem {
-        if (!localDoc) return serverDoc;
+    private mergeServerWithLocalOffer(
+        serverDoc: ShopeeOfferItem,
+        localDoc?: ShopeeOfferItem,
+        username?: string,
+    ): ShopeeOfferItem {
+        const targetUser = username || this.getUsername();
+        if (!localDoc) {
+            return this.applyRemovedImagesFilterToOffer(serverDoc, targetUser);
+        }
         const mergedImages = this.mergeUniqueImageUrls(
             serverDoc.image_url,
             serverDoc.images,
@@ -1819,23 +2021,390 @@ export class ShopeeOffersService {
             (this.isRealAffiliateLink(serverDoc.offer_link) ? serverDoc.offer_link : '') ||
             (this.isRealAffiliateLink(localDoc.offer_link) ? localDoc.offer_link : '');
 
+        const serverUpdatedMs = Date.parse(String(serverDoc.updatedAt || serverDoc.syncedAt || '')) || 0;
+        const localUpdatedMs = Date.parse(String(localDoc.updatedAt || localDoc.syncedAt || '')) || 0;
+        const localIsNewer = localUpdatedMs > serverUpdatedMs;
+        const resolvedPrice =
+            localIsNewer && Number(localDoc.price) > 0
+                ? Number(localDoc.price)
+                : Number(serverDoc.price) > 0
+                  ? Number(serverDoc.price)
+                  : Number(localDoc.price) || 0;
+        const resolvedPriceMin =
+            localIsNewer && Number(localDoc.price_min || localDoc.price) > 0
+                ? Number(localDoc.price_min || localDoc.price)
+                : Number(serverDoc.price_min || serverDoc.price) || resolvedPrice;
+        const resolvedPriceMax =
+            localIsNewer && Number(localDoc.price_max || localDoc.price) > 0
+                ? Number(localDoc.price_max || localDoc.price)
+                : Number(serverDoc.price_max || serverDoc.price) || resolvedPrice;
+        const resolvedOriginalPrice =
+            localIsNewer && Number(localDoc.original_price) > 0
+                ? Number(localDoc.original_price)
+                : Number(serverDoc.original_price) > 0
+                  ? Number(serverDoc.original_price)
+                  : Number(localDoc.original_price) || 0;
+        const resolvedCommAmount =
+            localIsNewer && Number(localDoc.commission_amount) > 0
+                ? Number(localDoc.commission_amount)
+                : Number(serverDoc.commission_amount) || Number(localDoc.commission_amount) || 0;
+
+        return this.applyRemovedImagesFilterToOffer(
+            {
+                ...serverDoc,
+                product_name:
+                    localIsNewer && localDoc.product_name ? localDoc.product_name : serverDoc.product_name || localDoc.product_name || '',
+                shop_name:
+                    localIsNewer && localDoc.shop_name ? localDoc.shop_name : serverDoc.shop_name || localDoc.shop_name || '',
+                price: resolvedPrice,
+                price_min: resolvedPriceMin,
+                price_max: resolvedPriceMax,
+                original_price: resolvedOriginalPrice,
+                commission_amount: resolvedCommAmount,
+                sales: Math.max(Number(serverDoc.sales) || 0, Number(localDoc.sales) || 0),
+                rating_star:
+                    localIsNewer && Number(localDoc.rating_star) > 0
+                        ? Number(localDoc.rating_star)
+                        : Number(serverDoc.rating_star) || Number(localDoc.rating_star) || 0,
+                short_link: bestShort || '',
+                offer_link: bestOffer || '',
+                image_url: serverDoc.image_url || localDoc.image_url || mergedImages[0] || '',
+                images: mergedImages,
+                attributes: serverAttrs.length >= localAttrs.length ? serverAttrs : localAttrs,
+                variations: serverVars.length >= localVars.length ? serverVars : localVars,
+                description: serverDesc.length >= localDesc.length ? serverDesc : localDesc,
+                updatedAt: localIsNewer ? localDoc.updatedAt : serverDoc.updatedAt,
+            },
+            targetUser,
+        );
+    }
+
+    private getRemovedImagesStorageKey(username: string): string {
+        return `ai_type_removed_offer_images_${String(username || 'admin').trim() || 'admin'}`;
+    }
+
+    private readRemovedOfferImagesMap(username: string): Record<string, string[]> {
+        try {
+            const raw = localStorage.getItem(this.getRemovedImagesStorageKey(username));
+            if (!raw) return {};
+            const parsed = JSON.parse(raw);
+            return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+        } catch (_) {
+            return {};
+        }
+    }
+
+    private writeRemovedOfferImagesMap(username: string, map: Record<string, string[]>): void {
+        try {
+            const entries = Object.entries(map)
+                .filter(([, arr]) => Array.isArray(arr) && arr.length > 0)
+                .slice(-500);
+            if (entries.length === 0) {
+                localStorage.removeItem(this.getRemovedImagesStorageKey(username));
+            } else {
+                const compact: Record<string, string[]> = {};
+                for (const [k, arr] of entries) {
+                    compact[k] = Array.from(new Set(arr.map((x) => String(x || '').trim()).filter(Boolean))).slice(-60);
+                }
+                localStorage.setItem(this.getRemovedImagesStorageKey(username), JSON.stringify(compact));
+            }
+        } catch (_) {}
+    }
+
+    markOfferImageRemoved(
+        offer: Partial<ShopeeOfferItem> | null | undefined,
+        imageUrl: string,
+        username?: string,
+    ): void {
+        const imgKey = this.getImageDedupeKey(imageUrl);
+        if (!offer || !imgKey) return;
+        const targetUser = username || this.getUsername();
+        const offerKeys = this.collectOfferTombstoneKeys(offer);
+        if (offerKeys.length === 0) return;
+        const map = this.readRemovedOfferImagesMap(targetUser);
+        let changed = false;
+        for (const ok of offerKeys) {
+            const prev = Array.isArray(map[ok]) ? map[ok] : [];
+            if (!prev.includes(imgKey)) {
+                map[ok] = [...prev, imgKey].slice(-60);
+                changed = true;
+            }
+        }
+        if (changed) {
+            this.writeRemovedOfferImagesMap(targetUser, map);
+        }
+    }
+
+    unmarkOfferImageRemoved(
+        offer: Partial<ShopeeOfferItem> | null | undefined,
+        imageUrl: string,
+        username?: string,
+    ): void {
+        const imgKey = this.getImageDedupeKey(imageUrl);
+        if (!offer || !imgKey) return;
+        const targetUser = username || this.getUsername();
+        const offerKeys = this.collectOfferTombstoneKeys(offer);
+        if (offerKeys.length === 0) return;
+        const map = this.readRemovedOfferImagesMap(targetUser);
+        let changed = false;
+        for (const ok of offerKeys) {
+            const prev = Array.isArray(map[ok]) ? map[ok] : [];
+            if (prev.includes(imgKey)) {
+                const next = prev.filter((k) => k !== imgKey);
+                if (next.length > 0) map[ok] = next;
+                else delete map[ok];
+                changed = true;
+            }
+        }
+        if (changed) {
+            this.writeRemovedOfferImagesMap(targetUser, map);
+        }
+    }
+
+    getRemovedOfferImageKeySet(
+        offer: Partial<ShopeeOfferItem> | null | undefined,
+        username?: string,
+    ): Set<string> {
+        const out = new Set<string>();
+        if (!offer) return out;
+        const targetUser = username || this.getUsername();
+        const offerKeys = this.collectOfferTombstoneKeys(offer);
+        if (offerKeys.length === 0) return out;
+        const map = this.readRemovedOfferImagesMap(targetUser);
+        for (const ok of offerKeys) {
+            const arr = map[ok];
+            if (Array.isArray(arr)) {
+                for (const k of arr) {
+                    if (k) out.add(k);
+                }
+            }
+        }
+        return out;
+    }
+
+    hasRemovedOfferImages(offer: Partial<ShopeeOfferItem> | null | undefined, username?: string): boolean {
+        return this.getRemovedOfferImageKeySet(offer, username).size > 0;
+    }
+
+    isOfferImageRemoved(
+        offer: Partial<ShopeeOfferItem> | null | undefined,
+        imageUrl?: string | null,
+        username?: string,
+    ): boolean {
+        const imgKey = this.getImageDedupeKey(imageUrl);
+        if (!offer || !imgKey) return false;
+        return this.getRemovedOfferImageKeySet(offer, username).has(imgKey);
+    }
+
+    filterRemovedOfferImages(
+        offer: Partial<ShopeeOfferItem> | null | undefined,
+        images: string[] | undefined,
+        username?: string,
+    ): string[] {
+        const list = Array.isArray(images) ? images.filter(Boolean) : [];
+        if (!offer || list.length === 0) return list;
+        const removedSet = this.getRemovedOfferImageKeySet(offer, username);
+        if (removedSet.size === 0) return list;
+        return list.filter((u) => {
+            const k = this.getImageDedupeKey(u);
+            return !k || !removedSet.has(k);
+        });
+    }
+
+    applyRemovedImagesFilterToOffer(offer: ShopeeOfferItem, username?: string): ShopeeOfferItem {
+        if (!offer) return offer;
+        const removedSet = this.getRemovedOfferImageKeySet(offer, username);
+        if (removedSet.size === 0) return offer;
+        const filteredImages = Array.isArray(offer.images)
+            ? offer.images.filter((u) => {
+                  const k = this.getImageDedupeKey(u);
+                  return !k || !removedSet.has(k);
+              })
+            : [];
+        const coverKey = this.getImageDedupeKey(offer.image_url);
+        const nextCover =
+            offer.image_url && (!coverKey || !removedSet.has(coverKey))
+                ? offer.image_url
+                : filteredImages[0] || '';
         return {
-            ...serverDoc,
-            short_link: bestShort || '',
-            offer_link: bestOffer || '',
-            image_url: serverDoc.image_url || localDoc.image_url || mergedImages[0] || '',
-            images: mergedImages,
-            attributes: serverAttrs.length >= localAttrs.length ? serverAttrs : localAttrs,
-            variations: serverVars.length >= localVars.length ? serverVars : localVars,
-            description: serverDesc.length >= localDesc.length ? serverDesc : localDesc,
+            ...offer,
+            image_url: nextCover,
+            images: filteredImages,
         };
     }
 
-    async syncSingleOfferDetails(offer: ShopeeOfferItem, username?: string): Promise<void> {
+    private getDeletedKeysStorageKey(username: string): string {
+        return `ai_type_deleted_shopee_offers_${String(username || 'admin').trim() || 'admin'}`;
+    }
+
+    private readDeletedOfferKeys(username: string): Set<string> {
+        try {
+            const raw = localStorage.getItem(this.getDeletedKeysStorageKey(username));
+            if (!raw) return new Set();
+            const arr = JSON.parse(raw);
+            return new Set(Array.isArray(arr) ? arr.map((x) => String(x || '').trim()).filter(Boolean) : []);
+        } catch (_) {
+            return new Set();
+        }
+    }
+
+    private writeDeletedOfferKeys(username: string, keys: Set<string>): void {
+        try {
+            const list = Array.from(keys).slice(-2000);
+            if (list.length === 0) {
+                localStorage.removeItem(this.getDeletedKeysStorageKey(username));
+            } else {
+                localStorage.setItem(this.getDeletedKeysStorageKey(username), JSON.stringify(list));
+            }
+        } catch (_) {}
+    }
+
+    private collectOfferTombstoneKeys(offer: Partial<ShopeeOfferItem> | null | undefined): string[] {
+        if (!offer) return [];
+        const keys: string[] = [];
+        const id = String(offer._id || offer.id || '').trim();
+        const itemId = String(offer.item_id || '').trim();
+        const shopId = String(offer.shop_id || '').trim();
+        if (id) keys.push(`id:${id}`);
+        if (itemId) {
+            keys.push(`item:${itemId}`);
+            keys.push(`id:offer_${itemId}`);
+            if (shopId) keys.push(`id:offer_${shopId}_${itemId}`);
+        }
+        return keys;
+    }
+
+    private markOfferDeletedLocally(username: string, offer: Partial<ShopeeOfferItem>): void {
+        const keys = this.readDeletedOfferKeys(username);
+        for (const k of this.collectOfferTombstoneKeys(offer)) {
+            keys.add(k);
+        }
+        this.writeDeletedOfferKeys(username, keys);
+    }
+
+    private unmarkOffersDeletedLocally(username: string, offers: Array<Partial<ShopeeOfferItem>>): void {
+        if (!Array.isArray(offers) || offers.length === 0) return;
+        const keys = this.readDeletedOfferKeys(username);
+        if (keys.size === 0) return;
+        let changed = false;
+        for (const offer of offers) {
+            for (const k of this.collectOfferTombstoneKeys(offer)) {
+                if (keys.delete(k)) changed = true;
+            }
+        }
+        if (changed) {
+            this.writeDeletedOfferKeys(username, keys);
+        }
+    }
+
+    private isOfferMarkedDeletedLocally(offer: Partial<ShopeeOfferItem>, deletedSet: Set<string>): boolean {
+        if (!deletedSet || deletedSet.size === 0 || !offer) return false;
+        const id = String(offer._id || offer.id || '').trim();
+        if (id && deletedSet.has(`id:${id}`)) return true;
+        const itemId = String(offer.item_id || '').trim();
+        if (itemId && deletedSet.has(`item:${itemId}`)) return true;
+        return false;
+    }
+
+    async syncSingleOfferDetails(
+        offer: ShopeeOfferItem,
+        username?: string,
+        options?: { replaceImages?: boolean },
+    ): Promise<void> {
         if (!offer) return;
         const targetUser = username || this.getUsername();
         const sourceUrl = offer.source_url || 'https://affiliate.shopee.vn/offer/product_offer';
-        await this.persistBatch([offer], targetUser, sourceUrl);
+        await this.persistBatch([offer], targetUser, sourceUrl, 15000, !!options?.replaceImages);
+    }
+
+    async deleteOffer(
+        offer: ShopeeOfferItem,
+        username?: string,
+    ): Promise<{ success: boolean; serverDeleted: boolean; localDeleted: boolean; totalInDb: number; error?: string }> {
+        const targetUser = username || this.getUsername();
+        const id = String(offer?._id || offer?.id || '').trim();
+        const item_id = String(offer?.item_id || '').trim();
+        const shop_id = String(offer?.shop_id || '').trim();
+        if (!id && !item_id) {
+            return { success: false, serverDeleted: false, localDeleted: false, totalInDb: 0, error: 'Thiếu mã sản phẩm cần xóa.' };
+        }
+
+        let serverDeleted = false;
+        let localDeleted = false;
+        let totalInDb = 0;
+        let lastError = '';
+
+        const apiBase = this.getApiBase();
+        const appToken = this.getActiveToken();
+        if (apiBase && appToken && this.config?.settings?.gen) {
+            try {
+                const payload = {
+                    username: targetUser,
+                    year: this.year,
+                    appId: 'ai.typing',
+                    appToken,
+                    id,
+                    item_id,
+                    shop_id,
+                };
+                const res: any = await firstValueFrom(
+                    this.http
+                        .post<any>(
+                            `${apiBase}/crawl/shopee/offers/delete`,
+                            { params: this._h.encrypt(payload, this.config.settings.gen) },
+                            HTTP_OPTIONS,
+                        )
+                        .pipe(
+                            timeout(12000),
+                            catchError(() => of(null)),
+                        ),
+                );
+                const data = res?.data || res;
+                if (res?.success && (!data || data.success !== false)) {
+                    serverDeleted = true;
+                    if (typeof data?.totalInDb === 'number') {
+                        totalInDb = data.totalInDb;
+                    }
+                }
+            } catch (e: any) {
+                lastError = e?.message || '';
+            }
+        }
+
+        const electron = (window as any).electron;
+        if (electron?.deleteLocalShopeeOffer || electron?.invoke) {
+            try {
+                const localRes: any = electron.deleteLocalShopeeOffer
+                    ? await electron.deleteLocalShopeeOffer({ username: targetUser, id, item_id, shop_id })
+                    : await electron.invoke('delete-local-shopee-offer', { username: targetUser, id, item_id, shop_id });
+                if (localRes?.success) {
+                    localDeleted = true;
+                    if (!totalInDb && typeof localRes.totalInDb === 'number') {
+                        totalInDb = localRes.totalInDb;
+                    }
+                } else if (localRes?.error) {
+                    lastError = localRes.error;
+                }
+            } catch (e: any) {
+                lastError = e?.message || lastError;
+            }
+        }
+
+        if (serverDeleted) {
+            this.unmarkOffersDeletedLocally(targetUser, [offer]);
+        } else {
+            // Dự phòng nếu máy chủ từ xa chưa cập nhật endpoint /delete -> ẩn cục bộ để không bị hồi sinh khi tải lại
+            this.markOfferDeletedLocally(targetUser, offer);
+        }
+
+        const success = serverDeleted || localDeleted || !electron?.invoke;
+        return {
+            success,
+            serverDeleted,
+            localDeleted,
+            totalInDb,
+            error: success ? '' : (lastError || 'Không thể xóa sản phẩm Shopee.'),
+        };
     }
 
     async listOffers(params?: {
@@ -1850,6 +2419,7 @@ export class ShopeeOffersService {
         const sortBy = params?.sortBy || 'updatedAt';
         const pageNumber = params?.pageNumber || 0;
         const size = params?.size || 50;
+        const deletedKeys = this.readDeletedOfferKeys(username);
 
         const electron = (window as any).electron;
         const apiBase = this.getApiBase();
@@ -1877,7 +2447,11 @@ export class ShopeeOffersService {
                 const data = res?.data;
                 if (res?.success && data && Array.isArray(data.docs)) {
                     if (data.docs.length > 0 || !electron?.listLocalShopeeOffers) {
-                        let mergedDocs: ShopeeOfferItem[] = data.docs;
+                        const rawServerCount = data.docs.length;
+                        let mergedDocs: ShopeeOfferItem[] = deletedKeys.size > 0
+                            ? (data.docs as ShopeeOfferItem[]).filter((d) => !this.isOfferMarkedDeletedLocally(d, deletedKeys))
+                            : data.docs;
+                        const hiddenCount = rawServerCount - mergedDocs.length;
                         // Luôn gộp thêm hình ảnh gallery, chi tiết sản phẩm và mô tả đã lưu trong SQLite cục bộ
                         if (mergedDocs.length > 0 && (electron?.getLocalShopeeOffersByIds || electron?.invoke)) {
                             try {
@@ -1898,14 +2472,21 @@ export class ShopeeOffersService {
                                         const localMatch =
                                             byId.get(sd._id || sd.id || '') ||
                                             (sd.item_id ? byItemId.get(sd.item_id) : undefined);
-                                        return this.mergeServerWithLocalOffer(sd, localMatch);
+                                        return this.mergeServerWithLocalOffer(sd, localMatch, username);
                                     });
+                                } else {
+                                    mergedDocs = mergedDocs.map((sd) => this.applyRemovedImagesFilterToOffer(sd, username));
                                 }
-                            } catch (_) {}
+                            } catch (_) {
+                                mergedDocs = mergedDocs.map((sd) => this.applyRemovedImagesFilterToOffer(sd, username));
+                            }
+                        } else {
+                            mergedDocs = mergedDocs.map((sd) => this.applyRemovedImagesFilterToOffer(sd, username));
                         }
+                        const serverTotal = typeof data.totalDocs === 'number' ? data.totalDocs : rawServerCount;
                         return {
                             docs: mergedDocs,
-                            totalDocs: data.totalDocs || mergedDocs.length,
+                            totalDocs: Math.max(mergedDocs.length, serverTotal - hiddenCount),
                             source: 'server',
                         };
                     }
@@ -1922,8 +2503,11 @@ export class ShopeeOffersService {
                     page: { pageNumber, size },
                 });
                 if (localRes?.success && localRes.data) {
+                    const localDocs = Array.isArray(localRes.data.docs)
+                        ? localRes.data.docs.map((d: ShopeeOfferItem) => this.applyRemovedImagesFilterToOffer(d, username))
+                        : [];
                     return {
-                        docs: localRes.data.docs || [],
+                        docs: localDocs,
                         totalDocs: localRes.data.totalDocs || 0,
                         source: 'local',
                     };
@@ -2007,14 +2591,30 @@ export class ShopeeOffersService {
         return { pruned, totalInDb: totalInDb || activeIds.length };
     }
 
-    private sleep(ms: number): Promise<void> {
-        return new Promise((resolve) => setTimeout(resolve, ms));
+    private sleep(ms: number, signal?: AbortSignal): Promise<void> {
+        if (signal?.aborted) {
+            return Promise.resolve();
+        }
+        return new Promise((resolve) => {
+            const onAbort = () => {
+                clearTimeout(timer);
+                resolve();
+            };
+            const timer = setTimeout(() => {
+                if (signal) signal.removeEventListener('abort', onAbort);
+                resolve();
+            }, ms);
+            if (signal) {
+                signal.addEventListener('abort', onAbort, { once: true });
+            }
+        });
     }
 
-    private async waitForWebviewIdle(webview: any, maxMs = 7000): Promise<void> {
+    private async waitForWebviewIdle(webview: any, maxMs = 7000, signal?: AbortSignal): Promise<void> {
         if (!webview) return;
         const started = Date.now();
         while (Date.now() - started < maxMs) {
+            if (signal?.aborted || this._cancelRequested) return;
             let loading = false;
             try {
                 loading = typeof webview.isLoading === 'function' ? !!webview.isLoading() : false;
@@ -2022,10 +2622,10 @@ export class ShopeeOffersService {
                 loading = false;
             }
             if (!loading) {
-                await this.sleep(350);
+                await this.sleep(350, signal);
                 return;
             }
-            await this.sleep(250);
+            await this.sleep(250, signal);
         }
     }
 
@@ -2046,10 +2646,24 @@ export class ShopeeOffersService {
         }
 
         const username = this.getUsername();
+        this.clearStopWatchdog();
+        this._syncRunId += 1;
+        const runId = this._syncRunId;
         this._cancelRequested = false;
+        const abortController = new AbortController();
+        this._syncAbortController = abortController;
+        const signal = abortController.signal;
 
-        this.updateState({
+        const isCurrentRun = () => this._syncRunId === runId;
+        const safeUpdateState = (patch: Partial<ShopeeOfferSyncState>) => {
+            if (isCurrentRun()) {
+                this.updateState(patch);
+            }
+        };
+
+        safeUpdateState({
             isSyncing: true,
+            stopping: false,
             currentPage: 1,
             totalPages: 0,
             pagesSynced: 0,
@@ -2085,28 +2699,43 @@ export class ShopeeOffersService {
             );
         };
 
-        const flushPending = async (force = false) => {
-            if (pendingQueue.size === 0) return;
+        const flushPending = async (force = false, skipLinkGen = false) => {
+            if (!isCurrentRun() || pendingQueue.size === 0) return;
             if (!force && pendingQueue.size < 40) return;
 
             const batchAll = Array.from(pendingQueue.values());
             for (let i = 0; i < batchAll.length; i += 100) {
+                if (!isCurrentRun()) return;
                 const slice = batchAll.slice(i, i + 100);
                 // Tự động tạo link tiếp thị liên kết Shopee Affiliate thật (s.shopee.vn) cho các sản phẩm chưa có link Affiliate
-                try {
-                    const missingAffCount = slice.filter((it) => !this.getBestAffiliateLink(it)).length;
-                    if (missingAffCount > 0) {
-                        this.updateState({
-                            statusText: `Đang tạo link Affiliate Shopee (s.shopee.vn) cho ${missingAffCount} sản phẩm và lưu DB...`,
-                        });
-                        await this.generateAffiliateLinks(slice, {
-                            webview,
-                            persist: false,
-                            username,
-                        });
-                    }
-                } catch (_) {}
-                const res = await this.persistBatch(slice, username, sourceUrl);
+                if (!skipLinkGen && !this._cancelRequested) {
+                    try {
+                        const missingAffCount = slice.filter((it) => !this.getBestAffiliateLink(it)).length;
+                        if (missingAffCount > 0) {
+                            safeUpdateState({
+                                statusText: `Đang tạo link Affiliate Shopee (s.shopee.vn) cho ${missingAffCount} sản phẩm và lưu DB...`,
+                            });
+                            await this.raceWithAbortAndTimeout(
+                                this.generateAffiliateLinks(slice, {
+                                    webview,
+                                    persist: false,
+                                    username,
+                                }),
+                                15000,
+                                signal,
+                                'Tạo link Affiliate quá thời gian chờ',
+                            );
+                        }
+                    } catch (_) {}
+                }
+                if (!isCurrentRun()) return;
+                const res = await this.persistBatch(
+                    slice,
+                    username,
+                    sourceUrl,
+                    this._cancelRequested ? 3000 : 12000,
+                );
+                if (!isCurrentRun()) return;
                 if (res.serverOk || res.localSaved > 0) {
                     slice.forEach((it) => {
                         if (it.id) pendingQueue.delete(it.id);
@@ -2114,14 +2743,16 @@ export class ShopeeOffersService {
                     totalServerSaved += res.serverSaved;
                     totalLocalSaved += res.localSaved;
                     if (res.totalInDb > 0) latestTotalInDb = res.totalInDb;
-                    this.updateState({
+                    safeUpdateState({
                         savedServerCount: totalServerSaved,
                         savedLocalCount: totalLocalSaved,
                         totalInDb: latestTotalInDb,
                     });
                 }
             }
-            emitSyncedEvent();
+            if (isCurrentRun()) {
+                emitSyncedEvent();
+            }
         };
 
         const absorbOffers = (list: ShopeeOfferItem[]) => {
@@ -2166,9 +2797,10 @@ export class ShopeeOffersService {
 
         try {
             // Chờ webview ổn định nếu đang chuyển trang để không bị xóa mất hook sau khi reload
-            await this.waitForWebviewIdle(webview, 6000);
+            await this.waitForWebviewIdle(webview, 6000, signal);
+            if (!isCurrentRun() || this._cancelRequested) throw new Error('SYNC_ABORTED');
             // Đảm bảo hook & bộ nhận diện phân trang luôn được cài mới nhất
-            await this.installWebviewHook(webview);
+            await this.installWebviewHook(webview, signal);
 
             // Kiểm tra URL hiện tại -> luôn đồng bộ đúng từ trang https://affiliate.shopee.vn/offer/product_offer (không dính bộ lọc/trang con)
             let curUrl = '';
@@ -2196,28 +2828,30 @@ export class ShopeeOffersService {
             };
 
             if (!isCleanProductOfferUrl(curUrl)) {
-                this.updateState({ statusText: 'Đang mở trang https://affiliate.shopee.vn/offer/product_offer...' });
+                safeUpdateState({ statusText: 'Đang mở trang https://affiliate.shopee.vn/offer/product_offer...' });
                 if (typeof webview.loadURL === 'function') {
                     webview.loadURL('https://affiliate.shopee.vn/offer/product_offer');
-                    await this.sleep(1200);
-                    await this.waitForWebviewIdle(webview, 8000);
-                    await this.sleep(1400);
-                    await this.installWebviewHook(webview);
+                    await this.sleep(1200, signal);
+                    await this.waitForWebviewIdle(webview, 8000, signal);
+                    await this.sleep(1400, signal);
+                    if (!isCurrentRun() || this._cancelRequested) throw new Error('SYNC_ABORTED');
+                    await this.installWebviewHook(webview, signal);
                 }
             }
 
-            let beginRes: any = await webview.executeJavaScript(SHOPEE_BEGIN_SYNC_SCRIPT);
+            let beginRes: any = await this.execJsWithTimeout(webview, SHOPEE_BEGIN_SYNC_SCRIPT, 12000, signal);
             if (beginRes?.jumpedToFirst) {
-                this.updateState({ statusText: 'Đang quay về trang 1 để đồng bộ đầy đủ từ đầu...' });
-                await this.sleep(1600);
+                safeUpdateState({ statusText: 'Đang quay về trang 1 để đồng bộ đầy đủ từ đầu...' });
+                await this.sleep(1600, signal);
             } else if (beginRes?.previousPage > 1 && typeof webview.loadURL === 'function') {
-                this.updateState({ statusText: 'Đang tải lại trang 1 của https://affiliate.shopee.vn/offer/product_offer...' });
+                safeUpdateState({ statusText: 'Đang tải lại trang 1 của https://affiliate.shopee.vn/offer/product_offer...' });
                 webview.loadURL('https://affiliate.shopee.vn/offer/product_offer');
-                await this.sleep(1200);
-                await this.waitForWebviewIdle(webview, 8000);
-                await this.sleep(1400);
-                await this.installWebviewHook(webview);
-                beginRes = await webview.executeJavaScript(SHOPEE_BEGIN_SYNC_SCRIPT);
+                await this.sleep(1200, signal);
+                await this.waitForWebviewIdle(webview, 8000, signal);
+                await this.sleep(1400, signal);
+                if (!isCurrentRun() || this._cancelRequested) throw new Error('SYNC_ABORTED');
+                await this.installWebviewHook(webview, signal);
+                beginRes = await this.execJsWithTimeout(webview, SHOPEE_BEGIN_SYNC_SCRIPT, 12000, signal);
             }
 
             const MAX_PAGES = 2000;
@@ -2227,20 +2861,20 @@ export class ShopeeOffersService {
             let startedFromPageOne = true;
             let stoppedByTimeout = false;
 
-            while (!this._cancelRequested && loopStep <= MAX_PAGES) {
+            while (isCurrentRun() && !this._cancelRequested && loopStep <= MAX_PAGES) {
                 const knownTotalPages = this._syncStateSubject.value.totalPages;
-                this.updateState({
+                safeUpdateState({
                     statusText: `Đang quét trang ${this._syncStateSubject.value.currentPage || loopStep}${knownTotalPages ? '/' + knownTotalPages : ''} (đã thu ${collectedMap.size} SP · đã lưu ${Math.max(totalServerSaved, totalLocalSaved)} SP)...`,
                 });
 
-                let snap: any = await webview.executeJavaScript(SHOPEE_EXTRACT_PAGE_SCRIPT);
+                let snap: any = await this.execJsWithTimeout(webview, SHOPEE_EXTRACT_PAGE_SCRIPT, 15000, signal);
 
                 // Nếu trang vừa tự reload khiến hook bị mất -> tự động cài lại hook và quét lại 1 lần
                 if (snap?.error && String(snap.error).includes('Hook')) {
-                    await this.waitForWebviewIdle(webview, 5000);
-                    await this.installWebviewHook(webview);
-                    await this.sleep(600);
-                    snap = await webview.executeJavaScript(SHOPEE_EXTRACT_PAGE_SCRIPT);
+                    await this.waitForWebviewIdle(webview, 5000, signal);
+                    await this.installWebviewHook(webview, signal);
+                    await this.sleep(600, signal);
+                    snap = await this.execJsWithTimeout(webview, SHOPEE_EXTRACT_PAGE_SCRIPT, 15000, signal);
                 }
 
                 if (!snap || snap.error) {
@@ -2248,16 +2882,19 @@ export class ShopeeOffersService {
                 }
 
                 if (snap.blocked) {
-                    await flushPending(true);
-                    this.updateState({
+                    await flushPending(true, true);
+                    safeUpdateState({
                         isSyncing: false,
+                        stopping: false,
                         error: snap.message,
                         statusText: '',
                         lastFinishedMessage: collectedMap.size > 0
                             ? `Đã tạm dừng ở trang ${snap.currentPage || loopStep} và lưu ${collectedMap.size} sản phẩm trước khi Shopee yêu cầu xác minh.`
                             : '',
                     });
-                    this.toastr.warning(snap.message, 'Cần thao tác trên Web Tools', { timeOut: 7000 });
+                    if (isCurrentRun()) {
+                        this.toastr.warning(snap.message, 'Cần thao tác trên Web Tools', { timeOut: 7000 });
+                    }
                     return;
                 }
 
@@ -2267,11 +2904,13 @@ export class ShopeeOffersService {
                 absorbOffers(snap.deltaOffers);
 
                 // Nếu trang đầu chưa có sản phẩm nào -> đợi trang render xong thêm 2s rồi quét lại
-                if (loopStep === 1 && collectedMap.size === 0) {
-                    await this.sleep(2000);
-                    const retrySnap: any = await webview.executeJavaScript(SHOPEE_EXTRACT_PAGE_SCRIPT);
-                    if (retrySnap && !retrySnap.error && !retrySnap.blocked) {
-                        absorbOffers(retrySnap.deltaOffers);
+                if (loopStep === 1 && collectedMap.size === 0 && !this._cancelRequested) {
+                    await this.sleep(2000, signal);
+                    if (!this._cancelRequested && isCurrentRun()) {
+                        const retrySnap: any = await this.execJsWithTimeout(webview, SHOPEE_EXTRACT_PAGE_SCRIPT, 15000, signal);
+                        if (retrySnap && !retrySnap.error && !retrySnap.blocked) {
+                            absorbOffers(retrySnap.deltaOffers);
+                        }
                     }
                 }
 
@@ -2282,7 +2921,7 @@ export class ShopeeOffersService {
                 }
                 const totalPages = Math.max(snap.totalPages || 0, this._syncStateSubject.value.totalPages);
 
-                this.updateState({
+                safeUpdateState({
                     currentPage: displayPage,
                     totalPages,
                     pagesSynced,
@@ -2293,7 +2932,7 @@ export class ShopeeOffersService {
                 // Lưu tăng dần theo batch
                 await flushPending(false);
 
-                if (this._cancelRequested) break;
+                if (!isCurrentRun() || this._cancelRequested) break;
 
                 // Nếu đã biết chắc đang ở trang cuối cùng (và không có nút next) -> kết thúc sạch
                 if (snap.hasPaginationBar && !snap.hasNextPage && totalPages > 0 && displayPage >= totalPages) {
@@ -2311,10 +2950,13 @@ export class ShopeeOffersService {
                 let blockedDuringAdvance: { blocked: string; message: string } | null = null;
                 let usedScrollMode = false;
 
-                for (let attempt = 0; attempt < 2 && !advanced && !genuineEnd && !blockedDuringAdvance && !this._cancelRequested; attempt++) {
+                for (let attempt = 0; attempt < 2 && !advanced && !genuineEnd && !blockedDuringAdvance && !this._cancelRequested && isCurrentRun(); attempt++) {
                     const preferNumeric = attempt === 1;
-                    const adv: any = await webview.executeJavaScript(
+                    const adv: any = await this.execJsWithTimeout(
+                        webview,
                         buildAdvancePageScript(displayPage + 1, preferNumeric),
+                        12000,
+                        signal,
                     );
 
                     if (adv?.mode === 'pagination_end') {
@@ -2325,9 +2967,10 @@ export class ShopeeOffersService {
                     if (adv?.mode === 'pagination' && adv.clicked) {
                         // Đợi trang mới tải xong (tối đa 10 giây, kiểm tra mỗi 500ms bằng probe siêu nhẹ)
                         for (let wait = 0; wait < 20; wait++) {
-                            if (this._cancelRequested) break;
-                            await this.sleep(500);
-                            const probe: any = await webview.executeJavaScript(SHOPEE_PAGE_PROBE_SCRIPT);
+                            if (this._cancelRequested || !isCurrentRun()) break;
+                            await this.sleep(500, signal);
+                            if (this._cancelRequested || !isCurrentRun()) break;
+                            const probe: any = await this.execJsWithTimeout(webview, SHOPEE_PAGE_PROBE_SCRIPT, 8000, signal);
                             if (probe?.blocked) {
                                 blockedDuringAdvance = probe;
                                 break;
@@ -2341,22 +2984,23 @@ export class ShopeeOffersService {
                             ) {
                                 advanced = true;
                                 // Nghỉ nhẹ để toàn bộ card & dữ liệu trang mới render ổn định
-                                await this.sleep(550);
+                                await this.sleep(550, signal);
                                 break;
                             }
                         }
                     } else if (adv?.mode === 'scroll') {
                         usedScrollMode = true;
-                        await this.sleep(1500);
+                        await this.sleep(1500, signal);
+                        if (this._cancelRequested || !isCurrentRun()) break;
                         // Quét nhẹ xem cuộn xuống có sinh thêm sản phẩm mới không
-                        const afterScrollSnap: any = await webview.executeJavaScript(SHOPEE_EXTRACT_PAGE_SCRIPT);
+                        const afterScrollSnap: any = await this.execJsWithTimeout(webview, SHOPEE_EXTRACT_PAGE_SCRIPT, 15000, signal);
                         if (afterScrollSnap?.blocked) {
                             blockedDuringAdvance = afterScrollSnap;
                             break;
                         }
                         if (afterScrollSnap && !afterScrollSnap.error) {
                             absorbOffers(afterScrollSnap.deltaOffers);
-                            this.updateState({ collectedCount: collectedMap.size });
+                            safeUpdateState({ collectedCount: collectedMap.size });
                         }
                         if (collectedMap.size > beforeSize) {
                             staleScrollCount = 0;
@@ -2376,16 +3020,19 @@ export class ShopeeOffersService {
                 }
 
                 if (blockedDuringAdvance) {
-                    await flushPending(true);
-                    this.updateState({
+                    await flushPending(true, true);
+                    safeUpdateState({
                         isSyncing: false,
+                        stopping: false,
                         error: blockedDuringAdvance.message,
                         statusText: '',
                         lastFinishedMessage: collectedMap.size > 0
                             ? `Đã tạm dừng ở trang ${displayPage} và lưu ${collectedMap.size} sản phẩm trước khi Shopee yêu cầu xác minh.`
                             : '',
                     });
-                    this.toastr.warning(blockedDuringAdvance.message, 'Cần thao tác trên Web Tools', { timeOut: 7000 });
+                    if (isCurrentRun()) {
+                        this.toastr.warning(blockedDuringAdvance.message, 'Cần thao tác trên Web Tools', { timeOut: 7000 });
+                    }
                     return;
                 }
 
@@ -2412,13 +3059,17 @@ export class ShopeeOffersService {
                 loopStep += 1;
             }
 
-            // Lưu toàn bộ sản phẩm còn lại trong hàng đợi
-            await flushPending(true);
+            if (!isCurrentRun()) return;
+
+            // Lưu toàn bộ sản phẩm còn lại trong hàng đợi (khi đang dừng chủ động thì bỏ qua bước tạo link chậm để dừng tức thì)
+            await flushPending(true, this._cancelRequested);
+
+            if (!isCurrentRun()) return;
 
             // Chỉ đối soát gỡ offer cũ khi quét trọn vẹn từ trang 1 tới trang cuối cùng (không bị dừng/timeout/xác minh)
             let prunedCount = 0;
             if (reachedEndCleanly && startedFromPageOne && !this._cancelRequested && collectedMap.size > 0) {
-                this.updateState({
+                safeUpdateState({
                     statusText: `Đang đối soát chính xác ${collectedMap.size} sản phẩm Shopee Offer với database tài khoản...`,
                 });
                 const rec = await this.reconcileActiveOffers(
@@ -2432,6 +3083,8 @@ export class ShopeeOffersService {
                 }
             }
 
+            if (!isCurrentRun()) return;
+
             const finalCollected = collectedMap.size;
             const savedCount = Math.max(totalServerSaved, totalLocalSaved);
             const finishedMsg = this._cancelRequested
@@ -2442,8 +3095,9 @@ export class ShopeeOffersService {
                     ? `Hoàn tất đồng bộ chính xác ${finalCollected} sản phẩm Shopee Offer (${pagesSynced} trang${prunedCount > 0 ? ', tự động gỡ ' + prunedCount + ' sản phẩm đã hết offer' : ''}) vào database collection của tài khoản (${username}).`
                     : 'Không tìm thấy sản phẩm Offer nào trên trang hiện tại. Hãy đảm bảo bạn đã đăng nhập và đang ở trang Sản phẩm Offer của Shopee.';
 
-            this.updateState({
+            safeUpdateState({
                 isSyncing: false,
+                stopping: false,
                 pagesSynced,
                 collectedCount: finalCollected,
                 savedServerCount: totalServerSaved,
@@ -2461,16 +3115,46 @@ export class ShopeeOffersService {
                 this.toastr.warning(finishedMsg, 'Đồng bộ Shopee Offer', { timeOut: 6000 });
             }
         } catch (err: any) {
-            await flushPending(true);
+            if (!isCurrentRun()) return;
+
+            if (err?.message === 'SYNC_ABORTED' || this._cancelRequested) {
+                await flushPending(true, true);
+                if (!isCurrentRun()) return;
+                const finalCollected = collectedMap.size;
+                const savedCount = Math.max(totalServerSaved, totalLocalSaved);
+                const stoppedMsg = finalCollected > 0
+                    ? `Đã dừng đồng bộ ở trang ${this._syncStateSubject.value.currentPage}: đã lưu ${savedCount}/${finalCollected} sản phẩm.`
+                    : 'Đã dừng đồng bộ Shopee Offer.';
+                safeUpdateState({
+                    isSyncing: false,
+                    stopping: false,
+                    statusText: '',
+                    lastFinishedMessage: stoppedMsg,
+                    error: '',
+                });
+                this.toastr.info(stoppedMsg, 'Đồng bộ Shopee Offer', { timeOut: 5000 });
+                if (savedCount > 0) emitSyncedEvent();
+                return;
+            }
+
+            await flushPending(true, true);
+            if (!isCurrentRun()) return;
             const errMsg = `Lỗi khi đồng bộ Shopee Offer: ${err?.message || 'Không xác định'}`;
-            this.updateState({
+            safeUpdateState({
                 isSyncing: false,
+                stopping: false,
                 statusText: '',
                 error: errMsg,
             });
             this.toastr.error(errMsg, 'Đồng bộ Shopee Offer');
         } finally {
-            this._cancelRequested = false;
+            if (isCurrentRun()) {
+                this.clearStopWatchdog();
+                this._cancelRequested = false;
+                if (this._syncAbortController === abortController) {
+                    this._syncAbortController = null;
+                }
+            }
         }
     }
 }

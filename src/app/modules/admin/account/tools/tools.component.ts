@@ -172,6 +172,10 @@ export class AIToolsComponent implements OnInit, OnDestroy {
             });
     }
 
+    get canUseAffiliate(): boolean {
+        return this._userService.canAccessAffiliate(this.user);
+    }
+
     ngOnInit(): void {
         this.checkPlugins();
     }

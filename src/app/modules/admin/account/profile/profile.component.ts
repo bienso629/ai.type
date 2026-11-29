@@ -61,6 +61,7 @@ export class ProfileComponent implements AfterViewInit, OnDestroy {
   @ViewChild('poseRefFileInput') poseRefFileInput?: ElementRef<HTMLInputElement>;
   @ViewChild('promptInputArea') promptInputArea?: ElementRef<HTMLTextAreaElement>;
   @ViewChild('aiMotionPromptInput') aiMotionPromptInput?: ElementRef<HTMLInputElement>;
+  @ViewChild('aiVideo3dCapturedVideo') aiVideo3dCapturedVideoRef?: ElementRef<HTMLVideoElement>;
 
   isLoading    = true;
   isProcessingPrompt = false;
@@ -1755,6 +1756,14 @@ export class ProfileComponent implements AfterViewInit, OnDestroy {
   timelineCurrentTime = 0;
   timelineData: GlbPropTimelineData | null = null;
   private _lastUiTickMs = 0;
+  private _kfUiCacheRef: GlbBoneKeyframe[] | null = null;
+  private _kfUiCacheLen = -1;
+  private _kfUiCacheSelectedBone = '';
+  private _kfUiByBone = new Map<string, GlbBoneKeyframe[]>();
+  private _kfUiVisibleDotsByBone = new Map<string, GlbBoneKeyframe[]>();
+  private _kfUiTrackNames: string[] = [];
+  private _boneLabelCacheRef: GlbBoneInfo[] | null = null;
+  private _boneLabelMap = new Map<string, string>();
 
   // AI Chỉnh tư thế nhân vật ngay trong bảng Khớp xương
   posePromptText = '';
@@ -1826,8 +1835,25 @@ export class ProfileComponent implements AfterViewInit, OnDestroy {
   aiVideo3dGenerating = false;
   aiVideo3dStatusText = '';
   aiVideo3dCaptureSec = 0;
+  /** Động cơ render Video 3D: 'mitom' = Mì Tôm AI (Seedance / Kling, mặc định); 'wan_colab' = Colab GPU Wan 2.2 (tùy chọn phụ) */
+  aiVideo3dEngine: 'mitom' | 'wan_colab' = 'mitom';
+  private _aiVideo3dEngineExplicit = false;
+  /** Chế độ tốc độ Colab GPU: 'fast_1_3b' (1.3B Control + Self-Forcing ~30s/đoạn T4), 'turbo_14b' (Wan 2.2 14B + LightX2V 4 bước), 'quality_14b' (14B 12 bước) */
+  aiVideo3dWanMode: 'fast_1_3b' | 'turbo_14b' | 'quality_14b' = 'fast_1_3b';
+  /** Chế độ ghi video mẫu từ Canvas 3D: 'mocap_suit' = Hình nộm 3D phân màu khớp Trái/Phải + hướng mặt trước/sau (tối ưu Kling/Seedance); 'scene' = Cảnh 3D gốc; 'dwpose' = Khung xương 2D DWPose */
+  aiVideo3dCaptureStyle: 'mocap_suit' | 'scene' | 'dwpose' = 'mocap_suit';
+  aiVideo3dCapturedIsDwpose = false;
+  aiVideo3dCapturedIsMocapSuit = false;
+  aiVideo3dMocapPreviewOnCanvas = false;
+  aiVideo3dColabWanReady = false;
+  aiVideo3dWanProgress = 0;
+  private _unsubWanAnimateProgress: (() => void) | null = null;
   aiVideo3dRefImages: Array<{ name: string; dataUrl: string; mimeType: string; targetKey: string }> = [];
   aiVideo3dPrompt = '';
+  aiVideo3dPromptGenerating = false;
+  private _lastAutoAiVideo3dPrompt = '';
+  private _aiVideo3dPromptAiSeq = 0;
+  private _aiVideo3dPromptVisionKey = '';
   aiVideo3dDuration = 5;
   aiVideo3dAspectRatio: '16:9' | '9:16' | '1:1' | '3:4' | '4:3' = '16:9';
   aiVideo3dResolution: '720p' | '1080p' = '720p';
@@ -1849,6 +1875,13 @@ export class ProfileComponent implements AfterViewInit, OnDestroy {
   aiVideo3dCapturedMp4Base64: string | null = null;
   aiVideo3dCapturedPreviewUrl: string | null = null;
   aiVideo3dCapturedFilePath: string | null = null;
+  aiVideo3dTrimDuration = 0;
+  aiVideo3dTrimStart = 0;
+  aiVideo3dTrimEnd = 0;
+  aiVideo3dTrimCurrentTime = 0;
+  aiVideo3dTrimPlaying = false;
+  aiVideo3dTrimBusy = false;
+  private _aiVideo3dTrimBackup: { base64: string; filePath: string | null } | null = null;
   aiVideo3dResultPreviewUrl: string | null = null;
   aiVideo3dResultFilePath: string | null = null;
   aiVideo3dResultBase64: string | null = null;
@@ -2026,11 +2059,102 @@ export class ProfileComponent implements AfterViewInit, OnDestroy {
       }
     }
     this.isAiVideo3dOpen = true;
+    void this.refreshAiVideo3dColabStatus();
+    this.cdr.markForCheck();
+  }
+
+  async refreshAiVideo3dColabStatus(): Promise<void> {
+    try {
+      await this.refreshColabGpuStatus();
+      const api = (window as any)?.electron;
+      if (typeof api?.getWanAnimateColabStatus === 'function') {
+        const st = await api.getWanAnimateColabStatus();
+        if (st?.connected) {
+          this.isColabGpuConnected = true;
+          this.colabGpuName = st.gpu || this.colabGpuName || 'Colab GPU';
+          this.aiVideo3dColabWanReady = Boolean(st.wanAnimateReady);
+        } else {
+          this.aiVideo3dColabWanReady = false;
+        }
+        this.cdr.markForCheck();
+      }
+    } catch (_) {}
+  }
+
+  setAiVideo3dEngine(engine: 'mitom' | 'wan_colab'): void {
+    this.aiVideo3dEngine = engine;
+    this._aiVideo3dEngineExplicit = true;
+    if (engine === 'wan_colab') {
+      this.aiVideo3dCaptureStyle = 'dwpose';
+      if (this.aiVideo3dMocapPreviewOnCanvas) {
+        this.aiVideo3dMocapPreviewOnCanvas = false;
+        this.sceneService.setMotionControlMannequinEnabled(false);
+      }
+      void this.refreshAiVideo3dColabStatus();
+    } else if (this.aiVideo3dCaptureStyle === 'dwpose') {
+      this.aiVideo3dCaptureStyle = 'mocap_suit';
+    }
+    this.scheduleSaveAiVideo3dState();
+    this.cdr.markForCheck();
+  }
+
+  setAiVideo3dCaptureStyle(style: 'mocap_suit' | 'scene' | 'dwpose'): void {
+    if (this.aiVideo3dCaptureStyle === style) return;
+    this.aiVideo3dCaptureStyle = style;
+    if (style !== 'mocap_suit' && this.aiVideo3dMocapPreviewOnCanvas) {
+      this.aiVideo3dMocapPreviewOnCanvas = false;
+      this.sceneService.setMotionControlMannequinEnabled(false);
+    }
+    this._syncAutoAiVideo3dPrompt(false, false);
+    this.scheduleSaveAiVideo3dState();
+    this.cdr.markForCheck();
+  }
+
+  toggleAiVideo3dMocapPreview(): void {
+    const next = !this.aiVideo3dMocapPreviewOnCanvas;
+    if (next && !this.sceneService.getFirstRiggedPropId()) {
+      this.toastr.warning('Cần ít nhất 1 nhân vật 3D có bộ xương trên cảnh để hiện mốc phân vùng khớp MoCap 3D.', 'MoCap 3D');
+      return;
+    }
+    this.aiVideo3dMocapPreviewOnCanvas = next;
+    if (next && this.aiVideo3dCaptureStyle !== 'mocap_suit') {
+      this.aiVideo3dCaptureStyle = 'mocap_suit';
+    }
+    this.sceneService.setMotionControlMannequinEnabled(next);
+    this.cdr.markForCheck();
+  }
+
+  setAiVideo3dWanMode(mode: 'fast_1_3b' | 'turbo_14b' | 'quality_14b'): void {
+    if (this.aiVideo3dWanMode === mode) return;
+    this.aiVideo3dWanMode = mode;
+    this.scheduleSaveAiVideo3dState();
+    this.cdr.markForCheck();
+  }
+
+  async startColabGpuForAiVideo3d(): Promise<void> {
+    const ok = await this.startColabGpuForMocap(false);
+    if (ok) {
+      await this.refreshAiVideo3dColabStatus();
+    }
+  }
+
+  async cancelAiVideo3dWanColab(): Promise<void> {
+    try {
+      const api = (window as any)?.electron;
+      if (typeof api?.cancelWanAnimateColab === 'function') {
+        await api.cancelWanAnimateColab();
+      }
+    } catch (_) {}
+    this.aiVideo3dStatusText = 'Đang hủy tác vụ Wan 2.2 Animate...';
     this.cdr.markForCheck();
   }
 
   closeAiVideo3dStudio(): void {
     this.stopCameraPathPreview(false);
+    if (this.aiVideo3dMocapPreviewOnCanvas) {
+      this.aiVideo3dMocapPreviewOnCanvas = false;
+      this.sceneService.setMotionControlMannequinEnabled(false);
+    }
     this.isAiVideo3dOpen = false;
     this.cdr.markForCheck();
   }
@@ -2076,6 +2200,12 @@ export class ProfileComponent implements AfterViewInit, OnDestroy {
       hideGrid: !!this.aiVideo3dHideGrid,
       showViewfinder: !!this.aiVideo3dShowViewfinder,
       cameraMode: this.aiVideo3dCameraMode || 'keep',
+      engine: this.aiVideo3dEngine || 'mitom',
+      engineExplicit: !!this._aiVideo3dEngineExplicit,
+      wanMode: this.aiVideo3dWanMode || 'fast_1_3b',
+      captureStyle: this.aiVideo3dCaptureStyle || 'mocap_suit',
+      capturedIsDwpose: !!this.aiVideo3dCapturedIsDwpose,
+      capturedIsMocapSuit: !!this.aiVideo3dCapturedIsMocapSuit,
       cameraKeyframes,
       cameraAiPrompt: this.aiVideo3dCameraAiPrompt || '',
       capturedFilePath: this.aiVideo3dCapturedFilePath || null,
@@ -2191,6 +2321,7 @@ export class ProfileComponent implements AfterViewInit, OnDestroy {
 
       this.aiVideo3dCapturedMp4Base64 = null;
       this.aiVideo3dCapturedPreviewUrl = null;
+      this._resetAiVideo3dTrimState(true);
       this.aiVideo3dResultBase64 = null;
       this.aiVideo3dResultPreviewUrl = null;
       this.aiVideo3dStatusText = '';
@@ -2199,6 +2330,8 @@ export class ProfileComponent implements AfterViewInit, OnDestroy {
       if (!saved || typeof saved !== 'object') {
         this.aiVideo3dRefImages = [];
         this.aiVideo3dPrompt = '';
+        this._lastAutoAiVideo3dPrompt = '';
+        this._aiVideo3dPromptVisionKey = '';
         this.aiVideo3dDuration = 5;
         this.aiVideo3dAspectRatio = '16:9';
         this.aiVideo3dResolution = '720p';
@@ -2231,6 +2364,10 @@ export class ProfileComponent implements AfterViewInit, OnDestroy {
             }))
         : [];
       this.aiVideo3dPrompt = typeof saved.prompt === 'string' ? saved.prompt : '';
+      this._lastAutoAiVideo3dPrompt = this._isLegacyAutoAiVideo3dPrompt(this.aiVideo3dPrompt)
+        ? this.aiVideo3dPrompt.trim()
+        : '';
+      this._aiVideo3dPromptVisionKey = '';
       const dur = Number(saved.duration);
       this.aiVideo3dDuration = this.aiVideo3dDurationOptions.includes(dur) ? dur : 5;
       this._aiVideo3dHasSavedDuration = Number.isFinite(dur) && dur > 0;
@@ -2241,6 +2378,19 @@ export class ProfileComponent implements AfterViewInit, OnDestroy {
       this.aiVideo3dShowViewfinder = saved.showViewfinder !== undefined ? !!saved.showViewfinder : true;
       const validCamModes: Array<'keep' | 'path' | 'all' | 'selected'> = ['keep', 'path', 'all', 'selected'];
       this.aiVideo3dCameraMode = validCamModes.includes(saved.cameraMode) ? saved.cameraMode : 'keep';
+      this._aiVideo3dEngineExplicit = !!saved.engineExplicit;
+      this.aiVideo3dEngine = (saved.engine === 'wan_colab' && saved.engineExplicit) ? 'wan_colab' : 'mitom';
+      const validWanModes: Array<'fast_1_3b' | 'turbo_14b' | 'quality_14b'> = ['fast_1_3b', 'turbo_14b', 'quality_14b'];
+      this.aiVideo3dWanMode = validWanModes.includes(saved.wanMode) ? saved.wanMode : 'fast_1_3b';
+      if (this.aiVideo3dEngine === 'wan_colab') {
+        this.aiVideo3dCaptureStyle = saved.captureStyle === 'scene'
+          ? 'scene'
+          : (saved.captureStyle === 'mocap_suit' ? 'mocap_suit' : 'dwpose');
+      } else {
+        this.aiVideo3dCaptureStyle = saved.captureStyle === 'scene' ? 'scene' : 'mocap_suit';
+      }
+      this.aiVideo3dCapturedIsDwpose = !!saved.capturedIsDwpose;
+      this.aiVideo3dCapturedIsMocapSuit = !!saved.capturedIsMocapSuit;
       this.aiVideo3dCameraKeyframes = Array.isArray(saved.cameraKeyframes)
         ? saved.cameraKeyframes.map((kf: any, idx: number) => ({
             id: String(kf?.id || `camkf_${Date.now().toString(36)}_${idx}`),
@@ -2291,6 +2441,15 @@ export class ProfileComponent implements AfterViewInit, OnDestroy {
 
     // Nạp lại file MP4 xem trước từ đĩa (không khóa UI, kiểm tra seq chống race khi bấm chuyển mẫu nhanh)
     await this._reloadAiVideo3dMediaFromDisk(seq, this.aiVideo3dCapturedFilePath, this.aiVideo3dResultFilePath, this.aiVideo3dResultRemoteUrl);
+
+    // Nếu cảnh đang giữ câu prompt ngắn thế hệ cũ và đã có ảnh mẫu đắp lên, tự nâng cấp bằng phân tích Vision AI 1 lần
+    if (
+      seq === this._aiVideo3dRestoreSeq &&
+      this.aiVideo3dRefImages.length > 0 &&
+      this._isLegacyAutoAiVideo3dPrompt(this.aiVideo3dPrompt)
+    ) {
+      void this.generateDetailedAiVideo3dPromptWithVision(false);
+    }
   }
 
   private async _reloadAiVideo3dMediaFromDisk(
@@ -2793,6 +2952,534 @@ Nhiệm vụ: Dựa vào mô tả cú máy của người dùng, hãy thiết k�
     return 'auto';
   }
 
+  private _getAiVideo3dCapturedFileName(): string {
+    const p = String(this.aiVideo3dCapturedFilePath || '').trim();
+    if (p) {
+      const base = p.split(/[\\/]/).pop();
+      if (base) return base;
+    }
+    return 'scene_3d.mp4';
+  }
+
+  private _describeAspectRatioEng(): string {
+    switch (this.aiVideo3dAspectRatio) {
+      case '9:16': return '9:16 vertical aspect ratio';
+      case '3:4': return '3:4 vertical aspect ratio';
+      case '1:1': return '1:1 square aspect ratio';
+      case '4:3': return '4:3 horizontal aspect ratio';
+      default: return '16:9 horizontal widescreen aspect ratio';
+    }
+  }
+
+  /**
+   * Prompt gợi ý tức thời chuyên đắp da thịt 1:1 (KHÔNG mô tả động tác bằng chữ để tránh Omni Flash / Seedance tự bịa):
+   * Chỉ ánh xạ chính xác ngoại hình/trang phục từ ảnh mẫu ("ten-file.png", @Image k) đắp lên mô hình 3D trong @Video 1
+   * và khóa 100% chuyển động, tốc độ, góc máy, zoom trực tiếp từ @Video 1.
+   */
+  buildAiVideo3dSuggestedPrompt(): string {
+    const imgs = this.aiVideo3dRefImages || [];
+    if (imgs.length === 0) return '';
+
+    const visibleProps = this.aiVideo3dSceneProps || [];
+    const videoFileName = this._getAiVideo3dCapturedFileName();
+    const describeSpatialEng = (p: CaptureScenePropInfo): string => {
+      const zone = p.screenZone === 'left' ? 'on the left' : (p.screenZone === 'right' ? 'on the right' : 'in the center');
+      if (p.depthLayer === 'front') return `in the foreground ${zone}`;
+      if (p.depthLayer === 'back') return `in the background ${zone}`;
+      return zone;
+    };
+
+    const subjectParts: string[] = [];
+    const bgParts: string[] = [];
+
+    imgs.forEach((img, idx) => {
+      const tag = `@Image ${idx + 1}`;
+      const rawName = String(img?.name || `ref_${idx + 1}.png`).trim();
+      const stem = rawName.replace(/\.[^.]+$/, '').trim() || `Subject${idx + 1}`;
+
+      if (img.targetKey === 'bg') {
+        bgParts.push(`exact background environment and lighting from "${rawName}" (${tag})`);
+        return;
+      }
+
+      const matchedProp =
+        img.targetKey && img.targetKey !== 'auto'
+          ? visibleProps.find((p) => p.id === img.targetKey)
+          : null;
+
+      if (matchedProp) {
+        const spatial = visibleProps.length > 1 ? ` (${describeSpatialEng(matchedProp)})` : '';
+        if (matchedProp.hasRig) {
+          subjectParts.push(
+            `Replace and fully skin the 3D character "${matchedProp.name}"${spatial} in ${videoFileName} (@Video 1) 1:1 with ${stem} from "${rawName}" (${tag}), preserving exact face, skin/hair details, body build, outfit, fabrics, accessories, and footwear`
+          );
+        } else {
+          subjectParts.push(
+            `Replace and skin the 3D object "${matchedProp.name}"${spatial} in ${videoFileName} (@Video 1) 1:1 with ${stem} from "${rawName}" (${tag}), preserving exact shape, colors, surface material, scale, and occlusion`
+          );
+        }
+      } else {
+        subjectParts.push(
+          `Replace and fully skin the subject in ${videoFileName} (@Video 1) 1:1 with ${stem} from "${rawName}" (${tag}), preserving exact face, hair, outfit, materials, and accessories`
+        );
+      }
+    });
+
+    const activeFxNames = this.aiVideo3dActiveFxNames || [];
+    const fxPart = activeFxNames.length > 0 ? `, preserving active ${activeFxNames.join(', ')} effects from @Video 1` : '';
+    const bgPart = bgParts.length > 0 ? bgParts.join(', ') : 'clean lighting-matched background from @Video 1';
+
+    const lead = subjectParts.length > 0
+      ? `${subjectParts.join('. ')}.`
+      : `Fully skin the 3D scene in ${videoFileName} (@Video 1) with photorealistic materials.`;
+
+    const isMocapSuit = this.aiVideo3dCapturedIsMocapSuit || this.aiVideo3dCaptureStyle === 'mocap_suit';
+    const mocapNote = isMocapSuit
+      ? ' Treat the color-coded 3D motion-capture bands (coral-red/amber right limbs, blue/cyan left limbs), 3D face gaze guides, front chest bar, and dark back spine in @Video 1 strictly as pose and orientation landmarks and completely replace 100% of them with the exact natural appearance of @Image 1.'
+      : '';
+
+    return `${lead} Strictly transfer 100% of every frame's body pose, left/right limb placement, joint angles, head gaze, front/back torso facing, timing, speed, 3D depth occlusion, camera angle, framing, and zoom directly from ${videoFileName} (@Video 1) without inventing or altering any movement.${mocapNote} Keep exact appearance, realistic skin and fabric shading, soft ground shadow${fxPart}, ${bgPart}, and ${this._describeAspectRatioEng()}, with zero raw 3D mannequin texture or guide colors visible.`;
+  }
+
+  /** Nhận diện prompt thế hệ cũ để tự động nâng cấp lên bản đắp da thịt 1:1 */
+  private _isLegacyAutoAiVideo3dPrompt(text: string): boolean {
+    const t = (text || '').trim();
+    if (!t) return false;
+    if (t.length < 380 && /^Đắp ngoại hình và trang phục từ ảnh\s+"/i.test(t) && t.includes('@Video 1')) {
+      return true;
+    }
+    if (/^BẮT BUỘC đắp và thay thế hoàn toàn 100% mô hình nhân vật 3D\s+"/i.test(t) && t.includes('@Video 1')) {
+      return true;
+    }
+    return false;
+  }
+
+  private _canAutoOverwriteAiVideo3dPrompt(): boolean {
+    const current = (this.aiVideo3dPrompt || '').trim();
+    return (
+      !current ||
+      current === this._lastAutoAiVideo3dPrompt ||
+      this._isLegacyAutoAiVideo3dPrompt(current)
+    );
+  }
+
+  private _computeAiVideo3dPromptVisionKey(): string {
+    const imgSig = (this.aiVideo3dRefImages || [])
+      .map((im) => `${im.name}|${im.targetKey}|${(im.dataUrl || '').length}`)
+      .join(';');
+    const camSig = `${this.aiVideo3dCameraMode}|${this.aiVideo3dCapturedHasCameraMotion}|${this.aiVideo3dCaptureStyle}|${this.aiVideo3dCapturedIsMocapSuit}`;
+    return `v4-skin#${imgSig}#${this.aiVideo3dAspectRatio}#${this.aiVideo3dCapturedFilePath || 'live'}#${camSig}`;
+  }
+
+  private _describeCameraTrajectoryEng(): string {
+    const parts: string[] = [];
+    if (this.aiVideo3dCapturedHasCameraMotion && this.aiVideo3dCapturedCameraSummary) {
+      const s = this.aiVideo3dCapturedCameraSummary;
+      if (s !== 'smoothly moves camera viewpoint and framing') {
+        parts.push(s);
+      } else {
+        parts.push('continuous dynamic camera movement, pan/tilt, and zoom matching @Video 1');
+      }
+    } else if (this.aiVideo3dCameraMode === 'path' && this.aiVideo3dCameraKeyframes.length >= 2) {
+      const kfs = this.aiVideo3dCameraKeyframes;
+      let totalYaw = 0;
+      let totalPitch = 0;
+      let minD = Infinity;
+      let maxD = 0;
+      for (let i = 0; i < kfs.length; i++) {
+        const d = Number(kfs[i].distance) || 0;
+        if (d > 0) {
+          if (d < minD) minD = d;
+          if (d > maxD) maxD = d;
+        }
+        if (i > 0) {
+          totalYaw += Math.abs((Number(kfs[i].yaw) || 0) - (Number(kfs[i - 1].yaw) || 0));
+          totalPitch += Math.abs((Number(kfs[i].pitch) || 0) - (Number(kfs[i - 1].pitch) || 0));
+        }
+      }
+      if (totalYaw > 4) parts.push(`orbits smoothly ~${Math.round(totalYaw)} deg horizontally`);
+      if (totalPitch > 3) parts.push(`tilts vertically ~${Math.round(totalPitch)} deg`);
+      const dStart = Number(kfs[0].distance) || 0;
+      const dEnd = Number(kfs[kfs.length - 1].distance) || 0;
+      if (minD > 0 && Number.isFinite(minD) && (maxD - minD) / Math.max(0.5, minD) > 0.06) {
+        if (dEnd < dStart * 0.92) parts.push('zooms IN smoothly closer to the subject');
+        else if (dEnd > dStart * 1.08) parts.push('zooms OUT smoothly to a wider framing');
+        else parts.push('zooms in and out smoothly');
+      }
+      if (parts.length === 0) parts.push(`follows smooth ${kfs.length}-keyframe camera path`);
+    }
+    return parts.length > 0
+      ? `dynamic camera trajectory matching @Video 1 (${parts.join(', ')})`
+      : 'locked camera angle, height, framing, and zoom matching @Video 1';
+  }
+
+  private _downscaleDataUrlForVision(
+    dataUrl: string,
+    maxDim = 768
+  ): Promise<{ base64: string; mimeType: string }> {
+    return new Promise((resolve) => {
+      const fallbackMimeMatch = dataUrl.match(/^data:([^;]+);base64,/);
+      const fallbackMime = fallbackMimeMatch ? fallbackMimeMatch[1] : 'image/jpeg';
+      const fallbackBase64 = dataUrl.includes(',') ? dataUrl.split(',')[1] : dataUrl;
+
+      const img = new Image();
+      img.onload = () => {
+        try {
+          const w = img.naturalWidth || img.width || 512;
+          const h = img.naturalHeight || img.height || 512;
+          const scale = Math.min(1, maxDim / Math.max(w, h));
+          const cw = Math.max(64, Math.round(w * scale));
+          const ch = Math.max(64, Math.round(h * scale));
+          const cv = document.createElement('canvas');
+          cv.width = cw;
+          cv.height = ch;
+          const ctx = cv.getContext('2d');
+          if (!ctx) {
+            resolve({ base64: fallbackBase64, mimeType: fallbackMime });
+            return;
+          }
+          ctx.fillStyle = '#ffffff';
+          ctx.fillRect(0, 0, cw, ch);
+          ctx.drawImage(img, 0, 0, cw, ch);
+          const outUrl = cv.toDataURL('image/jpeg', 0.86);
+          resolve({
+            base64: outUrl.replace(/^data:[^;]+;base64,/, ''),
+            mimeType: 'image/jpeg'
+          });
+        } catch (_) {
+          resolve({ base64: fallbackBase64, mimeType: fallbackMime });
+        }
+      };
+      img.onerror = () => resolve({ base64: fallbackBase64, mimeType: fallbackMime });
+      img.src = dataUrl;
+    });
+  }
+
+  private _extractFramesFromVideoUrl(
+    videoUrl: string,
+    sampleCount = 6,
+    maxDim = 448
+  ): Promise<{ duration: number; frames: Array<{ time: number; base64: string; mimeType: string }> }> {
+    return new Promise((resolve) => {
+      const video = document.createElement('video');
+      video.preload = 'auto';
+      video.muted = true;
+      video.playsInline = true;
+      video.crossOrigin = 'anonymous';
+      video.src = videoUrl;
+
+      let settled = false;
+      const finish = (res: { duration: number; frames: Array<{ time: number; base64: string; mimeType: string }> }) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        try {
+          video.pause();
+          video.removeAttribute('src');
+          video.load();
+        } catch (_) {}
+        resolve(res);
+      };
+
+      const timer = setTimeout(() => finish({ duration: Number(this.aiVideo3dDuration) || 5, frames: [] }), 12000);
+      video.onerror = () => finish({ duration: Number(this.aiVideo3dDuration) || 5, frames: [] });
+
+      video.onloadedmetadata = async () => {
+        try {
+          const rawDur = Number.isFinite(video.duration) && video.duration > 0
+            ? video.duration
+            : (Number(this.aiVideo3dDuration) || 5);
+          const vw = video.videoWidth || 448;
+          const vh = video.videoHeight || 448;
+          const scale = Math.min(1, maxDim / Math.max(vw, vh));
+          const cw = Math.max(64, Math.round(vw * scale));
+          const ch = Math.max(64, Math.round(vh * scale));
+          const cv = document.createElement('canvas');
+          cv.width = cw;
+          cv.height = ch;
+          const ctx = cv.getContext('2d');
+          if (!ctx) {
+            finish({ duration: rawDur, frames: [] });
+            return;
+          }
+
+          const seekTo = (t: number) =>
+            new Promise<void>((resSeek) => {
+              let done = false;
+              const onSeeked = () => {
+                if (done) return;
+                done = true;
+                video.removeEventListener('seeked', onSeeked);
+                resSeek();
+              };
+              video.addEventListener('seeked', onSeeked);
+              setTimeout(onSeeked, 1500);
+              try {
+                video.currentTime = t;
+              } catch (_) {
+                onSeeked();
+              }
+            });
+
+          const count = Math.max(2, Math.min(8, Math.round(sampleCount) || 6));
+          const safeEnd = Math.max(0.08, rawDur - 0.06);
+          const outFrames: Array<{ time: number; base64: string; mimeType: string }> = [];
+          for (let i = 0; i < count; i++) {
+            const ratio = count > 1 ? i / (count - 1) : 0;
+            const t = Math.round(ratio * safeEnd * 100) / 100;
+            await seekTo(t);
+            ctx.drawImage(video, 0, 0, cw, ch);
+            const dataUrl = cv.toDataURL('image/jpeg', 0.85);
+            outFrames.push({
+              time: t,
+              base64: dataUrl.replace(/^data:[^;]+;base64,/, ''),
+              mimeType: 'image/jpeg'
+            });
+          }
+          finish({ duration: Math.round(rawDur * 100) / 100, frames: outFrames });
+        } catch (_) {
+          finish({ duration: Number(this.aiVideo3dDuration) || 5, frames: [] });
+        }
+      };
+    });
+  }
+
+  /**
+   * Phân tích Vision AI chuyên sâu chỉ để ĐẮP DA THỊT 1:1 (Character/Object Skinning):
+   * - Soi trực tiếp từng điểm ảnh của mọi ảnh mẫu (@Image 1..N + tên tệp gốc) để mô tả chính xác tuyệt đối
+   *   khuôn mặt, da/lông, tóc, mắt, vóc dáng, từng món trang phục, chất liệu, phụ kiện, vũ khí/đạo cụ hoặc bối cảnh.
+   * - TUYỆT ĐỐI KHÔNG mô tả động tác hay biên đạo theo mốc giây bằng chữ (tránh Omni Flash / Seedance tự bịa chuyển động),
+   *   chỉ ép bám 100% khung xương, tốc độ, góc máy và zoom trực tiếp từ @Video 1.
+   */
+  async generateDetailedAiVideo3dPromptWithVision(force = false): Promise<boolean> {
+    const imgs = this.aiVideo3dRefImages || [];
+    if (imgs.length === 0) return false;
+    if (!force && !this._canAutoOverwriteAiVideo3dPrompt()) return false;
+
+    const visionKey = this._computeAiVideo3dPromptVisionKey();
+    if (!force && visionKey === this._aiVideo3dPromptVisionKey && (this.aiVideo3dPrompt || '').trim().length > 180) {
+      return true;
+    }
+
+    const seq = ++this._aiVideo3dPromptAiSeq;
+    const baselinePrompt = (this.aiVideo3dPrompt || '').trim();
+    this.aiVideo3dPromptGenerating = true;
+    this.cdr.markForCheck();
+
+    try {
+      const sceneSummary = this._aiVideo3dCapturedSummary || this.refreshAiVideo3dSceneSummary();
+      const visibleProps = sceneSummary.props || this.aiVideo3dSceneProps || [];
+      const activeFxNames = sceneSummary.fxNames || this.aiVideo3dActiveFxNames || [];
+      const videoFileName = this._getAiVideo3dCapturedFileName();
+
+      // 1. Nén sạch từng ảnh mẫu để Vision AI quan sát rõ từng chi tiết da thịt, gương mặt, tóc, trang phục, chất liệu, phụ kiện
+      const preparedRefImgs = await Promise.all(
+        imgs.map(async (img, idx) => {
+          const scaled = await this._downscaleDataUrlForVision(img.dataUrl, 768);
+          const fileName = String(img.name || `ref_${idx + 1}.png`).trim();
+          const stem = fileName.replace(/\.[^.]+$/, '').trim() || `Subject${idx + 1}`;
+          const matchedProp = img.targetKey && img.targetKey !== 'auto' && img.targetKey !== 'bg'
+            ? visibleProps.find((p) => p.id === img.targetKey)
+            : null;
+          const spatial = matchedProp && visibleProps.length > 1
+            ? (matchedProp.depthLayer === 'front' ? 'foreground' : matchedProp.depthLayer === 'back' ? 'background' : 'midground') +
+              `, ${matchedProp.screenZone === 'left' ? 'left side' : matchedProp.screenZone === 'right' ? 'right side' : 'center'}`
+            : '';
+          const roleDesc = img.targetKey === 'bg'
+            ? 'Scene background environment and lighting'
+            : matchedProp
+              ? (matchedProp.hasRig
+                  ? `3D mannequin "${matchedProp.name}"${spatial ? ` (${spatial})` : ''}`
+                  : `3D prop/object "${matchedProp.name}"${spatial ? ` (${spatial})` : ''}`)
+              : 'Main 3D subject in @Video 1';
+          return {
+            tag: `@Image ${idx + 1}`,
+            fileName,
+            stem,
+            roleDesc,
+            isBg: img.targetKey === 'bg',
+            base64: scaled.base64,
+            mimeType: scaled.mimeType
+          };
+        })
+      );
+      if (seq !== this._aiVideo3dPromptAiSeq) return false;
+
+      // 2. Lấy duy nhất 1 ảnh khung hình tĩnh đại diện (CHỈ để biết cỡ cảnh & tông nền, KHÔNG trích chuỗi chuyển động)
+      let framingSnap: { base64: string; mimeType: string } | null = null;
+      if (this.aiVideo3dCapturedPreviewUrl) {
+        const extracted = await this._extractFramesFromVideoUrl(this.aiVideo3dCapturedPreviewUrl, 2, 384);
+        if (extracted.frames.length > 0) {
+          framingSnap = { base64: extracted.frames[0].base64, mimeType: extracted.frames[0].mimeType };
+        }
+      }
+      if (!framingSnap) {
+        const snap = this.sceneService.captureSceneSnapshotBase64(384);
+        if (snap?.base64) {
+          framingSnap = { base64: snap.base64, mimeType: snap.mimeType };
+        }
+      }
+      if (seq !== this._aiVideo3dPromptAiSeq) return false;
+
+      const aspectEng = this._describeAspectRatioEng();
+      const imageManifest = preparedRefImgs
+        .map((r, i) => `- Attachment #${i + 1}: Reference image "${r.fileName}" (handle: ${r.stem}, tag: ${r.tag}) -> Skin onto: ${r.roleDesc}`)
+        .join('\n');
+      const framingManifest = framingSnap
+        ? `- Attachment #${preparedRefImgs.length + 1}: Single layout reference frame from "${videoFileName}" (@Video 1) ONLY for framing scale (full body / medium / close-up) and background tone — DO NOT describe any pose or action from it.`
+        : '';
+
+      const isMocapSuit = this.aiVideo3dCapturedIsMocapSuit || this.aiVideo3dCaptureStyle === 'mocap_suit';
+      const mocapGuideMeta = isMocapSuit
+        ? '\n- Reference video visual cue: @Video 1 uses a color-coded 3D Motion-Control mannequin (coral-red/amber right limbs, blue/cyan left limbs, 3D nose/eye gaze markers, white front chest bar, dark back spine/belt) purely for 1:1 left/right limb and front/back orientation accuracy — explicitly instruct the video model to follow those pose/orientation guides strictly while completely replacing 100% of the mannequin and all colored bands/markers with @Image 1 so ZERO guide colors leak into the output.'
+        : '';
+
+      const visionPrompt = `You are a precision 1:1 Video-to-Video Character & Object Skinning Prompt Writer for Kling Motion Control, Seedance 2.0/2.5, and Omni Flash.
+
+ATTACHED VISUAL INPUTS:
+${imageManifest}
+${framingManifest}
+
+SCENE METADATA FOR "${videoFileName}" (@Video 1):
+- Aspect ratio: ${aspectEng}
+- Active environmental FX: ${activeFxNames.length > 0 ? activeFxNames.join(', ') : 'None'}${mocapGuideMeta}
+
+CRITICAL RULE — ZERO MOTION / ACTION DESCRIPTIONS:
+- DO NOT describe ANY body movements, actions, dance steps, hops, squats, turns, arm swings, head turns, walking, jumping, or timestamps (NO "At 0:00...", NO choreography narration!).
+- Describing motion in text causes Omni Flash / Seedance to hallucinate and drift away from @Video 1.
+- The ONLY job of this prompt is 100% EXACT VISUAL SKINNING ("re-skinning / dressing the 3D mannequin with the exact flesh, face, hair, clothing, textures, and props from @Image k") while locking 100% of every frame's pose, motion, speed, camera angle, framing, and zoom strictly to ${videoFileName} (@Video 1).
+
+STRICT FORMAT (ONE crisp plain-text English paragraph, 420–720 characters; NO markdown, NO asterisks **, NO bullet points, NO quotes around the output):
+1. SKINNING IDENTITY: Introduce each mapped character/object using its exact filename and @Image k tag (e.g., \`Replace and fully skin the 3D character in ${videoFileName} (@Video 1) 1:1 with ${preparedRefImgs[0]?.stem || 'the character'} from "${preparedRefImgs[0]?.fileName || 'ref.png'}" (@Image 1)\`), then vividly list EVERY concrete visual detail visible in @Image k: species/gender/style, face, eyes, skin/fur texture, hairstyle & color, body proportions, every clothing/armor layer, exact colors, patterns, fabrics/materials, accessories, footwear, and any held item/weapon. (For multi-prop or background images, map each @Image k cleanly to its exact foreground/background position or scene environment.)
+2. PURE VIDEO MOTION & CAMERA LOCK (1 concise sentence, zero specific actions): Strictly lock 100% of every frame's exact body pose, limb positions, motion timing, speed, 3D depth occlusion, camera angle, framing, and zoom directly to ${videoFileName} (@Video 1) with zero added or altered movement.
+3. VISUAL CONSISTENCY ANCHOR: \`Keep ...\` repeating the 4–6 key signature visual anchors from @Image 1..${preparedRefImgs.length}, realistic skin/fabric shading, soft ground shadow, ${activeFxNames.length > 0 ? `active ${activeFxNames.join(', ')} FX, ` : ''}clean background (or exact background from the bg @Image k), observed shot framing (e.g. full body framing / medium framing), and ${aspectEng}, leaving zero raw 3D mannequin texture visible.
+
+OUTPUT ONLY THE FINAL PROMPT PARAGRAPH.`;
+
+      const parts: any[] = [{ text: visionPrompt }];
+      for (const r of preparedRefImgs) {
+        parts.push({ inlineData: { mimeType: r.mimeType, data: r.base64 } });
+      }
+      if (framingSnap) {
+        parts.push({ inlineData: { mimeType: framingSnap.mimeType, data: framingSnap.base64 } });
+      }
+
+      const aiRes: any = await this.genaiService.generateContent({
+        model: 'gemini-3.8-flash',
+        contents: [{ role: 'user', parts }],
+        config: {
+          skipTTS: true,
+          disableThinking: true,
+          temperature: 0.12
+        } as any
+      });
+      if (seq !== this._aiVideo3dPromptAiSeq) return false;
+
+      let rawReply =
+        aiRes?.text ||
+        aiRes?.candidates?.[0]?.content?.parts?.map((p: any) => p?.text || '').join('') ||
+        '';
+      rawReply = String(rawReply || '')
+        .replace(/^```[\w-]*\s*/i, '')
+        .replace(/\s*```$/i, '')
+        .replace(/\*\*/g, '')
+        .replace(/^["'“”]+|["'“”]+$/g, '')
+        .replace(/\s*\n+\s*/g, ' ')
+        .trim();
+
+      if (!rawReply || rawReply.length < 70) {
+        throw new Error('AI Vision không trả về mô tả hợp lệ.');
+      }
+
+      // Bảo đảm mọi tên tệp ảnh, thẻ @Image k và @Video 1 đều có mặt đầy đủ
+      const missingRefs = preparedRefImgs.filter(
+        (r) => !rawReply.includes(r.tag) || !rawReply.includes(r.fileName)
+      );
+      if (missingRefs.length > 0 || !rawReply.includes('@Video 1')) {
+        const refPrefix = missingRefs
+          .map((r) => `${r.stem} ("${r.fileName}", ${r.tag})`)
+          .join(', ');
+        rawReply = `${refPrefix ? refPrefix + ': ' : ''}${rawReply}${rawReply.includes('@Video 1') ? '' : ` Strictly follow 100% of every frame's pose, motion, speed, camera angle, and zoom from ${videoFileName} (@Video 1) without altering any movement.`}`;
+      }
+
+      // Nếu không phải ép ghi đè (force=false), kiểm tra xem người dùng có vừa tự gõ tay trong lúc chờ AI hay không
+      const currentNow = (this.aiVideo3dPrompt || '').trim();
+      const userEditedWhileWaiting =
+        !force &&
+        currentNow !== '' &&
+        currentNow !== baselinePrompt &&
+        currentNow !== this._lastAutoAiVideo3dPrompt &&
+        !this._isLegacyAutoAiVideo3dPrompt(currentNow);
+      if (userEditedWhileWaiting) {
+        return false;
+      }
+
+      this.aiVideo3dPrompt = rawReply;
+      this._lastAutoAiVideo3dPrompt = rawReply;
+      this._aiVideo3dPromptVisionKey = visionKey;
+      this.scheduleSaveAiVideo3dState(true);
+      this.cdr.markForCheck();
+      if (force) {
+        this.toastr.success(
+          `Đã phân tích ${preparedRefImgs.length} ảnh mẫu để tạo prompt đắp da thịt 1:1 cho @Video 1!`,
+          'AI Tạo Prompt'
+        );
+      }
+      return true;
+    } catch (err: any) {
+      console.warn('[AI Video 3D] Vision prompt analysis fallback:', err);
+      if (seq === this._aiVideo3dPromptAiSeq) {
+        if (force || this._canAutoOverwriteAiVideo3dPrompt()) {
+          const fallback = this.buildAiVideo3dSuggestedPrompt();
+          if (fallback) {
+            this.aiVideo3dPrompt = fallback;
+            this._lastAutoAiVideo3dPrompt = fallback;
+            this.scheduleSaveAiVideo3dState();
+          }
+        }
+        if (force) {
+          this.toastr.warning(
+            'Không thể gọi Vision AI phân tích ảnh mẫu lúc này, đã dùng mẫu prompt đắp da thịt 1:1 thay thế.',
+            'AI Tạo Prompt'
+          );
+        }
+      }
+      return false;
+    } finally {
+      if (seq === this._aiVideo3dPromptAiSeq) {
+        this.aiVideo3dPromptGenerating = false;
+        this.cdr.markForCheck();
+      }
+    }
+  }
+
+  /** Cập nhật câu prompt gợi ý khi thêm/gỡ/đổi mục tiêu ảnh mẫu (không ghi đè nếu người dùng đã tự sửa tay) */
+  private _syncAutoAiVideo3dPrompt(force = false, triggerVision = true): void {
+    const canOverwrite = force || this._canAutoOverwriteAiVideo3dPrompt();
+    if (!canOverwrite) return;
+
+    const suggested = this.buildAiVideo3dSuggestedPrompt();
+    this.aiVideo3dPrompt = suggested;
+    this._lastAutoAiVideo3dPrompt = suggested;
+    this._aiVideo3dPromptVisionKey = '';
+
+    if (triggerVision && (this.aiVideo3dRefImages || []).length > 0 && !this.aiVideo3dCapturing) {
+      void this.generateDetailedAiVideo3dPromptWithVision(force);
+    }
+  }
+
+  applySuggestedAiVideo3dPrompt(): void {
+    if (this.aiVideo3dPromptGenerating) return;
+    if ((this.aiVideo3dRefImages || []).length === 0) return;
+    void this.generateDetailedAiVideo3dPromptWithVision(true);
+  }
+
+  onAiVideo3dRefTargetChanged(): void {
+    this._syncAutoAiVideo3dPrompt(false, true);
+    this.scheduleSaveAiVideo3dState();
+    this.cdr.markForCheck();
+  }
+
   private _addAiVideo3dRefFile(file: File): void {
     if (this.aiVideo3dRefImages.length >= 4) {
       this.toastr.warning('Tối đa 4 ảnh tham chiếu đồ vật / nhân vật / bối cảnh.', 'AI Video 3D');
@@ -2810,6 +3497,7 @@ Nhiệm vụ: Dựa vào mô tả cú máy của người dùng, hãy thiết k�
           mimeType: mimeMatch ? mimeMatch[1] : (file.type || 'image/png'),
           targetKey: this._pickDefaultRefTargetKey()
         });
+        this._syncAutoAiVideo3dPrompt(false, true);
         this.scheduleSaveAiVideo3dState(true);
         this.cdr.markForCheck();
       }
@@ -2820,6 +3508,7 @@ Nhiệm vụ: Dựa vào mô tả cú máy của người dùng, hãy thiết k�
   removeAiVideo3dRefImage(idx: number): void {
     if (idx < 0 || idx >= this.aiVideo3dRefImages.length) return;
     this.aiVideo3dRefImages.splice(idx, 1);
+    this._syncAutoAiVideo3dPrompt(false, this.aiVideo3dRefImages.length > 0);
     this.scheduleSaveAiVideo3dState(true);
     this.cdr.markForCheck();
   }
@@ -2831,28 +3520,448 @@ Nhiệm vụ: Dựa vào mô tả cú máy của người dùng, hãy thiết k�
     this.aiVideo3dCapturedMp4Base64 = null;
     this.aiVideo3dCapturedPreviewUrl = null;
     this.aiVideo3dCapturedFilePath = null;
+    this.aiVideo3dCapturedIsDwpose = false;
     this._aiVideo3dCapturedSummary = null;
     this.aiVideo3dCapturedHasCameraMotion = false;
     this.aiVideo3dCapturedCameraSummary = '';
+    this._resetAiVideo3dTrimState(true);
     if (!silent) {
       this.scheduleSaveAiVideo3dState(true);
     }
     this.cdr.markForCheck();
   }
 
+  private _resetAiVideo3dTrimState(clearBackup = false): void {
+    this.aiVideo3dTrimDuration = 0;
+    this.aiVideo3dTrimStart = 0;
+    this.aiVideo3dTrimEnd = 0;
+    this.aiVideo3dTrimCurrentTime = 0;
+    this.aiVideo3dTrimPlaying = false;
+    if (clearBackup) {
+      this._aiVideo3dTrimBackup = null;
+    }
+  }
+
+  get aiVideo3dTrimSelectedDuration(): number {
+    return Math.max(0, Math.round((this.aiVideo3dTrimEnd - this.aiVideo3dTrimStart) * 10) / 10);
+  }
+
+  get aiVideo3dTrimHasChanges(): boolean {
+    return (
+      this.aiVideo3dTrimDuration > 0.3 &&
+      (this.aiVideo3dTrimStart > 0.05 || this.aiVideo3dTrimEnd < this.aiVideo3dTrimDuration - 0.05)
+    );
+  }
+
+  get aiVideo3dTrimStartPct(): number {
+    if (this.aiVideo3dTrimDuration <= 0) return 0;
+    return Math.max(0, Math.min(100, (this.aiVideo3dTrimStart / this.aiVideo3dTrimDuration) * 100));
+  }
+
+  get aiVideo3dTrimEndPct(): number {
+    if (this.aiVideo3dTrimDuration <= 0) return 100;
+    return Math.max(0, Math.min(100, (this.aiVideo3dTrimEnd / this.aiVideo3dTrimDuration) * 100));
+  }
+
+  get aiVideo3dTrimPlayheadPct(): number {
+    if (this.aiVideo3dTrimDuration <= 0) return 0;
+    return Math.max(0, Math.min(100, (this.aiVideo3dTrimCurrentTime / this.aiVideo3dTrimDuration) * 100));
+  }
+
+  get aiVideo3dCanRestoreUntrimmed(): boolean {
+    return Boolean(this._aiVideo3dTrimBackup);
+  }
+
+  formatAiVideo3dTrimTime(sec: number): string {
+    const safe = Math.max(0, Number(sec) || 0);
+    const mins = Math.floor(safe / 60);
+    const rem = safe - mins * 60;
+    const whole = Math.floor(rem);
+    const tenth = Math.floor((rem - whole) * 10 + 1e-6);
+    return `${mins}:${String(whole).padStart(2, '0')}.${tenth}`;
+  }
+
+  onAiVideo3dCapturedMetadata(ev: Event): void {
+    const video = ev.target as HTMLVideoElement | null;
+    if (!video || !Number.isFinite(video.duration) || video.duration <= 0) return;
+    const dur = Math.round(video.duration * 10) / 10;
+    this.aiVideo3dTrimDuration = dur;
+    this.aiVideo3dTrimStart = 0;
+    this.aiVideo3dTrimEnd = dur;
+    this.aiVideo3dTrimCurrentTime = 0;
+    this.cdr.markForCheck();
+  }
+
+  onAiVideo3dCapturedTimeUpdate(ev: Event): void {
+    const video = ev.target as HTMLVideoElement | null;
+    if (!video) return;
+    const t = Number(video.currentTime) || 0;
+    this.aiVideo3dTrimCurrentTime = t;
+    if (this.aiVideo3dTrimHasChanges && !video.paused) {
+      if (t >= this.aiVideo3dTrimEnd - 0.03 || t < this.aiVideo3dTrimStart - 0.08) {
+        try { video.currentTime = this.aiVideo3dTrimStart; } catch (_) {}
+        this.aiVideo3dTrimCurrentTime = this.aiVideo3dTrimStart;
+      }
+    }
+    this.cdr.markForCheck();
+  }
+
+  onAiVideo3dCapturedPlayState(playing: boolean): void {
+    this.aiVideo3dTrimPlaying = playing;
+    const video = this.aiVideo3dCapturedVideoRef?.nativeElement;
+    if (playing && video && this.aiVideo3dTrimHasChanges) {
+      if (video.currentTime < this.aiVideo3dTrimStart || video.currentTime >= this.aiVideo3dTrimEnd - 0.05) {
+        try { video.currentTime = this.aiVideo3dTrimStart; } catch (_) {}
+      }
+    }
+    this.cdr.markForCheck();
+  }
+
+  onAiVideo3dTrimStartChange(rawVal: number | string): void {
+    const dur = this.aiVideo3dTrimDuration;
+    if (dur <= 0) return;
+    const minGap = Math.min(0.4, dur * 0.5);
+    const num = Number(rawVal);
+    const clamped = Number.isFinite(num)
+      ? Math.max(0, Math.min(Math.max(0, this.aiVideo3dTrimEnd - minGap), num))
+      : 0;
+    this.aiVideo3dTrimStart = Math.round(clamped * 10) / 10;
+    const video = this.aiVideo3dCapturedVideoRef?.nativeElement;
+    if (video) {
+      try {
+        video.pause();
+        video.currentTime = this.aiVideo3dTrimStart;
+      } catch (_) {}
+      this.aiVideo3dTrimCurrentTime = this.aiVideo3dTrimStart;
+    }
+    this.cdr.markForCheck();
+  }
+
+  onAiVideo3dTrimEndChange(rawVal: number | string): void {
+    const dur = this.aiVideo3dTrimDuration;
+    if (dur <= 0) return;
+    const minGap = Math.min(0.4, dur * 0.5);
+    const num = Number(rawVal);
+    const clamped = Number.isFinite(num)
+      ? Math.min(dur, Math.max(Math.min(dur, this.aiVideo3dTrimStart + minGap), num))
+      : dur;
+    this.aiVideo3dTrimEnd = Math.round(clamped * 10) / 10;
+    const video = this.aiVideo3dCapturedVideoRef?.nativeElement;
+    if (video) {
+      try {
+        video.pause();
+        video.currentTime = Math.max(0, this.aiVideo3dTrimEnd - 0.02);
+      } catch (_) {}
+      this.aiVideo3dTrimCurrentTime = this.aiVideo3dTrimEnd;
+    }
+    this.cdr.markForCheck();
+  }
+
+  setAiVideo3dTrimMarkFromPlayhead(edge: 'start' | 'end'): void {
+    const video = this.aiVideo3dCapturedVideoRef?.nativeElement;
+    const t = video ? Number(video.currentTime) || 0 : this.aiVideo3dTrimCurrentTime;
+    if (edge === 'start') {
+      this.onAiVideo3dTrimStartChange(t);
+    } else {
+      this.onAiVideo3dTrimEndChange(t);
+    }
+  }
+
+  toggleAiVideo3dTrimPreview(): void {
+    const video = this.aiVideo3dCapturedVideoRef?.nativeElement;
+    if (!video) return;
+    if (!video.paused) {
+      video.pause();
+      return;
+    }
+    try {
+      video.currentTime = this.aiVideo3dTrimStart;
+      void video.play();
+    } catch (_) {}
+  }
+
+  resetAiVideo3dTrimRange(): void {
+    this.aiVideo3dTrimStart = 0;
+    this.aiVideo3dTrimEnd = this.aiVideo3dTrimDuration;
+    const video = this.aiVideo3dCapturedVideoRef?.nativeElement;
+    if (video) {
+      try {
+        video.pause();
+        video.currentTime = 0;
+      } catch (_) {}
+      this.aiVideo3dTrimCurrentTime = 0;
+    }
+    this.cdr.markForCheck();
+  }
+
+  private _trimVideoClientSideFallback(
+    sourceUrl: string,
+    startSec: number,
+    endSec: number
+  ): Promise<ArrayBuffer> {
+    return new Promise((resolve, reject) => {
+      const video = document.createElement('video');
+      video.src = sourceUrl;
+      video.muted = true;
+      video.playsInline = true;
+      video.preload = 'auto';
+
+      let recorder: MediaRecorder | null = null;
+      let rafId = 0;
+      let finished = false;
+      const cleanup = () => {
+        if (rafId) cancelAnimationFrame(rafId);
+        try { video.pause(); video.removeAttribute('src'); video.load(); } catch (_) {}
+      };
+      const fail = (err: Error) => {
+        if (finished) return;
+        finished = true;
+        cleanup();
+        reject(err);
+      };
+
+      video.onerror = () => fail(new Error('Không thể đọc video nguồn để cắt.'));
+      video.onloadedmetadata = async () => {
+        try {
+          const vw = video.videoWidth || 720;
+          const vh = video.videoHeight || 1280;
+          const cv = document.createElement('canvas');
+          cv.width = vw;
+          cv.height = vh;
+          const ctx = cv.getContext('2d');
+          if (!ctx) throw new Error('Không tạo được canvas cắt video.');
+
+          await new Promise<void>((resSeek) => {
+            const onSeeked = () => {
+              video.removeEventListener('seeked', onSeeked);
+              resSeek();
+            };
+            video.addEventListener('seeked', onSeeked);
+            setTimeout(onSeeked, 1200);
+            video.currentTime = startSec;
+          });
+
+          const stream = (cv as any).captureStream(24);
+          const mimeType = MediaRecorder.isTypeSupported('video/webm;codecs=vp9')
+            ? 'video/webm;codecs=vp9'
+            : (MediaRecorder.isTypeSupported('video/webm;codecs=vp8') ? 'video/webm;codecs=vp8' : 'video/webm');
+          const chunks: Blob[] = [];
+          recorder = new MediaRecorder(stream, { mimeType, videoBitsPerSecond: 6_000_000 });
+          recorder.ondataavailable = (e: any) => {
+            if (e?.data && e.data.size > 0) chunks.push(e.data);
+          };
+          const stopped = new Promise<void>((resStop) => {
+            if (recorder) recorder.onstop = () => resStop();
+            else resStop();
+          });
+
+          const drawLoop = () => {
+            if (finished) return;
+            ctx.drawImage(video, 0, 0, vw, vh);
+            if (video.currentTime >= endSec - 0.02 || video.ended) {
+              try { video.pause(); } catch (_) {}
+              if (recorder && recorder.state !== 'inactive') {
+                try { recorder.stop(); } catch (_) {}
+              }
+              return;
+            }
+            rafId = requestAnimationFrame(drawLoop);
+          };
+
+          ctx.drawImage(video, 0, 0, vw, vh);
+          recorder.start(120);
+          await video.play();
+          rafId = requestAnimationFrame(drawLoop);
+
+          const safetyMs = Math.max(2000, Math.round((endSec - startSec) * 1000) + 1800);
+          const safetyTimer = setTimeout(() => {
+            if (recorder && recorder.state !== 'inactive') {
+              try { recorder.stop(); } catch (_) {}
+            }
+          }, safetyMs);
+
+          await stopped;
+          clearTimeout(safetyTimer);
+          finished = true;
+          cleanup();
+          const blob = new Blob(chunks, { type: mimeType });
+          if (blob.size < 512) throw new Error('Dữ liệu video sau khi cắt quá nhỏ.');
+          resolve(await blob.arrayBuffer());
+        } catch (err: any) {
+          fail(err instanceof Error ? err : new Error(String(err)));
+        }
+      };
+    });
+  }
+
+  async applyTrimCaptured3dVideo(): Promise<void> {
+    if (this.aiVideo3dTrimBusy || this.aiVideo3dCapturing || this.aiVideo3dGenerating) return;
+    if (!this.aiVideo3dCapturedPreviewUrl || !this.aiVideo3dCapturedMp4Base64) return;
+    if (!this.aiVideo3dTrimHasChanges) {
+      this.toastr.info('Hãy kéo thanh đầu hoặc cuối để chọn đoạn muốn cắt.', 'Cắt Video 3D');
+      return;
+    }
+
+    const startSec = Math.max(0, Math.round(this.aiVideo3dTrimStart * 100) / 100);
+    const endSec = Math.min(this.aiVideo3dTrimDuration, Math.round(this.aiVideo3dTrimEnd * 100) / 100);
+    const trimDur = Math.round((endSec - startSec) * 100) / 100;
+    if (trimDur < 0.4) {
+      this.toastr.warning('Đoạn video sau khi cắt cần dài tối thiểu 0.4 giây.', 'Cắt Video 3D');
+      return;
+    }
+
+    const electronWin = typeof window !== 'undefined' ? (window as any) : null;
+    const videoEl = this.aiVideo3dCapturedVideoRef?.nativeElement;
+    if (videoEl) {
+      try { videoEl.pause(); } catch (_) {}
+    }
+
+    // Lưu bản gốc chưa cắt để khôi phục 1 chạm nếu cần
+    if (!this._aiVideo3dTrimBackup && this.aiVideo3dCapturedMp4Base64) {
+      this._aiVideo3dTrimBackup = {
+        base64: this.aiVideo3dCapturedMp4Base64,
+        filePath: this.aiVideo3dCapturedFilePath
+      };
+    }
+
+    this.aiVideo3dTrimBusy = true;
+    this.aiVideo3dStatusText = `Đang cắt video 3D (${this.formatAiVideo3dTrimTime(startSec)} -> ${this.formatAiVideo3dTrimTime(endSec)})...`;
+    this.cdr.markForCheck();
+
+    try {
+      let outBase64 = '';
+      let outFilePath: string | null = null;
+
+      // Ưu tiên 1: IPC exports:trim-mp4 chuyên dụng (FFmpeg cắt chuẩn khung hình mọi độ dài)
+      if (electronWin?.electron?.trimExportMp4) {
+        try {
+          const res = await electronWin.electron.trimExportMp4(this.username || 'admin', {
+            filePath: this.aiVideo3dCapturedFilePath,
+            base64: this.aiVideo3dCapturedMp4Base64,
+            startSec,
+            endSec
+          });
+          if (res?.success && res.base64) {
+            outBase64 = res.base64;
+            outFilePath = res.filePath || null;
+          } else if (res?.error && !/No handler registered/i.test(String(res.error))) {
+            throw new Error(res.error);
+          }
+        } catch (ipcErr: any) {
+          if (!/No handler registered|is not a function/i.test(String(ipcErr?.message || ipcErr))) {
+            throw ipcErr;
+          }
+        }
+      }
+
+      // Dự phòng 2: Kênh trim-video sẵn có trên Electron đang chạy (khi đoạn cắt <= 10s và chưa khởi động lại Electron)
+      if (!outBase64 && trimDur <= 10 && this.aiVideo3dCapturedFilePath && electronWin?.electron?.invoke && electronWin?.electron?.readFileBase64) {
+        const res = await electronWin.electron.invoke('trim-video', {
+          videoUrl: this.aiVideo3dCapturedFilePath,
+          trimStart: startSec,
+          duration: trimDur
+        });
+        if (res?.success && res.path) {
+          const readRes = await electronWin.electron.readFileBase64(res.path);
+          if (readRes?.success && readRes.base64) {
+            outBase64 = readRes.base64;
+            outFilePath = res.path;
+          }
+        }
+      }
+
+      // Dự phòng 3: Cắt trực tiếp trên client + chuyển MP4 qua convertExportWebmToMp4 đang chạy sẵn
+      if (!outBase64 && electronWin?.electron?.convertExportWebmToMp4) {
+        const arrBuf = await this._trimVideoClientSideFallback(this.aiVideo3dCapturedPreviewUrl, startSec, endSec);
+        const conv = await electronWin.electron.convertExportWebmToMp4(
+          this.username || 'admin',
+          arrBuf,
+          this.aiVideo3dAspectRatio,
+          trimDur
+        );
+        if (conv?.success && conv.base64) {
+          outBase64 = conv.base64;
+          outFilePath = conv.filePath || null;
+        }
+      }
+
+      if (!outBase64) {
+        throw new Error('Không thể cắt video MP4. Hãy thử khởi động lại ứng dụng Desktop có FFmpeg.');
+      }
+
+      if (this.aiVideo3dCapturedPreviewUrl && this.aiVideo3dCapturedPreviewUrl.startsWith('blob:')) {
+        try { URL.revokeObjectURL(this.aiVideo3dCapturedPreviewUrl); } catch (_) {}
+      }
+      const bin = atob(outBase64);
+      const u8 = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
+      const mp4Blob = new Blob([u8], { type: 'video/mp4' });
+
+      this.aiVideo3dCapturedMp4Base64 = outBase64;
+      this.aiVideo3dCapturedPreviewUrl = URL.createObjectURL(mp4Blob);
+      this.aiVideo3dCapturedFilePath = outFilePath;
+      this._resetAiVideo3dTrimState(false);
+      this._aiVideo3dPromptVisionKey = '';
+      this.aiVideo3dStatusText = '';
+      this.scheduleSaveAiVideo3dState(true);
+      this.cdr.markForCheck();
+
+      this.toastr.success(
+        `Đã cắt video 3D còn ${trimDur.toFixed(1)}s (${this.formatAiVideo3dTrimTime(startSec)} → ${this.formatAiVideo3dTrimTime(endSec)})!`,
+        'Cắt Video 3D'
+      );
+
+      if (this.aiVideo3dRefImages.length > 0 && this._canAutoOverwriteAiVideo3dPrompt()) {
+        void this.generateDetailedAiVideo3dPromptWithVision(false);
+      }
+    } catch (err: any) {
+      console.error('[Profile] applyTrimCaptured3dVideo error:', err);
+      this.toastr.error(err?.message || 'Lỗi khi cắt đầu/cuối video 3D.', 'Cắt Video 3D');
+    } finally {
+      this.aiVideo3dTrimBusy = false;
+      if (this.aiVideo3dStatusText.startsWith('Đang cắt video 3D')) {
+        this.aiVideo3dStatusText = '';
+      }
+      this.cdr.markForCheck();
+    }
+  }
+
+  restoreUntrimmedCaptured3dVideo(): void {
+    if (!this._aiVideo3dTrimBackup || this.aiVideo3dTrimBusy) return;
+    const backup = this._aiVideo3dTrimBackup;
+    this._aiVideo3dTrimBackup = null;
+
+    if (this.aiVideo3dCapturedPreviewUrl && this.aiVideo3dCapturedPreviewUrl.startsWith('blob:')) {
+      try { URL.revokeObjectURL(this.aiVideo3dCapturedPreviewUrl); } catch (_) {}
+    }
+    const bin = atob(backup.base64);
+    const u8 = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
+    const mp4Blob = new Blob([u8], { type: 'video/mp4' });
+
+    this.aiVideo3dCapturedMp4Base64 = backup.base64;
+    this.aiVideo3dCapturedPreviewUrl = URL.createObjectURL(mp4Blob);
+    this.aiVideo3dCapturedFilePath = backup.filePath;
+    this._resetAiVideo3dTrimState(true);
+    this._aiVideo3dPromptVisionKey = '';
+    this.scheduleSaveAiVideo3dState(true);
+    this.cdr.markForCheck();
+    this.toastr.info('Đã khôi phục bản video 3D gốc trước khi cắt.', 'Cắt Video 3D');
+  }
+
   downloadCaptured3dMotionVideo(): void {
     if (!this.aiVideo3dCapturedPreviewUrl) return;
     const a = document.createElement('a');
     a.href = this.aiVideo3dCapturedPreviewUrl;
-    a.download = `scene_3d_${Date.now()}.mp4`;
+    a.download = `${this.aiVideo3dCapturedIsDwpose ? 'dwpose_3d' : 'scene_3d'}_${Date.now()}.mp4`;
     a.click();
   }
 
   /**
-   * Ghi trực tiếp toàn bộ cảnh 3D (một hoặc nhiều đồ vật + bóng đổ + hiệu ứng FX tuyết/hạt...) trên Canvas
+   * Ghi trực tiếp toàn bộ cảnh 3D (hoặc khung xương 2D DWPose/OpenPose chiếu chuẩn 1:1 từ bộ xương 3D PlayCanvas)
    * theo đúng thời lượng và tỷ lệ khung hình, đồng bộ tất cả timeline về t=0 rồi chuyển sang H.264 MP4 qua FFmpeg.
    */
-  async capture3dMotionVideo(): Promise<string | null> {
+  async capture3dMotionVideo(forceStyle?: 'mocap_suit' | 'scene' | 'dwpose'): Promise<string | null> {
     if (this.aiVideo3dCapturing) return null;
     const canvas = this.canvasRef?.nativeElement;
     if (!canvas || !(canvas as any).captureStream || typeof MediaRecorder === 'undefined') {
@@ -2865,34 +3974,50 @@ Nhiệm vụ: Dựa vào mô tả cú máy của người dùng, hãy thiết k�
       return null;
     }
 
-    // Seedance 2.0/2.5 Video Editing hỗ trợ video đầu vào 4..30 giây
+    const effectiveStyle: 'mocap_suit' | 'scene' | 'dwpose' = forceStyle || this.aiVideo3dCaptureStyle || 'mocap_suit';
+    const isDwposeCapture = effectiveStyle === 'dwpose';
+    const isMocapSuitCapture = effectiveStyle === 'mocap_suit';
+    if (isDwposeCapture && !this.sceneService.getFirstRiggedPropId()) {
+      this.toastr.warning('Cần ít nhất 1 nhân vật 3D có bộ xương đang hiển thị để ghi khung xương DWPose 3D.', 'Khung xương DWPose 3D');
+      return null;
+    }
+
     const durSec = Math.max(4, Math.min(30, Number(this.aiVideo3dDuration) || 5));
     this.stopCameraPathPreview(false);
     this.aiVideo3dCapturing = true;
     this.aiVideo3dCaptureSec = 0;
-    this.aiVideo3dStatusText = `Đang ghi cảnh 3D (0/${durSec}s)...`;
+    this.aiVideo3dStatusText = isDwposeCapture
+      ? `Đang ghi khung xương DWPose 3D (0/${durSec}s)...`
+      : (isMocapSuitCapture
+          ? `Đang ghi MoCap 3D phân vùng khớp (0/${durSec}s)...`
+          : `Đang ghi cảnh 3D (0/${durSec}s)...`);
     this.cdr.markForCheck();
 
     const initialSummary = this.refreshAiVideo3dSceneSummary();
     const hasActiveFx = initialSummary.fxNames.length > 0;
 
-    // Lưu góc camera + ánh sáng hiện tại để phục hồi nguyên vẹn ngay sau khi ghi xong
+    // Lưu góc camera + ánh sáng + trạng thái MoCap 3D hiện tại để phục hồi nguyên vẹn ngay sau khi ghi xong
     const useCameraPath = this.aiVideo3dCameraMode === 'path' && this.aiVideo3dCameraKeyframes.length >= 2;
     const shouldAutoFrame = this.aiVideo3dCameraMode === 'all' || this.aiVideo3dCameraMode === 'selected';
     const prevCameraSnap = this.sceneService.getCameraSnapshot();
     const prevLighting = this.sceneService.getStudioLighting();
-    const shouldTempHideGrid = this.aiVideo3dHideGrid && prevLighting.showGrid;
+    const prevMocapEnabled = this.sceneService.isMotionControlMannequinEnabled();
+    const shouldTempHideGrid = !isDwposeCapture && this.aiVideo3dHideGrid && prevLighting.showGrid;
     const bgHex = String(prevLighting.bgColor || '').trim().toLowerCase();
     const isVeryLightBg = bgHex === '#ffffff' || bgHex === '#f8fafc' || bgHex === '#f1f5f9';
-    const shouldTempContrastBg = this.aiVideo3dHideGrid && isVeryLightBg;
+    const shouldTempContrastBg = !isDwposeCapture && (this.aiVideo3dHideGrid || isMocapSuitCapture) && isVeryLightBg;
     const lightingTempPatch: any = {};
     if (shouldTempHideGrid) lightingTempPatch.showGrid = false;
-    // Khi nền gốc quá sáng, chuyển sang nền xám trung tính #94a3b8 (hoặc #64748b khi có FX tuyết/hạt) để cả mô hình trắng (lon nước), hình nộm gỗ lẫn tuyết đều nổi rõ đường biên
     if (shouldTempContrastBg) {
-      lightingTempPatch.bgColor = hasActiveFx ? '#64748b' : '#94a3b8';
+      lightingTempPatch.bgColor = isMocapSuitCapture ? '#8e9aaf' : (hasActiveFx ? '#64748b' : '#94a3b8');
     }
 
     this.sceneService.setSelectionRingTempHidden(true);
+    if (isMocapSuitCapture) {
+      this.sceneService.setMotionControlMannequinEnabled(true);
+    } else if (prevMocapEnabled) {
+      this.sceneService.setMotionControlMannequinEnabled(false);
+    }
     if (Object.keys(lightingTempPatch).length > 0) {
       this.sceneService.applyStudioLighting(lightingTempPatch);
     }
@@ -2900,30 +4025,59 @@ Nhiệm vụ: Dựa vào mô tả cú máy của người dùng, hãy thiết k�
     // Đồng bộ tua toàn bộ nhân vật/đồ vật có khung xương về t=0 và chạy cùng lúc
     this.sceneService.syncAllRiggedPropsForCapture();
     if (useCameraPath) {
-      // Đưa camera về đúng mốc t=0 trước khi mở MediaRecorder
       this.sceneService.seekCameraKeyframesAtTime(this.aiVideo3dCameraKeyframes, 0);
     } else if (shouldAutoFrame) {
       const activePid = this.timelinePropId || this.selectedPropId || this.sceneService.getFirstRiggedPropId();
       this.sceneService.autoFrameSceneForCapture(
         this.aiVideo3dCameraMode === 'selected' ? 'selected' : 'all',
         activePid,
-        0.68,
+        isDwposeCapture ? 0.74 : 0.68,
         this.aiVideo3dAspectRatio
       );
     }
 
     const camSamples: Array<{ pivot: { x: number; y: number; z: number }; yaw: number; pitch: number; distance: number }> = [];
     let timer: any = null;
+    let poseRafId = 0;
+    let poseLoopActive = false;
+    let capturedOk = false;
     try {
-      // Đợi 3 frame để camera + nền tương phản + tắt lưới/ring + pose t=0 ổn định trước khi mở MediaRecorder
       await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(r))));
 
-      // Chụp lại bản đồ vị trí Trái/Giữa/Phải của các đồ vật theo đúng góc camera lúc ghi hình
       const capturedSummary = this.refreshAiVideo3dSceneSummary();
       const firstCam = this.sceneService.getCameraSnapshot();
       if (firstCam) camSamples.push(firstCam);
 
-      const stream: MediaStream = (canvas as any).captureStream(30);
+      let captureCanvas: HTMLCanvasElement = canvas;
+      if (isDwposeCapture) {
+        const ratioMap: Record<string, [number, number]> = {
+          '16:9': [1280, 720],
+          '9:16': [720, 1280],
+          '1:1': [720, 720],
+          '3:4': [720, 960],
+          '4:3': [960, 720]
+        };
+        const [outW, outH] = ratioMap[this.aiVideo3dAspectRatio] || [720, 1280];
+        const poseCanvas = document.createElement('canvas');
+        poseCanvas.width = outW;
+        poseCanvas.height = outH;
+        const poseCtx = poseCanvas.getContext('2d');
+        if (!poseCtx) {
+          throw new Error('Không khởi tạo được canvas vẽ khung xương DWPose 2D.');
+        }
+        // Vẽ ngay khung hình đầu tiên t=0 trước khi mở MediaRecorder
+        this.sceneService.renderOpenPose2DToCanvas(poseCtx, outW, outH);
+        poseLoopActive = true;
+        const pumpPoseFrame = () => {
+          if (!poseLoopActive) return;
+          this.sceneService.renderOpenPose2DToCanvas(poseCtx, outW, outH);
+          poseRafId = requestAnimationFrame(pumpPoseFrame);
+        };
+        poseRafId = requestAnimationFrame(pumpPoseFrame);
+        captureCanvas = poseCanvas;
+      }
+
+      const stream: MediaStream = (captureCanvas as any).captureStream(30);
       const mimeType = MediaRecorder.isTypeSupported('video/webm;codecs=vp9')
         ? 'video/webm;codecs=vp9'
         : (MediaRecorder.isTypeSupported('video/webm;codecs=vp8')
@@ -2943,23 +4097,27 @@ Nhiệm vụ: Dựa vào mô tả cú máy của người dùng, hãy thiết k�
       const startedAt = Date.now();
       recorder.start(120);
       if (useCameraPath) {
-        // Khởi động đường chạy Camera Keyframes đồng bộ đúng thời điểm bắt đầu ghi hình
         this.sceneService.startCameraKeyframePlayback(this.aiVideo3dCameraKeyframes, durSec, false, 0);
       }
 
       timer = setInterval(() => {
         const elapsed = Math.min(durSec, Math.floor((Date.now() - startedAt) / 1000));
         this.aiVideo3dCaptureSec = elapsed;
-        this.aiVideo3dStatusText = useCameraPath
-          ? `Đang ghi cảnh 3D theo đường Camera (${elapsed}/${durSec}s)...`
-          : `Đang ghi cảnh 3D (${elapsed}/${durSec}s)...`;
+        this.aiVideo3dStatusText = isDwposeCapture
+          ? `Đang ghi khung xương DWPose 3D (${elapsed}/${durSec}s)...`
+          : (isMocapSuitCapture
+              ? `Đang ghi MoCap 3D phân vùng khớp (${elapsed}/${durSec}s)...`
+              : (useCameraPath
+                  ? `Đang ghi cảnh 3D theo đường Camera (${elapsed}/${durSec}s)...`
+                  : `Đang ghi cảnh 3D (${elapsed}/${durSec}s)...`));
         const curCam = this.sceneService.getCameraSnapshot();
         if (curCam) camSamples.push(curCam);
         this.cdr.markForCheck();
       }, 250);
 
-      // Cộng dư 380ms khi ghi WebM rồi FFmpeg cắt chuẩn -t durSec để chắc chắn video đầu ra đủ tối thiểu >= 4.0s
       await new Promise((r) => setTimeout(r, durSec * 1000 + 380));
+      poseLoopActive = false;
+      if (poseRafId) { cancelAnimationFrame(poseRafId); poseRafId = 0; }
       const endCam = this.sceneService.getCameraSnapshot();
       if (endCam) camSamples.push(endCam);
       if (useCameraPath) {
@@ -2973,7 +4131,6 @@ Nhiệm vụ: Dựa vào mô tả cú máy của người dùng, hãy thiết k�
 
       if (timer) { clearInterval(timer); timer = null; }
 
-      // Phân tích tự động xem trong suốt quá trình ghi (dù bằng Camera Keyframes hay xoay/zoom tay trực tiếp) camera có di chuyển không
       let totalYawTravel = 0;
       let totalPitchTravel = 0;
       let totalPivotTravel = 0;
@@ -3015,7 +4172,9 @@ Nhiệm vụ: Dựa vào mô tả cú máy của người dùng, hãy thiết k�
         throw new Error('Dữ liệu video 3D ghi được quá nhỏ hoặc trống.');
       }
 
-      this.aiVideo3dStatusText = 'Đang chuyển đổi sang chuẩn H.264 MP4 cho Mì Tôm AI...';
+      this.aiVideo3dStatusText = isDwposeCapture
+        ? 'Đang đóng gói khung xương DWPose sang chuẩn H.264 MP4...'
+        : 'Đang chuyển đổi sang chuẩn H.264 MP4...';
       this.cdr.markForCheck();
 
       const arrBuf = await webmBlob.arrayBuffer();
@@ -3029,7 +4188,6 @@ Nhiệm vụ: Dựa vào mô tả cú máy của người dùng, hãy thiết k�
         throw new Error(conv?.error || 'Không thể chuyển đổi WebM sang MP4 qua FFmpeg.');
       }
 
-      // Tạo blob preview MP4 để người dùng xem lại video 3D vừa ghi
       if (this.aiVideo3dCapturedPreviewUrl && this.aiVideo3dCapturedPreviewUrl.startsWith('blob:')) {
         try { URL.revokeObjectURL(this.aiVideo3dCapturedPreviewUrl); } catch (_) {}
       }
@@ -3041,23 +4199,31 @@ Nhiệm vụ: Dựa vào mô tả cú máy của người dùng, hãy thiết k�
       this.aiVideo3dCapturedMp4Base64 = conv.base64;
       this.aiVideo3dCapturedPreviewUrl = URL.createObjectURL(mp4Blob);
       this.aiVideo3dCapturedFilePath = conv.filePath || null;
+      this.aiVideo3dCapturedIsDwpose = isDwposeCapture;
+      this.aiVideo3dCapturedIsMocapSuit = isMocapSuitCapture;
+      this._resetAiVideo3dTrimState(true);
       this._aiVideo3dCapturedSummary = capturedSummary;
       this.aiVideo3dCapturedHasCameraMotion = hasCamMotion;
       this.aiVideo3dCapturedCameraSummary = camParts.length > 0
         ? camParts.join(', ')
         : 'smoothly moves camera viewpoint and framing';
+      this._syncAutoAiVideo3dPrompt(false, false);
       this.aiVideo3dStatusText = '';
       this.scheduleSaveAiVideo3dState(true);
       this.cdr.markForCheck();
+      capturedOk = true;
       return conv.base64;
     } catch (err: any) {
       console.error('[Profile] capture3dMotionVideo error:', err);
       this.toastr.error(err?.message || 'Lỗi ghi cảnh 3D.', 'AI Video 3D');
       return null;
     } finally {
+      poseLoopActive = false;
+      if (poseRafId) { cancelAnimationFrame(poseRafId); poseRafId = 0; }
       if (timer) { clearInterval(timer); timer = null; }
       this.sceneService.stopCameraKeyframePlayback();
       this.sceneService.setSelectionRingTempHidden(false);
+      this.sceneService.setMotionControlMannequinEnabled(this.aiVideo3dMocapPreviewOnCanvas);
       if ((useCameraPath || shouldAutoFrame) && prevCameraSnap) {
         this.sceneService.restoreCameraSnapshot(prevCameraSnap);
       }
@@ -3069,15 +4235,148 @@ Nhiệm vụ: Dựa vào mô tả cú máy của người dùng, hãy thiết k�
       }
       this.aiVideo3dCapturing = false;
       this.cdr.markForCheck();
+      if (
+        capturedOk &&
+        !this.aiVideo3dGenerating &&
+        this.aiVideo3dEngine === 'mitom' &&
+        this.aiVideo3dRefImages.length > 0 &&
+        this._canAutoOverwriteAiVideo3dPrompt()
+      ) {
+        void this.generateDetailedAiVideo3dPromptWithVision(false);
+      }
     }
   }
 
   /**
-   * Tạo Video AI bằng đúng model video cấu hình trong Mì Tôm AI:
-   * hỗ trợ cả cảnh 1 nhân vật lẫn cảnh nhiều đồ vật 3D + hiệu ứng FX (tuyết rơi, mưa, hạt...)
-   * và ánh xạ chính xác từng ảnh mẫu (@Image 1..4) vào đúng đồ vật theo vị trí Trái/Giữa/Phải trên @Video 1.
+   * Combo 3 + 2 (KHÔNG cần AI API Mì Tôm / Seedance):
+   * PlayCanvas xuất trực tiếp khung xương 2D DWPose/OpenPose 100% chuẩn từ bộ xương 3D -> gửi cùng ảnh nhân vật
+   * lên Google Colab GPU chạy Wan 2.2 Animate 14B để đắp da thịt 1:1 chuẩn từng khớp tay, chân, đầu và toàn thân.
+   */
+  async generateWanAnimateVideoOnColab(): Promise<void> {
+    if (this.aiVideo3dGenerating || this.aiVideo3dCapturing) return;
+    const electronWin = typeof window !== 'undefined' ? (window as any) : null;
+    if (!electronWin?.electron?.runWanAnimateColab) {
+      this.toastr.error('Cần chạy trên ứng dụng Desktop (Electron) bản mới nhất để chạy Wan 2.2 Animate trên Colab GPU.', 'Wan 2.2 Animate');
+      return;
+    }
+    const charImg = this.aiVideo3dRefImages.find((im) => im.targetKey !== 'bg') || this.aiVideo3dRefImages[0];
+    if (!charImg?.dataUrl) {
+      this.toastr.warning('Vui lòng chọn ít nhất 1 ảnh nhân vật để đắp da thịt 1:1 theo khung xương DWPose 3D.', 'Wan 2.2 Animate');
+      return;
+    }
+
+    this.aiVideo3dGenerating = true;
+    this.aiVideo3dWanProgress = 2;
+    this.aiVideo3dStatusText = 'Đang chuẩn bị khung xương DWPose 3D & kết nối Colab GPU...';
+    this.cdr.markForCheck();
+
+    try {
+      // 1. Nếu chưa có video DWPose 3D (hoặc bản đang ghi là cảnh 3D thường), tự động ghi ngay MP4 DWPose 3D
+      let poseMp4Base64 = (this.aiVideo3dCapturedMp4Base64 && this.aiVideo3dCapturedIsDwpose)
+        ? this.aiVideo3dCapturedMp4Base64
+        : null;
+      if (!poseMp4Base64) {
+        poseMp4Base64 = await this.capture3dMotionVideo('dwpose');
+        if (!poseMp4Base64) {
+          return;
+        }
+      }
+
+      if (this._unsubWanAnimateProgress) {
+        try { this._unsubWanAnimateProgress(); } catch (_) {}
+        this._unsubWanAnimateProgress = null;
+      }
+      if (typeof electronWin.electron.onWanAnimateProgress === 'function') {
+        this._unsubWanAnimateProgress = electronWin.electron.onWanAnimateProgress((p: any) => {
+          this.aiVideo3dWanProgress = Number(p?.percent) || this.aiVideo3dWanProgress;
+          if (p?.stage) this.aiVideo3dStatusText = String(p.stage);
+          if (p?.gpu) {
+            this.isColabGpuConnected = true;
+            this.colabGpuName = String(p.gpu);
+            this.aiVideo3dColabWanReady = true;
+          }
+          this.cdr.markForCheck();
+        });
+      }
+
+      this.aiVideo3dStatusText = 'Đang gửi ảnh nhân vật & khung xương DWPose 3D lên Colab GPU (Wan 2.2 Animate)...';
+      this.cdr.markForCheck();
+
+      const res = await electronWin.electron.runWanAnimateColab({
+        username: this.username || 'admin',
+        imageBase64: charImg.dataUrl,
+        imageFilename: charImg.name || 'character.png',
+        poseVideoBase64: poseMp4Base64,
+        mode: this.aiVideo3dWanMode || 'fast_1_3b',
+        aspectRatio: this.aiVideo3dAspectRatio,
+        resolution: this.aiVideo3dResolution,
+        prompt: (this.aiVideo3dPrompt || '').trim()
+      });
+
+      if (res?.cancelled) {
+        this.toastr.info('Đã hủy render Wan 2.2 Animate trên Colab GPU.', 'Wan 2.2 Animate');
+        return;
+      }
+      if (!res?.success || !res.base64) {
+        throw new Error(res?.error || 'Colab GPU Wan 2.2 Animate không trả về video đầu ra.');
+      }
+
+      if (this.aiVideo3dResultPreviewUrl && this.aiVideo3dResultPreviewUrl.startsWith('blob:')) {
+        try { URL.revokeObjectURL(this.aiVideo3dResultPreviewUrl); } catch (_) {}
+      }
+      const cleanB64 = res.base64.includes(',') ? res.base64.split(',')[1] : res.base64;
+      this.aiVideo3dResultBase64 = cleanB64;
+      this.aiVideo3dResultFilePath = res.filePath || null;
+      this.aiVideo3dResultRemoteUrl = null;
+      this.aiVideo3dResultPreviewUrl = this._base64ToBlobUrl(cleanB64, 'video/mp4');
+
+      const modeTag = this.aiVideo3dWanMode === 'fast_1_3b'
+        ? '1.3B Siêu nhanh'
+        : (this.aiVideo3dWanMode === 'turbo_14b' ? '14B Turbo 4 bước' : '14B Nét tối đa');
+      const modelLabel = `Wan Animate ${modeTag} (${res.gpu || this.colabGpuName || 'Colab GPU'})`;
+      const histItem = {
+        id: 'vid_' + Date.now().toString(36) + '_' + Math.floor(Math.random() * 1e4).toString(36),
+        createdAt: Date.now(),
+        prompt: (this.aiVideo3dPrompt || '').trim() || `DWPose 3D → ${charImg.name}`,
+        duration: Number(this.aiVideo3dTrimDuration || this.aiVideo3dDuration) || 5,
+        aspectRatio: this.aiVideo3dAspectRatio,
+        resolution: this.aiVideo3dResolution,
+        model: modelLabel,
+        capturedFilePath: this.aiVideo3dCapturedFilePath || null,
+        resultFilePath: this.aiVideo3dResultFilePath || null,
+        resultUrl: null,
+        refImageCount: this.aiVideo3dRefImages.length,
+        cameraMode: this.aiVideo3dCameraMode
+      };
+      this.aiVideo3dHistory = [histItem, ...this.aiVideo3dHistory].slice(0, 20);
+      this.aiVideo3dActiveHistoryId = histItem.id;
+      this.scheduleSaveAiVideo3dState(true);
+      this.aiVideo3dStatusText = '';
+      this.toastr.success(`Wan 2.2 Animate (${res.gpu || 'Colab GPU'}) đã đắp da thịt 1:1 hoàn tất!`, 'Wan 2.2 Animate');
+    } catch (err: any) {
+      console.error('[Profile] generateWanAnimateVideoOnColab error:', err);
+      this.aiVideo3dStatusText = '';
+      this.toastr.error(err?.message || 'Lỗi khi chạy Wan 2.2 Animate trên Colab GPU.', 'Wan 2.2 Animate');
+    } finally {
+      if (this._unsubWanAnimateProgress) {
+        try { this._unsubWanAnimateProgress(); } catch (_) {}
+        this._unsubWanAnimateProgress = null;
+      }
+      this.aiVideo3dGenerating = false;
+      this.aiVideo3dWanProgress = 0;
+      this.cdr.markForCheck();
+    }
+  }
+
+  /**
+   * Tạo Video từ cảnh 3D: tự điều phối theo động cơ đang chọn
+   * - 'wan_colab': Combo 3 + 2 (DWPose 3D -> Wan 2.2 Animate trên Colab GPU, KHÔNG cần AI API)
+   * - 'mitom': Mì Tôm AI (Seedance / Kling)
    */
   async generateAiVideoFrom3dMotion(): Promise<void> {
+    if (this.aiVideo3dEngine === 'wan_colab') {
+      return await this.generateWanAnimateVideoOnColab();
+    }
     if (this.aiVideo3dGenerating || this.aiVideo3dCapturing) return;
 
     if (!this.genaiService.isUModelverseEnabled()) {
@@ -3093,13 +4392,27 @@ Nhiệm vụ: Dựa vào mô tả cú máy của người dùng, hãy thiết k�
     this.cdr.markForCheck();
 
     try {
-      // 1. Tự động ghi cảnh 3D trên canvas nếu chưa có bản ghi sẵn
-      let mp4Base64 = this.aiVideo3dCapturedMp4Base64;
+      // 1. Tự động ghi video mẫu 3D trên canvas nếu chưa có bản ghi phù hợp (ưu tiên MoCap 3D phân vùng khớp cho Kling/Seedance)
+      const desiredMitomStyle: 'mocap_suit' | 'scene' = this.aiVideo3dCaptureStyle === 'scene' ? 'scene' : 'mocap_suit';
+      let mp4Base64 = (this.aiVideo3dCapturedMp4Base64 && !this.aiVideo3dCapturedIsDwpose)
+        ? this.aiVideo3dCapturedMp4Base64
+        : null;
       if (!mp4Base64) {
-        mp4Base64 = await this.capture3dMotionVideo();
+        mp4Base64 = await this.capture3dMotionVideo(desiredMitomStyle);
         if (!mp4Base64) {
           return;
         }
+      }
+
+      // 1b. Nếu prompt vẫn đang trống hoặc là mẫu ngắn/mẫu khung chưa qua Vision AI, tự động phân tích ảnh mẫu + khung hình MP4 vừa ghi
+      if (
+        this.aiVideo3dRefImages.length > 0 &&
+        this._canAutoOverwriteAiVideo3dPrompt() &&
+        this._aiVideo3dPromptVisionKey !== this._computeAiVideo3dPromptVisionKey()
+      ) {
+        this.aiVideo3dStatusText = 'Đang dùng Vision AI phân tích chính xác ảnh mẫu & chuyển động video 3D...';
+        this.cdr.markForCheck();
+        await this.generateDetailedAiVideo3dPromptWithVision(false);
       }
 
       // Luôn sử dụng đúng model video đã cấu hình sẵn trong Mì Tôm AI
@@ -3244,34 +4557,87 @@ Nhiệm vụ: Dựa vào mô tả cú máy của người dùng, hãy thiết k�
         ? `STATIC SUBJECT POSE LOCK: The 3D character(s) in ${videoRef} hold a deliberate fixed pose with NO body animation attached — keep their exact pose, limb angles, and body orientation unchanged throughout the video (no unrequested walking, waving, or invented actions).`
         : '';
 
+      const hasRichUserDirective =
+        (/@Image\s*\d+/i.test(userPrompt) && /@Video\s*1/i.test(userPrompt)) ||
+        (/At\s+\d+:\d+/i.test(userPrompt) && userPrompt.length >= 160);
+
       let finalPrompt = '';
       if (isSeedanceTarget) {
-        finalPrompt = [
-          `STRICT 1:1 3D SCENE STRUCTURE, CAMERA & MOTION TRANSFER FROM @Video 1:`,
-          seedanceCameraRule,
-          staticPoseRule,
-          depthStructureRule,
-          ...(mappingLines.length > 0 ? ['EXACT ELEMENT MAPPING:', ...mappingLines] : []),
-          unmappedRule,
-          fxRule,
-          sceneDesc,
-          `CRITICAL RULES: Follow the EXACT camera motion/framing, front-to-back occlusion order, 3D positions, and individual motion of each element in @Video 1 at every second. Never move a background object beside a foreground character, never duplicate one character's pose onto another object, and never leave raw wooden mannequins or untextured 3D meshes.`
-        ].filter(Boolean).join(' ');
+        if (hasRichUserDirective) {
+          // Đặt trực tiếp prompt mô tả ngoại hình + biên đạo theo mốc giây lên ĐẦU TIÊN (trọng số cao nhất trên Seedance 2.0/2.5)
+          const missingVideoMention = !/@Video\s*1/i.test(userPrompt)
+            ? `Match exact choreography, timing, and camera trajectory of @Video 1.`
+            : '';
+          const missingImgMention = this.aiVideo3dRefImages.length > 0 && !/@Image\s*1/i.test(userPrompt)
+            ? `Preserve exact appearance from ${this.aiVideo3dRefImages.map((_, i) => `@Image ${i + 1}`).join(', ')}.`
+            : '';
+          finalPrompt = [
+            userPrompt,
+            missingVideoMention,
+            missingImgMention,
+            hasDynamicCamera ? seedanceCameraRule : '',
+            staticPoseRule,
+            hasDepthStack ? depthStructureRule : '',
+            unmappedRule,
+            fxRule,
+            `Match @Video 1 motion timing, limb angles, depth occlusion, and camera framing seamlessly without raw 3D mannequin artifacts.`
+          ].filter(Boolean).join(' ');
+        } else {
+          finalPrompt = [
+            `STRICT 1:1 3D SCENE STRUCTURE, CAMERA & MOTION TRANSFER FROM @Video 1:`,
+            seedanceCameraRule,
+            staticPoseRule,
+            depthStructureRule,
+            ...(mappingLines.length > 0 ? ['EXACT ELEMENT MAPPING:', ...mappingLines] : []),
+            unmappedRule,
+            fxRule,
+            sceneDesc,
+            `CRITICAL RULES: Follow the EXACT camera motion/framing, front-to-back occlusion order, 3D positions, and individual motion of each element in @Video 1 at every second. Never move a background object beside a foreground character, never duplicate one character's pose onto another object, and never leave raw wooden mannequins or untextured 3D meshes.`
+          ].filter(Boolean).join(' ');
+        }
       } else {
-        finalPrompt = [
-          sceneDesc,
-          genericCameraRule,
-          staticPoseRule,
-          depthStructureRule,
-          ...mappingLines,
-          unmappedRule,
-          fxRule,
-          `Replace placeholder 3D models cleanly with realistic subjects and materials while keeping exact depth occlusion and camera movement. No wooden mannequin, no wireframe.`
-        ].filter(Boolean).join(' ');
+        if (hasRichUserDirective) {
+          finalPrompt = [
+            userPrompt,
+            genericCameraRule,
+            staticPoseRule,
+            hasDepthStack ? depthStructureRule : '',
+            unmappedRule,
+            fxRule,
+            `CRITICAL 1:1 LOCK: Replace 3D models cleanly with realistic subjects matching every visual detail while preserving exact frame-by-frame motion speed, depth occlusion, and camera movement/zoom. No wooden mannequin, no wireframe.`
+          ].filter(Boolean).join(' ');
+        } else {
+          finalPrompt = [
+            sceneDesc,
+            genericCameraRule,
+            staticPoseRule,
+            depthStructureRule,
+            ...mappingLines,
+            unmappedRule,
+            fxRule,
+            `Replace placeholder 3D models cleanly with realistic subjects and materials while keeping exact depth occlusion and camera movement. No wooden mannequin, no wireframe.`
+          ].filter(Boolean).join(' ');
+        }
       }
 
       if (finalPrompt.length > 2400) {
-        finalPrompt = finalPrompt.substring(0, 2400);
+        // Khi prompt vượt giới hạn 2400 ký tự của Seedance/Kling, ưu tiên giữ TRỌN VẸN prompt chi tiết
+        // mô tả ảnh đắp & động tác ở vị trí đầu tiên, chỉ rút gọn phần khung tiếng Anh bổ trợ phía sau.
+        const compactCam = hasDynamicCamera
+          ? `Follow 100% of ${videoRef} camera orbit/pan/tilt/zoom (${camMotionDesc}) with zero cuts.`
+          : `Lock 100% of ${videoRef} exact camera angle, elevation, focal length, pan/tilt, and zoom in/out with zero cuts.`;
+        const leadDirective = hasRichUserDirective ? userPrompt : sceneDesc;
+        const compactTail = [
+          compactCam,
+          staticPoseRule ? `Hold exact static pose from ${videoRef}.` : '',
+          fxRule ? `Keep active FX (${activeFxNames.join(', ')}).` : '',
+          unmappedRule,
+          `Strict 1:1 face/outfit/motion/speed/zoom lock, no raw 3D mannequin.`
+        ].filter(Boolean).join(' ');
+        finalPrompt = `${leadDirective} ${compactTail}`.replace(/\s+/g, ' ').trim();
+        if (finalPrompt.length > 2400) {
+          finalPrompt = finalPrompt.substring(0, 2400);
+        }
       }
 
       this.toastr.info(
@@ -4158,34 +5524,99 @@ ${userExtra ? `5. USER SPECIFIC INSTRUCTIONS: ${userExtra}` : ''}`;
     );
   }
 
-  get activeBoneTrackNames(): string[] {
-    const names = new Set<string>();
-    if (this.selectedBoneName) names.add(this.selectedBoneName);
-    if (this.timelineData?.keyframes) {
-      for (const k of this.timelineData.keyframes) {
-        names.add(k.boneName);
+  private ensureTimelineKeyframeUiCache(): void {
+    const kfs = this.timelineData?.keyframes || null;
+    const len = kfs ? kfs.length : 0;
+    const sel = this.selectedBoneName || '';
+    if (this._kfUiCacheRef === kfs && this._kfUiCacheLen === len && this._kfUiCacheSelectedBone === sel) {
+      return;
+    }
+    this._kfUiCacheRef = kfs;
+    this._kfUiCacheLen = len;
+    this._kfUiCacheSelectedBone = sel;
+    this._kfUiByBone.clear();
+    this._kfUiVisibleDotsByBone.clear();
+
+    const trackOrder: string[] = [];
+    const seen = new Set<string>();
+    if (sel) {
+      seen.add(sel);
+      trackOrder.push(sel);
+    }
+    if (kfs && len > 0) {
+      for (let i = 0; i < len; i++) {
+        const k = kfs[i];
+        if (!k || !k.boneName) continue;
+        let list = this._kfUiByBone.get(k.boneName);
+        if (!list) {
+          list = [];
+          this._kfUiByBone.set(k.boneName, list);
+          if (!seen.has(k.boneName)) {
+            seen.add(k.boneName);
+            trackOrder.push(k.boneName);
+          }
+        }
+        list.push(k);
       }
     }
-    return Array.from(names);
+    this._kfUiTrackNames = trackOrder;
+
+    // Giới hạn tối đa 64 chấm hiển thị trực quan trên mỗi track lane để tránh Angular render 8.000+ DOM nodes gây giật/chậm tốc độ phát 3D
+    const MAX_VISIBLE_DOTS = 64;
+    this._kfUiByBone.forEach((list, bName) => {
+      if (list.length <= MAX_VISIBLE_DOTS) {
+        this._kfUiVisibleDotsByBone.set(bName, list);
+      } else {
+        const sampled: GlbBoneKeyframe[] = [];
+        const step = (list.length - 1) / (MAX_VISIBLE_DOTS - 1);
+        for (let i = 0; i < MAX_VISIBLE_DOTS; i++) {
+          sampled.push(list[Math.round(i * step)]);
+        }
+        this._kfUiVisibleDotsByBone.set(bName, sampled);
+      }
+    });
+  }
+
+  get activeBoneTrackNames(): string[] {
+    this.ensureTimelineKeyframeUiCache();
+    return this._kfUiTrackNames;
   }
 
   getBoneLabel(boneName: string): string {
-    const found = this.timelineBones.find((b) => b.name === boneName);
-    return found ? found.label : boneName;
+    if (this._boneLabelCacheRef !== this.timelineBones) {
+      this._boneLabelCacheRef = this.timelineBones;
+      this._boneLabelMap.clear();
+      for (const b of this.timelineBones) {
+        this._boneLabelMap.set(b.name, b.label);
+      }
+    }
+    return this._boneLabelMap.get(boneName) || boneName;
   }
 
   getKeyframesForBone(boneName: string): GlbBoneKeyframe[] {
-    if (!this.timelineData?.keyframes) return [];
-    return this.timelineData.keyframes.filter((k) => k.boneName === boneName);
+    this.ensureTimelineKeyframeUiCache();
+    return this._kfUiByBone.get(boneName) || [];
+  }
+
+  getKeyframeCountForBone(boneName: string): number {
+    this.ensureTimelineKeyframeUiCache();
+    return this._kfUiByBone.get(boneName)?.length || 0;
+  }
+
+  getVisibleTimelineDotsForBone(boneName: string): GlbBoneKeyframe[] {
+    this.ensureTimelineKeyframeUiCache();
+    return this._kfUiVisibleDotsByBone.get(boneName) || [];
   }
 
   get activeKeyframeAtCurrentTime(): GlbBoneKeyframe | null {
-    if (!this.timelineData?.keyframes || !this.selectedBoneName) return null;
-    return (
-      this.timelineData.keyframes.find(
-        (k) => k.boneName === this.selectedBoneName && Math.abs(k.time - this.timelineCurrentTime) <= 0.05
-      ) || null
-    );
+    if (!this.selectedBoneName) return null;
+    const list = this.getKeyframesForBone(this.selectedBoneName);
+    if (list.length === 0) return null;
+    const t = this.timelineCurrentTime;
+    for (let i = 0; i < list.length; i++) {
+      if (Math.abs(list[i].time - t) <= 0.05) return list[i];
+    }
+    return null;
   }
 
   private ngZoneRunTimelineUpdate(time: number, playing: boolean): void {
@@ -4246,6 +5677,7 @@ ${userExtra ? `5. USER SPECIFIC INSTRUCTIONS: ${userExtra}` : ''}`;
     this.selectedBoneName = firstSkinned ? firstSkinned.name : '__root__';
     this.selectTimelineBone(this.selectedBoneName);
     this.isGlbTimelineOpen = true;
+    this.refreshColabGpuStatus();
     this.cdr.markForCheck();
   }
 
@@ -4895,7 +6327,8 @@ ${userExtra ? `5. USER SPECIFIC INSTRUCTIONS: ${userExtra}` : ''}`;
           const primaryImg = refImages[0];
           const nlfRes = await elec.extractImagePose3d({
             base64: primaryImg.base64,
-            filename: primaryImg.name || 'pose-ref.jpg'
+            filename: primaryImg.name || 'pose-ref.jpg',
+            computeMode: this.aiMotionComputeMode
           });
 
           if (nlfRes?.success && nlfRes?.data && Array.isArray(nlfRes.data.bones) && nlfRes.data.bones.length >= 8) {
@@ -5987,6 +7420,19 @@ ${currentClipJson}
   aiMotionProgressPercent = 0;
   aiMotionProgressStage = '';
   aiMotionLastEngine = '';
+  aiMotionDetailLevel: 'standard' | 'high' | 'ultra' = 'high';
+  aiMotionComputeMode: 'auto' | 'colab' | 'local' = (() => {
+    try {
+      const v = localStorage.getItem('aitype_mocap_compute_mode');
+      return v === 'colab' || v === 'local' || v === 'auto' ? v : 'auto';
+    } catch {
+      return 'auto';
+    }
+  })();
+  isColabGpuConnected = false;
+  isColabGpuStarting = false;
+  colabGpuName = '';
+  aiMotionMocapSummary = '';
   private _unsubMocapProgress: (() => void) | null = null;
   aiMotionVideoFrames: Array<{
     time: number;
@@ -5997,10 +7443,74 @@ ${currentClipJson}
   }> = [];
   aiMotionPoseSamples: VideoFramePoseSample[] = [];
 
+  onAiMotionComputeModeChange(): void {
+    try {
+      localStorage.setItem('aitype_mocap_compute_mode', this.aiMotionComputeMode);
+    } catch (_) {}
+    if (this.aiMotionComputeMode !== 'local') {
+      this.refreshColabGpuStatus();
+    }
+  }
+
+  async refreshColabGpuStatus(): Promise<boolean> {
+    try {
+      const api = (window as any).electronAPI;
+      if (typeof api?.checkColabGpuStatus === 'function') {
+        const st = await api.checkColabGpuStatus();
+        this.isColabGpuConnected = Boolean(st?.is_connected);
+        this.colabGpuName = String(st?.gpu || '').split(',')[0].trim();
+        this.cdr.markForCheck();
+        return this.isColabGpuConnected;
+      }
+    } catch (_) {}
+    return false;
+  }
+
+  async startColabGpuForMocap(silent = false): Promise<boolean> {
+    if (this.isColabGpuStarting) return false;
+    const api = (window as any).electronAPI;
+    if (typeof api?.startColabGpu !== 'function') {
+      if (!silent) {
+        this.toastr.warning('Chỉ hỗ trợ khởi chạy Colab GPU trên ứng dụng Desktop Electron.', 'Colab GPU');
+      }
+      return false;
+    }
+    this.isColabGpuStarting = true;
+    this.cdr.markForCheck();
+    if (!silent) {
+      this.toastr.info('Đang khởi chạy máy ảo Google Colab GPU T4 (CUDA Tensor Core)...', 'Colab GPU');
+    }
+    try {
+      const res = await api.startColabGpu();
+      if (res?.success) {
+        this.isColabGpuConnected = true;
+        this.colabGpuName = String(res?.gpu || 'Tesla T4').split(',')[0].trim();
+        if (!silent) {
+          this.toastr.success(`Đã kết nối Colab GPU (${this.colabGpuName || 'Tesla T4'}) sẵn sàng chạy 3D MoCap!`, 'Colab GPU');
+        }
+        return true;
+      }
+      if (!silent) {
+        this.toastr.error(res?.error || 'Không khởi tạo được Colab GPU. Hãy kiểm tra tài khoản Google trong Cài đặt > Plugins.', 'Colab GPU');
+      }
+      return false;
+    } catch (err: any) {
+      if (!silent) {
+        this.toastr.error(err?.message || 'Lỗi kết nối Colab GPU Agent.', 'Colab GPU');
+      }
+      return false;
+    } finally {
+      this.isColabGpuStarting = false;
+      this.cdr.markForCheck();
+    }
+  }
+
   toggleAiMotionBar(): void {
     this.isAiMotionBarOpen = !this.isAiMotionBarOpen;
     if (!this.isAiMotionBarOpen) {
       this.showAiMotionMentionMenu = false;
+    } else {
+      this.refreshColabGpuStatus();
     }
     this.cdr.markForCheck();
   }
@@ -6353,7 +7863,35 @@ ${currentClipJson}
     this.aiMotionProgressPercent = 0;
     this.aiMotionProgressStage = '';
     this.aiMotionLastEngine = '';
+    this.aiMotionMocapSummary = '';
     this.cdr.markForCheck();
+  }
+
+  /**
+   * Nhận diện các câu lệnh thuần bắt chước / nhảy theo Video mẫu (không chứa @mention, không chứa lệnh tương tác đồ vật hay quãng đường mét)
+   * để ưu tiên chạy thẳng 3D NLF SMPL MoCap chi tiết cao, TUYỆT ĐỐI không để LLM sinh keyframe giả đè hỏng chuyển động video!
+   */
+  private isPureVideoImitationPrompt(rawPrompt: string): boolean {
+    const p = String(rawPrompt || '').trim();
+    if (!p) return true;
+    if (/@\S+/.test(p)) return false;
+
+    const lower = p.toLowerCase();
+    // Nếu có yêu cầu tương tác đồ vật hoặc di chuyển quỹ đạo không gian cụ thể -> để AI Motion Director biên đạo segments
+    const hasSceneOrRouteCommand =
+      /\b\d+(?:[.,]\d+)?\s*(?:m|mét|met)\b/i.test(lower) ||
+      /(?:đi tới|di toi|chạy tới|chay toi|tiến tới|tien toi|tiếp cận|tiep can|nhặt|nhat|cầm|cam|nắm|nam|lấy|lay|đặt xuống|dat xuong|thả|tha|vòng tròn|vong tron|hình vuông|hinh vuong|số 8|so 8|zig-?zag|tránh|tranh|quay đầu đi|quay dau di|mang đi|mang di)/i.test(
+        lower
+      );
+    if (hasSceneOrRouteCommand) return false;
+
+    // Khớp các câu lệnh yêu cầu bắt chước / nhảy / làm giống video mẫu
+    const asksToImitateVideo =
+      /(?:giống|giong|như|nhu|theo|bắt chước|bat chuoc|mô phỏng|mo phong|copy|clone|mimic|imitate|match|replicate|trích xuất|trich xuat|tái tạo|tai tao|chi tiết|chi tiet)/i.test(
+        lower
+      ) && /(?:video|clip|mẫu|mau|nhảy|nhay|dance|điệu|dieu|động tác|dong tac|chuyển động|chuyen dong)/i.test(lower);
+    const shortVideoRef = /(?:video|clip|mẫu|mau)/i.test(lower) && p.length <= 80;
+    return asksToImitateVideo || shortVideoRef;
   }
 
   /** Trích xuất an toàn đối tượng JSON từ phản hồi của AI (bất kể có thẻ <think> hay markdown bao quanh) */
@@ -6426,7 +7964,7 @@ ${currentClipJson}
       video.onloadedmetadata = async () => {
         try {
           const rawDur = Number.isFinite(video.duration) && video.duration > 0 ? video.duration : 2.4;
-          const clampedDur = Math.round(Math.max(0.8, Math.min(16.0, rawDur)) * 100) / 100;
+          const clampedDur = Math.round(Math.max(0.8, Math.min(60.0, rawDur)) * 100) / 100;
           const vw = video.videoWidth || 320;
           const vh = video.videoHeight || 320;
           const maxDim = 224;
@@ -6460,7 +7998,7 @@ ${currentClipJson}
               }
             });
 
-          const totalSamples = Math.max(8, Math.min(20, sampleCount));
+          const totalSamples = Math.max(8, Math.min(32, sampleCount));
           const safeEnd = Math.max(0.1, Math.min(clampedDur, rawDur) - 0.04);
 
           for (let i = 0; i < totalSamples; i++) {
@@ -6708,6 +8246,20 @@ ${currentClipJson}
     });
   }
 
+  private resolveNativeFilePath(file: File | null, fallbackPath = ''): string {
+    const direct = String(fallbackPath || '').trim();
+    if (direct) return direct;
+    if (!file) return '';
+    try {
+      const elec = (window as any).electron;
+      if (typeof elec?.getPathForFile === 'function') {
+        const p = String(elec.getPathForFile(file) || '').trim();
+        if (p) return p;
+      }
+    } catch (_) {}
+    return String((file as any)?.path || '').trim();
+  }
+
   /**
    * Trích xuất chuyển động 3D SMPL thật (NLF NeurIPS 2024 qua Electron GPU CUDA/CPU) từ Video mẫu
    * và áp dụng trực tiếp lên toàn bộ khớp xương của nhân vật 3D trong không gian Canonical T-Pose.
@@ -6716,19 +8268,21 @@ ${currentClipJson}
     pid: string,
     file: File | null,
     directFilePath = ''
-  ): Promise<{ ok: boolean; appliedCount: number; duration: number; frameCount: number; error?: string }> {
+  ): Promise<{ ok: boolean; cancelled?: boolean; appliedCount: number; duration: number; frameCount: number; error?: string }> {
     const elec = (window as any).electron;
     if (!elec?.extractVideoMocap3d) {
       return { ok: false, appliedCount: 0, duration: 0, frameCount: 0, error: 'Chưa có cầu nối Electron 3D MoCap.' };
     }
-    const resolvedPath = (directFilePath || (file as any)?.path || '').trim();
+    const resolvedPath = this.resolveNativeFilePath(file, directFilePath);
     if (!resolvedPath && !file) {
       return { ok: false, appliedCount: 0, duration: 0, frameCount: 0, error: 'Chưa chọn tệp video mẫu.' };
     }
 
+    const runSeq = ++this._aiMotionRunSeq;
     this.isDesigningAiMotion = true;
+    this.aiMotionError = '';
     this.aiMotionProgressPercent = 2;
-    this.aiMotionProgressStage = 'Đang bắt đầu phân tích chuyển động từ video...';
+    this.aiMotionProgressStage = 'Đang bắt đầu phân tích chuyển động 3D chi tiết từ video...';
     this.cdr.detectChanges();
 
     try {
@@ -6738,24 +8292,60 @@ ${currentClipJson}
       }
       if (typeof elec.onMocapProgress === 'function') {
         this._unsubMocapProgress = elec.onMocapProgress((msg: any) => {
-          if (!msg) return;
+          if (!msg || this._aiMotionRunSeq !== runSeq) return;
           if (typeof msg.percent === 'number') this.aiMotionProgressPercent = msg.percent;
           if (typeof msg.stage === 'string') this.aiMotionProgressStage = msg.stage;
           this.cdr.detectChanges();
         });
       }
 
+      // Nếu người dùng chọn chạy Colab GPU mà máy ảo chưa bật, tự động kích hoạt Colab GPU T4 trước (đảm bảo daemon cổng 7868 chạy sẵn)
+      if (this.aiMotionComputeMode === 'colab') {
+        const alive = await this.refreshColabGpuStatus();
+        if (!alive) {
+          this.aiMotionProgressPercent = 3;
+          this.aiMotionProgressStage = 'Đang khởi chạy máy ảo Google Colab GPU T4 (CUDA Tensor Core)...';
+          this.cdr.detectChanges();
+          const started = await this.startColabGpuForMocap(true);
+          if (this._aiMotionRunSeq !== runSeq) {
+            return { ok: false, cancelled: true, appliedCount: 0, duration: 0, frameCount: 0 };
+          }
+          if (!started) {
+            return {
+              ok: false,
+              appliedCount: 0,
+              duration: 0,
+              frameCount: 0,
+              error: 'Không khởi chạy được máy ảo Google Colab GPU T4. Hãy mở Cài đặt > Plugins > Colab GPU kiểm tra trạng thái đăng nhập Google.'
+            };
+          }
+        }
+      }
+
+      const detailCfg =
+        this.aiMotionDetailLevel === 'ultra'
+          ? { targetFps: 30, maxFrames: 720, numAug: 3, maxDim: 832 }
+          : this.aiMotionDetailLevel === 'standard'
+            ? { targetFps: 12, maxFrames: 280, numAug: 1, maxDim: 640 }
+            : { targetFps: 18, maxFrames: 450, numAug: 1, maxDim: 640 };
+
       const payload: any = {
         username: this.username || 'admin',
-        filename: file?.name || this.aiMotionVideoName || 'video.mp4'
+        filename: file?.name || this.aiMotionVideoName || 'video.mp4',
+        footMode: 'auto',
+        computeMode: this.aiMotionComputeMode,
+        ...detailCfg
       };
       if (resolvedPath) {
         payload.filePath = resolvedPath;
       } else if (file) {
-        payload.buffer = await file.arrayBuffer();
+        payload.buffer = new Uint8Array(await file.arrayBuffer());
       }
 
       const res = await elec.extractVideoMocap3d(payload);
+      if (this._aiMotionRunSeq !== runSeq || res?.cancelled) {
+        return { ok: false, cancelled: true, appliedCount: 0, duration: 0, frameCount: 0 };
+      }
       if (!res?.success || !res?.data || !Array.isArray(res.data.keyframes) || res.data.keyframes.length === 0) {
         return {
           ok: false,
@@ -6768,12 +8358,21 @@ ${currentClipJson}
 
       const mocap = res.data;
       const dur = Number(mocap.duration) || this.aiMotionVideoDuration || 4.0;
+      const frameCount = Number(mocap.frameCount) || 0;
+      const sampledFps = Number(mocap.sampledFps) || 0;
+      const boneCount = Number(mocap.boneCount) || 22;
+      const devLabel = String(mocap.gpuName || mocap.device || 'gpu').toUpperCase();
+      if (mocap.computeBackend === 'colab') {
+        this.isColabGpuConnected = true;
+      }
       this.aiMotionVideoDuration = Math.round(dur * 100) / 100;
-      this.aiMotionLastEngine = `${mocap.engine || 'nlf-smpl-3d-adaptive'} (${String(mocap.device || 'gpu').toUpperCase()})`;
+      this.aiMotionLastEngine = `${mocap.engine || 'nlf-smpl-3d-adaptive'} (${devLabel})`;
+      this.aiMotionMocapSummary = `${frameCount} khung 3D · ${sampledFps ? sampledFps.toFixed(1) + ' FPS · ' : ''}${boneCount} khớp · 1.0x · ${devLabel}`;
 
       const appliedCount = this.sceneService.applyGeneratedBoneTimeline(pid, {
         duration: dur,
         loop: true,
+        speed: 1.0,
         poseSpace: 'tpose',
         footLock: mocap.footLock === true,
         sourceLegLength: Number(mocap.sourceLegLength) || 0,
@@ -6791,12 +8390,13 @@ ${currentClipJson}
       this.saveTimelineToProp(true, clipLabel);
       this.timelineClips = this.sceneService.getPropClips(pid);
 
+      const motionLabelStr = mocap.detectedMotionLabel ? ` · ${mocap.detectedMotionLabel}` : '';
       this.toastr.success(
-        `Đã tạo xong chuyển động theo video "${baseVideoName}" (${dur.toFixed(2)}s, ${appliedCount} keyframe)!`,
+        `Đã tái tạo chi tiết chuyển động từ "${baseVideoName}" (${dur.toFixed(2)}s, ${frameCount} khung 3D @ ${sampledFps.toFixed(1)} FPS, tốc độ 1.0x, ${appliedCount} keyframe${motionLabelStr})!`,
         'AI Thiết kế chuyển động'
       );
 
-      return { ok: true, appliedCount, duration: dur, frameCount: Number(mocap.frameCount) || 0 };
+      return { ok: true, appliedCount, duration: dur, frameCount };
     } catch (err: any) {
       return {
         ok: false,
@@ -6806,14 +8406,16 @@ ${currentClipJson}
         error: err?.message || String(err)
       };
     } finally {
-      if (this._unsubMocapProgress) {
-        try { this._unsubMocapProgress(); } catch (_) {}
-        this._unsubMocapProgress = null;
+      if (this._aiMotionRunSeq === runSeq) {
+        if (this._unsubMocapProgress) {
+          try { this._unsubMocapProgress(); } catch (_) {}
+          this._unsubMocapProgress = null;
+        }
+        this.isDesigningAiMotion = false;
+        this.aiMotionProgressPercent = 0;
+        this.aiMotionProgressStage = '';
+        this.cdr.detectChanges();
       }
-      this.isDesigningAiMotion = false;
-      this.aiMotionProgressPercent = 0;
-      this.aiMotionProgressStage = '';
-      this.cdr.detectChanges();
     }
   }
 
@@ -6825,13 +8427,14 @@ ${currentClipJson}
 
     try {
       this.aiMotionVideoFile = file;
-      this.aiMotionVideoPath = String((file as any)?.path || '');
+      this.aiMotionVideoPath = this.resolveNativeFilePath(file);
       this.aiMotionVideoName = file.name;
+      this.aiMotionError = '';
       this.isAiMotionBarOpen = true;
       this.cdr.markForCheck();
 
-      this.toastr.info(`Đang phân tích chuyển động từ video "${file.name}"...`, 'AI Thiết kế chuyển động');
-      const res = await this.extractKeyFramesFromVideoFile(file, 10);
+      this.toastr.info(`Đang phân tích chuyển động chi tiết từ video "${file.name}"...`, 'AI Thiết kế chuyển động');
+      const res = await this.extractKeyFramesFromVideoFile(file, 16);
       this.aiMotionVideoDuration = res.duration;
       this.aiMotionVideoFrames = res.frames;
       this.aiMotionPoseSamples = res.poseSamples;
@@ -6848,25 +8451,15 @@ ${currentClipJson}
 
       if (pid && this.sceneService.hasPropRig(pid)) {
         const mocapRes = await this.runReal3dVideoMocap(pid, file, this.aiMotionVideoPath);
-        if (mocapRes.ok) {
+        if (mocapRes.ok || mocapRes.cancelled) {
           return;
         }
-        console.warn('[Video Motion] Fallback sang bộ tổng hợp tư thế nhẹ:', mocapRes.error);
-        if (res.poseSamples.length > 0) {
-          const appliedCount = this.sceneService.synthesizeVideoPoseBoneMotion(
-            pid,
-            res.poseSamples,
-            res.duration,
-            this.aiMotionPrompt
-          );
-          this.timelineData = this.sceneService.getPropTimeline(pid);
-          this.timelineCurrentTime = 0;
-          this.saveTimelineToProp(true);
-          this.toastr.warning(
-            `Đã tạo chuyển động cơ bản (${appliedCount} keyframe) từ video mẫu.`,
-            'AI Thiết kế chuyển động'
-          );
-        }
+        console.warn('[Video Motion] 3D MoCap thất bại:', mocapRes.error);
+        this.aiMotionError = mocapRes.error || 'Không chạy được trích xuất 3D MoCap từ video.';
+        this.toastr.error(
+          `Trích xuất 3D MoCap thất bại: ${this.aiMotionError}`,
+          'AI Thiết kế chuyển động'
+        );
       } else {
         this.toastr.info(
           `Đã nạp ${res.frames.length} khung hình mẫu (${res.duration}s). Hãy chọn nhân vật 3D có khớp xương rồi bấm "Tạo chuyển động".`,
@@ -6886,6 +8479,7 @@ ${currentClipJson}
       this._aiMotionAbortController = null;
     }
     try { this.genaiService.cancelLocalAgent(); } catch (_) {}
+    try { (window as any).electron?.cancelVideoMocap3d?.(); } catch (_) {}
     if (this._unsubMocapProgress) {
       try { this._unsubMocapProgress(); } catch (_) {}
       this._unsubMocapProgress = null;
@@ -6940,19 +8534,30 @@ ${currentClipJson}
     this.aiMotionError = '';
     this.showAiMotionMentionMenu = false;
 
-    // CHỈ chạy trích xuất Mocap 3D tại chỗ thuần túy khi người dùng KHÔNG nhập prompt mô tả.
-    // Khi người dùng đã nhập prompt kịch bản (VD: "Đi tới cầm chiếc điện thoại lên và xem"),
-    // LUÔN chạy qua AI Motion Director (không bỏ qua prompt!) và tự tái sử dụng clip mocap từ video mẫu làm dáng bước chân.
+    // Chạy thẳng trích xuất 3D NLF SMPL MoCap chi tiết cao khi người dùng KHÔNG nhập prompt
+    // HOẶC nhập yêu cầu bắt chước/nhảy giống video mẫu (VD: "Nhảy giống video", "Bắt chước video mẫu").
+    // Chỉ chạy qua AI Motion Director (LLM) khi có prompt kịch bản tương tác cảnh 3D / quãng đường di chuyển cụ thể!
     const hasVideoAttached = !!(this.aiMotionVideoFile || this.aiMotionVideoPath);
     const hasTextPrompt = prompt.length > 0;
+    const isPureImitation = this.isPureVideoImitationPrompt(prompt);
 
-    if (hasVideoAttached && !hasTextPrompt) {
+    if (hasVideoAttached && isPureImitation) {
       const mocapRes = await this.runReal3dVideoMocap(pid, this.aiMotionVideoFile, this.aiMotionVideoPath);
-      if (mocapRes.ok) {
+      if (mocapRes.ok || mocapRes.cancelled) {
+        return;
+      }
+      // Trên ứng dụng Desktop đã có bộ 3D MoCap cục bộ: báo lỗi rõ ràng thay vì âm thầm tụt về 16-keyframe LLM sai nhịp/sai tốc độ!
+      if (typeof (window as any).electron?.extractVideoMocap3d === 'function') {
+        this.aiMotionError = mocapRes.error || 'Không thể trích xuất chuyển động 3D từ video mẫu.';
+        this.toastr.error(
+          `Trích xuất 3D MoCap thất bại: ${this.aiMotionError}`,
+          'AI Thiết kế chuyển động'
+        );
+        this.cdr.markForCheck();
         return;
       }
       this.toastr.warning(
-        `Chuyển sang chế độ AI dự phòng để tạo chuyển động...`,
+        `Không thể chạy 3D MoCap trực tiếp (${mocapRes.error || 'thiếu môi trường'}), chuyển sang chế độ AI dự phòng...`,
         'AI Thiết kế chuyển động'
       );
     }
@@ -7053,7 +8658,7 @@ ${currentClipJson}
     const boneNames = rigSummary?.safeBoneNames?.length
       ? rigSummary.safeBoneNames
       : this.sceneService.getPropBones(pid).map((b) => b.name);
-    const targetDur = !hasTextPrompt && this.aiMotionVideoDuration > 0
+    const targetDur = isPureImitation && this.aiMotionVideoDuration > 0
       ? this.aiMotionVideoDuration
       : (this.timelineData?.duration || 3.5);
 
@@ -7061,12 +8666,11 @@ ${currentClipJson}
       this.toastr.info('AI Agent đang phân tích mô hình và biên đạo kế hoạch chuyển động...', 'AI Motion Studio', { timeOut: 2500 });
 
       // Gửi khung hình Video mẫu phù hợp theo kịch bản:
-      // - Chỉ có video mẫu (không prompt): gửi tối đa 8 khung hình + thông số đo tư thế
-      // - Có cả video mẫu + prompt + tương tác cảnh 3D: gửi 1 khung hình đại diện tư thế Video mẫu CÙNG 1 ảnh chụp cảnh 3D
-      //   để AI nhìn thấy rõ dáng tay/thân mà video mẫu đã trích mocap sẵn (tránh bịa keyframes đè hỏng mocap video!)
+      // - Thuần bắt chước video (fallback khi không có MoCap 3D): gửi tối đa 16 khung hình + toàn bộ thông số đo tư thế
+      // - Có cả video mẫu + prompt tương tác cảnh 3D: gửi 1 khung hình đại diện tư thế Video mẫu CÙNG 1 ảnh chụp cảnh 3D
       const hasExtractedVideoClip = !!reusableVideoClipName;
-      const useFullVideoVision = !hasTextPrompt && this.aiMotionVideoFrames.length > 0;
-      const maxVisionFrames = useFullVideoVision ? 8 : (sceneInteractTargets.length > 0 ? 1 : (hasExtractedVideoClip ? 2 : 6));
+      const useFullVideoVision = isPureImitation && this.aiMotionVideoFrames.length > 0;
+      const maxVisionFrames = useFullVideoVision ? 16 : (sceneInteractTargets.length > 0 ? 1 : (hasExtractedVideoClip ? 2 : 8));
       const visionFrames = this.aiMotionVideoFrames.length === 0
         ? []
         : (useFullVideoVision
@@ -7383,7 +8987,9 @@ ${hasExtractedVideoClip ? `- **QUY TẮC BẮT BUỘC BẢO TOÀN ĐỘNG TÁC V
         reader.readAsDataURL(file);
       } else if (file.type.startsWith('video/') || /\.(mp4|webm|mov)$/i.test(file.name)) {
         this.toastr.info(`Đang phân tích tư thế chuyển động từ video "${file.name}"...`, 'Đính kèm Video mẫu');
-        this.extractKeyFramesFromVideoFile(file, 10)
+        this.aiMotionVideoFile = file;
+        this.aiMotionVideoPath = String((file as any)?.path || '');
+        this.extractKeyFramesFromVideoFile(file, 20)
           .then((res) => {
             this.aiMotionVideoName = file.name;
             this.aiMotionVideoDuration = res.duration;

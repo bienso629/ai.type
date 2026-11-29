@@ -46,6 +46,7 @@ import {
     transferArrayItem,
 } from '@angular/cdk/drag-drop';
 import { MatDialog, MatDialogRef } from '@angular/material/dialog';
+import { GoogleGenAI } from '@google/genai';
 import { GenaiService } from 'app/genai.service';
 import { PdfTextService } from 'app/_services/pdf-text.service';
 import { MatBottomSheet } from '@angular/material/bottom-sheet';
@@ -247,6 +248,96 @@ export class AIWriterComponent implements OnInit, OnDestroy, AfterViewInit {
     nextChapterDialogRef: MatDialogRef<any>;
     customNextChapterPrompt: string = '';
     referenceNextChapterImageBase64: string | null = null;
+
+    // ── Quick Bulk Video Generation State (Tạo video hàng loạt theo từng đoạn văn đã chọn) ──
+    @ViewChild('quickBulkVideoDialog') quickBulkVideoDialogTemplate!: TemplateRef<any>;
+    bulkVideoDialogRef: MatDialogRef<any> | null = null;
+    bulkVideoViewMode: 'config' | 'progress' = 'config';
+    bulkVideoTargets: Array<{
+        id: string;
+        index: number;
+        label: string;
+        title: string;
+        text: string;
+        rawHtml: string;
+    }> = [];
+    bulkVideoAspectRatio: string = '9:16';
+    bulkVideoResolution: string = '720p';
+    bulkVideoDuration: number = 10;
+    bulkVideoPrompt: string = '';
+    bulkVideoConcurrency: number = 2;
+    bulkVideoFiles: Array<{
+        id: string;
+        file: File;
+        name: string;
+        size: number;
+        mimeType: string;
+        kind: 'image' | 'video' | 'audio' | 'document';
+        previewUrl?: string;
+        dataUrl?: string;
+        rawBase64?: string;
+        textContent?: string;
+    }> = [];
+    bulkVideoInProgress: boolean = false;
+    bulkVideoCancelRequested: boolean = false;
+    bulkVideoTotal: number = 0;
+    bulkVideoItems: Array<{
+        id: string;
+        index: number;
+        label: string;
+        title: string;
+        text: string;
+        status: 'pending' | 'running' | 'done' | 'error' | 'cancelled';
+        statusText: string;
+        videoUrl?: string;
+        previewSafeUrl?: SafeUrl;
+        localPath?: string;
+    }> = [];
+    private _bulkVideoBlobUrls: string[] = [];
+    private _bulkVideoProjectSaveChain: Promise<void> = Promise.resolve();
+
+    readonly bulkVideoAspectRatioOptions = [
+        { value: '21:9', label: '21:9', iconW: 22, iconH: 10 },
+        { value: '16:9', label: '16:9', iconW: 20, iconH: 12 },
+        { value: '4:3', label: '4:3', iconW: 18, iconH: 14 },
+        { value: '1:1', label: '1:1', iconW: 15, iconH: 15 },
+        { value: '3:4', label: '3:4', iconW: 14, iconH: 18 },
+        { value: '9:16', label: '9:16', iconW: 12, iconH: 20 },
+    ];
+
+    readonly bulkVideoResolutionOptions = [
+        { value: '480p', label: '480P' },
+        { value: '720p', label: '720P' },
+        { value: '1080p', label: '1080P' },
+        { value: '4k', label: '4K' },
+    ];
+
+    readonly bulkVideoConcurrencyOptions = [
+        { value: 1, label: 'Tuần tự (1)' },
+        { value: 2, label: 'Song song (2)' },
+        { value: 3, label: 'Nhanh (3)' },
+    ];
+
+    readonly bulkVideoDurationTicks = [0, 5, 10, 15, 20, 25, 30];
+
+    get bulkVideoFinishedCount(): number {
+        return (this.bulkVideoItems || []).filter(
+            (i) => i.status === 'done' || i.status === 'error' || i.status === 'cancelled',
+        ).length;
+    }
+
+    get bulkVideoSuccessCount(): number {
+        return (this.bulkVideoItems || []).filter((i) => i.status === 'done').length;
+    }
+
+    get bulkVideoFailCount(): number {
+        return (this.bulkVideoItems || []).filter((i) => i.status === 'error').length;
+    }
+
+    get bulkVideoProgressPercent(): number {
+        if (!this.bulkVideoTotal || this.bulkVideoTotal <= 0) return 0;
+        return Math.min(100, Math.round((this.bulkVideoFinishedCount / this.bulkVideoTotal) * 100));
+    }
 
     source: any = {
         p: [],
@@ -1046,7 +1137,7 @@ export class AIWriterComponent implements OnInit, OnDestroy, AfterViewInit {
                 const cleanedJson = match ? match[0] : jsonText.replace(/```json/gi, '').replace(/```/g, '').trim();
                 const data = JSON.parse(cleanedJson);
                 if (attachedPayload.fileNames.length > 0) {
-                    this.attachedFiles = [];
+                    this.clearStandaloneAttachedFiles();
                 }
 
                 if (data) {
@@ -1844,6 +1935,9 @@ ${content}`;
                 this.source.img.push(
                     `<p id="source-img-${uuid.v4()}"><img src="${result.img}" /></p>`,
                 );
+                if (result.img) {
+                    this.attachMediaUrlToPrompt('image', result.img);
+                }
 
                 // lam moi lai giao dien
                 this.cd.markForCheck();
@@ -2066,18 +2160,27 @@ ${content}`;
                     }
 
                     if (filePath) {
+                        const imgSrc = this.toFileUrl(filePath);
                         this.source.img.push(
-                            `<p id="source-img-${uuid.v4()}"><img src="file:///${filePath.replace(/^file:\/\/\/?/i, '')}" alt="${file.name}" /></p>`
+                            `<p id="source-img-${uuid.v4()}"><img src="${imgSrc}" alt="${file.name}" /></p>`
                         );
+                        await this.attachFileItemToPrompt(file, {
+                            mirrorToSource: false,
+                            resolvedUrl: imgSrc,
+                        });
                         count++;
                     } else {
                         await new Promise<void>((resolve) => {
                             const reader = new FileReader();
-                            reader.onload = (readEvent: any) => {
+                            reader.onload = async (readEvent: any) => {
                                 const imgSrc = readEvent.target.result;
                                 this.source.img.push(
                                     `<p id="source-img-${uuid.v4()}"><img src="${imgSrc}" alt="${file.name}" /></p>`
                                 );
+                                await this.attachFileItemToPrompt(file, {
+                                    mirrorToSource: false,
+                                    resolvedUrl: imgSrc,
+                                });
                                 count++;
                                 resolve();
                             };
@@ -2144,21 +2247,456 @@ ${content}`;
         this.edit(this.source.prompt, lastIndex);
     }
 
-    attachedFiles: File[] = [];
+    workPromptText: string = '';
+    isPromptDragOver: boolean = false;
+    attachedFiles: Array<{
+        id: string;
+        name: string;
+        size?: number;
+        kind: 'image' | 'video' | 'file';
+        file?: File;
+        sourceUrl?: string;
+        previewUrl?: string;
+        previewSafeUrl?: SafeUrl;
+        isObjectUrl?: boolean;
+        linkedKey?: string;
+    }> = [];
+    private videoPreviewBlobUrls = new Map<string, string>();
+    private mediaSafeUrlCache = new Map<string, SafeUrl>();
+
+    private isImageFile(file: File): boolean {
+        if (file?.type && file.type.startsWith('image/')) return true;
+        return /\.(png|jpe?g|webp|gif|bmp|svg|avif|heic)$/i.test(file?.name || '');
+    }
+
+    private isVideoFile(file: File): boolean {
+        if (file?.type && file.type.startsWith('video/')) return true;
+        return /\.(mp4|mov|webm|mkv|avi|m4v|flv|wmv)$/i.test(file?.name || '');
+    }
+
+    private isPlayableVideoUrl(raw: string): boolean {
+        const val = (raw || '').trim();
+        if (!val) return false;
+        if (val.startsWith('blob:')) return true;
+        if (val.startsWith('file://') || val.startsWith('media://')) return true;
+        if (/^(\/|[a-zA-Z]:[\\/])/.test(val)) return true;
+        return /^https?:\/\/.+\.(mp4|webm|mov|m4v|ogg)(\?.*)?$/i.test(val);
+    }
+
+    private getLocalPathFromFile(file: File): string {
+        let filePath = (file as any)?.path || '';
+        if ((window as any).electron && (window as any).electron.getPathForFile) {
+            try {
+                const resolved = (window as any).electron.getPathForFile(file);
+                if (resolved) filePath = resolved;
+            } catch {
+                // ignore
+            }
+        }
+        return filePath ? String(filePath).trim() : '';
+    }
+
+    private toFileUrl(localPath: string): string {
+        const cleaned = (localPath || '').trim();
+        if (!cleaned) return '';
+        if (/^(file:|https?:|data:|blob:|media:)/i.test(cleaned)) {
+            return cleaned;
+        }
+        const normalized = cleaned.replace(/\\/g, '/').replace(/^\/+/, '');
+        return `file:///${normalized}`;
+    }
+
+    private normalizeMediaKey(raw: string): string {
+        if (!raw || typeof raw !== 'string') return '';
+        let val = raw.trim();
+        const imgMatch = val.match(/<img[^>]+src=["']([^"']+)["']/i);
+        if (imgMatch && imgMatch[1]) {
+            val = imgMatch[1].trim();
+        } else if (val.includes('<')) {
+            val = (this.removeHTML ? this.removeHTML.transform(val) : val.replace(/<[^>]*>/g, '')) || '';
+            val = val.trim();
+        }
+        if (val.startsWith('local-video:')) {
+            val = val.substring('local-video:'.length).trim();
+        }
+        if (val.startsWith('file:///')) {
+            val = val.substring('file:///'.length);
+        } else if (val.startsWith('file://')) {
+            val = val.substring('file://'.length);
+        }
+        try {
+            val = decodeURIComponent(val);
+        } catch {
+            // keep original
+        }
+        return val.replace(/\\/g, '/').replace(/^\/+/, '').trim();
+    }
+
+    private extractMediaName(urlOrPath: string, fallback: string): string {
+        const cleaned = (urlOrPath || '').trim();
+        if (!cleaned) return fallback;
+        if (cleaned.startsWith('data:')) return fallback;
+        const noQuery = cleaned.split('?')[0].split('#')[0];
+        const parts = noQuery.replace(/\\/g, '/').split('/').filter(Boolean);
+        const last = parts[parts.length - 1];
+        if (!last) return fallback;
+        try {
+            return decodeURIComponent(last);
+        } catch {
+            return last;
+        }
+    }
+
+    private getCachedSafeUrl(rawUrl?: string): SafeUrl | undefined {
+        if (!rawUrl) return undefined;
+        let cached = this.mediaSafeUrlCache.get(rawUrl);
+        if (!cached) {
+            cached = this.sanitizer.bypassSecurityTrustUrl(rawUrl);
+            this.mediaSafeUrlCache.set(rawUrl, cached);
+        }
+        return cached;
+    }
+
+    getVideoItemPreviewUrl(item: any): SafeUrl | null {
+        if (!item || typeof item !== 'string') return null;
+        let text = (this.removeHTML ? this.removeHTML.transform(item) : item.replace(/<[^>]*>/g, '')) || '';
+        text = text.trim();
+        if (!text) return null;
+        if (text.startsWith('local-video:')) {
+            text = text.substring('local-video:'.length).trim();
+        }
+        const key = this.normalizeMediaKey(text);
+        const blobUrl = this.videoPreviewBlobUrls.get(key);
+        if (blobUrl) {
+            return this.getCachedSafeUrl(blobUrl) || null;
+        }
+        if (this.isPlayableVideoUrl(text)) {
+            const playable = this.toFileUrl(text);
+            return this.getCachedSafeUrl(playable) || null;
+        }
+        return null;
+    }
+
+    private ensureSourceVideoPlaylist(): void {
+        if (!this.source) {
+            this.source = {};
+        }
+        if (!Array.isArray(this.source.playlist) || this.source.playlist.length === 0 || !this.source.playlist[0]) {
+            this.source.playlist = [{ youtube: [], tiktok: [], facebook: [] }, { mp3: [] }];
+        } else if (!Array.isArray(this.source.playlist[0].youtube)) {
+            this.source.playlist[0].youtube = [];
+        }
+    }
+
+    private async ensureImageInSource(file: File | null, resolvedUrl: string, altName: string): Promise<string> {
+        if (!this.source) {
+            this.source = {};
+        }
+        if (!Array.isArray(this.source.img)) {
+            this.source.img = [];
+        }
+
+        let imgSrc = (resolvedUrl || '').trim();
+        if (!imgSrc && file) {
+            const localPath = this.getLocalPathFromFile(file);
+            if (localPath) {
+                imgSrc = this.toFileUrl(localPath);
+            } else {
+                imgSrc = await new Promise<string>((resolve) => {
+                    const reader = new FileReader();
+                    reader.onload = (ev: any) => resolve(ev?.target?.result || '');
+                    reader.onerror = () => resolve('');
+                    reader.readAsDataURL(file);
+                });
+            }
+        }
+        if (!imgSrc) return '';
+
+        const targetKey = this.normalizeMediaKey(imgSrc);
+        const alreadyExists = this.source.img.some(
+            (existing: any) => typeof existing === 'string' && this.normalizeMediaKey(existing) === targetKey
+        );
+        if (!alreadyExists) {
+            const safeAlt = (altName || 'image').replace(/"/g, '&quot;');
+            this.source.img.push(`<p id="source-img-${uuid.v4()}"><img src="${imgSrc}" alt="${safeAlt}" /></p>`);
+            this.cd.markForCheck();
+        }
+        return imgSrc;
+    }
+
+    private ensureVideoInSource(videoRef: string, blobPreviewUrl?: string): void {
+        const cleaned = (videoRef || '').trim();
+        if (!cleaned) return;
+        this.ensureSourceVideoPlaylist();
+        const key = this.normalizeMediaKey(cleaned);
+        if (blobPreviewUrl && key) {
+            this.videoPreviewBlobUrls.set(key, blobPreviewUrl);
+        }
+        const list = this.source.playlist[0].youtube;
+        const alreadyExists = list.some(
+            (existing: any) => typeof existing === 'string' && this.normalizeMediaKey(existing) === key
+        );
+        if (!alreadyExists) {
+            list.unshift(`<p id="source-youtube-${uuid.v4()}">${cleaned}</p>`);
+            this.cd.markForCheck();
+        }
+    }
+
+    private async attachFileItemToPrompt(
+        file: File,
+        options?: { mirrorToSource?: boolean; resolvedUrl?: string; existingBlobUrl?: string }
+    ): Promise<boolean> {
+        const isImg = this.isImageFile(file);
+        const isVid = !isImg && this.isVideoFile(file);
+        const kind: 'image' | 'video' | 'file' = isImg ? 'image' : (isVid ? 'video' : 'file');
+
+        const localPath = this.getLocalPathFromFile(file);
+        const rawRef = options?.resolvedUrl || (localPath ? (isImg ? this.toFileUrl(localPath) : localPath) : '');
+        const linkedKey = rawRef
+            ? this.normalizeMediaKey(rawRef)
+            : `file:${file.name}:${file.size}:${file.lastModified}`;
+
+        const isDup = this.attachedFiles.some(
+            (existing) =>
+                (existing.linkedKey && existing.linkedKey === linkedKey) ||
+                (existing.file &&
+                    existing.file.name === file.name &&
+                    existing.file.size === file.size &&
+                    existing.file.lastModified === file.lastModified)
+        );
+        if (isDup) return false;
+
+        let previewUrl = options?.existingBlobUrl || '';
+        let isObjectUrl = false;
+        if (!previewUrl && (kind === 'image' || kind === 'video')) {
+            try {
+                previewUrl = URL.createObjectURL(file);
+                isObjectUrl = true;
+            } catch {
+                previewUrl = rawRef || '';
+            }
+        }
+
+        const item = {
+            id: `att-${uuid.v4()}`,
+            name: file.name || (kind === 'image' ? 'hinh-anh' : kind === 'video' ? 'video' : 'tep-dinh-kem'),
+            size: file.size,
+            kind,
+            file,
+            sourceUrl: rawRef || undefined,
+            previewUrl: previewUrl || undefined,
+            previewSafeUrl: previewUrl ? this.getCachedSafeUrl(previewUrl) : undefined,
+            isObjectUrl,
+            linkedKey,
+        };
+        this.attachedFiles.push(item);
+
+        if (options?.mirrorToSource) {
+            if (kind === 'image') {
+                const imgSrc = await this.ensureImageInSource(file, rawRef, file.name);
+                if (imgSrc) {
+                    item.sourceUrl = imgSrc;
+                    item.linkedKey = this.normalizeMediaKey(imgSrc);
+                }
+            } else if (kind === 'video') {
+                const videoRef = localPath || file.name;
+                item.sourceUrl = videoRef;
+                item.linkedKey = this.normalizeMediaKey(videoRef);
+                this.ensureVideoInSource(videoRef, previewUrl || undefined);
+            }
+        } else if (kind === 'video' && previewUrl && linkedKey) {
+            this.videoPreviewBlobUrls.set(linkedKey, previewUrl);
+        }
+
+        this.cd.markForCheck();
+        return true;
+    }
+
+    private attachMediaUrlToPrompt(
+        kind: 'image' | 'video',
+        rawUrl: string,
+        displayName?: string,
+        existingBlobUrl?: string
+    ): boolean {
+        let cleanUrl = (rawUrl || '').trim();
+        if (!cleanUrl) return false;
+        if (cleanUrl.startsWith('local-video:')) {
+            cleanUrl = cleanUrl.substring('local-video:'.length).trim();
+        }
+        const linkedKey = this.normalizeMediaKey(cleanUrl);
+        if (!linkedKey) return false;
+
+        const isDup = this.attachedFiles.some((existing) => existing.linkedKey === linkedKey);
+        if (isDup) return false;
+
+        let previewUrl = existingBlobUrl || '';
+        if (!previewUrl) {
+            if (kind === 'image') {
+                previewUrl = this.toFileUrl(cleanUrl);
+            } else {
+                const knownBlob = this.videoPreviewBlobUrls.get(linkedKey);
+                if (knownBlob) {
+                    previewUrl = knownBlob;
+                } else if (this.isPlayableVideoUrl(cleanUrl)) {
+                    previewUrl = this.toFileUrl(cleanUrl);
+                }
+            }
+        }
+
+        const fallbackName = kind === 'image' ? 'Hình ảnh đính kèm' : 'Video đính kèm';
+        this.attachedFiles.push({
+            id: `att-${uuid.v4()}`,
+            name: (displayName || '').trim() || this.extractMediaName(cleanUrl, fallbackName),
+            kind,
+            sourceUrl: cleanUrl,
+            previewUrl: previewUrl || undefined,
+            previewSafeUrl: previewUrl ? this.getCachedSafeUrl(previewUrl) : undefined,
+            isObjectUrl: false,
+            linkedKey,
+        });
+        this.cd.markForCheck();
+        return true;
+    }
+
+    private syncMediaAttachmentsFromSource(): void {
+        this.clearAttachedFiles(false);
+
+        if (Array.isArray(this.source?.img)) {
+            this.source.img.forEach((item: any, idx: number) => {
+                if (typeof item !== 'string') return;
+                const srcMatch = item.match(/<img[^>]+src=["']([^"']+)["']/i);
+                const altMatch = item.match(/<img[^>]+alt=["']([^"']+)["']/i);
+                if (srcMatch && srcMatch[1]) {
+                    this.attachMediaUrlToPrompt(
+                        'image',
+                        srcMatch[1],
+                        altMatch?.[1] || `Hình ảnh ${idx + 1}`
+                    );
+                }
+            });
+        }
+
+        const videos = this.source?.playlist?.[0]?.youtube;
+        if (Array.isArray(videos)) {
+            videos.forEach((item: any, idx: number) => {
+                if (typeof item !== 'string') return;
+                const text = ((this.removeHTML ? this.removeHTML.transform(item) : item.replace(/<[^>]*>/g, '')) || '').trim();
+                if (text) {
+                    this.attachMediaUrlToPrompt(
+                        'video',
+                        text,
+                        this.extractMediaName(text, `Video ${idx + 1}`)
+                    );
+                }
+            });
+        }
+    }
+
+    private syncWorkPromptFromSource(): void {
+        const prompts = Array.isArray(this.source?.prompt) ? this.source.prompt : [];
+        if (prompts.length === 0) {
+            this.workPromptText = '';
+            return;
+        }
+        const lines = prompts
+            .map((item: any) => {
+                if (typeof item !== 'string') return '';
+                const withNewlines = item
+                    .replace(/<br\s*\/?>/gi, '\n')
+                    .replace(/<\/p>\s*<p[^>]*>/gi, '\n');
+                const tmp = document.createElement('div');
+                tmp.innerHTML = withNewlines;
+                return (tmp.textContent || tmp.innerText || '').trim();
+            })
+            .filter((line: string) => line.length > 0);
+        this.workPromptText = lines.join('\n');
+    }
+
+    onWorkPromptTextChange(value: string): void {
+        this.workPromptText = value || '';
+        if (!this.source) {
+            this.source = {};
+        }
+        const trimmed = this.workPromptText.trim();
+        if (!trimmed) {
+            this.source.prompt = [];
+            return;
+        }
+        const escaped = this.workPromptText
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/\n/g, '<br>');
+        this.source.prompt = [`<p id="source-prompt-main">${escaped}</p>`];
+    }
+
+    onWorkPromptKeydown(event: KeyboardEvent): void {
+        if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') {
+            event.preventDefault();
+            if (!this.loading) {
+                this.processPromptWithFiles(event);
+            }
+        }
+    }
+
+    onPromptDragOver(event: DragEvent): void {
+        if (event.dataTransfer?.types && Array.from(event.dataTransfer.types).includes('Files')) {
+            event.preventDefault();
+            event.stopPropagation();
+            if (!this.isPromptDragOver) {
+                this.isPromptDragOver = true;
+            }
+        }
+    }
+
+    onPromptDragLeave(event: DragEvent): void {
+        event.preventDefault();
+        event.stopPropagation();
+        this.isPromptDragOver = false;
+    }
+
+    onPromptFilesDrop(event: DragEvent): void {
+        event.preventDefault();
+        event.stopPropagation();
+        this.isPromptDragOver = false;
+        const files = event.dataTransfer?.files;
+        if (files && files.length > 0) {
+            this.addPromptFiles(files);
+        }
+    }
+
+    onPromptPaste(event: ClipboardEvent): void {
+        const files = event.clipboardData?.files;
+        if (files && files.length > 0) {
+            event.preventDefault();
+            event.stopPropagation();
+            this.addPromptFiles(files);
+        }
+    }
+
+    private async addPromptFiles(files: FileList | File[]): Promise<void> {
+        let addedCount = 0;
+        for (const file of Array.from(files)) {
+            const added = await this.attachFileItemToPrompt(file, { mirrorToSource: true });
+            if (added) addedCount++;
+        }
+        if (addedCount > 0) {
+            this.toastr.success(`Đã đính kèm ${addedCount} tệp. Bạn có thể yêu cầu AI làm việc ngay.`);
+            this.cd.markForCheck();
+        }
+    }
+
+    formatAttachedFileSize(bytes?: number): string {
+        if (!bytes || bytes <= 0) return '';
+        if (bytes < 1024) return `${bytes} B`;
+        if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+        return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+    }
 
     uploadFilesToPrompt(e: any) {
         const files: FileList = e?.target?.files;
         if (files && files.length > 0) {
-            Array.from(files).forEach((file: File) => {
-                const isDup = this.attachedFiles.some(
-                    (f) => f.name === file.name && f.size === file.size && f.lastModified === file.lastModified
-                );
-                if (!isDup) {
-                    this.attachedFiles.push(file);
-                }
-            });
-            this.toastr.success('Đã đính kèm tệp thành công. Bạn có thể yêu cầu AI làm việc ngay.');
-            this.cd.markForCheck();
+            this.addPromptFiles(files);
         }
         // Reset giá trị input để người dùng có thể chọn lại cùng một tệp nếu cần
         if (e?.target) {
@@ -2166,9 +2704,17 @@ ${content}`;
         }
     }
 
+    private isBlobReferencedByVideoPreview(url?: string): boolean {
+        if (!url) return false;
+        for (const v of this.videoPreviewBlobUrls.values()) {
+            if (v === url) return true;
+        }
+        return false;
+    }
+
     /**
      * Đọc và chuẩn hóa toàn bộ tệp đang đính kèm trong Prompt công việc
-     * (hỗ trợ PDF văn bản, PDF scan/sách ảnh, DOCX, TXT/MD/CSV/JSON/HTML/XML/SRT và hình ảnh)
+     * (hỗ trợ PDF văn bản, PDF scan/sách ảnh, DOCX, TXT/MD/CSV/JSON/HTML/XML/SRT, hình ảnh và video)
      * để cả Mì Tôm AI lẫn Gemini API Key đều nhận đủ nội dung tệp.
      */
     private async collectAttachedFilesPayload(): Promise<{
@@ -2180,29 +2726,138 @@ ${content}`;
             return { textContext: '', inlineParts: [], fileNames: [] };
         }
 
-        const results = await Promise.all(
-            this.attachedFiles.map((file: File) => this._pdfTextService.processFileAttachment(file))
-        );
-
         let textContext = '';
         const inlineParts: any[] = [];
         const fileNames: string[] = [];
+        const electronApi = (window as any)?.electron;
 
-        for (const res of results) {
-            fileNames.push(res.fileName);
-            if (res.textSection) {
-                textContext += res.textSection;
-            }
-            if (res.inlineParts && res.inlineParts.length > 0) {
-                for (const p of res.inlineParts) {
-                    inlineParts.push({
-                        fileName: res.fileName,
-                        inlineData: {
-                            mimeType: p.mimeType,
-                            data: p.data,
-                        },
-                    });
+        for (const att of this.attachedFiles) {
+            const displayName = att.name || 'tep-dinh-kem';
+            fileNames.push(displayName);
+
+            try {
+                // 1. Video đính kèm: ưu tiên trích xuất khung hình + âm thanh + phụ đề bằng Electron analyze-video-local
+                if (att.kind === 'video') {
+                    const localPath = att.file ? this.getLocalPathFromFile(att.file) : '';
+                    const videoTarget = localPath || att.sourceUrl || '';
+                    if (electronApi && videoTarget) {
+                        try {
+                            const videoRes = await electronApi.invoke('analyze-video-local', {
+                                url: videoTarget,
+                                extractInterval: this.videoExtractInterval,
+                                customCookies: this.settings?.customCookies,
+                            });
+                            if (videoRes?.success && Array.isArray(videoRes.frames) && videoRes.frames.length > 0) {
+                                textContext += `\n[Người dùng đã đính kèm video: "${displayName}". Hệ thống đã trích xuất ${videoRes.frames.length} khung hình từ video để AI phân tích nội dung.]\n`;
+                                for (const frameBase64 of videoRes.frames) {
+                                    const data = (frameBase64 || '').split(',')[1] || frameBase64;
+                                    if (data) {
+                                        inlineParts.push({
+                                            fileName: displayName,
+                                            inlineData: { mimeType: 'image/jpeg', data },
+                                        });
+                                    }
+                                }
+                                if (videoRes.audio) {
+                                    const audioData = (videoRes.audio || '').split(',')[1] || videoRes.audio;
+                                    if (audioData) {
+                                        inlineParts.push({
+                                            fileName: displayName,
+                                            inlineData: { mimeType: 'audio/mp3', data: audioData },
+                                        });
+                                    }
+                                }
+                                if (videoRes.subtitles) {
+                                    textContext += `\n=== PHỤ ĐỀ VIDEO "${displayName}" ===\n${videoRes.subtitles}\n=== HẾT PHỤ ĐỀ ===\n`;
+                                }
+                                continue;
+                            }
+                        } catch (vidErr) {
+                            console.warn('[Prompt Attach] Lỗi trích xuất video qua analyze-video-local:', vidErr);
+                        }
+                    }
+
+                    if (att.file) {
+                        const res = await this._pdfTextService.processFileAttachment(att.file);
+                        if (res.textSection) textContext += res.textSection;
+                        for (const p of res.inlineParts || []) {
+                            inlineParts.push({
+                                fileName: res.fileName,
+                                inlineData: { mimeType: p.mimeType, data: p.data },
+                            });
+                        }
+                    } else if (videoTarget) {
+                        textContext += `\n[Người dùng đã đính kèm video: "${displayName}" (${videoTarget})]\n`;
+                    }
+                    continue;
                 }
+
+                // 2. Đối tượng File trực tiếp (PDF, DOCX, TXT, hình ảnh từ máy tính)
+                if (att.file) {
+                    const res = await this._pdfTextService.processFileAttachment(att.file);
+                    if (res.textSection) textContext += res.textSection;
+                    for (const p of res.inlineParts || []) {
+                        inlineParts.push({
+                            fileName: res.fileName,
+                            inlineData: { mimeType: p.mimeType, data: p.data },
+                        });
+                    }
+                    continue;
+                }
+
+                // 3. Hình ảnh đồng bộ từ nguồn (data URL, file:/// local path hoặc https:// URL)
+                if (att.kind === 'image' && att.sourceUrl) {
+                    const src = att.sourceUrl.trim();
+                    if (src.startsWith('data:image/')) {
+                        const match = src.match(/^data:(image\/[^;]+);base64,(.+)$/i);
+                        if (match && match[2]) {
+                            textContext += `\n[Người dùng đã đính kèm tệp hình ảnh: "${displayName}". Hãy phân tích kỹ nội dung hiển thị trong ảnh đính kèm.]\n`;
+                            inlineParts.push({
+                                fileName: displayName,
+                                inlineData: { mimeType: match[1], data: match[2] },
+                            });
+                            continue;
+                        }
+                    }
+
+                    if (electronApi && (src.startsWith('file://') || src.startsWith('media://') || /^(\/|[a-zA-Z]:[\\/])/.test(src))) {
+                        const readRes = await electronApi.invoke('read-file-base64', { filePath: src });
+                        if (readRes?.success && readRes?.base64) {
+                            const mimeMatch = (readRes.dataUrl || '').match(/^data:([^;]+);base64,/i);
+                            const mimeType = mimeMatch?.[1] || 'image/jpeg';
+                            textContext += `\n[Người dùng đã đính kèm tệp hình ảnh: "${displayName}". Hãy phân tích kỹ nội dung hiển thị trong ảnh đính kèm.]\n`;
+                            inlineParts.push({
+                                fileName: displayName,
+                                inlineData: { mimeType, data: readRes.base64 },
+                            });
+                            continue;
+                        }
+                    }
+
+                    if (/^https?:\/\//i.test(src)) {
+                        try {
+                            const resp = await fetch(src);
+                            if (resp.ok) {
+                                const blob = await resp.blob();
+                                const fetchedFile = new File([blob], displayName, { type: blob.type || 'image/jpeg' });
+                                const res = await this._pdfTextService.processFileAttachment(fetchedFile);
+                                if (res.textSection) textContext += res.textSection;
+                                for (const p of res.inlineParts || []) {
+                                    inlineParts.push({
+                                        fileName: res.fileName,
+                                        inlineData: { mimeType: p.mimeType, data: p.data },
+                                    });
+                                }
+                                continue;
+                            }
+                        } catch (fetchErr) {
+                            console.warn('[Prompt Attach] Không thể tải ảnh từ URL:', src, fetchErr);
+                        }
+                        textContext += `\n[Người dùng đã đính kèm hình ảnh từ đường dẫn: "${displayName}" (${src})]\n`;
+                    }
+                }
+            } catch (err) {
+                console.warn(`[Prompt Attach] Lỗi xử lý tệp đính kèm "${displayName}":`, err);
             }
         }
 
@@ -2264,12 +2919,12 @@ ${content}`;
             event.stopPropagation();
         }
 
-        let promptText = '';
-        if (this.source.prompt && this.source.prompt.length > 0) {
+        let promptText = (this.workPromptText || '').trim();
+        if (!promptText && this.source.prompt && this.source.prompt.length > 0) {
             promptText = this.source.prompt.join('\n');
             if (this.removeHTML) promptText = this.removeHTML.transform(promptText) || '';
+            promptText = promptText.trim();
         }
-        promptText = promptText.trim();
 
         const taskTitle = String(
             this.detectForm?.get('step1')?.get('title')?.value || this.details?.title || ''
@@ -2285,8 +2940,8 @@ ${content}`;
             return;
         }
 
-        if (!this.source.text) {
-            this.source.text = [];
+        if (!Array.isArray(this.done)) {
+            this.done = [];
         }
 
         this.loading = true;
@@ -2341,11 +2996,17 @@ ${content}`;
             const rawReply = response?.text || '';
             if (rawReply.trim()) {
                 const paragraphs = this.parseAiContentsResponse(rawReply);
-                paragraphs.forEach((text: string) => {
-                    this.source.text.push(`<p id="source-p-${uuid.v4()}">${this.sanitizeAIText(text)}</p>`);
+                const newOutlineItems = paragraphs.map((text: string) => {
+                    const cleanText = this.sanitizeAIText(text);
+                    return /^<p[\s>]/i.test(cleanText)
+                        ? cleanText
+                        : `<p id="outline-p-${uuid.v4()}">${cleanText}</p>`;
                 });
-                this.toastr.success('AI đã hoàn thành công việc!');
-                this.attachedFiles = [];
+                this.done = [...this.done, ...newOutlineItems];
+                this.checkseo();
+                this.updateAgentContext();
+                this.toastr.success(`AI đã hoàn thành công việc và đưa ${newOutlineItems.length} đoạn vào Dàn ý!`);
+                this.clearStandaloneAttachedFiles();
                 this.cd.markForCheck();
             } else {
                 this.toastr.warning('AI chưa trả về nội dung. Vui lòng thử lại.');
@@ -2360,8 +3021,42 @@ ${content}`;
     }
 
     removeAttachedFile(index: number) {
+        const item = this.attachedFiles[index];
+        if (item?.isObjectUrl && item.previewUrl && !this.isBlobReferencedByVideoPreview(item.previewUrl)) {
+            try { URL.revokeObjectURL(item.previewUrl); } catch {}
+            this.mediaSafeUrlCache.delete(item.previewUrl);
+        }
         this.attachedFiles.splice(index, 1);
         this.cd.markForCheck();
+    }
+
+    private clearStandaloneAttachedFiles() {
+        const remaining: typeof this.attachedFiles = [];
+        for (const item of this.attachedFiles) {
+            if (item.kind === 'file') {
+                if (item.isObjectUrl && item.previewUrl && !this.isBlobReferencedByVideoPreview(item.previewUrl)) {
+                    try { URL.revokeObjectURL(item.previewUrl); } catch {}
+                    this.mediaSafeUrlCache.delete(item.previewUrl);
+                }
+            } else {
+                remaining.push(item);
+            }
+        }
+        this.attachedFiles = remaining;
+        this.cd.markForCheck();
+    }
+
+    clearAttachedFiles(triggerDetect: boolean = true) {
+        for (const item of this.attachedFiles) {
+            if (item?.isObjectUrl && item.previewUrl && !this.isBlobReferencedByVideoPreview(item.previewUrl)) {
+                try { URL.revokeObjectURL(item.previewUrl); } catch {}
+                this.mediaSafeUrlCache.delete(item.previewUrl);
+            }
+        }
+        this.attachedFiles = [];
+        if (triggerDetect) {
+            this.cd.markForCheck();
+        }
     }
 
     /**
@@ -2477,10 +3172,13 @@ ${content}`;
 
     insertVideoUrlSubmit() {
         if (this.videoUrl && this.videoUrl.trim() !== '') {
+            const cleanUrl = this.videoUrl.trim();
+            this.ensureSourceVideoPlaylist();
             this.source.playlist[0]['youtube'].unshift(
-                `<p id="source-youtube-${uuid.v4()}">${this.videoUrl.trim()}</p>`
+                `<p id="source-youtube-${uuid.v4()}">${cleanUrl}</p>`
             );
-            this.toastr.success('Đã thêm đường dẫn video vào danh sách.');
+            this.attachMediaUrlToPrompt('video', cleanUrl);
+            this.toastr.success('Đã thêm đường dẫn video vào danh sách và đính kèm vào Prompt.');
             this.videoUrl = '';
             this.showInputUrl = false;
             this.cd.markForCheck();
@@ -2504,10 +3202,12 @@ ${content}`;
             // Chạy trong môi trường Electron: Dùng native dialog để lấy đường dẫn tuyệt đối chuẩn xác
             const filePath = await electronApi.invoke('select-video-file');
             if (filePath) {
+                this.ensureSourceVideoPlaylist();
                 this.source.playlist[0]['youtube'].unshift(
                     `<p id="source-youtube-${uuid.v4()}">${filePath}</p>`
                 );
-                this.toastr.success('Đã thêm video từ máy tính vào danh sách.');
+                this.attachMediaUrlToPrompt('video', filePath);
+                this.toastr.success('Đã thêm video từ máy tính vào danh sách và đính kèm vào Prompt.');
                 this.cd.markForCheck();
             }
         } else {
@@ -2515,14 +3215,29 @@ ${content}`;
             const input = document.createElement('input');
             input.type = 'file';
             input.accept = 'video/*';
-            input.onchange = (e: any) => {
+            input.onchange = async (e: any) => {
                 const file = e.target.files[0];
                 if (file) {
                     const filePath = file.path || file.name;
+                    let blobUrl = '';
+                    try {
+                        blobUrl = URL.createObjectURL(file);
+                    } catch {
+                        // ignore
+                    }
+                    this.ensureSourceVideoPlaylist();
+                    if (blobUrl) {
+                        this.videoPreviewBlobUrls.set(this.normalizeMediaKey(filePath), blobUrl);
+                    }
                     this.source.playlist[0]['youtube'].unshift(
                         `<p id="source-youtube-${uuid.v4()}">${filePath}</p>`
                     );
-                    this.toastr.success('Đã thêm video từ máy tính vào danh sách.');
+                    await this.attachFileItemToPrompt(file, {
+                        mirrorToSource: false,
+                        resolvedUrl: filePath,
+                        existingBlobUrl: blobUrl || undefined,
+                    });
+                    this.toastr.success('Đã thêm video từ máy tính vào danh sách và đính kèm vào Prompt.');
                     this.cd.markForCheck();
                 }
             };
@@ -4656,6 +5371,26 @@ ${contentFromDone || '(Chưa có văn bản)'}
             data.splice(i, 1);
             this.toastr.success(`Xoá nội dung xong.`);
 
+            // Đồng bộ gỡ tệp đính kèm trong Prompt nếu người dùng xóa ảnh hoặc video tương ứng bên dưới
+            if (
+                (data === this.source?.img || data === this.source?.playlist?.[0]?.youtube) &&
+                typeof removedItem === 'string'
+            ) {
+                const removedKey = this.normalizeMediaKey(removedItem);
+                if (removedKey) {
+                    const blobUrl = this.videoPreviewBlobUrls.get(removedKey);
+                    if (blobUrl) {
+                        this.videoPreviewBlobUrls.delete(removedKey);
+                        try { URL.revokeObjectURL(blobUrl); } catch {}
+                        this.mediaSafeUrlCache.delete(blobUrl);
+                    }
+                    const idxToRemove = this.attachedFiles.findIndex((att) => att.linkedKey === removedKey);
+                    if (idxToRemove >= 0) {
+                        this.removeAttachedFile(idxToRemove);
+                    }
+                }
+            }
+
             // Nếu người dùng xóa ảnh trong source.img thì đồng bộ xóa luôn trong thumbnail của step1
             if (data === this.source?.img && typeof removedItem === 'string' && this.detectForm?.get('step1')?.get('thumbnail')) {
                 const match = removedItem.match(/src=["']([^"']+)["']/);
@@ -5272,6 +6007,8 @@ ${contentFromDone || '(Chưa có văn bản)'}
                 if (cipherText) this.details.cipher = cipherText;
                 if (masterCipher) this.details.master_cipher = masterCipher;
                 if (this.details.source) this.details.source.encrypted = true;
+                this.syncWorkPromptFromSource();
+                this.syncMediaAttachmentsFromSource();
 
                 const targetKey = this.uuid || this.details?.uuid;
                 if (targetKey) {
@@ -6913,6 +7650,8 @@ Chỉ trả về JSON thuần túy, bắt đầu từ '{' và kết thúc bằng
         if (isLocked) {
             this.source.img = [];
             this.source.prompt = [];
+            this.syncWorkPromptFromSource();
+            this.clearAttachedFiles(false);
             this.source.backup = ['[NỘI DUNG MÃ HÓA AES-256]'];
             this.done = ['<p>[NỘI DUNG ĐÃ ĐƯỢC MÃ HÓA AES-256 BẰNG MẬT KHẨU CÁ NHÂN]</p>'];
             this.detectForm.get('step1').get('thumbnail').setValue('');
@@ -6982,6 +7721,8 @@ Chỉ trả về JSON thuần túy, bắt đầu từ '{' và kết thúc bằng
                 this.source.prompt = [`<p id="source-prompt-${uuid.v4()}">${descVal}</p>`];
             }
         }
+        this.syncWorkPromptFromSource();
+        this.syncMediaAttachmentsFromSource();
 
         if (this.seo.mainkey) {
             this.detectForm
@@ -7442,6 +8183,918 @@ Chỉ trả về JSON thuần túy, bắt đầu từ '{' và kết thúc bằng
         if (!this.uuid) return false;
         if (this.details && this.details.has_video) return true;
         return this.projectStore.hasProject(this.uuid);
+    }
+
+    // =========================================================================
+    // QUICK BULK VIDEO GENERATION (Tạo video hàng loạt cho từng đoạn văn đã chọn)
+    // =========================================================================
+
+    private stripHtmlToPlainText(raw: any): string {
+        const str = typeof raw === 'string' ? raw : raw ? JSON.stringify(raw) : '';
+        if (!str) return '';
+        try {
+            const div = document.createElement('div');
+            div.innerHTML = str;
+            return (div.textContent || div.innerText || '').replace(/\s+/g, ' ').trim();
+        } catch (_) {
+            return str.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+        }
+    }
+
+    private collectSelectedParagraphTargets(): Array<{
+        id: string;
+        index: number;
+        label: string;
+        title: string;
+        text: string;
+        rawHtml: string;
+    }> {
+        const orderedRaw: string[] = [];
+        const seen = new Set<string>();
+
+        // Ưu tiên giữ đúng thứ tự các đoạn văn trên Dàn ý (done)
+        if (Array.isArray(this.done)) {
+            for (const item of this.done) {
+                if (typeof item === 'string' && this.selectedItems.has(item) && !seen.has(item)) {
+                    seen.add(item);
+                    orderedRaw.push(item);
+                }
+            }
+        }
+        // Bổ sung các đoạn đã chọn khác (nếu người dùng chọn ở cột nguyên liệu)
+        for (const item of Array.from(this.selectedItems || [])) {
+            if (typeof item === 'string' && !seen.has(item)) {
+                seen.add(item);
+                orderedRaw.push(item);
+            }
+        }
+
+        const targets: Array<{
+            id: string;
+            index: number;
+            label: string;
+            title: string;
+            text: string;
+            rawHtml: string;
+        }> = [];
+        let seq = 0;
+        for (const rawHtml of orderedRaw) {
+            const cleanText = this.stripHtmlToPlainText(rawHtml);
+            if (!cleanText) continue;
+            seq += 1;
+            const snippet = cleanText.length > 78 ? `${cleanText.slice(0, 78)}...` : cleanText;
+            targets.push({
+                id: `para_${seq}_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+                index: seq,
+                label: `Đoạn ${seq}`,
+                title: snippet,
+                text: cleanText,
+                rawHtml,
+            });
+        }
+        return targets;
+    }
+
+    private loadBulkVideoPreferences(): void {
+        try {
+            const raw = localStorage.getItem('archives_bulk_video_prefs');
+            if (!raw) return;
+            const prefs = JSON.parse(raw);
+            if (prefs.aspectRatio && this.bulkVideoAspectRatioOptions.some((o) => o.value === prefs.aspectRatio)) {
+                this.bulkVideoAspectRatio = prefs.aspectRatio;
+            }
+            if (prefs.resolution && this.bulkVideoResolutionOptions.some((o) => o.value === prefs.resolution)) {
+                this.bulkVideoResolution = prefs.resolution;
+            }
+            if (Number.isFinite(Number(prefs.duration))) {
+                this.bulkVideoDuration = Math.max(0, Math.min(30, Math.round(Number(prefs.duration))));
+            }
+            if ([1, 2, 3].includes(Number(prefs.concurrency))) {
+                this.bulkVideoConcurrency = Number(prefs.concurrency);
+            }
+        } catch (_) {}
+    }
+
+    persistBulkVideoPreferences(): void {
+        try {
+            localStorage.setItem(
+                'archives_bulk_video_prefs',
+                JSON.stringify({
+                    aspectRatio: this.bulkVideoAspectRatio,
+                    resolution: this.bulkVideoResolution,
+                    duration: this.bulkVideoDuration,
+                    concurrency: this.bulkVideoConcurrency,
+                }),
+            );
+        } catch (_) {}
+    }
+
+    getBulkVideoEngineLabel(): string {
+        if (this._genaiService.isUModelverseEnabled()) {
+            const model = this._genaiService.umodelverseVideoModel || 'doubao-seedance-2-5-260628-global';
+            return `Động cơ: Mì Tôm AI (${model})`;
+        }
+        return 'Động cơ: Google Gemini Veo 3.1';
+    }
+
+    selectBulkVideoAspectRatio(value: string): void {
+        this.bulkVideoAspectRatio = value;
+        this.persistBulkVideoPreferences();
+    }
+
+    onBulkVideoDurationChange(rawValue: any): void {
+        if (rawValue === '' || rawValue === null || rawValue === undefined) {
+            this.bulkVideoDuration = 0;
+            this.persistBulkVideoPreferences();
+            return;
+        }
+        const num = Number(rawValue);
+        if (!Number.isFinite(num)) return;
+        this.bulkVideoDuration = Math.max(0, Math.min(30, Math.round(num)));
+        this.persistBulkVideoPreferences();
+    }
+
+    normalizeBulkVideoDuration(): void {
+        const num = Number(this.bulkVideoDuration);
+        this.bulkVideoDuration = Number.isFinite(num)
+            ? Math.max(0, Math.min(30, Math.round(num)))
+            : 0;
+        this.persistBulkVideoPreferences();
+    }
+
+    getBulkVideoDurationSliderBg(): string {
+        const pct = Math.max(0, Math.min(100, (this.bulkVideoDuration / 30) * 100));
+        return `linear-gradient(to right, #059669 0%, #059669 ${pct}%, #d1d5db ${pct}%, #d1d5db 100%)`;
+    }
+
+    formatFileSize(bytes: number): string {
+        if (!bytes || bytes < 1024) return `${bytes || 0} B`;
+        if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+        return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+    }
+
+    async onBulkVideoFilesSelected(event: any): Promise<void> {
+        const fileList: FileList = event?.target?.files;
+        if (!fileList || fileList.length === 0) return;
+
+        const files = Array.from(fileList);
+        for (const file of files) {
+            const mime = (file.type || '').toLowerCase();
+            const lowerName = (file.name || '').toLowerCase();
+            let kind: 'image' | 'video' | 'audio' | 'document' = 'document';
+            if (mime.startsWith('image/') || /\.(png|jpe?g|webp|gif|bmp)$/i.test(lowerName)) {
+                kind = 'image';
+            } else if (mime.startsWith('video/') || /\.(mp4|mov|webm|mkv|avi)$/i.test(lowerName)) {
+                kind = 'video';
+            } else if (mime.startsWith('audio/') || /\.(mp3|wav|m4a|ogg|aac|flac)$/i.test(lowerName)) {
+                kind = 'audio';
+            }
+
+            const entry: any = {
+                id: `att_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+                file,
+                name: file.name,
+                size: file.size,
+                mimeType:
+                    file.type ||
+                    (kind === 'image'
+                        ? 'image/png'
+                        : kind === 'video'
+                          ? 'video/mp4'
+                          : kind === 'audio'
+                            ? 'audio/mpeg'
+                            : 'text/plain'),
+                kind,
+            };
+
+            try {
+                if (kind === 'document' && /\.(txt|md|json|csv|srt|vtt)$/i.test(lowerName)) {
+                    const txt = await file.text();
+                    entry.textContent = (txt || '').slice(0, 4000);
+                } else {
+                    const dataUrl = await new Promise<string>((resolve, reject) => {
+                        const reader = new FileReader();
+                        reader.onload = () => resolve(String(reader.result || ''));
+                        reader.onerror = () => reject(new Error('Không đọc được tệp'));
+                        reader.readAsDataURL(file);
+                    });
+                    entry.dataUrl = dataUrl;
+                    entry.rawBase64 = dataUrl.includes(',') ? dataUrl.split(',')[1] : dataUrl;
+                    if (kind === 'image') {
+                        entry.previewUrl = dataUrl;
+                    }
+                }
+                this.bulkVideoFiles.push(entry);
+            } catch (err) {
+                console.warn('[QuickBulkVideo] Không đọc được file đính kèm:', file.name, err);
+                this.toastr.warning(`Không thể đọc tệp "${file.name}".`);
+            }
+        }
+        if (event?.target) {
+            event.target.value = '';
+        }
+        this.cd.markForCheck();
+    }
+
+    removeBulkVideoFile(index: number): void {
+        this.bulkVideoFiles.splice(index, 1);
+    }
+
+    clearBulkVideoFiles(): void {
+        this.bulkVideoFiles = [];
+    }
+
+    openQuickVideoForParagraph(item: any, index: number): void {
+        if (this.bulkVideoInProgress) {
+            this.bulkVideoViewMode = 'progress';
+            this.openQuickBulkVideoModalInstance();
+            return;
+        }
+
+        const rawHtml = typeof item === 'string' ? item : item ? JSON.stringify(item) : '';
+        const cleanText = this.stripHtmlToPlainText(rawHtml);
+        if (!cleanText) {
+            this.toastr.warning('Đoạn văn đang trống, không thể tạo video.');
+            return;
+        }
+
+        const seq = (typeof index === 'number' && index >= 0 ? index : 0) + 1;
+        const snippet = cleanText.length > 78 ? `${cleanText.slice(0, 78)}...` : cleanText;
+
+        this.loadBulkVideoPreferences();
+        this.bulkVideoTargets = [
+            {
+                id: `para_${seq}_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+                index: seq,
+                label: `Đoạn ${seq}`,
+                title: snippet,
+                text: cleanText,
+                rawHtml,
+            },
+        ];
+        this.bulkVideoViewMode = 'config';
+        this.openQuickBulkVideoModalInstance();
+    }
+
+    openQuickBulkVideoDialog(): void {
+        if (this.bulkVideoInProgress) {
+            this.bulkVideoViewMode = 'progress';
+            this.openQuickBulkVideoModalInstance();
+            return;
+        }
+
+        const targets = this.collectSelectedParagraphTargets();
+        if (targets.length === 0) {
+            if (this.bulkVideoItems.length > 0) {
+                this.bulkVideoViewMode = 'progress';
+                this.openQuickBulkVideoModalInstance();
+                return;
+            }
+            this.toastr.warning(
+                'Vui lòng chọn ít nhất 1 đoạn văn trên Dàn ý (click hoặc giữ Ctrl + click để chọn nhiều đoạn) trước khi tạo video nhanh.',
+            );
+            return;
+        }
+
+        this.loadBulkVideoPreferences();
+        this.bulkVideoTargets = targets;
+        this.bulkVideoViewMode = 'config';
+        this.openQuickBulkVideoModalInstance();
+    }
+
+    private openQuickBulkVideoModalInstance(): void {
+        if (this.bulkVideoDialogRef) {
+            try {
+                this.bulkVideoDialogRef.close();
+            } catch (_) {}
+        }
+        this.bulkVideoDialogRef = this.dialog.open(this.quickBulkVideoDialogTemplate, {
+            width: '680px',
+            maxWidth: '94vw',
+            panelClass: 'custom-dialog-bulk',
+            disableClose: false,
+        });
+    }
+
+    resetBulkVideoToConfig(): void {
+        if (this.bulkVideoInProgress) return;
+        const freshTargets = this.collectSelectedParagraphTargets();
+        if (freshTargets.length > 0) {
+            this.bulkVideoTargets = freshTargets;
+        } else if (this.bulkVideoItems.length > 0) {
+            this.bulkVideoTargets = this.bulkVideoItems.map((i) => ({
+                id: i.id,
+                index: i.index,
+                label: i.label,
+                title: i.title,
+                text: i.text,
+                rawHtml: i.text,
+            }));
+        }
+        this.bulkVideoViewMode = 'config';
+        this.cd.markForCheck();
+    }
+
+    cancelBulkVideoGeneration(): void {
+        if (!this.bulkVideoInProgress) return;
+        this.bulkVideoCancelRequested = true;
+        for (const item of this.bulkVideoItems) {
+            if (item.status === 'pending') {
+                item.status = 'cancelled';
+                item.statusText = 'Đã hủy theo yêu cầu';
+            }
+        }
+        this.toastr.info('Đã yêu cầu dừng hàng đợi tạo video nhanh.');
+        this.cd.markForCheck();
+    }
+
+    async startBulkVideoGeneration(): Promise<void> {
+        if (this.bulkVideoInProgress || this.bulkVideoTargets.length === 0) return;
+
+        this.normalizeBulkVideoDuration();
+        this.persistBulkVideoPreferences();
+
+        this.bulkVideoInProgress = true;
+        this.bulkVideoCancelRequested = false;
+        this.bulkVideoViewMode = 'progress';
+        this.bulkVideoTotal = this.bulkVideoTargets.length;
+        this.bulkVideoItems = this.bulkVideoTargets.map((t) => ({
+            id: t.id,
+            index: t.index,
+            label: t.label,
+            title: t.title,
+            text: t.text,
+            status: 'pending' as const,
+            statusText: 'Đang chờ trong hàng đợi...',
+        }));
+        this.cd.markForCheck();
+
+        await this.runBulkVideoQueue(this.bulkVideoItems);
+    }
+
+    async retryFailedBulkVideoItems(): Promise<void> {
+        if (this.bulkVideoInProgress) return;
+        const failed = this.bulkVideoItems.filter((i) => i.status === 'error' || i.status === 'cancelled');
+        if (failed.length === 0) return;
+        this.bulkVideoInProgress = true;
+        this.bulkVideoCancelRequested = false;
+        for (const item of failed) {
+            item.status = 'pending';
+            item.statusText = 'Đang chờ tạo lại...';
+        }
+        this.cd.markForCheck();
+        await this.runBulkVideoQueue(failed);
+    }
+
+    private async runBulkVideoQueue(itemsToRun: any[]): Promise<void> {
+        const username = this.user?.name || this.name || 'admin';
+        const maxWorkers = Math.max(1, Math.min(3, Number(this.bulkVideoConcurrency) || 2));
+        let cursor = 0;
+
+        const worker = async (): Promise<void> => {
+            while (cursor < itemsToRun.length) {
+                if (this.bulkVideoCancelRequested) return;
+                const currentIdx = cursor++;
+                const item = itemsToRun[currentIdx];
+                if (!item || item.status === 'cancelled') continue;
+                await this.processSingleBulkVideoParagraph(item, username);
+            }
+        };
+
+        try {
+            const workerCount = Math.min(maxWorkers, itemsToRun.length);
+            const workers: Promise<void>[] = [];
+            for (let w = 0; w < workerCount; w++) {
+                workers.push(worker());
+            }
+            await Promise.all(workers);
+        } finally {
+            this.bulkVideoInProgress = false;
+            this.cd.markForCheck();
+            const ok = this.bulkVideoSuccessCount;
+            const fail = this.bulkVideoFailCount;
+            if (this.bulkVideoCancelRequested) {
+                this.toastr.info(`Đã dừng lô tạo video nhanh (${ok}/${this.bulkVideoTotal} hoàn tất).`);
+            } else if (fail === 0) {
+                this.toastr.success(`Đã tạo xong toàn bộ ${ok} video theo từng đoạn văn và lưu vào mục Dựng video!`);
+            } else {
+                this.toastr.warning(`Hoàn tất ${ok}/${this.bulkVideoTotal} video, lỗi ${fail} đoạn.`);
+            }
+        }
+    }
+
+    private buildBulkVideoReferenceMedia(): {
+        referenceImages: any[];
+        veoReferenceImages: any[];
+        imageAttachments: Array<{ index: number; name: string; mimeType: string; rawBase64: string }>;
+        hasRefVideo: boolean;
+        hasRefAudio: boolean;
+        textDocNotes: string;
+        firstImagePreview: string | null;
+    } {
+        const referenceImages: any[] = [];
+        const veoReferenceImages: any[] = [];
+        const imageAttachments: Array<{ index: number; name: string; mimeType: string; rawBase64: string }> = [];
+        let hasRefVideo = false;
+        let hasRefAudio = false;
+        let firstImagePreview: string | null = null;
+        const docNotes: string[] = [];
+
+        for (const att of this.bulkVideoFiles || []) {
+            if (att.kind === 'image' && (att.dataUrl || att.rawBase64)) {
+                const mime = att.mimeType || 'image/png';
+                const pureB64 = att.rawBase64 || (att.dataUrl?.includes(',') ? att.dataUrl.split(',')[1] : att.dataUrl || '');
+                const fullDataUri =
+                    att.dataUrl && att.dataUrl.startsWith('data:')
+                        ? att.dataUrl
+                        : `data:${mime};base64,${pureB64}`;
+                if (!firstImagePreview) {
+                    firstImagePreview = att.previewUrl || fullDataUri;
+                }
+                const imgIndex = imageAttachments.length + 1;
+                imageAttachments.push({
+                    index: imgIndex,
+                    name: att.name,
+                    mimeType: mime,
+                    rawBase64: pureB64,
+                });
+                referenceImages.push({
+                    image: {
+                        imageBytes: fullDataUri,
+                        mimeType: mime,
+                    },
+                    referenceType: 'CHARACTER_REFERENCE',
+                    characterName: att.name,
+                });
+                veoReferenceImages.push({
+                    image: {
+                        imageBytes: pureB64,
+                        mimeType: mime,
+                    },
+                    referenceType: 'ASSET',
+                });
+            } else if (att.kind === 'video' && att.dataUrl) {
+                hasRefVideo = true;
+                referenceImages.push({
+                    image: {
+                        imageBytes: att.dataUrl,
+                        mimeType: att.mimeType || 'video/mp4',
+                    },
+                    referenceType: 'REFERENCE_VIDEO',
+                });
+            } else if (att.kind === 'audio' && att.dataUrl) {
+                hasRefAudio = true;
+                referenceImages.push({
+                    referenceType: 'REFERENCE_AUDIO',
+                    audioUrl: att.dataUrl,
+                    mimeType: att.mimeType || 'audio/mpeg',
+                    image: {
+                        imageBytes: att.dataUrl,
+                        mimeType: att.mimeType || 'audio/mpeg',
+                    },
+                });
+            } else if (att.kind === 'document' && att.textContent) {
+                docNotes.push(`[Tài liệu tham khảo: ${att.name}]\n${att.textContent}`);
+            }
+        }
+
+        return {
+            referenceImages,
+            veoReferenceImages,
+            imageAttachments,
+            hasRefVideo,
+            hasRefAudio,
+            textDocNotes: docNotes.join('\n\n'),
+            firstImagePreview,
+        };
+    }
+
+    private async synthesizeBulkVideoPrompt(
+        articleTitle: string,
+        paragraphText: string,
+        userPrompt: string,
+        media: {
+            imageAttachments: Array<{ index: number; name: string; mimeType: string; rawBase64: string }>;
+            hasRefVideo: boolean;
+            hasRefAudio: boolean;
+            textDocNotes: string;
+        },
+    ): Promise<string> {
+        const parts: string[] = [];
+        const cleanUserPrompt = (userPrompt || '').trim();
+        const imageAtts = (media.imageAttachments || []).slice(0, 4);
+
+        if (articleTitle) parts.push(`Chủ đề / Tiêu đề bài viết: ${articleTitle}`);
+        if (paragraphText) parts.push(`Nội dung đoạn văn cần dựng video:\n${paragraphText}`);
+        if (cleanUserPrompt) parts.push(`Yêu cầu bổ sung (phong cách & chỉ đạo hình ảnh): ${cleanUserPrompt}`);
+        if (media.textDocNotes) parts.push(media.textDocNotes);
+
+        let rawCombined = parts.filter(Boolean).join('\n\n').trim();
+        if (!rawCombined) {
+            rawCombined = articleTitle || 'Cinematic commercial video';
+        }
+
+        const shouldUseLlmDirector = rawCombined.length > 1400 || imageAtts.length > 0 || media.hasRefVideo;
+        if (shouldUseLlmDirector) {
+            try {
+                const imgDirectives =
+                    imageAtts.length > 0
+                        ? `\nQUY TẮC BẮT BUỘC VỀ ẢNH THAM CHIẾU NHÂN VẬT/CHỦ THỂ (${imageAtts.map((im) => `@Image ${im.index}`).join(', ')}):
+- Ảnh đính kèm đầu tiên (@Image 1) là NHÂN VẬT CHÍNH / CHỦ THỂ BẮT BUỘC phải xuất hiện xuyên suốt video.
+- BẮT BUỘC ghi trực tiếp thẻ "@Image 1" ngay ở câu mở đầu và lặp lại "@Image 1" khi mô tả hành động của nhân vật chính (VD: "Nhân vật chính @Image 1...").
+- TUYỆT ĐỐI KHÔNG tự bịa mô tả khuôn mặt, giới tính, độ tuổi hay kiểu tóc khác với ảnh @Image 1; hãy THAY THẾ mọi cụm mô tả nhân vật chung chung trong đoạn văn bằng chính nhân vật @Image 1, giữ nguyên 100% diện mạo, khuôn mặt, kiểu tóc và phong cách của @Image 1.${
+                              imageAtts.length > 1
+                                  ? `\n- Nếu có thêm ảnh ${imageAtts
+                                        .slice(1)
+                                        .map((im) => `@Image ${im.index} (${im.name})`)
+                                        .join(', ')}, hãy trích dẫn chính xác bằng thẻ @Image tương ứng cho đúng nhân vật/sản phẩm/bối cảnh đó.`
+                                  : ''
+                          }`
+                        : '';
+                const videoDirective = media.hasRefVideo
+                    ? `\n- Có video tham chiếu @Video 1 đính kèm: hãy bám theo chuyển động / bố cục từ @Video 1 và ghi rõ "@Video 1" trong prompt.`
+                    : '';
+
+                const durHint =
+                    this.bulkVideoDuration > 0
+                        ? `thời lượng ${this.bulkVideoDuration} giây`
+                        : 'thời lượng tự động phù hợp nội dung';
+                const condensePrompt = `Bạn là đạo diễn hình ảnh chuyên viết prompt cho mô hình tạo video AI (Seedance 2.0/2.5, Veo, Kling).
+Hãy chuyển nội dung dưới đây thành MỘT prompt tạo video duy nhất, trực quan, giàu chi tiết điện ảnh (bối cảnh, hành động liên tục, góc quay, ánh sáng, nhịp chuyển động) phù hợp với ${durHint} và tỷ lệ khung hình ${this.bulkVideoAspectRatio}.${imgDirectives}${videoDirective}
+- Giữ trọn nội dung, thông điệp, sản phẩm và bối cảnh từ đoạn văn gốc kết hợp với yêu cầu bổ sung của người dùng (nếu có).
+- Không giải thích, không markdown, không đánh số thừa, tối đa 1700 ký tự.
+
+${rawCombined.slice(0, 6000)}`;
+
+                const llmParts: any[] = [{ text: condensePrompt }];
+                for (const im of imageAtts) {
+                    if (im.rawBase64) {
+                        llmParts.push({
+                            inlineData: {
+                                mimeType: im.mimeType,
+                                data: im.rawBase64,
+                            },
+                        });
+                    }
+                }
+                for (const att of this.bulkVideoFiles || []) {
+                    if (att.kind === 'document' && att.rawBase64 && att.mimeType === 'application/pdf') {
+                        llmParts.push({
+                            inlineData: {
+                                mimeType: att.mimeType,
+                                data: att.rawBase64,
+                            },
+                        });
+                    }
+                }
+                const aiRes = await this._genaiService.generateContent({
+                    model: 'gemini-3.8-flash',
+                    contents: [{ role: 'user', parts: llmParts }],
+                });
+                const condensed = typeof aiRes?.text === 'function' ? (aiRes as any).text() : aiRes?.text;
+                if (typeof condensed === 'string' && condensed.trim().length > 30) {
+                    rawCombined = condensed.trim();
+                }
+            } catch (e) {
+                console.warn('[QuickBulkVideo] Bỏ qua bước đạo diễn prompt AI, dùng trực tiếp nội dung gốc:', e);
+            }
+        }
+
+        if (imageAtts.length > 0) {
+            const missingTags = imageAtts
+                .map((im) => `@Image ${im.index}`)
+                .filter((tag) => !new RegExp(tag.replace(/\s+/g, '\\s*') + '\\b', 'i').test(rawCombined));
+            if (missingTags.length > 0) {
+                const imgLock =
+                    imageAtts.length === 1
+                        ? `STRICT CHARACTER IDENTITY LOCK: The main protagonist appearing throughout the entire video MUST be the exact character from @Image 1 — strictly preserve 100% of @Image 1's face, facial features, hairstyle, gender, body proportions, and visual style; replace any generic character description in the script with @Image 1.`
+                        : `STRICT SUBJECT & CHARACTER LOCK: Strictly use the exact character/subjects from ${imageAtts.map((im) => `@Image ${im.index}`).join(', ')} (preserve 100% of @Image 1's exact face, hairstyle, and identity as the main character, and incorporate ${imageAtts.slice(1).map((im) => `@Image ${im.index}`).join(', ')} faithfully).`;
+                rawCombined = `${imgLock}\n${rawCombined}`;
+            } else if (!/^STRICT CHARACTER/i.test(rawCombined)) {
+                rawCombined = `STRICT CHARACTER IDENTITY LOCK: Keep the exact face, hairstyle, proportions, and identity of @Image 1 consistent in every frame.\n${rawCombined}`;
+            }
+        }
+        if (media.hasRefVideo && !/@Video\s*1\b/i.test(rawCombined)) {
+            rawCombined = `Follow the camera framing and motion pacing of @Video 1.\n${rawCombined}`;
+        }
+
+        const durText = this.bulkVideoDuration > 0 ? `Duration: ${this.bulkVideoDuration}s. ` : '';
+        const specLine = `Aspect ratio: ${this.bulkVideoAspectRatio}. ${durText}Resolution: ${this.bulkVideoResolution}.`;
+        let finalPrompt = `${rawCombined}\n${specLine}`;
+        if (finalPrompt.length > 2400) {
+            finalPrompt = `${rawCombined.slice(0, 2400 - specLine.length - 4)}...\n${specLine}`;
+        }
+        return finalPrompt;
+    }
+
+    private async generateSingleBatchVideo(
+        finalPrompt: string,
+        media: { referenceImages: any[]; veoReferenceImages: any[]; hasRefVideo: boolean; hasRefAudio: boolean },
+    ): Promise<{ base64: string; remoteUrl: string | null; duration: number }> {
+        const isProxy = this._genaiService.isUModelverseEnabled();
+        const outMeta: { url?: string | null; duration?: number } = {};
+
+        if (isProxy) {
+            let modelName =
+                this._genaiService.umodelverseVideoModel || 'doubao-seedance-2-5-260628-global';
+            const lowerModel = modelName.toLowerCase();
+
+            if (media.hasRefAudio && !lowerModel.includes('seedance-2')) {
+                modelName = 'doubao-seedance-2-5-260628-global';
+            } else if (media.hasRefVideo && !lowerModel.includes('seedance-2') && !lowerModel.includes('r2v')) {
+                modelName = 'kling-v3-motion-control';
+            }
+
+            const base64 = await this._genaiService.generateVideoUModelverse(
+                finalPrompt,
+                this.bulkVideoAspectRatio,
+                media.referenceImages,
+                this.bulkVideoDuration,
+                undefined,
+                modelName,
+                this.bulkVideoResolution,
+                outMeta,
+            );
+            return {
+                base64: base64 || '',
+                remoteUrl: outMeta.url || null,
+                duration: Number(outMeta.duration) || this.bulkVideoDuration,
+            };
+        }
+
+        const settings: any = getSettings() || {};
+        const keyList: string[] = Array.isArray(settings?.geminiKeys)
+            ? settings.geminiKeys
+            : Array.isArray(settings?.apiKeys)
+              ? settings.apiKeys
+              : settings?.geminiApiKey
+                ? [settings.geminiApiKey]
+                : [];
+        const geminiApiKey = String(keyList.find((k) => k && k.trim()) || '').trim();
+        const ai: any =
+            this._genaiService.googleAi ||
+            (geminiApiKey ? new GoogleGenAI({ apiKey: geminiApiKey }) : null);
+        if (!ai) {
+            throw new Error('Chưa bật Mì Tôm AI và thiếu Gemini API Key trong Cài đặt.');
+        }
+
+        const videoConfig: any = {
+            aspectRatio: this.bulkVideoAspectRatio,
+        };
+        if (media.veoReferenceImages.length > 0) {
+            videoConfig.referenceImages = media.veoReferenceImages;
+        }
+        let operation: any = await ai.models.generateVideos({
+            model: 'veo-3.1-generate-preview',
+            prompt: finalPrompt,
+            config: videoConfig,
+        });
+
+        let pollCount = 0;
+        const MAX_POLLS = 60;
+        while (!operation.done) {
+            if (this.bulkVideoCancelRequested) {
+                throw new Error('Đã hủy tạo video.');
+            }
+            if (pollCount >= MAX_POLLS) {
+                throw new Error('Quá thời gian chờ tạo video (10 phút).');
+            }
+            await new Promise((resolve) => setTimeout(resolve, 10000));
+            operation = await ai.operations.getVideosOperation({ operation });
+            pollCount++;
+        }
+
+        const videoUri = operation?.response?.generatedVideos?.[0]?.video?.uri;
+        if (!videoUri) {
+            throw new Error('Google Veo không trả về tệp video.');
+        }
+        const res = await fetch(videoUri, {
+            headers: geminiApiKey ? { 'x-goog-api-key': geminiApiKey } : {},
+        });
+        if (!res.ok) {
+            throw new Error(`Không tải được video từ Google (HTTP ${res.status}).`);
+        }
+        const buffer = await res.arrayBuffer();
+        const bytes = new Uint8Array(buffer);
+        let bin = '';
+        const chunkSize = 8192;
+        for (let i = 0; i < bytes.byteLength; i += chunkSize) {
+            bin += String.fromCharCode.apply(null, Array.from(bytes.subarray(i, i + chunkSize)) as any);
+        }
+        return {
+            base64: btoa(bin),
+            remoteUrl: videoUri,
+            duration: this.bulkVideoDuration,
+        };
+    }
+
+    private async processSingleBulkVideoParagraph(item: any, username: string): Promise<void> {
+        item.status = 'running';
+        item.statusText = 'Đang chuẩn bị prompt & tệp đính kèm...';
+        this.cd.markForCheck();
+
+        try {
+            if (this.bulkVideoCancelRequested) {
+                item.status = 'cancelled';
+                item.statusText = 'Đã hủy';
+                this.cd.markForCheck();
+                return;
+            }
+
+            const articleUuid = this.details?.uuid || this.uuid || `quick_${Date.now()}`;
+            const articleTitle =
+                this.detectForm?.get('step1')?.get('title')?.value ||
+                this.details?.title ||
+                articleUuid;
+
+            const media = this.buildBulkVideoReferenceMedia();
+            const finalPrompt = await this.synthesizeBulkVideoPrompt(
+                articleTitle,
+                item.text,
+                this.bulkVideoPrompt,
+                media,
+            );
+
+            if (this.bulkVideoCancelRequested) {
+                item.status = 'cancelled';
+                item.statusText = 'Đã hủy';
+                this.cd.markForCheck();
+                return;
+            }
+
+            item.statusText = `Đang tạo video AI (${this.bulkVideoAspectRatio} · ${this.bulkVideoDuration > 0 ? this.bulkVideoDuration + 's' : 'tự động'})...`;
+            this.cd.markForCheck();
+
+            const genRes = await this.generateSingleBatchVideo(finalPrompt, media);
+            if (!genRes.base64 && !genRes.remoteUrl) {
+                throw new Error('API không trả về dữ liệu video.');
+            }
+
+            item.statusText = 'Đang lưu tệp video & cập nhật dự án...';
+            this.cd.markForCheck();
+
+            let finalVideoUrl = '';
+            let savedLocalPath = '';
+            const safeUuid = String(articleUuid).replace(/[^a-zA-Z0-9_\-]/g, '_');
+            const fileName = `doan_${String(item.index || 1).padStart(2, '0')}_${Date.now()}.mp4`;
+            const electron = (window as any).electron;
+
+            if (genRes.base64 && electron?.saveBase64) {
+                const saveRes = await electron.saveBase64({
+                    base64: genRes.base64,
+                    fileName,
+                    customDataSubDir: `exports/output/${safeUuid}`,
+                    folder: 'videos',
+                    username,
+                });
+                if (saveRes?.success && saveRes.path) {
+                    savedLocalPath = saveRes.path;
+                    const normalizedPath = saveRes.path.replace(/\\/g, '/');
+                    finalVideoUrl = normalizedPath.startsWith('/')
+                        ? `file://${normalizedPath}`
+                        : `file:///${normalizedPath}`;
+                }
+            }
+
+            if (!finalVideoUrl && genRes.remoteUrl) {
+                finalVideoUrl = genRes.remoteUrl;
+            }
+
+            let previewUrl = finalVideoUrl;
+            if (genRes.base64) {
+                try {
+                    const pureB64 = genRes.base64.includes(',')
+                        ? genRes.base64.split(',')[1]
+                        : genRes.base64;
+                    const binary = atob(pureB64);
+                    const arr = new Uint8Array(binary.length);
+                    for (let i = 0; i < binary.length; i++) arr[i] = binary.charCodeAt(i);
+                    const blobUrl = URL.createObjectURL(new Blob([arr], { type: 'video/mp4' }));
+                    this._bulkVideoBlobUrls.push(blobUrl);
+                    previewUrl = blobUrl;
+                    if (!finalVideoUrl) finalVideoUrl = blobUrl;
+                } catch (_) {}
+            }
+
+            const actualDuration = Math.max(1, Math.round(genRes.duration || this.bulkVideoDuration || 5));
+
+            // Tuần tự hóa thao tác ghi vào ProjectStoreService để tránh ghi đè khi chạy Song song (2) / Nhanh (3)
+            const saveTask = this._bulkVideoProjectSaveChain.then(async () => {
+                const existingParts = await this.projectStore.load(username, articleUuid).catch(() => null);
+                const existingClips = Array.isArray(existingParts?.meta?.clips)
+                    ? [...existingParts.meta.clips]
+                    : [];
+                const newClip = {
+                    id: `quick_${item.index}_${Date.now()}`,
+                    name: `${item.label}: ${item.title}`.slice(0, 60),
+                    description: (item.text || this.bulkVideoPrompt || articleTitle || '').slice(0, 500),
+                    voice: 'vi-VN-NamMinhNeural',
+                    rate: 1,
+                    pitch: 0,
+                    duration: actualDuration,
+                    prompt: '',
+                    localFilePath: null,
+                    visualNote: '',
+                    scriptDuration: 0,
+                };
+
+                const meta = {
+                    ...(existingParts?.meta || {}),
+                    uuid: articleUuid,
+                    title: articleTitle || existingParts?.meta?.title || articleUuid,
+                    extraPrompt: this.bulkVideoPrompt || existingParts?.meta?.extraPrompt || '',
+                    videoFormat: 'video',
+                    aspectRatio: this.bulkVideoAspectRatio,
+                    resolution: this.bulkVideoResolution,
+                    maxDuration: actualDuration,
+                    clips: [...existingClips, newClip],
+                };
+
+                const existingScenes = Array.isArray(existingParts?.timeline?.scenes)
+                    ? [...existingParts.timeline.scenes]
+                    : [];
+                const newScene = {
+                    prompt: finalPrompt,
+                    visualPrompt: finalPrompt,
+                    imageUrl: media.firstImagePreview || null,
+                    subtitles: [],
+                    forcedDuration: actualDuration,
+                    videos: [
+                        {
+                            id: 1,
+                            prompt: finalPrompt,
+                            imagePrompt: finalPrompt,
+                            imageUrl: media.firstImagePreview || null,
+                            duration: actualDuration,
+                            maxDuration: actualDuration,
+                            videoUrl: finalVideoUrl,
+                            resolution: this.bulkVideoResolution,
+                            aspectRatio: this.bulkVideoAspectRatio,
+                        },
+                    ],
+                };
+
+                const nextScenes = [...existingScenes, newScene];
+                const timeline = {
+                    ...(existingParts?.timeline || {}),
+                    uuid: articleUuid,
+                    title: articleTitle || existingParts?.timeline?.title || articleUuid,
+                    username,
+                    masterPrompt: this.bulkVideoPrompt || existingParts?.timeline?.masterPrompt || '',
+                    extraPrompt: this.bulkVideoPrompt || existingParts?.timeline?.extraPrompt || '',
+                    aspectRatio: this.bulkVideoAspectRatio,
+                    resolution: this.bulkVideoResolution,
+                    maxDuration: actualDuration,
+                    totalScenes: nextScenes.length,
+                    scenes: nextScenes,
+                };
+
+                await this.projectStore.save(username, articleUuid, { meta, timeline });
+                this.projectStore.markCreatedVideo(articleUuid, {
+                    exported: !!savedLocalPath,
+                    hasSceneVideo: true,
+                    latestPath: savedLocalPath || undefined,
+                    updatedAt: Date.now(),
+                });
+                if (this.details) {
+                    this.details.has_video = true;
+                }
+            });
+            this._bulkVideoProjectSaveChain = saveTask.catch(() => {});
+            await saveTask;
+
+            item.status = 'done';
+            item.videoUrl = finalVideoUrl;
+            item.localPath = savedLocalPath;
+            item.previewSafeUrl = previewUrl ? this.sanitizer.bypassSecurityTrustUrl(previewUrl) : undefined;
+            item.statusText = `Hoàn tất (${actualDuration}s · ${this.bulkVideoAspectRatio})`;
+        } catch (err: any) {
+            console.error('[QuickBulkVideo] Lỗi tạo video cho', item.label, err);
+            item.status = 'error';
+            item.statusText = err?.message || 'Lỗi tạo video AI không xác định.';
+        } finally {
+            this.cd.markForCheck();
+        }
+    }
+
+    openBulkVideoFolder(item: any): void {
+        if (!item?.localPath) return;
+        const electron = (window as any).electron;
+        if (electron?.invoke) {
+            electron.invoke('show-item-in-folder', item.localPath).catch(() => {});
+        }
+    }
+
+    openQuickBulkVideoResultInEditor(): void {
+        const targetUuid = this.details?.uuid || this.uuid;
+        if (!targetUuid) return;
+        if (this.bulkVideoDialogRef) {
+            try {
+                this.bulkVideoDialogRef.close();
+            } catch (_) {}
+        }
+        const username = this.user?.name || this.name || 'admin';
+        this.router.navigate(['/voice2video', username, targetUuid]);
     }
 
     constructor(
@@ -8072,6 +9725,16 @@ Chỉ trả về JSON thuần túy, bắt đầu từ '{' và kết thúc bằng
         Object.values(this.objectUrls).forEach(url => {
             try { URL.revokeObjectURL(url); } catch (e) { }
         });
+        (this._bulkVideoBlobUrls || []).forEach((url) => {
+            try { URL.revokeObjectURL(url); } catch (_) {}
+        });
+        this._bulkVideoBlobUrls = [];
+        this.clearAttachedFiles(false);
+        this.videoPreviewBlobUrls.forEach((url) => {
+            try { URL.revokeObjectURL(url); } catch (_) {}
+        });
+        this.videoPreviewBlobUrls.clear();
+        this.mediaSafeUrlCache.clear();
 
         this.jobSubscriptions.forEach((sub) => sub.unsubscribe());
         this.jobSubscriptions.clear();

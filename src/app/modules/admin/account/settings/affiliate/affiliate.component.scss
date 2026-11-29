@@ -45,3 +45,126 @@
     border: none !important;
     outline: none;
 }
+
+.btn-demo-livestream {
+    --mdc-filled-button-container-color: #fef3c7 !important;
+    --mdc-filled-button-label-text-color: #92400e !important;
+    background-color: #fef3c7 !important;
+    color: #92400e !important;
+    border-bottom-color: rgba(180, 83, 9, 0.35) !important;
+
+    .mat-icon {
+        color: #92400e !important;
+    }
+
+    &:hover:not(:disabled) {
+        background-color: #fde68a !important;
+    }
+}
+
+.dark .btn-demo-livestream {
+    --mdc-filled-button-container-color: rgba(245, 158, 11, 0.22) !important;
+    --mdc-filled-button-label-text-color: #fde68a !important;
+    background-color: rgba(245, 158, 11, 0.22) !important;
+    color: #fde68a !important;
+    border-bottom-color: rgba(245, 158, 11, 0.45) !important;
+
+    .mat-icon {
+        color: #fde68a !important;
+    }
+
+    &:hover:not(:disabled) {
+        background-color: rgba(245, 158, 11, 0.32) !important;
+    }
+}
+
+.btn-shopee-attach {
+    --mdc-filled-button-container-color: #ffedd5 !important;
+    --mdc-filled-button-label-text-color: #c2410c !important;
+    background-color: #ffedd5 !important;
+    color: #c2410c !important;
+    border-bottom-color: rgba(194, 65, 12, 0.35) !important;
+
+    .mat-icon {
+        color: #c2410c !important;
+    }
+
+    &:hover:not(:disabled) {
+        background-color: #fed7aa !important;
+    }
+}
+
+.dark .btn-shopee-attach {
+    --mdc-filled-button-container-color: rgba(238, 77, 45, 0.22) !important;
+    --mdc-filled-button-label-text-color: #fdba74 !important;
+    background-color: rgba(238, 77, 45, 0.22) !important;
+    color: #fdba74 !important;
+    border-bottom-color: rgba(253, 186, 116, 0.4) !important;
+
+    .mat-icon {
+        color: #fdba74 !important;
+    }
+
+    &:hover:not(:disabled) {
+        background-color: rgba(238, 77, 45, 0.32) !important;
+    }
+}
+
+.btn-tiktok-attach {
+    --mdc-filled-button-container-color: #111827 !important;
+    --mdc-filled-button-label-text-color: #ffffff !important;
+    background-color: #111827 !important;
+    color: #ffffff !important;
+
+    .mat-icon {
+        color: #ffffff !important;
+    }
+
+    &:hover:not(:disabled) {
+        background-color: #000000 !important;
+    }
+}
+
+.tiktok-attach-dialog {
+    display: flex;
+    flex-direction: column;
+    max-height: 88vh;
+    background: #ffffff;
+    overflow: hidden;
+
+    img {
+        border: none !important;
+        outline: none;
+    }
+
+    &__header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        padding: 16px 20px;
+        border-bottom: 1px solid #e2e8f0;
+        background: #f8fafc;
+        flex-shrink: 0;
+    }
+
+    &__body {
+        flex: 1 1 auto;
+        overflow-y: auto;
+        padding: 18px 20px;
+        display: flex;
+        flex-direction: column;
+        gap: 14px;
+    }
+
+    &__footer {
+        display: flex;
+        align-items: center;
+        justify-content: flex-end;
+        gap: 10px;
+        padding: 14px 20px;
+        border-top: 1px solid #e2e8f0;
+        background: #f8fafc;
+        flex-shrink: 0;
+    }
+}

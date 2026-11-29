@@ -636,115 +636,212 @@
                         </div>
 
                         <div
-                            class="relative flex items-end bg-white rounded-xl border border-gray-300 focus-within:border-emerald-600 focus-within:ring-1 focus-within:ring-emerald-600 overflow-visible p-1.5 transition-all"
+                            class="relative flex flex-col bg-white rounded-xl border border-gray-300 focus-within:border-emerald-600 focus-within:ring-1 focus-within:ring-emerald-600 overflow-visible transition-all"
                         >
-                            <!-- Attach button -->
-                            <input
-                                type="file"
-                                #fileInput
-                                (change)="onFileSelected($event)"
-                                style="display: none"
-                                multiple
-                            />
-                            <button
-                                mat-icon-button
-                                class="shrink-0 mb-0.5 text-gray-500 hover:text-gray-700"
-                                (click)="fileInput.click()"
-                            >
-                                <mat-icon
-                                    class="icon-size-5"
-                                    [svgIcon]="'feather:paperclip'"
-                                ></mat-icon>
-                            </button>
-
-                            <textarea
-                                class="flex-auto bg-transparent border-0 focus:ring-0 outline-none resize-none py-3 px-2 text-base text-gray-800 placeholder-gray-400"
-                                cdkTextareaAutosize
-                                [cdkAutosizeMinRows]="1"
-                                [cdkAutosizeMaxRows]="5"
-                                placeholder="Hỏi tiếp từ prompt này..."
-                                [(ngModel)]="chatPrompt"
-                                [ngModelOptions]="{ standalone: true }"
-                                (focus)="isChatFocused = true"
-                                (blur)="isChatFocused = false"
-                                (input)="onChatInput($event, chatInput)"
-                                (keydown)="onChatKeyDown($event, chatInput)"
-                                (keydown.enter)="
-                                    !ignoreNextEnter &&
-                                        !showMentions &&
-                                        sendChat($event)
-                                "
-                                #chatInput
-                            ></textarea>
-
-                            <!-- Suggestions Dropdown -->
-                            @if (
-                                showMentions &&
-                                filteredMentionOptions.length > 0
-                            ) {
+                            @if (attachedFiles.length > 0) {
                                 <div
-                                    class="absolute bottom-[110%] left-10 z-50 w-64 bg-white shadow-lg rounded-lg border border-gray-200 py-1 overflow-hidden"
+                                    class="flex flex-wrap items-center gap-1.5 px-3 pt-2.5 pb-1 border-b border-gray-100"
                                 >
                                     @for (
-                                        option of filteredMentionOptions;
-                                        track option;
+                                        file of attachedFiles;
+                                        track file.id;
                                         let i = $index
                                     ) {
                                         <div
-                                            (click)="
-                                                selectMention(option, chatInput)
-                                            "
-                                            class="flex items-center px-4 py-2 cursor-pointer transition-colors duration-150"
-                                            [ngClass]="{
-                                                'bg-blue-50 text-blue-700':
-                                                    i === mentionIndex,
-                                                'text-gray-700 hover:bg-gray-100':
-                                                    i !== mentionIndex,
-                                            }"
+                                            class="inline-flex items-center gap-1.5 bg-blue-50 border border-blue-200/80 text-blue-700 pl-2 pr-1.5 py-1 rounded text-sm max-w-full"
                                         >
-                                            <mat-icon
-                                                class="icon-size-4 mr-3 text-current"
-                                                [svgIcon]="option.icon"
-                                            ></mat-icon>
-                                            <span class="font-medium text-sm">{{
-                                                option.id
-                                            }}</span>
+                                            @if (
+                                                file.kind === 'image' &&
+                                                (file.previewSafeUrl ||
+                                                    file.previewUrl)
+                                            ) {
+                                                <img
+                                                    [src]="
+                                                        file.previewSafeUrl ||
+                                                        file.previewUrl
+                                                    "
+                                                    [alt]="file.name"
+                                                    class="w-5 h-5 rounded-sm object-cover shrink-0 border border-blue-200/60"
+                                                />
+                                            } @else if (
+                                                file.kind === 'video'
+                                            ) {
+                                                @if (
+                                                    file.previewSafeUrl ||
+                                                    file.previewUrl
+                                                ) {
+                                                    <video
+                                                        [src]="
+                                                            file.previewSafeUrl ||
+                                                            file.previewUrl
+                                                        "
+                                                        muted
+                                                        preload="metadata"
+                                                        class="w-6 h-5 rounded-sm object-cover shrink-0 bg-black border border-blue-200/60"
+                                                    ></video>
+                                                } @else {
+                                                    <mat-icon
+                                                        class="icon-size-3.5 shrink-0 text-red-500"
+                                                        [svgIcon]="'feather:video'"
+                                                    ></mat-icon>
+                                                }
+                                            } @else {
+                                                <mat-icon
+                                                    class="icon-size-3.5 shrink-0 text-blue-600"
+                                                    [svgIcon]="'feather:paperclip'"
+                                                ></mat-icon>
+                                            }
+                                            <span
+                                                class="truncate max-w-40 font-medium"
+                                                [title]="file.name"
+                                                >{{ file.name }}</span
+                                            >
+                                            @if (file.size) {
+                                                <span
+                                                    class="text-xs text-blue-500/80 shrink-0"
+                                                    >{{
+                                                        formatAttachedFileSize(
+                                                            file.size
+                                                        )
+                                                    }}</span
+                                                >
+                                            }
+                                            <button
+                                                type="button"
+                                                class="inline-flex items-center justify-center w-4 h-4 rounded-full hover:bg-blue-200/70 text-blue-700 transition-colors cursor-pointer shrink-0"
+                                                matTooltip="Xóa tệp đính kèm"
+                                                (click)="removeAttachedFile(i)"
+                                            >
+                                                <mat-icon
+                                                    class="icon-size-3"
+                                                    [svgIcon]="'feather:x'"
+                                                ></mat-icon>
+                                            </button>
                                         </div>
                                     }
                                 </div>
                             }
 
-                            <!-- Send/Loading button -->
-                            @if (!isChatting) {
+                            <div class="relative flex items-end p-1.5">
+                                <!-- Attach button -->
+                                <input
+                                    type="file"
+                                    #fileInput
+                                    (change)="onFileSelected($event)"
+                                    style="display: none"
+                                    multiple
+                                />
                                 <button
+                                    type="button"
                                     mat-icon-button
-                                    color="primary"
-                                    class="shrink-0 mb-0.5 mr-0.5"
-                                    (click)="sendChat()"
-                                    [disabled]="
-                                        !chatPrompt || !chatPrompt.trim()
-                                    "
+                                    class="shrink-0 mb-0.5 text-gray-500 hover:text-gray-700"
+                                    matTooltip="Đính kèm tệp"
+                                    (click)="fileInput.click()"
                                 >
                                     <mat-icon
-                                        [svgIcon]="'heroicons_solid:paper-airplane'"
+                                        class="icon-size-5"
+                                        [svgIcon]="'feather:paperclip'"
                                     ></mat-icon>
                                 </button>
-                            }
 
-                            @if (isChatting) {
-                                <button
-                                    mat-icon-button
-                                    color="primary"
-                                    class="shrink-0 mb-0.5 mr-0.5 cursor-pointer"
-                                    (click)="stopChat()"
-                                    matTooltip="Đang xử lý... Bấm để dừng"
-                                >
-                                    <mat-icon
-                                        class="animate-spin text-primary-600"
-                                        [svgIcon]="'heroicons_outline:refresh'"
-                                    ></mat-icon>
-                                </button>
-                            }
+                                <textarea
+                                    class="flex-auto bg-transparent border-0 focus:ring-0 outline-none resize-none py-3 px-2 text-[14px] text-gray-800 placeholder-gray-400"
+                                    cdkTextareaAutosize
+                                    [cdkAutosizeMinRows]="1"
+                                    [cdkAutosizeMaxRows]="5"
+                                    placeholder="Hỏi tiếp từ prompt này..."
+                                    [(ngModel)]="chatPrompt"
+                                    [ngModelOptions]="{ standalone: true }"
+                                    (focus)="isChatFocused = true"
+                                    (blur)="isChatFocused = false"
+                                    (paste)="onChatPaste($event)"
+                                    (input)="onChatInput($event, chatInput)"
+                                    (keydown)="onChatKeyDown($event, chatInput)"
+                                    (keydown.enter)="
+                                        !ignoreNextEnter &&
+                                            !showMentions &&
+                                            sendChat($event)
+                                    "
+                                    #chatInput
+                                ></textarea>
+
+                                <!-- Suggestions Dropdown -->
+                                @if (
+                                    showMentions &&
+                                    filteredMentionOptions.length > 0
+                                ) {
+                                    <div
+                                        class="absolute bottom-[110%] left-10 z-50 w-64 bg-white shadow-lg rounded-lg border border-gray-200 py-1 overflow-hidden"
+                                    >
+                                        @for (
+                                            option of filteredMentionOptions;
+                                            track option;
+                                            let i = $index
+                                        ) {
+                                            <div
+                                                (click)="
+                                                    selectMention(
+                                                        option,
+                                                        chatInput
+                                                    )
+                                                "
+                                                class="flex items-center px-4 py-2 cursor-pointer transition-colors duration-150"
+                                                [ngClass]="{
+                                                    'bg-blue-50 text-blue-700':
+                                                        i === mentionIndex,
+                                                    'text-gray-700 hover:bg-gray-100':
+                                                        i !== mentionIndex,
+                                                }"
+                                            >
+                                                <mat-icon
+                                                    class="icon-size-4 mr-3 text-current"
+                                                    [svgIcon]="option.icon"
+                                                ></mat-icon>
+                                                <span
+                                                    class="font-medium text-sm"
+                                                    >{{ option.id }}</span
+                                                >
+                                            </div>
+                                        }
+                                    </div>
+                                }
+
+                                <!-- Send/Loading button -->
+                                @if (!isChatting) {
+                                    <button
+                                        type="button"
+                                        mat-icon-button
+                                        color="primary"
+                                        class="shrink-0 mb-0.5 mr-0.5"
+                                        (click)="sendChat()"
+                                        [disabled]="
+                                            (!chatPrompt ||
+                                                !chatPrompt.trim()) &&
+                                            attachedFiles.length === 0
+                                        "
+                                    >
+                                        <mat-icon
+                                            [svgIcon]="'heroicons_solid:paper-airplane'"
+                                        ></mat-icon>
+                                    </button>
+                                }
+
+                                @if (isChatting) {
+                                    <button
+                                        type="button"
+                                        mat-icon-button
+                                        color="primary"
+                                        class="shrink-0 mb-0.5 mr-0.5 cursor-pointer"
+                                        (click)="stopChat()"
+                                        matTooltip="Đang xử lý... Bấm để dừng"
+                                    >
+                                        <mat-icon
+                                            class="animate-spin text-primary-600"
+                                            [svgIcon]="'heroicons_outline:refresh'"
+                                        ></mat-icon>
+                                    </button>
+                                }
+                            </div>
                         </div>
                     </div>
                 </div>

@@ -11,6 +11,7 @@ import { AuthService } from 'app/core/auth/auth.service';
 import { UserClientService } from 'app/_services/user';
 import { User } from 'app/core/user/user.types';
 import { UserService } from 'app/core/user/user.service';
+import { MultiAccountService } from 'app/_services/multi-account.service';
 
 @Component({
     selector: 'auth-sign-out',
@@ -37,6 +38,7 @@ export class AuthSignOutComponent implements OnInit, OnDestroy {
         private _userService: UserService,
         private _userClientService: UserClientService,
         private _router: Router,
+        private _multiAccountService: MultiAccountService,
     ) {}
 
     // -----------------------------------------------------------------------------------------------------
@@ -47,14 +49,13 @@ export class AuthSignOutComponent implements OnInit, OnDestroy {
      * On init
      */
     ngOnInit(): void {
-        // Xoá sạch sẽ
-        localStorage.clear();
+        // Xóa dữ liệu phiên dùng chung nhưng giữ lại bản sao lưu active_info cô lập theo từng tài khoản
+        this._multiAccountService.clearSessionLocalStorage();
 
         // Sign out
         this._authService.signOut().subscribe(() => {
-            // Đảm bảo xoá triệt để localStorage và sessionStorage
             try {
-                localStorage.clear();
+                this._multiAccountService.clearSessionLocalStorage();
                 sessionStorage.clear();
             } catch (e) {}
         });

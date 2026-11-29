@@ -31,10 +31,12 @@ export class AuthInterceptor implements HttpInterceptor {
         // for the protected API routes which our response interceptor will
         // catch and delete the access token from the local storage while logging
         // the user out from the app.
-        if (url.indexOf('localhost:1122') >= 0 ||
-            url.indexOf('api.type.vn') >= 0 ||
-            url.indexOf('api.vn.hcm.s0.type.vn') >= 0
-        ) {
+        const isApiRequest =
+            url.indexOf('localhost:1122') >= 0 ||
+            /\/\/api(?:v\d+)?\.type\.vn(?:\/|$)/i.test(url) ||
+            url.indexOf('api.vn.hcm.s0.type.vn') >= 0;
+
+        if (isApiRequest) {
             if (
                 this._authService.accessToken &&
                 !AuthUtils.isTokenExpired(this._authService.accessToken)
@@ -47,13 +49,18 @@ export class AuthInterceptor implements HttpInterceptor {
             // Response
             return next.handle(newReq).pipe(
                 catchError((error) => {
-                    // Catch "401 Unauthorized" responses
-                    if (error instanceof HttpErrorResponse && error.status === 401) {
-                        // Sign out
-                        this._authService.signOut();
-
-                        // Reload the app
-                        location.reload();
+                    // Catch "401 Unauthorized" responses (không tự reload khi đang đăng nhập hoặc chưa có phiên)
+                    const isAuthEndpoint = /\/(login|sign-in|auth|admin-login|admin-config)/i.test(url);
+                    if (
+                        error instanceof HttpErrorResponse &&
+                        error.status === 401 &&
+                        this._authService.authenticated &&
+                        !isAuthEndpoint
+                    ) {
+                        this._authService.signOut().subscribe({
+                            next: () => location.reload(),
+                            error: () => location.reload()
+                        });
                     }
 
                     return throwError(error);

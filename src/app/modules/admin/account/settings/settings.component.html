@@ -125,18 +125,24 @@
 
                 <!-- Load settings panel -->
                 <div class="mt-8">
-                    @switch (selectedPanel) {
+                    @switch (isLicenseLocked ? "active" : selectedPanel) {
                         <!-- Account -->
                         @case ("account") {
-                            <settings-account></settings-account>
+                            @if (!isLicenseLocked) {
+                                <settings-account></settings-account>
+                            }
                         }
                         <!-- Notifications -->
                         @case ("domain") {
-                            <settings-domain></settings-domain>
+                            @if (!isLicenseLocked) {
+                                <settings-domain></settings-domain>
+                            }
                         }
                         <!-- Phong cách viết -->
                         @case ("style") {
-                            <settings-style></settings-style>
+                            @if (!isLicenseLocked) {
+                                <settings-style></settings-style>
+                            }
                         }
                         <!-- Plugins -->
                         @case ("plugins") {
@@ -146,7 +152,9 @@
                         }
                         <!-- Font chữ -->
                         @case ("font") {
-                            <settings-font></settings-font>
+                            @if (!isLicenseLocked) {
+                                <settings-font></settings-font>
+                            }
                         }
                         <!-- Gia hạn -->
                         @case ("active") {
@@ -160,7 +168,9 @@
                         }
                         <!-- Nạp tiền vào tài khoản -->
                         @case ("money") {
-                            <settings-money></settings-money>
+                            @if (!isLicenseLocked) {
+                                <settings-money></settings-money>
+                            }
                         }
                         <!-- Team -->
                         <!-- <ng-container *ngSwitchCase="'team'">

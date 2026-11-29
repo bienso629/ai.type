@@ -39,8 +39,10 @@
             <!-- <search [appearance]="'bar'"></search> -->
             <!-- <shortcuts></shortcuts> -->
             <!-- <messages></messages> -->
-            <notifications></notifications>
-            <fuse-fullscreen class="hidden md:block"></fuse-fullscreen>
+            @if (!isLicenseLocked) {
+                <notifications></notifications>
+                <fuse-fullscreen class="hidden md:block"></fuse-fullscreen>
+            }
             <!-- <button
       class="lg:hidden"
       mat-icon-button
@@ -78,40 +80,42 @@
 <!-- Quick chat -->
 <!-- <quick-chat #quickChat="quickChat"></quick-chat> -->
 
-<eco-fab-speed-dial
-    #myFab
-    [direction]="direction"
-    [animationMode]="animationMode"
->
-    <eco-fab-speed-dial-trigger [spin]="spin">
-        <button mat-fab (click)="doAction('trigger')" class="!inline-flex !items-center !justify-center">
-            <mat-icon class="spin360">edit</mat-icon>
-        </button>
-    </eco-fab-speed-dial-trigger>
+@if (!isLicenseLocked) {
+    <eco-fab-speed-dial
+        #myFab
+        [direction]="direction"
+        [animationMode]="animationMode"
+    >
+        <eco-fab-speed-dial-trigger [spin]="spin">
+            <button mat-fab (click)="doAction('trigger')" class="!inline-flex !items-center !justify-center">
+                <mat-icon class="spin360">edit</mat-icon>
+            </button>
+        </eco-fab-speed-dial-trigger>
 
-    <eco-fab-speed-dial-actions>
-        <button
-            mat-mini-fab
-            [color]="isRecording ? 'warn' : 'primary'"
-            class="!inline-flex !items-center !justify-center"
-            (click)="startRecording()"
-            [matTooltip]="'app.auto_system_recording' | transloco"
-            matTooltipPosition="left"
-        >
-            <mat-icon
-                class="icon-size-4 m-auto"
-                [class.animate-pulse]="isRecording"
-                svgIcon="feather:mic"
-            ></mat-icon>
-        </button>
-        <button mat-mini-fab class="!inline-flex !items-center !justify-center" [routerLink]="['/ai-writer']">
-            <mat-icon>add</mat-icon>
-        </button>
-        <button mat-mini-fab class="!inline-flex !items-center !justify-center" [routerLink]="['/ai-url']">
-            <mat-icon>link</mat-icon>
-        </button>
-        <button mat-mini-fab class="!inline-flex !items-center !justify-center" [routerLink]="['/tools']">
-            <mat-icon>menu</mat-icon>
-        </button>
-    </eco-fab-speed-dial-actions>
-</eco-fab-speed-dial>
+        <eco-fab-speed-dial-actions>
+            <button
+                mat-mini-fab
+                [color]="isRecording ? 'warn' : 'primary'"
+                class="!inline-flex !items-center !justify-center"
+                (click)="startRecording()"
+                [matTooltip]="'app.auto_system_recording' | transloco"
+                matTooltipPosition="left"
+            >
+                <mat-icon
+                    class="icon-size-4 m-auto"
+                    [class.animate-pulse]="isRecording"
+                    svgIcon="feather:mic"
+                ></mat-icon>
+            </button>
+            <button mat-mini-fab class="!inline-flex !items-center !justify-center" [routerLink]="['/ai-writer']">
+                <mat-icon>add</mat-icon>
+            </button>
+            <button mat-mini-fab class="!inline-flex !items-center !justify-center" [routerLink]="['/ai-url']">
+                <mat-icon>link</mat-icon>
+            </button>
+            <button mat-mini-fab class="!inline-flex !items-center !justify-center" [routerLink]="['/tools']">
+                <mat-icon>menu</mat-icon>
+            </button>
+        </eco-fab-speed-dial-actions>
+    </eco-fab-speed-dial>
+}

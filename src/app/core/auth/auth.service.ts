@@ -166,6 +166,12 @@ export class AuthService {
             }
         } catch(e) {}
 
+        try {
+            if ((window as any).electron && (window as any).electron.invoke) {
+                (window as any).electron.invoke('register-license', null).catch(() => {});
+            }
+        } catch (e) {}
+
         return from(this.multiAccountService.clearActiveSession()).pipe(
             map(() => true)
         );

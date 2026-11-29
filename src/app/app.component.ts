@@ -14,6 +14,7 @@ import { Title } from '@angular/platform-browser';
 import { AppTitleService } from 'app/core/services/app-title.service';
 import { FuseConfirmationService } from '@fuse/services/confirmation';
 import { AuthUtils } from 'app/core/auth/auth.utils';
+import { LicenseStateService } from 'app/core/auth/license-state.service';
 import { DeviceUUID } from 'device-uuid';
 import { UserService } from './core/user/user.service';
 import { AuthService } from './core/auth/auth.service';
@@ -53,16 +54,25 @@ export class AppComponent implements OnInit, OnDestroy, AfterViewInit {
     private _groupCheckIntervalId: any;
     private _isCheckingPurchasedGroup = false;
     private _isForcingGroupLogout = false;
+    private _hasShownLicenseLockToast = false;
     private _lastGroupCheckedUserKey = '';
     private readonly _purchasedGroupCheckIntervalMs = 1000 * 20;
+    private readonly _licenseCheckIntervalMs = 1000 * 30;
     private readonly _onWindowFocusOrOnline = () => {
         this._verifyPurchasedGroupMembership(false, 3000);
+        this._enforceLicenseAccess(true);
     };
     private readonly _onVisibilityChange = () => {
         if (typeof document !== 'undefined' && !document.hidden) {
             this._verifyPurchasedGroupMembership(false, 3000);
+            this._enforceLicenseAccess(true);
         }
     };
+
+    private _onToggleGemini: ((e: any) => void) | null = null;
+    private _onSendToGoogleFlow: ((e: any) => void) | null = null;
+    private _onOpenColabGpuBridge: ((e: any) => void) | null = null;
+    private _onStartRecording: ((e: any) => void) | null = null;
 
     // 5 phút kiểm tra một lần
     private readonly ONE_HOUR_MS = 1000 * 60 * 5;
@@ -104,6 +114,11 @@ export class AppComponent implements OnInit, OnDestroy, AfterViewInit {
 
     // Toggle webview: ẩn/hiện nhanh
     toggleWebview() {
+        if (this._authService.authenticated && this._licenseStateService.isLicenseLocked()) {
+            this.isWebviewVisible = false;
+            this._enforceLicenseAccess(true);
+            return;
+        }
         this.isWebviewVisible = !this.isWebviewVisible;
         if (this.isWebviewVisible) {
             this.isWebviewMinimized = false;
@@ -397,7 +412,7 @@ export class AppComponent implements OnInit, OnDestroy, AfterViewInit {
             return;
         }
         if (this.shopeeSyncState.isSyncing) {
-            this._shopeeOffersService.stopSync();
+            this._shopeeOffersService.stopSync(!!this.shopeeSyncState.stopping);
             return;
         }
         const webview = this.getActiveWebview();
@@ -406,6 +421,22 @@ export class AppComponent implements OnInit, OnDestroy, AfterViewInit {
             return;
         }
         this._shopeeOffersService.syncAllFromWebview(webview);
+    }
+
+    // Dừng ngay tiến trình đồng bộ đang lag/treo và khởi động lại từ trang 1
+    restartSyncShopeeOffers(): void {
+        const activeUser = this.user || this._userService.user;
+        if (!this._userService.canAccessAffiliate(activeUser)) {
+            this.toastr.warning('Chỉ tài khoản thuộc nhóm "nhóm-làm-affiliate" mới được phép sử dụng tính năng Affiliate.');
+            return;
+        }
+        const webview = this.getActiveWebview();
+        if (!webview) {
+            this._shopeeOffersService.forceStopSync('', true);
+            this.toastr.warning('Vui lòng mở trang Shopee Affiliate trong Web Tools trước.');
+            return;
+        }
+        this._shopeeOffersService.restartSyncFromWebview(webview, true);
     }
 
     dismissShopeeSyncStatus(): void {
@@ -483,12 +514,63 @@ export class AppComponent implements OnInit, OnDestroy, AfterViewInit {
 
     // ===============================
 
-    updateTime(): void {
-        // Đã vô hiệu hóa logic tự động ép chuyển hướng sang màn hình Active/Gia hạn
-        let activeInfo = this.multiAccountService.getItem('active_info');
-        if (activeInfo && activeInfo != 'null' && activeInfo != 'undefined') {
-            this.syncActiveInfo(activeInfo);
+    private _enforceLicenseAccess(showNotice: boolean = false, targetUrl?: string): boolean {
+        if (!this._authService.authenticated || !this._userService.user) {
+            return true;
         }
+
+        const evaluation = this._licenseStateService.refresh();
+        if (evaluation.valid) {
+            this._hasShownLicenseLockToast = false;
+            return true;
+        }
+
+        // Đóng ngay mọi popup nổi (Gemini / WebTools) nếu đang mở khi chưa kích hoạt hoặc hết hạn
+        if (this.isWebviewVisible) {
+            this.isWebviewVisible = false;
+            this.cdr.detectChanges();
+        }
+
+        const currentUrl = targetUrl || this.router.url || '';
+        if (
+            this._licenseStateService.isAuthRoute(currentUrl) ||
+            this._licenseStateService.isAllowedWhenLocked(currentUrl)
+        ) {
+            return true;
+        }
+
+        this.ngZone.run(() => {
+            if (showNotice && !this._hasShownLicenseLockToast) {
+                this._hasShownLicenseLockToast = true;
+                const msg =
+                    evaluation.reason === 'expired'
+                        ? 'Bản quyền của bạn đã hết hạn. Vui lòng gia hạn để tiếp tục sử dụng ứng dụng.'
+                        : 'Ứng dụng chưa được kích hoạt License Key. Vui lòng kích hoạt tại màn hình Gia hạn.';
+                this.toastr.warning(msg, 'Yêu cầu gia hạn bản quyền', {
+                    timeOut: 6000,
+                });
+            }
+            this.router.navigate(['/settings'], {
+                queryParams: { tab: 'active' },
+                replaceUrl: true,
+            });
+        });
+        return false;
+    }
+
+    updateTime(): void {
+        this.multiAccountService.isReady.then(() => {
+            const activeInfo = this.multiAccountService.getItem('active_info');
+            if ((window as any).electron) {
+                (window as any).electron
+                    .invoke('register-license', activeInfo || null)
+                    .catch(() => {});
+            }
+            this._enforceLicenseAccess(false);
+            if (activeInfo && activeInfo != 'null' && activeInfo != 'undefined') {
+                this.syncActiveInfo(activeInfo);
+            }
+        });
     }
 
     private isSyncingLicense: boolean = false;
@@ -498,7 +580,12 @@ export class AppComponent implements OnInit, OnDestroy, AfterViewInit {
     private syncActiveInfo(activeInfoStr: string): void {
         if (this.isSyncingLicense) return;
 
-        const activeInfoObj = AuthUtils._getActiveInfo(activeInfoStr);
+        let activeInfoObj: any = null;
+        try {
+            activeInfoObj = AuthUtils._getActiveInfo(activeInfoStr);
+        } catch (_) {
+            activeInfoObj = null;
+        }
         if (
             !activeInfoObj ||
             !activeInfoObj.user ||
@@ -539,8 +626,44 @@ export class AppComponent implements OnInit, OnDestroy, AfterViewInit {
                 next: async (result) => {
                     this.isSyncingLicense = false;
                     if (result && result.success && result.data) {
+                        const rawDoc = result.data;
+                        const rawAppId = String(rawDoc.appId || '').toLowerCase();
+                        const rawPlan = String(rawDoc.plan || rawDoc.type || '').toLowerCase();
+                        const rawCustName = String(rawDoc.info?.customerName || '').toLowerCase();
+                        const rawInfoEmail = String(rawDoc.info?.email || '').trim().toLowerCase();
+                        const isExplicitlyFree =
+                            rawAppId.includes('free') ||
+                            rawPlan.includes('free') ||
+                            rawCustName.includes('miễn phí') ||
+                            rawCustName.includes('free') ||
+                            rawInfoEmail === '0' ||
+                            rawInfoEmail === 'null';
+
+                        // Giữ lại info.email/customerName hợp lệ nếu bản ghi trả phí cũ trên PouchDB thiếu trường info.email
+                        const fallbackEmail =
+                            activeInfoObj.user.info?.email ||
+                            activeInfoObj.user.email ||
+                            this.user?.email ||
+                            '';
+                        const syncedDoc =
+                            !isExplicitlyFree && (!rawInfoEmail || !rawInfoEmail.includes('@')) && fallbackEmail && fallbackEmail.includes('@')
+                                ? {
+                                      ...rawDoc,
+                                      username: rawDoc.username || syncUsername,
+                                      email: rawDoc.email || fallbackEmail,
+                                      info: {
+                                          ...(rawDoc.info || {}),
+                                          customerName:
+                                              rawDoc.info?.customerName ||
+                                              activeInfoObj.user.info?.customerName ||
+                                              syncUsername,
+                                          email: fallbackEmail,
+                                      },
+                                  }
+                                : rawDoc;
+
                         const newActiveInfo = AuthUtils._generateActiveInfo(
-                            result.data,
+                            syncedDoc,
                             this.uuid,
                         );
                         if (newActiveInfo) {
@@ -549,16 +672,32 @@ export class AppComponent implements OnInit, OnDestroy, AfterViewInit {
                                 newActiveInfo,
                             );
                             try {
-                                localStorage.setItem('active_info', newActiveInfo);
-                                localStorage.setItem('ai_type_backup_active_info', newActiveInfo);
+                                // Không ghi vào key global để tránh lây chéo license giữa các tài khoản
+                                localStorage.removeItem('active_info');
+                                localStorage.removeItem('ai_type_backup_active_info');
                             } catch (e) {}
                             if ((window as any).electron) {
-                                await (window as any).electron.invoke(
-                                    'register-license',
-                                    newActiveInfo,
-                                );
+                                await (window as any).electron
+                                    .invoke('register-license', newActiveInfo)
+                                    .catch(() => {});
                             }
+                            this._licenseStateService.refresh();
+                            this._enforceLicenseAccess(true);
                         }
+                    } else if (result && result.success === false && result.status === 403) {
+                        // Máy chủ xác nhận mã bản quyền đã bị thu hồi hoặc không hợp lệ
+                        await this.multiAccountService.removeItem('active_info');
+                        try {
+                            localStorage.removeItem('active_info');
+                            localStorage.removeItem('ai_type_backup_active_info');
+                        } catch (e) {}
+                        if ((window as any).electron) {
+                            await (window as any).electron
+                                .invoke('register-license', null)
+                                .catch(() => {});
+                        }
+                        this._licenseStateService.refresh();
+                        this._enforceLicenseAccess(true);
                     }
                 },
                 error: (err) => {
@@ -588,6 +727,7 @@ export class AppComponent implements OnInit, OnDestroy, AfterViewInit {
         private _genaiService: GenaiService,
         private _userSettingsService: UserSettingsService,
         private _shopeeOffersService: ShopeeOffersService,
+        private _licenseStateService: LicenseStateService,
     ) {
         // Khôi phục tài khoản đang Active và chờ DB nạp xong trước khi đọc settings
         // [Fix 2026-11-10] loadActiveAccount là async (nạp IndexedDB mất vài trăm ms).
@@ -632,6 +772,7 @@ export class AppComponent implements OnInit, OnDestroy, AfterViewInit {
                     !targetUrl.startsWith('/sign-up')
                 ) {
                     this._verifyPurchasedGroupMembership(false, 5000);
+                    this._enforceLicenseAccess(false, targetUrl);
                 }
             });
 
@@ -644,7 +785,10 @@ export class AppComponent implements OnInit, OnDestroy, AfterViewInit {
             '100vw',
         );
 
-        // Đã xóa bộ đếm chu kỳ kiểm tra license
+        // Kiểm tra định kỳ trạng thái hết hạn license (30 giây/lần, chỉ tính cục bộ không gây tải mạng)
+        this.intervalId = setInterval(() => {
+            this._enforceLicenseAccess(true);
+        }, this._licenseCheckIntervalMs);
 
         // Lắng nghe sự kiện thu hồi quyền nhóm "nhóm-đã-mua-ai-type" từ bất kỳ Guard / Resolver / kiểm tra nền nào
         this._userService.purchasedGroupRevoked$
@@ -698,17 +842,17 @@ export class AppComponent implements OnInit, OnDestroy, AfterViewInit {
 
         // Lắng nghe sự kiện toggle webview từ main.js qua phím tắt
         if ((window as any).electron) {
-            // Đăng ký license cho main.js kiểm tra (Bảo mật hơn)
-            const activeInfo = this.multiAccountService.getItem('active_info');
-            if (activeInfo) {
-                (window as any).electron.invoke('register-license', activeInfo);
-            }
+            // Đăng ký license cho main.js kiểm tra sau khi IndexedDB nạp xong
+            this.multiAccountService.isReady.then(() => {
+                const activeInfo = this.multiAccountService.getItem('active_info');
+                (window as any).electron
+                    .invoke('register-license', activeInfo || null)
+                    .catch(() => {});
+            });
 
             // Lắng nghe lệnh force-renewal từ main.js
             (window as any).electron.onForceRenewal(() => {
-                this.router.navigate(['/settings'], {
-                    queryParams: { tab: 'active' },
-                });
+                this._enforceLicenseAccess(true);
             });
 
             (window as any).electron.onToolsResponse((data: any) => {
@@ -723,10 +867,16 @@ export class AppComponent implements OnInit, OnDestroy, AfterViewInit {
         }
 
         // Lắng nghe sự kiện qua DOM event từ chuỗi button bên Layout
-        window.addEventListener('toggle-gemini', (e: any) => {
+        this._onToggleGemini = (e: any) => {
             if (e && e.detail && e.detail.forceClose) {
                 this.isWebviewVisible = false;
                 this.cdr.detectChanges();
+                return;
+            }
+            if (this._authService.authenticated && this._licenseStateService.isLicenseLocked()) {
+                this.isWebviewVisible = false;
+                this.cdr.detectChanges();
+                this._enforceLicenseAccess(true);
                 return;
             }
             if (e && e.detail && e.detail.forceOpen) {
@@ -748,10 +898,17 @@ export class AppComponent implements OnInit, OnDestroy, AfterViewInit {
                 this.toggleWebview();
             }
             this.cdr.detectChanges();
-        });
+        };
+        window.addEventListener('toggle-gemini', this._onToggleGemini);
 
         // Gửi sang Google Flow
-        window.addEventListener('send-to-google-flow', (e: any) => {
+        this._onSendToGoogleFlow = (e: any) => {
+            if (this._authService.authenticated && this._licenseStateService.isLicenseLocked()) {
+                this.isWebviewVisible = false;
+                this.cdr.detectChanges();
+                this._enforceLicenseAccess(true);
+                return;
+            }
             const prompt = e.detail?.prompt;
             if (prompt) {
                 this.isWebviewVisible = true;
@@ -813,10 +970,17 @@ export class AppComponent implements OnInit, OnDestroy, AfterViewInit {
                     }
                 }
             }
-        });
+        };
+        window.addEventListener('send-to-google-flow', this._onSendToGoogleFlow);
 
         // Lắng nghe sự kiện mở & tự động chạy Colab GPU Bridge
-        window.addEventListener('open-colab-gpu-bridge', (e: any) => {
+        this._onOpenColabGpuBridge = (e: any) => {
+            if (this._authService.authenticated && this._licenseStateService.isLicenseLocked()) {
+                this.isWebviewVisible = false;
+                this.cdr.detectChanges();
+                this._enforceLicenseAccess(true);
+                return;
+            }
             this.isWebviewVisible = true;
             this.popupTitle = 'Google Colab GPU';
             this.popupFavicon =
@@ -1193,12 +1357,18 @@ if tunnel_url:
                     },
                 );
             }
-        });
+        };
+        window.addEventListener('open-colab-gpu-bridge', this._onOpenColabGpuBridge);
 
         // Lắng nghe sự kiện thu âm hệ thống
-        window.addEventListener('start-recording', (e: any) => {
+        this._onStartRecording = (e: any) => {
+            if (this._authService.authenticated && this._licenseStateService.isLicenseLocked()) {
+                this._enforceLicenseAccess(true);
+                return;
+            }
             this.startRecordingSystemAudio();
-        });
+        };
+        window.addEventListener('start-recording', this._onStartRecording);
     }
 
     isRecordingSystemAudio: boolean = false;
@@ -1243,6 +1413,10 @@ if tunnel_url:
     }
 
     async startRecordingSystemAudio() {
+        if (this._authService.authenticated && this._licenseStateService.isLicenseLocked()) {
+            this._enforceLicenseAccess(true);
+            return;
+        }
         // Tự động chuyển sang màn hình AI Writer
         this.router.navigate(['/ai-writer']);
 
@@ -1722,7 +1896,7 @@ if tunnel_url:
         const targetUser = userSnapshot || this._userService.user;
         const doSignOutAndRedirect = () => {
             try {
-                localStorage.clear();
+                this.multiAccountService.clearSessionLocalStorage();
                 sessionStorage.clear();
             } catch (_) {}
 
@@ -1789,6 +1963,18 @@ if tunnel_url:
         window.removeEventListener('focus', this._onWindowFocusOrOnline);
         window.removeEventListener('online', this._onWindowFocusOrOnline);
         window.removeEventListener('webview-url-changed', this._onWebviewUrlChanged);
+        if (this._onToggleGemini) {
+            window.removeEventListener('toggle-gemini', this._onToggleGemini);
+        }
+        if (this._onSendToGoogleFlow) {
+            window.removeEventListener('send-to-google-flow', this._onSendToGoogleFlow);
+        }
+        if (this._onOpenColabGpuBridge) {
+            window.removeEventListener('open-colab-gpu-bridge', this._onOpenColabGpuBridge);
+        }
+        if (this._onStartRecording) {
+            window.removeEventListener('start-recording', this._onStartRecording);
+        }
         document.removeEventListener('visibilitychange', this._onVisibilityChange);
         this._unsubscribeAll.next(null);
         this._unsubscribeAll.complete();
