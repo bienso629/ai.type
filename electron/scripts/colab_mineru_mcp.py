@@ -3,14 +3,16 @@
 # ==============================================================================
 
 import base64
+import gc
 import os
+import shutil
 import sys
 import json
 import subprocess
 import time
 import re
 import threading
-from typing import Optional, Dict, Any
+from typing import Optional, Dict, Any, List
 
 from fastapi import FastAPI, Request, HTTPException
 from fastapi.responses import JSONResponse, FileResponse
@@ -81,22 +83,190 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-def get_device_info():
+def get_gpu_memory_info():
     try:
-        gpu = subprocess.getoutput("nvidia-smi --query-gpu=name,memory.total,memory.used --format=csv,noheader")
-        if "command not found" not in gpu and gpu.strip():
-            return gpu.strip()
+        raw = subprocess.getoutput(
+            "nvidia-smi --query-gpu=name,memory.total,memory.used,memory.free,utilization.gpu --format=csv,noheader,nounits"
+        )
+        if "command not found" not in raw and raw.strip():
+            first_line = raw.strip().splitlines()[0]
+            parts = [p.strip() for p in first_line.split(",")]
+            if len(parts) >= 5:
+                name = parts[0]
+                total_mb = int(float(parts[1]))
+                used_mb = int(float(parts[2]))
+                free_mb = int(float(parts[3]))
+                util_pct = int(float(parts[4]))
+                return {
+                    "name": name,
+                    "memory_total_mb": total_mb,
+                    "memory_used_mb": used_mb,
+                    "memory_free_mb": free_mb,
+                    "utilization_pct": util_pct,
+                    "raw": f"{name}, {total_mb} MiB, {used_mb} MiB",
+                }
     except Exception:
         pass
-    return "CPU Mode"
+    return {
+        "name": "CPU Mode",
+        "memory_total_mb": 0,
+        "memory_used_mb": 0,
+        "memory_free_mb": 0,
+        "utilization_pct": 0,
+        "raw": "CPU Mode",
+    }
+
+
+def get_device_info():
+    return get_gpu_memory_info()["raw"]
+
+
+def clear_cuda_cache():
+    gc.collect()
+    try:
+        import torch
+        if torch.cuda.is_available():
+            torch.cuda.empty_cache()
+            if hasattr(torch.cuda, "ipc_collect"):
+                torch.cuda.ipc_collect()
+    except Exception:
+        pass
+
 
 omnivoice_model = None
 omnivoice_lock = threading.Lock()
+embed_model_cache = None
+embed_model_lock = threading.Lock()
+gpu_task_lock = threading.Lock()
+active_gpu_task: Dict[str, Any] = {"model_id": None, "task_id": None}
+
 tasks_db: Dict[str, Dict[str, Any]] = {}
 mocap_procs: Dict[str, subprocess.Popen] = {}
 mocap_procs_lock = threading.Lock()
 mocap_deps_ready = False
 mocap_deps_lock = threading.Lock()
+
+MODEL_CATALOG = [
+    {
+        "id": "omnivoice",
+        "name": "OmniVoice TTS",
+        "description": "Tạo giọng đọc AI tiếng Việt & nhân bản giọng trên GPU",
+        "persistent_vram": True,
+    },
+    {
+        "id": "mocap_3d",
+        "name": "3D MoCap SMPL",
+        "description": "Trích xuất chuyển động 3D SMPL (NLF Tensor Core)",
+        "persistent_vram": False,
+    },
+    {
+        "id": "wan_animate",
+        "name": "Wan 2.2 Animate",
+        "description": "Đắp da thịt nhân vật 1:1 theo khung xương DWPose",
+        "persistent_vram": False,
+    },
+    {
+        "id": "mineru_faiss",
+        "name": "MinerU PDF & FAISS",
+        "description": "Phân tích tài liệu PDF & lập chỉ mục Vector Embeddings",
+        "persistent_vram": True,
+    },
+]
+
+model_registry_lock = threading.Lock()
+model_runtime_state: Dict[str, Dict[str, Any]] = {
+    item["id"]: {
+        "status": "stopped",
+        "active_tasks": 0,
+        "detail": "Chưa nạp vào VRAM · Tự nạp khi có yêu cầu",
+        "error": "",
+        "last_updated": int(time.time()),
+    }
+    for item in MODEL_CATALOG
+}
+
+
+def _set_model_state(model_id: str, status: Optional[str] = None, detail: Optional[str] = None, error: Optional[str] = None, active_delta: int = 0):
+    with model_registry_lock:
+        st = model_runtime_state.get(model_id)
+        if not st:
+            return
+        if active_delta != 0:
+            st["active_tasks"] = max(0, int(st.get("active_tasks", 0)) + active_delta)
+        if status is not None:
+            st["status"] = status
+        if detail is not None:
+            st["detail"] = detail
+        if error is not None:
+            st["error"] = error
+        st["last_updated"] = int(time.time())
+
+
+def _kill_procs_by_prefix(prefix: str) -> int:
+    killed = 0
+    to_kill = []
+    with mocap_procs_lock:
+        for tid in list(mocap_procs.keys()):
+            if tid.startswith(prefix):
+                proc = mocap_procs.pop(tid, None)
+                if proc is not None:
+                    to_kill.append((tid, proc))
+    for tid, proc in to_kill:
+        if tid in tasks_db and tasks_db[tid].get("status") in ("pending", "processing"):
+            tasks_db[tid]["status"] = "cancelled"
+            tasks_db[tid]["stage"] = "Đã dừng theo lệnh quản lý Model."
+        try:
+            proc.terminate()
+            try:
+                proc.wait(timeout=3)
+            except Exception:
+                proc.kill()
+            killed += 1
+        except Exception:
+            pass
+    # Danh dau huy cac task dang cho trong hang doi
+    for tid, info in list(tasks_db.items()):
+        if tid.startswith(prefix) and info.get("status") in ("pending", "processing"):
+            info["status"] = "cancelled"
+            info["stage"] = "Đã dừng theo lệnh quản lý Model."
+    return killed
+
+
+def unload_omnivoice(reason: str = "Đã dừng và xả khỏi VRAM"):
+    global omnivoice_model
+    with omnivoice_lock:
+        if omnivoice_model is not None:
+            try:
+                del omnivoice_model
+            except Exception:
+                pass
+            omnivoice_model = None
+    clear_cuda_cache()
+    _set_model_state("omnivoice", status="stopped", detail=reason, error="")
+
+
+def unload_embed_model(reason: str = "Đã dừng và xả khỏi VRAM"):
+    global embed_model_cache
+    with embed_model_lock:
+        if embed_model_cache is not None:
+            try:
+                del embed_model_cache
+            except Exception:
+                pass
+            embed_model_cache = None
+    clear_cuda_cache()
+    _set_model_state("mineru_faiss", status="stopped", detail=reason, error="")
+
+
+def get_embed_model():
+    global embed_model_cache
+    with embed_model_lock:
+        if embed_model_cache is None:
+            from sentence_transformers import SentenceTransformer
+            _set_model_state("mineru_faiss", status="starting", detail="Đang nạp SentenceTransformer (all-MiniLM-L6-v2)...", error="")
+            embed_model_cache = SentenceTransformer("all-MiniLM-L6-v2")
+            _set_model_state("mineru_faiss", status="running", detail="Đã nạp Embeddings & sẵn sàng phân tích PDF", error="")
+        return embed_model_cache
 
 
 def ensure_mocap_deps():
@@ -116,6 +286,7 @@ def ensure_mocap_deps():
                 subprocess.run([sys.executable, "-m", "pip", "install", "-q", pip_name], check=True)
         mocap_deps_ready = True
 
+
 def get_omnivoice_model():
     global omnivoice_model
     with omnivoice_lock:
@@ -124,10 +295,176 @@ def get_omnivoice_model():
             from omnivoice import OmniVoice
             device = "cuda:0" if torch.cuda.is_available() else "cpu"
             dtype = torch.float16 if torch.cuda.is_available() else torch.float32
+            _set_model_state("omnivoice", status="starting", detail=f"Đang nạp model lên {device}...", error="")
             print(f"[OmniVoice] Dang nap model tren {device} ({dtype})...")
             omnivoice_model = OmniVoice.from_pretrained("k2-fsa/OmniVoice", device_map=device, dtype=dtype)
             print("[OmniVoice] Da nap xong OmniVoice!")
+            _set_model_state("omnivoice", status="running", detail=f"Đã nạp sẵn trong VRAM ({device})", error="")
         return omnivoice_model
+
+
+def list_managed_models() -> List[Dict[str, Any]]:
+    result = []
+    with model_registry_lock:
+        for meta in MODEL_CATALOG:
+            mid = meta["id"]
+            st = dict(model_runtime_state.get(mid, {}))
+            active_tasks = int(st.get("active_tasks", 0))
+            status_val = st.get("status", "stopped")
+            loaded_in_vram = False
+            if mid == "omnivoice":
+                loaded_in_vram = omnivoice_model is not None
+                if active_tasks > 0:
+                    status_val = "busy"
+                elif status_val != "starting":
+                    status_val = "running" if loaded_in_vram else ("error" if status_val == "error" else "stopped")
+            elif mid == "mineru_faiss":
+                loaded_in_vram = embed_model_cache is not None
+                if active_tasks > 0:
+                    status_val = "busy"
+                elif status_val != "starting":
+                    status_val = "running" if loaded_in_vram else ("error" if status_val == "error" else "stopped")
+            elif mid in ("mocap_3d", "wan_animate"):
+                if active_tasks > 0:
+                    status_val = "busy"
+                    loaded_in_vram = True
+                elif status_val not in ("ready", "starting", "error", "stopped"):
+                    status_val = "stopped"
+
+            result.append({
+                "id": mid,
+                "name": meta["name"],
+                "description": meta["description"],
+                "status": status_val,
+                "loaded_in_vram": loaded_in_vram,
+                "active_tasks": active_tasks,
+                "detail": st.get("detail", ""),
+                "error": st.get("error", ""),
+                "can_start": status_val in ("stopped", "error"),
+                "can_stop": status_val in ("running", "ready", "busy", "starting"),
+                "last_updated": st.get("last_updated", int(time.time())),
+            })
+    return result
+
+
+def stop_managed_model(model_id: str) -> Dict[str, Any]:
+    if model_id == "omnivoice":
+        for tid, info in list(tasks_db.items()):
+            if tid.startswith("tts_") and info.get("status") in ("pending", "processing"):
+                info["status"] = "cancelled"
+        unload_omnivoice("Đã dừng OmniVoice và xả VRAM")
+        return {"success": True, "message": "Đã dừng OmniVoice TTS và xả VRAM."}
+    elif model_id == "mocap_3d":
+        killed = _kill_procs_by_prefix("mocap_")
+        clear_cuda_cache()
+        msg = f"Đã dừng 3D MoCap SMPL ({killed} tiến trình) và xả VRAM." if killed > 0 else "Đã đặt 3D MoCap SMPL về trạng thái dừng."
+        _set_model_state("mocap_3d", status="stopped", detail=msg, error="", active_delta=0)
+        with model_registry_lock:
+            model_runtime_state["mocap_3d"]["active_tasks"] = 0
+        return {"success": True, "message": msg}
+    elif model_id == "wan_animate":
+        killed = _kill_procs_by_prefix("wan_")
+        clear_cuda_cache()
+        msg = f"Đã dừng Wan 2.2 Animate ({killed} tiến trình) và xả VRAM." if killed > 0 else "Đã đặt Wan 2.2 Animate về trạng thái dừng."
+        _set_model_state("wan_animate", status="stopped", detail=msg, error="")
+        with model_registry_lock:
+            model_runtime_state["wan_animate"]["active_tasks"] = 0
+        return {"success": True, "message": msg}
+    elif model_id == "mineru_faiss":
+        subprocess.run("pkill -f magic-pdf", shell=True, capture_output=True)
+        unload_embed_model("Đã dừng MinerU/FAISS và xả VRAM")
+        with model_registry_lock:
+            model_runtime_state["mineru_faiss"]["active_tasks"] = 0
+        return {"success": True, "message": "Đã dừng MinerU PDF & FAISS và xả VRAM."}
+    raise HTTPException(status_code=404, detail=f"Không tìm thấy model: {model_id}")
+
+
+def _start_model_worker(model_id: str):
+    try:
+        if model_id == "omnivoice":
+            with gpu_task_lock:
+                active_gpu_task["model_id"] = "omnivoice"
+                active_gpu_task["task_id"] = "warmup"
+                try:
+                    get_omnivoice_model()
+                finally:
+                    active_gpu_task["model_id"] = None
+                    active_gpu_task["task_id"] = None
+        elif model_id == "mocap_3d":
+            _set_model_state("mocap_3d", status="starting", detail="Đang chuẩn bị thư viện CUDA cho 3D MoCap...", error="")
+            ensure_mocap_deps()
+            os.makedirs(MOCAP_WORK_DIR, exist_ok=True)
+            os.makedirs(MOCAP_MODELS_DIR, exist_ok=True)
+            model_exists = os.path.exists(os.path.join(MOCAP_MODELS_DIR, "nlf_l_multi_0.3.2.torchscript"))
+            detail_msg = "Đã sẵn sàng (đã có trọng số NLF trên đĩa)" if model_exists else "Đã sẵn sàng môi trường · Tự tải trọng số khi chạy"
+            _set_model_state("mocap_3d", status="ready", detail=detail_msg, error="")
+        elif model_id == "wan_animate":
+            _set_model_state("wan_animate", status="starting", detail="Đang xả VRAM nhường GPU T4 cho Wan 2.2...", error="")
+            if model_runtime_state["omnivoice"]["active_tasks"] == 0 and omnivoice_model is not None:
+                unload_omnivoice("Tự xả VRAM để nhường cho Wan 2.2 Animate")
+            os.makedirs(WAN_ANIMATE_WORK_DIR, exist_ok=True)
+            os.makedirs(WAN_ANIMATE_CACHE_DIR, exist_ok=True)
+            clear_cuda_cache()
+            _set_model_state("wan_animate", status="ready", detail="Sẵn sàng chạy trên GPU T4 (đã dọn VRAM)", error="")
+        elif model_id == "mineru_faiss":
+            with gpu_task_lock:
+                active_gpu_task["model_id"] = "mineru_faiss"
+                active_gpu_task["task_id"] = "warmup"
+                try:
+                    get_embed_model()
+                finally:
+                    active_gpu_task["model_id"] = None
+                    active_gpu_task["task_id"] = None
+    except Exception as e:
+        _set_model_state(model_id, status="error", detail=f"Lỗi khởi tạo: {str(e)[:120]}", error=str(e))
+
+
+def start_managed_model(model_id: str) -> Dict[str, Any]:
+    if model_id not in model_runtime_state:
+        raise HTTPException(status_code=404, detail=f"Không tìm thấy model: {model_id}")
+    _set_model_state(model_id, status="starting", detail="Đang khởi tạo model trên Colab GPU...", error="")
+    threading.Thread(target=_start_model_worker, args=(model_id,), daemon=True).start()
+    return {
+        "success": True,
+        "status": "starting",
+        "message": f"Đang khởi chạy model {model_id} trên Colab GPU...",
+    }
+
+
+def restart_managed_model(model_id: str) -> Dict[str, Any]:
+    if model_id not in model_runtime_state:
+        raise HTTPException(status_code=404, detail=f"Không tìm thấy model: {model_id}")
+    stop_managed_model(model_id)
+    if model_id == "mocap_3d":
+        shutil.rmtree(MOCAP_WORK_DIR, ignore_errors=True)
+        os.makedirs(MOCAP_WORK_DIR, exist_ok=True)
+    elif model_id == "wan_animate":
+        shutil.rmtree(WAN_ANIMATE_WORK_DIR, ignore_errors=True)
+        os.makedirs(WAN_ANIMATE_WORK_DIR, exist_ok=True)
+    res = start_managed_model(model_id)
+    res["message"] = f"Đang khởi động lại model {model_id} (đã xả VRAM cũ)..."
+    return res
+
+
+def restart_all_runtime() -> Dict[str, Any]:
+    for meta in MODEL_CATALOG:
+        try:
+            stop_managed_model(meta["id"])
+        except Exception:
+            pass
+    for work_dir in (MOCAP_WORK_DIR, WAN_ANIMATE_WORK_DIR, "/tmp/mineru_work"):
+        try:
+            shutil.rmtree(work_dir, ignore_errors=True)
+            os.makedirs(work_dir, exist_ok=True)
+        except Exception:
+            pass
+    clear_cuda_cache()
+    return {
+        "success": True,
+        "message": "Đã dừng toàn bộ tác vụ và xả sạch bộ nhớ VRAM trên Colab GPU.",
+        "gpu": get_gpu_memory_info(),
+        "models": list_managed_models(),
+    }
 
 class AudioAsyncRequest(BaseModel):
     text: str
@@ -171,12 +508,17 @@ class WanAnimateAsyncRequest(BaseModel):
 @app.get("/")
 @app.get("/status")
 def status():
+    gpu_info = get_gpu_memory_info()
     return {
         "status": "online",
-        "gpu": get_device_info(),
+        "gpu": gpu_info["raw"],
+        "gpu_memory": gpu_info,
+        "active_gpu_task": dict(active_gpu_task),
         "omnivoice_loaded": omnivoice_model is not None,
         "mocap_3d_ready": True,
         "wan_animate_ready": True,
+        "models_api_ready": True,
+        "models": list_managed_models(),
         "tools": [
             {"name": "build_faiss_from_pdf", "description": "Phan tich PDF va tich luy FAISS Vector Index"},
             {"name": "mineru_parse_pdf", "description": "Phan tich PDF bang MinerU GPU"},
@@ -187,6 +529,38 @@ def status():
             {"name": "wan_animate_3d", "description": "Dap da thit nhan vat 1:1 theo khung xuong DWPose 3D bang Wan 2.2 Animate tren GPU Colab"}
         ]
     }
+
+
+@app.get("/models")
+def get_models():
+    return {
+        "success": True,
+        "gpu": get_gpu_memory_info(),
+        "active_gpu_task": dict(active_gpu_task),
+        "models": list_managed_models(),
+    }
+
+
+@app.post("/models/{model_id}/{action}")
+def control_model_endpoint(model_id: str, action: str):
+    act = (action or "").strip().lower()
+    if act == "start":
+        res = start_managed_model(model_id)
+    elif act == "stop":
+        res = stop_managed_model(model_id)
+    elif act == "restart":
+        res = restart_managed_model(model_id)
+    else:
+        raise HTTPException(status_code=400, detail=f"Hành động không hợp lệ: {action}")
+    res["gpu"] = get_gpu_memory_info()
+    res["active_gpu_task"] = dict(active_gpu_task)
+    res["models"] = list_managed_models()
+    return res
+
+
+@app.post("/restart_runtime")
+def restart_runtime_endpoint():
+    return restart_all_runtime()
 
 @app.get("/tools")
 def get_tools():
@@ -240,7 +614,28 @@ def run_mocap_video_task(task_id: str, req: MocapVideoAsyncRequest):
     script_file = ""
     out_json = os.path.join(MOCAP_WORK_DIR, f"{task_id}_out.json")
     gpu_label = get_device_info()
+    acquired_gpu = False
     try:
+        tasks_db[task_id] = {
+            "status": "processing",
+            "progress": 2,
+            "stage": "Đang chờ hàng đợi GPU T4 trống VRAM...",
+            "done": 0,
+            "total": 0,
+            "gpu": gpu_label,
+        }
+        gpu_task_lock.acquire()
+        acquired_gpu = True
+        if tasks_db.get(task_id, {}).get("status") == "cancelled":
+            return
+        # Tu dong xa model TTS/Embeddings dang giu VRAM de nhuong toi da VRAM cho 3D MoCap
+        if omnivoice_model is not None:
+            unload_omnivoice("Tự xả VRAM nhường cho 3D MoCap SMPL")
+        if embed_model_cache is not None:
+            unload_embed_model("Tự xả VRAM nhường cho 3D MoCap SMPL")
+        active_gpu_task["model_id"] = "mocap_3d"
+        active_gpu_task["task_id"] = task_id
+        _set_model_state("mocap_3d", status="busy", detail=f"Đang trích xuất 3D MoCap ({req.filename or 'video.mp4'})...", error="", active_delta=1)
         tasks_db[task_id] = {
             "status": "processing",
             "progress": 3,
@@ -372,6 +767,15 @@ def run_mocap_video_task(task_id: str, req: MocapVideoAsyncRequest):
     finally:
         with mocap_procs_lock:
             mocap_procs.pop(task_id, None)
+        if acquired_gpu:
+            active_gpu_task["model_id"] = None
+            active_gpu_task["task_id"] = None
+            _set_model_state("mocap_3d", status="ready", detail="Sẵn sàng chạy · Đã giải phóng VRAM sau tác vụ", active_delta=-1)
+            clear_cuda_cache()
+            try:
+                gpu_task_lock.release()
+            except Exception:
+                pass
         for tmp_p in (in_video, script_file):
             try:
                 if tmp_p and os.path.exists(tmp_p):
@@ -407,7 +811,28 @@ def run_wan_animate_task(task_id: str, req: WanAnimateAsyncRequest):
     runner_file = ""
     out_mp4 = os.path.join(WAN_ANIMATE_WORK_DIR, f"{task_id}_out.mp4")
     gpu_label = get_device_info()
+    acquired_gpu = False
     try:
+        tasks_db[task_id] = {
+            "status": "processing",
+            "progress": 2,
+            "stage": "Đang chờ hàng đợi GPU T4 trống VRAM cho Wan 2.2 Animate...",
+            "done": 0,
+            "total": 0,
+            "gpu": gpu_label,
+        }
+        gpu_task_lock.acquire()
+        acquired_gpu = True
+        if tasks_db.get(task_id, {}).get("status") == "cancelled":
+            return
+        # Tu dong xa cac model khac dang giu VRAM de tranh CUDA OOM khi chay Wan 2.2
+        if omnivoice_model is not None:
+            unload_omnivoice("Tự xả VRAM nhường cho Wan 2.2 Animate")
+        if embed_model_cache is not None:
+            unload_embed_model("Tự xả VRAM nhường cho Wan 2.2 Animate")
+        active_gpu_task["model_id"] = "wan_animate"
+        active_gpu_task["task_id"] = task_id
+        _set_model_state("wan_animate", status="busy", detail="Đang dựng video Wan 2.2 Animate trên GPU...", error="", active_delta=1)
         tasks_db[task_id] = {
             "status": "processing",
             "progress": 2,
@@ -539,6 +964,15 @@ def run_wan_animate_task(task_id: str, req: WanAnimateAsyncRequest):
     finally:
         with mocap_procs_lock:
             mocap_procs.pop(task_id, None)
+        if acquired_gpu:
+            active_gpu_task["model_id"] = None
+            active_gpu_task["task_id"] = None
+            _set_model_state("wan_animate", status="ready", detail="Sẵn sàng chạy · Đã giải phóng VRAM sau tác vụ", active_delta=-1)
+            clear_cuda_cache()
+            try:
+                gpu_task_lock.release()
+            except Exception:
+                pass
         for tmp_p in (in_image, in_pose, runner_file):
             try:
                 if tmp_p and os.path.exists(tmp_p):
@@ -613,10 +1047,20 @@ def mocap_image_3d(req: MocapImageRequest):
                 pass
 
 def run_omnivoice_task(task_id: str, req: AudioAsyncRequest):
+    acquired_gpu = False
     try:
         import torch
         import soundfile as sf
         import numpy as np
+
+        tasks_db[task_id] = {"status": "processing", "progress": 10}
+        gpu_task_lock.acquire()
+        acquired_gpu = True
+        if tasks_db.get(task_id, {}).get("status") == "cancelled":
+            return
+        active_gpu_task["model_id"] = "omnivoice"
+        active_gpu_task["task_id"] = task_id
+        _set_model_state("omnivoice", status="busy", detail="Đang tổng hợp giọng đọc OmniVoice...", error="", active_delta=1)
 
         tasks_db[task_id] = {"status": "processing", "progress": 20}
         model = get_omnivoice_model()
@@ -703,6 +1147,18 @@ def run_omnivoice_task(task_id: str, req: AudioAsyncRequest):
         import traceback
         traceback.print_exc()
         tasks_db[task_id] = {"status": "error", "message": str(e)}
+        _set_model_state("omnivoice", status="error", detail=f"Lỗi TTS: {str(e)[:100]}", error=str(e))
+    finally:
+        if acquired_gpu:
+            active_gpu_task["model_id"] = None
+            active_gpu_task["task_id"] = None
+            next_st = "running" if omnivoice_model is not None else "stopped"
+            next_detail = "Đã nạp sẵn trong VRAM" if omnivoice_model is not None else "Đã dừng và xả khỏi VRAM"
+            _set_model_state("omnivoice", status=next_st, detail=next_detail, active_delta=-1)
+            try:
+                gpu_task_lock.release()
+            except Exception:
+                pass
 
 @app.post("/generate_audio_async")
 def generate_audio_async(req: AudioAsyncRequest):
@@ -719,7 +1175,17 @@ async def call_tool(request: Request):
     args = body.get("arguments") or body.get("args") or body
     
     if tool_name == "check_gpu_status":
-        return {"gpu": get_device_info(), "status": "online"}
+        gpu_info = get_gpu_memory_info()
+        return {"gpu": gpu_info["raw"], "gpu_memory": gpu_info, "status": "online", "models": list_managed_models()}
+
+    elif tool_name == "restart_runtime":
+        return restart_all_runtime()
+
+    elif tool_name == "get_models":
+        return get_models()
+
+    elif tool_name == "control_model":
+        return control_model_endpoint(str(args.get("model_id", "")), str(args.get("action", "")))
         
     elif tool_name == "omnivoice_tts":
         text = args.get("text", "")
@@ -858,11 +1324,20 @@ async def call_tool(request: Request):
             import faiss
             import numpy as np
             import pickle
-            from sentence_transformers import SentenceTransformer
             
             print("[FAISS] Dang tinh Vector Embeddings...")
-            embed_model = SentenceTransformer("all-MiniLM-L6-v2")
-            new_vectors = embed_model.encode(new_chunk_texts, batch_size=64, show_progress_bar=False, normalize_embeddings=True)
+            with gpu_task_lock:
+                active_gpu_task["model_id"] = "mineru_faiss"
+                active_gpu_task["task_id"] = filename
+                _set_model_state("mineru_faiss", status="busy", detail=f"Đang lập chỉ mục PDF ({filename})...", error="", active_delta=1)
+                try:
+                    embed_model = get_embed_model()
+                    new_vectors = embed_model.encode(new_chunk_texts, batch_size=64, show_progress_bar=False, normalize_embeddings=True)
+                finally:
+                    active_gpu_task["model_id"] = None
+                    active_gpu_task["task_id"] = None
+                    next_st = "running" if embed_model_cache is not None else "stopped"
+                    _set_model_state("mineru_faiss", status=next_st, detail="Đã nạp Embeddings & sẵn sàng phân tích PDF" if embed_model_cache is not None else "Đã dừng và xả khỏi VRAM", active_delta=-1)
             dimension = new_vectors.shape[1] # 384
             
             existing_texts = []

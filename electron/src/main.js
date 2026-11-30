@@ -63,6 +63,8 @@ if (isDevInstance) {
         const seedConfigFiles = [
             "ai_agent_config.json",
             "gsc-token.json",
+            "youtube-oauth-token.json",
+            "youtube-oauth-config.json",
             "zalo_plugin_config.json",
             "tiktok_plugin_config.json",
             "chrome_ua.txt",
@@ -1543,6 +1545,798 @@ async function gscEnsureAuthenticated() {
         await gscOauth2Client.getAccessToken();
     }
 }
+
+// ====== YOUTUBE DATA API V3 OAUTH & VIDEO EDITOR ======
+const SCOPES_YT = [
+    "https://www.googleapis.com/auth/youtube.force-ssl",
+    "https://www.googleapis.com/auth/youtube.readonly",
+];
+const TOKEN_YT_PATH = path.join(app.getPath("userData"), "youtube-oauth-token.json");
+const CONFIG_YT_OAUTH_PATH = path.join(app.getPath("userData"), "youtube-oauth-config.json");
+let ytActiveAuthServer = null;
+
+function ytGetOAuthConfig(overridePayload) {
+    let savedClientId = "";
+    let savedClientSecret = "";
+    try {
+        if (fs.existsSync(CONFIG_YT_OAUTH_PATH)) {
+            const raw = JSON.parse(fs.readFileSync(CONFIG_YT_OAUTH_PATH, "utf-8"));
+            savedClientId = String(raw?.clientId || "").trim();
+            savedClientSecret = String(raw?.clientSecret || "").trim();
+        }
+    } catch (_) {}
+
+    const overrideId = String(overridePayload?.clientId || "").trim();
+    const overrideSecret = String(overridePayload?.clientSecret || "").trim();
+
+    if (overrideId && overrideSecret) {
+        if (overrideId !== savedClientId || overrideSecret !== savedClientSecret) {
+            try {
+                fs.writeFileSync(
+                    CONFIG_YT_OAUTH_PATH,
+                    JSON.stringify({ clientId: overrideId, clientSecret: overrideSecret }, null, 2),
+                    "utf-8",
+                );
+                // Nếu đổi sang Google OAuth Client ID khác thì reset token cũ để tránh lệch project
+                if (savedClientId && overrideId !== savedClientId && fs.existsSync(TOKEN_YT_PATH)) {
+                    fs.unlinkSync(TOKEN_YT_PATH);
+                }
+            } catch (_) {}
+        }
+        return {
+            clientId: overrideId,
+            clientSecret: overrideSecret,
+            configured: true,
+        };
+    }
+
+    const configured = !!(savedClientId && savedClientSecret);
+    return {
+        clientId: savedClientId,
+        clientSecret: savedClientSecret,
+        configured,
+    };
+}
+
+function ytLoadSavedTokens() {
+    try {
+        if (fs.existsSync(TOKEN_YT_PATH)) {
+            return JSON.parse(fs.readFileSync(TOKEN_YT_PATH, "utf-8"));
+        }
+    } catch (e) {
+        sendToRenderer("tools-log", `[YouTube-OAuth] Lỗi đọc token: ${e.message}`);
+    }
+    return null;
+}
+
+function ytSaveTokens(tokens) {
+    try {
+        const existing = ytLoadSavedTokens() || {};
+        const merged = { ...existing, ...tokens };
+        if (!merged.refresh_token && existing.refresh_token) {
+            merged.refresh_token = existing.refresh_token;
+        }
+        fs.writeFileSync(TOKEN_YT_PATH, JSON.stringify(merged, null, 2), "utf-8");
+    } catch (e) {
+        sendToRenderer("tools-log", `[YouTube-OAuth] Lỗi lưu token: ${e.message}`);
+    }
+}
+
+function ytCreateOAuth2Client(redirectUri = "http://localhost:5455/google", overridePayload = null) {
+    const cfg = ytGetOAuthConfig(overridePayload);
+    if (!cfg.configured) {
+        throw new Error("Chưa cấu hình Google OAuth Client ID và Client Secret trong Cài đặt > Tài khoản.");
+    }
+    const client = new google.auth.OAuth2(cfg.clientId, cfg.clientSecret, redirectUri);
+    const saved = ytLoadSavedTokens();
+    if (saved) {
+        client.setCredentials(saved);
+    }
+    client.on("tokens", (newTokens) => {
+        if (newTokens && (newTokens.access_token || newTokens.refresh_token)) {
+            ytSaveTokens(newTokens);
+        }
+    });
+    return client;
+}
+
+async function ytDoOAuthLogin(overridePayload = null) {
+    const cfg = ytGetOAuthConfig(overridePayload);
+    if (!cfg.configured) {
+        throw new Error("Chưa cấu hình Google OAuth Client ID và Client Secret trong Cài đặt > Tài khoản.");
+    }
+
+    if (ytActiveAuthServer) {
+        try { ytActiveAuthServer.close(); } catch (_) {}
+        ytActiveAuthServer = null;
+    }
+
+    return new Promise((resolve, reject) => {
+        const redirectUri = "http://localhost:5455/google";
+        const oauthClient = ytCreateOAuth2Client(redirectUri, overridePayload);
+        let settled = false;
+        let timeoutHandle = null;
+
+        const finish = (err, tokens) => {
+            if (settled) return;
+            settled = true;
+            if (timeoutHandle) clearTimeout(timeoutHandle);
+            try { server.close(); } catch (_) {}
+            if (ytActiveAuthServer === server) ytActiveAuthServer = null;
+            if (err) reject(err);
+            else resolve({ oauthClient, tokens });
+        };
+
+        const server = http.createServer(async (req, res) => {
+            try {
+                const urlObj = new URL(req.url, `http://${req.headers.host}`);
+                if (urlObj.pathname === "/google") {
+                    const code = urlObj.searchParams.get("code");
+                    const error = urlObj.searchParams.get("error");
+
+                    if (error) {
+                        res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+                        res.end(getAuthHtml("Xác thực YouTube thất bại", `Google trả về lỗi: ${error}. Vui lòng thử lại.`, false));
+                        finish(new Error(error));
+                        return;
+                    }
+                    if (!code) {
+                        res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+                        res.end(getAuthHtml("Thiếu mã xác thực", "Không nhận được mã code từ Google OAuth.", false));
+                        finish(new Error("No code in YouTube OAuth callback"));
+                        return;
+                    }
+
+                    res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+                    res.end(getAuthHtml("Đã kết nối YouTube", "Xác thực tài khoản YouTube thành công! Bạn có thể đóng tab này và quay lại ứng dụng AI.Type.", true));
+
+                    const { tokens } = await oauthClient.getToken(code);
+                    oauthClient.setCredentials(tokens);
+                    ytSaveTokens(tokens);
+                    finish(null, tokens);
+                } else {
+                    res.writeHead(404);
+                    res.end();
+                }
+            } catch (err) {
+                try {
+                    res.writeHead(500, { "Content-Type": "text/plain; charset=utf-8" });
+                    res.end(`Lỗi trao đổi token: ${err.message}`);
+                } catch (_) {}
+                finish(err);
+            }
+        });
+
+        ytActiveAuthServer = server;
+
+        server.on("error", (err) => {
+            if (err.code === "EADDRINUSE") {
+                finish(new Error("Cổng xác thực localhost:5455 đang bận (có thể cửa sổ đăng nhập Google khác đang mở). Vui lòng hoàn tất hoặc thử lại sau vài giây."));
+            } else {
+                finish(err);
+            }
+        });
+
+        server.listen(5455, "127.0.0.1", () => {
+            const authUrl = oauthClient.generateAuthUrl({
+                access_type: "offline",
+                scope: SCOPES_YT,
+                prompt: "consent select_account",
+                include_granted_scopes: true,
+            });
+            sendToRenderer("tools-log", `[YouTube-OAuth] Mở trình duyệt đăng nhập YouTube...`);
+            shell.openExternal(authUrl);
+
+            timeoutHandle = setTimeout(() => {
+                finish(new Error("Quá thời gian chờ đăng nhập Google YouTube (3 phút). Vui lòng thử lại."));
+            }, 180000);
+        });
+    });
+}
+
+async function ytFetchAuthenticatedChannel(oauthClient) {
+    const youtube = google.youtube({ version: "v3", auth: oauthClient });
+    const resp = await youtube.channels.list({
+        part: ["snippet"],
+        mine: true,
+    });
+    const ch = resp?.data?.items?.[0];
+    if (!ch) {
+        return { channelId: "", channelTitle: "Tài khoản Google (chưa có kênh YouTube)", channelAvatar: "" };
+    }
+    return {
+        channelId: ch.id || "",
+        channelTitle: ch.snippet?.title || "",
+        channelAvatar: ch.snippet?.thumbnails?.default?.url || ch.snippet?.thumbnails?.medium?.url || "",
+    };
+}
+
+function ytFormatApiError(err) {
+    const status = err?.code || err?.response?.status;
+    const apiErr = err?.response?.data?.error;
+    const reason = apiErr?.errors?.[0]?.reason || "";
+    const rawMsg = apiErr?.message || err?.message || "Lỗi không xác định từ YouTube API.";
+
+    if (status === 401 || /invalid_grant|unauthorized|invalid credentials/i.test(rawMsg)) {
+        return {
+            needAuth: true,
+            message: "Phiên đăng nhập YouTube đã hết hạn hoặc bị thu hồi. Vui lòng bấm Kết nối lại tài khoản YouTube.",
+        };
+    }
+    if (reason === "videoForbidden" || reason === "forbidden" || (status === 403 && /forbidden|permission|not authorized/i.test(rawMsg))) {
+        return {
+            needAuth: false,
+            message: "Tài khoản YouTube đang kết nối không có quyền chỉnh sửa video này. Hãy bấm Đổi tài khoản và chọn đúng kênh sở hữu video.",
+        };
+    }
+    if (status === 403 && /has not been used|disabled|accessNotConfigured/i.test(rawMsg)) {
+        return {
+            needAuth: false,
+            message: "YouTube Data API v3 chưa được bật trên Google Cloud Project của OAuth Client. Hãy bật YouTube Data API v3 trên Google Cloud Console hoặc cập nhật Client ID/Secret trong Cài đặt > Tài khoản.",
+        };
+    }
+    if (reason === "quotaExceeded" || /quota/i.test(rawMsg)) {
+        return {
+            needAuth: false,
+            message: "Hạn mức YouTube Data API v3 hôm nay đã đạt giới hạn (quotaExceeded). Vui lòng thử lại sau hoặc dùng OAuth Client dự án khác.",
+        };
+    }
+    return { needAuth: false, message: rawMsg };
+}
+
+function ytDecodeHtmlEntities(str) {
+    return String(str || "")
+        .replace(/&amp;/g, "&")
+        .replace(/&lt;/g, "<")
+        .replace(/&gt;/g, ">")
+        .replace(/&quot;/g, '"')
+        .replace(/&#39;|&apos;/g, "'")
+        .replace(/&nbsp;/g, " ");
+}
+
+function ytParseSubtitleText(rawText, ext) {
+    if (!rawText) return "";
+    const lines = [];
+    if (ext === "json3" || rawText.trim().startsWith("{")) {
+        try {
+            const parsed = JSON.parse(rawText);
+            for (const ev of (parsed.events || [])) {
+                if (!Array.isArray(ev.segs)) continue;
+                const line = ev.segs.map((s) => s.utf8 || "").join("").replace(/\s+/g, " ").trim();
+                if (line && line !== "\n") lines.push(line);
+            }
+        } catch (_) {}
+    } else {
+        const rawLines = rawText.split(/\r?\n/);
+        for (const l of rawLines) {
+            const trimmed = l.trim();
+            if (!trimmed) continue;
+            if (/^(WEBVTT|Kind:|Language:|NOTE\b|STYLE\b)/i.test(trimmed)) continue;
+            if (/^\d+$/.test(trimmed)) continue;
+            if (/-->/.test(trimmed)) continue;
+            const cleaned = ytDecodeHtmlEntities(trimmed.replace(/<[^>]+>/g, " ")).replace(/\s+/g, " ").trim();
+            if (cleaned) lines.push(cleaned);
+        }
+    }
+
+    const deduped = [];
+    for (const line of lines) {
+        const prev = deduped[deduped.length - 1];
+        if (prev === line) continue;
+        if (prev && line.startsWith(prev) && line.length > prev.length) {
+            deduped[deduped.length - 1] = line;
+            continue;
+        }
+        deduped.push(line);
+    }
+
+    const full = deduped.join("\n");
+    if (full.length <= 12000) return full;
+    return `${full.slice(0, 6000)}\n...\n${full.slice(-5500)}`;
+}
+
+async function ytExtractFrameFromStream(ffmpegPath, streamUrl, sec) {
+    return new Promise((resolve) => {
+        const args = [
+            "-hide_banner",
+            "-loglevel", "error",
+            "-ss", String(Math.max(0, sec).toFixed(2)),
+            "-i", streamUrl,
+            "-frames:v", "1",
+            "-vf", "scale=640:-1",
+            "-q:v", "6",
+            "-f", "image2pipe",
+            "-vcodec", "mjpeg",
+            "pipe:1",
+        ];
+        const child = spawn(ffmpegPath, args);
+        const chunks = [];
+        let killed = false;
+        const timer = setTimeout(() => {
+            killed = true;
+            try { child.kill("SIGKILL"); } catch (_) {}
+            resolve(null);
+        }, 12000);
+
+        child.stdout.on("data", (d) => chunks.push(d));
+        child.on("error", () => {
+            clearTimeout(timer);
+            resolve(null);
+        });
+        child.on("close", (code) => {
+            clearTimeout(timer);
+            if (killed || code !== 0 || chunks.length === 0) {
+                return resolve(null);
+            }
+            const buf = Buffer.concat(chunks);
+            if (buf.length < 1000) return resolve(null);
+            resolve(buf.toString("base64"));
+        });
+    });
+}
+
+async function ytFetchFallbackThumbnails(videoId) {
+    const candidates = [
+        { label: "Khung đầu", url: `https://i.ytimg.com/vi/${videoId}/hq1.jpg` },
+        { label: "Khung giữa", url: `https://i.ytimg.com/vi/${videoId}/hq2.jpg` },
+        { label: "Khung cuối", url: `https://i.ytimg.com/vi/${videoId}/hq3.jpg` },
+        { label: "Ảnh bìa", url: `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg` },
+    ];
+    const results = await Promise.all(
+        candidates.map(async (item) => {
+            try {
+                const resp = await fetch(item.url, { signal: AbortSignal.timeout(6000) });
+                if (!resp.ok) return null;
+                const arrBuf = await resp.arrayBuffer();
+                if (arrBuf.byteLength < 1200) return null;
+                return {
+                    label: item.label,
+                    mimeType: "image/jpeg",
+                    base64: Buffer.from(arrBuf).toString("base64"),
+                };
+            } catch (_) {
+                return null;
+            }
+        })
+    );
+    return results.filter(Boolean);
+}
+
+ipcMain.handle("youtube-oauth-status", async (_event, payload) => {
+    const cfg = ytGetOAuthConfig(payload);
+    if (!cfg.configured) {
+        return {
+            success: true,
+            authenticated: false,
+            configured: false,
+        };
+    }
+    const saved = ytLoadSavedTokens();
+    if (!saved || (!saved.access_token && !saved.refresh_token)) {
+        return {
+            success: true,
+            authenticated: false,
+            configured: true,
+        };
+    }
+    try {
+        const oauthClient = ytCreateOAuth2Client("http://localhost:5455/google", payload);
+        const chInfo = await ytFetchAuthenticatedChannel(oauthClient);
+        return {
+            success: true,
+            authenticated: true,
+            configured: true,
+            ...chInfo,
+        };
+    } catch (err) {
+        const formatted = ytFormatApiError(err);
+        if (formatted.needAuth) {
+            try { if (fs.existsSync(TOKEN_YT_PATH)) fs.unlinkSync(TOKEN_YT_PATH); } catch (_) {}
+            return {
+                success: true,
+                authenticated: false,
+                configured: true,
+                expired: true,
+                error: formatted.message,
+            };
+        }
+        return {
+            success: true,
+            authenticated: true,
+            configured: true,
+            warning: formatted.message,
+            channelId: "",
+            channelTitle: "Đã kết nối tài khoản Google",
+            channelAvatar: "",
+        };
+    }
+});
+
+ipcMain.handle("youtube-oauth-login", async (_event, payload) => {
+    try {
+        const { oauthClient } = await ytDoOAuthLogin(payload);
+        let chInfo = { channelId: "", channelTitle: "Đã kết nối YouTube", channelAvatar: "" };
+        let warning = "";
+        try {
+            chInfo = await ytFetchAuthenticatedChannel(oauthClient);
+        } catch (chErr) {
+            warning = ytFormatApiError(chErr).message;
+        }
+        return {
+            success: true,
+            authenticated: true,
+            configured: true,
+            ...chInfo,
+            warning,
+        };
+    } catch (err) {
+        const cfg = ytGetOAuthConfig(payload);
+        return {
+            success: false,
+            authenticated: false,
+            configured: cfg.configured,
+            error: err?.message || "Đăng nhập YouTube thất bại.",
+        };
+    }
+});
+
+ipcMain.handle("youtube-oauth-logout", async () => {
+    try {
+        if (fs.existsSync(TOKEN_YT_PATH)) {
+            fs.unlinkSync(TOKEN_YT_PATH);
+        }
+        return { success: true };
+    } catch (err) {
+        return { success: false, error: err?.message || "Không thể đăng xuất YouTube." };
+    }
+});
+
+ipcMain.handle("youtube-oauth-save-config", async (_event, payload) => {
+    try {
+        const prevCfg = ytGetOAuthConfig();
+        const clientId = String(payload?.clientId || "").trim();
+        const clientSecret = String(payload?.clientSecret || "").trim();
+        if (!clientId && !clientSecret) {
+            if (fs.existsSync(CONFIG_YT_OAUTH_PATH)) fs.unlinkSync(CONFIG_YT_OAUTH_PATH);
+            if (fs.existsSync(TOKEN_YT_PATH)) {
+                try { fs.unlinkSync(TOKEN_YT_PATH); } catch (_) {}
+            }
+            return { success: true, configured: false };
+        }
+        if (!clientId || !clientSecret) {
+            return { success: false, error: "Cần nhập đầy đủ cả Google OAuth Client ID và Client Secret." };
+        }
+        fs.writeFileSync(CONFIG_YT_OAUTH_PATH, JSON.stringify({ clientId, clientSecret }, null, 2), "utf-8");
+        // Chỉ xóa token cũ khi Client ID thực sự thay đổi
+        if (prevCfg.clientId && prevCfg.clientId !== clientId && fs.existsSync(TOKEN_YT_PATH)) {
+            try { fs.unlinkSync(TOKEN_YT_PATH); } catch (_) {}
+        }
+        return { success: true, configured: true };
+    } catch (err) {
+        return { success: false, error: err?.message || "Không thể lưu cấu hình OAuth." };
+    }
+});
+
+ipcMain.handle("youtube-extract-video-context", async (_event, payload) => {
+    let tempCookiePath = null;
+    try {
+        const videoId = String(payload?.videoId || "").trim();
+        if (!/^[a-zA-Z0-9_-]{6,20}$/.test(videoId)) {
+            return { success: false, error: "Video ID YouTube không hợp lệ." };
+        }
+        const includeFrames = payload?.includeFrames !== false;
+        const customCookies = payload?.customCookies || "";
+        const videoUrl = `https://www.youtube.com/watch?v=${videoId}`;
+        const ytdlpPath = binaries.ytdlp || "yt-dlp";
+
+        tempCookiePath = await buildYtDlpCookieFile(videoUrl, customCookies, app.getPath("temp"));
+
+        const runDumpJson = (useCookie) => new Promise((resolve, reject) => {
+            const args = [
+                "--dump-single-json",
+                "--skip-download",
+                "--no-warnings",
+                "--no-playlist",
+                "--js-runtimes", "node",
+            ];
+            if (useCookie && tempCookiePath && fs.existsSync(tempCookiePath)) {
+                args.push("--cookies", tempCookiePath);
+            }
+            args.push(videoUrl);
+
+            execFile(ytdlpPath, args, { maxBuffer: 25 * 1024 * 1024, timeout: 45000 }, (err, stdout, stderr) => {
+                if (err) {
+                    return reject(new Error(stderr || err.message));
+                }
+                try {
+                    const parsed = JSON.parse(stdout);
+                    resolve(parsed);
+                } catch (parseErr) {
+                    reject(new Error(`Không đọc được metadata yt-dlp: ${parseErr.message}`));
+                }
+            });
+        });
+
+        let info = null;
+        try {
+            info = await runDumpJson(true);
+        } catch (firstErr) {
+            if (tempCookiePath) {
+                try {
+                    info = await runDumpJson(false);
+                } catch (_) {
+                    console.warn("[youtube-extract-video-context] yt-dlp lỗi:", firstErr.message);
+                }
+            } else {
+                console.warn("[youtube-extract-video-context] yt-dlp lỗi:", firstErr.message);
+            }
+        }
+
+        // Trích xuất phụ đề / transcript từ yt-dlp JSON
+        let transcript = "";
+        let transcriptLang = "";
+        let transcriptSource = "";
+        if (info) {
+            const langPriority = ["vi", "vi-VN", "vi-orig", "en", "en-US", "en-GB", "en-orig"];
+            const extPriority = ["json3", "vtt", "srv1"];
+            const pickTrack = (mapObj, sourceLabel) => {
+                if (!mapObj || typeof mapObj !== "object") return null;
+                const keys = Object.keys(mapObj);
+                if (keys.length === 0) return null;
+                let chosenLang = langPriority.find((l) => Array.isArray(mapObj[l]) && mapObj[l].length > 0);
+                if (!chosenLang) {
+                    chosenLang = keys.find((k) => k.startsWith("vi") && Array.isArray(mapObj[k]) && mapObj[k].length > 0)
+                        || keys.find((k) => k.startsWith("en") && Array.isArray(mapObj[k]) && mapObj[k].length > 0)
+                        || keys.find((k) => Array.isArray(mapObj[k]) && mapObj[k].length > 0);
+                }
+                if (!chosenLang) return null;
+                const list = mapObj[chosenLang];
+                let chosenFormat = null;
+                for (const ext of extPriority) {
+                    chosenFormat = list.find((f) => f && f.ext === ext && f.url);
+                    if (chosenFormat) break;
+                }
+                if (!chosenFormat) chosenFormat = list.find((f) => f && f.url);
+                return chosenFormat ? { lang: chosenLang, ext: chosenFormat.ext || "vtt", url: chosenFormat.url, source: sourceLabel } : null;
+            };
+
+            const track = pickTrack(info.subtitles, "Phụ đề gốc") || pickTrack(info.automatic_captions, "Phụ đề tự động");
+            if (track && track.url) {
+                try {
+                    const subResp = await fetch(track.url, { signal: AbortSignal.timeout(8000) });
+                    if (subResp.ok) {
+                        const rawSub = await subResp.text();
+                        transcript = ytParseSubtitleText(rawSub, track.ext);
+                        transcriptLang = track.lang;
+                        transcriptSource = track.source;
+                    }
+                } catch (_) {}
+            }
+        }
+
+        // Trích xuất 4 khung hình đại diện xuyên suốt video (ưu tiên ffmpeg từ stream nhẹ, fallback YouTube hq1/hq2/hq3/hqdefault)
+        let frames = [];
+        let frameSource = "";
+        if (includeFrames) {
+            const durationSec = Number(info?.duration || 0);
+            const ffmpegPath = binaries.ffmpeg || "ffmpeg";
+            let streamUrl = "";
+            if (info && Array.isArray(info.formats)) {
+                const videoFormats = info.formats
+                    .filter((f) => f && f.url && f.vcodec && f.vcodec !== "none" && /^https?:\/\//i.test(f.url) && !String(f.protocol || "").includes("m3u8"))
+                    .sort((a, b) => (Number(a.height || 9999) - Number(b.height || 9999)));
+                const preferred = videoFormats.find((f) => Number(f.height || 0) >= 240 && Number(f.height || 0) <= 480)
+                    || videoFormats.find((f) => Number(f.height || 0) <= 720)
+                    || videoFormats[0];
+                if (preferred) streamUrl = preferred.url;
+            }
+
+            if (streamUrl && durationSec > 0) {
+                const ratios = durationSec <= 8 ? [0.1, 0.35, 0.65, 0.9] : [0.12, 0.37, 0.62, 0.85];
+                const extracted = await Promise.all(
+                    ratios.map(async (r) => {
+                        const sec = Math.max(0.2, Math.min(durationSec - 0.2, durationSec * r));
+                        const b64 = await ytExtractFrameFromStream(ffmpegPath, streamUrl, sec);
+                        if (!b64) return null;
+                        const mm = Math.floor(sec / 60);
+                        const ss = String(Math.floor(sec % 60)).padStart(2, "0");
+                        return {
+                            label: `${mm}:${ss}`,
+                            timestampSec: Math.round(sec),
+                            mimeType: "image/jpeg",
+                            base64: b64,
+                        };
+                    })
+                );
+                frames = extracted.filter(Boolean);
+                if (frames.length > 0) frameSource = "video_keyframes";
+            }
+
+            if (frames.length < 2) {
+                const fallbackThumbs = await ytFetchFallbackThumbnails(videoId);
+                if (fallbackThumbs.length > frames.length) {
+                    frames = fallbackThumbs;
+                    frameSource = "youtube_thumbnails";
+                }
+            }
+        }
+
+        // Bổ sung thông tin chính xác trực tiếp từ YouTube Data API v3 nếu đã cấu hình & đăng nhập OAuth
+        let apiSnippet = null;
+        let apiStatus = null;
+        const ytCfg = ytGetOAuthConfig(payload);
+        const savedTokens = ytLoadSavedTokens();
+        if (ytCfg.configured && savedTokens && (savedTokens.access_token || savedTokens.refresh_token)) {
+            try {
+                const oauthClient = ytCreateOAuth2Client("http://localhost:5455/google", payload);
+                const youtube = google.youtube({ version: "v3", auth: oauthClient });
+                const vResp = await youtube.videos.list({
+                    part: ["snippet", "status"],
+                    id: [videoId],
+                });
+                const item = vResp?.data?.items?.[0];
+                if (item) {
+                    apiSnippet = item.snippet || null;
+                    apiStatus = item.status || null;
+                }
+            } catch (_) {}
+        }
+
+        return {
+            success: true,
+            videoId,
+            title: apiSnippet?.title || info?.title || "",
+            description: apiSnippet?.description !== undefined ? apiSnippet.description : (info?.description || ""),
+            tags: Array.isArray(apiSnippet?.tags) ? apiSnippet.tags : (Array.isArray(info?.tags) ? info.tags : []),
+            categoryId: apiSnippet?.categoryId || "",
+            privacyStatus: apiStatus?.privacyStatus || "",
+            channelTitle: apiSnippet?.channelTitle || info?.channel || info?.uploader || "",
+            channelId: apiSnippet?.channelId || info?.channel_id || "",
+            duration: Number(info?.duration || 0),
+            viewCount: Number(info?.view_count || 0),
+            chapters: Array.isArray(info?.chapters) ? info.chapters.map((c) => ({ start_time: c.start_time, title: c.title })) : [],
+            transcript,
+            transcriptLang,
+            transcriptSource,
+            frames,
+            frameSource,
+        };
+    } catch (err) {
+        return { success: false, error: err?.message || "Không thể trích xuất nội dung video YouTube." };
+    } finally {
+        if (tempCookiePath && fs.existsSync(tempCookiePath)) {
+            try { fs.unlinkSync(tempCookiePath); } catch (_) {}
+        }
+    }
+});
+
+ipcMain.handle("youtube-update-video", async (_event, payload) => {
+    try {
+        const videoId = String(payload?.videoId || "").trim();
+        if (!/^[a-zA-Z0-9_-]{6,20}$/.test(videoId)) {
+            return { success: false, error: "Video ID không hợp lệ." };
+        }
+
+        const ytCfg = ytGetOAuthConfig(payload);
+        if (!ytCfg.configured) {
+            return {
+                success: false,
+                needConfig: true,
+                error: "Chưa cấu hình Google OAuth Client ID và Client Secret trong Cài đặt > Tài khoản.",
+            };
+        }
+
+        const saved = ytLoadSavedTokens();
+        if (!saved || (!saved.access_token && !saved.refresh_token)) {
+            return { success: false, needAuth: true, error: "Chưa kết nối tài khoản YouTube. Vui lòng đăng nhập để cập nhật video." };
+        }
+
+        const oauthClient = ytCreateOAuth2Client("http://localhost:5455/google", payload);
+        const youtube = google.youtube({ version: "v3", auth: oauthClient });
+
+        // Đọc snippet hiện tại để giữ nguyên categoryId & ngôn ngữ bắt buộc của YouTube API
+        const listResp = await youtube.videos.list({
+            part: ["snippet", "status"],
+            id: [videoId],
+        });
+        const existing = listResp?.data?.items?.[0];
+        if (!existing || !existing.snippet) {
+            return { success: false, error: "Không tìm thấy video này trên YouTube (hoặc tài khoản hiện tại không có quyền xem)." };
+        }
+
+        const cleanTitle = String(payload?.title || existing.snippet.title || "")
+            .replace(/[<>]/g, "")
+            .replace(/\s+/g, " ")
+            .trim()
+            .slice(0, 100);
+        if (!cleanTitle) {
+            return { success: false, error: "Tiêu đề video không được để trống." };
+        }
+
+        const cleanDescription = String(payload?.description ?? existing.snippet.description ?? "")
+            .replace(/[<>]/g, "")
+            .slice(0, 5000);
+
+        // Chuẩn hóa danh sách tags (tổng ký tự an toàn <= 480 để không vượt trần 500 của YouTube)
+        let rawTags = Array.isArray(payload?.tags)
+            ? payload.tags
+            : (typeof payload?.tags === "string" ? payload.tags.split(/[,\n]+/) : existing.snippet.tags || []);
+        const cleanTags = [];
+        const seenTags = new Set();
+        let totalTagLen = 0;
+        for (const t of rawTags) {
+            const tag = String(t || "").replace(/[<>"]/g, "").replace(/\s+/g, " ").trim();
+            if (!tag) continue;
+            const key = tag.toLowerCase();
+            if (seenTags.has(key)) continue;
+            const cost = tag.includes(" ") ? tag.length + 3 : tag.length + 1;
+            if (totalTagLen + cost > 480) break;
+            seenTags.add(key);
+            cleanTags.push(tag);
+            totalTagLen += cost;
+        }
+
+        const nextSnippet = {
+            title: cleanTitle,
+            description: cleanDescription,
+            categoryId: String(payload?.categoryId || existing.snippet.categoryId || "22"),
+            tags: cleanTags,
+        };
+        if (existing.snippet.defaultLanguage) {
+            nextSnippet.defaultLanguage = existing.snippet.defaultLanguage;
+        }
+        if (existing.snippet.defaultAudioLanguage) {
+            nextSnippet.defaultAudioLanguage = existing.snippet.defaultAudioLanguage;
+        }
+
+        const parts = ["snippet"];
+        const requestBody = {
+            id: videoId,
+            snippet: nextSnippet,
+        };
+
+        const requestedPrivacy = String(payload?.privacyStatus || "").trim();
+        if (
+            ["public", "unlisted", "private"].includes(requestedPrivacy) &&
+            existing.status &&
+            requestedPrivacy !== existing.status.privacyStatus
+        ) {
+            parts.push("status");
+            requestBody.status = {
+                ...existing.status,
+                privacyStatus: requestedPrivacy,
+            };
+        }
+
+        const updateResp = await youtube.videos.update({
+            part: parts,
+            requestBody,
+        });
+
+        const updated = updateResp?.data || {};
+        return {
+            success: true,
+            video: {
+                id: updated.id || videoId,
+                title: updated.snippet?.title || cleanTitle,
+                description: updated.snippet?.description ?? cleanDescription,
+                tags: updated.snippet?.tags || cleanTags,
+                categoryId: updated.snippet?.categoryId || nextSnippet.categoryId,
+                privacyStatus: updated.status?.privacyStatus || existing.status?.privacyStatus || "",
+            },
+        };
+    } catch (err) {
+        const formatted = ytFormatApiError(err);
+        if (formatted.needAuth) {
+            try { if (fs.existsSync(TOKEN_YT_PATH)) fs.unlinkSync(TOKEN_YT_PATH); } catch (_) {}
+        }
+        return {
+            success: false,
+            needAuth: formatted.needAuth,
+            error: formatted.message,
+        };
+    }
+});
 
 // ===== CHROME APP (STT) - CHỈ MỞ DUY NHẤT 1 CỬA SỔ =====
 let chromeAppProcess = null;
@@ -5848,6 +6642,78 @@ ipcMain.handle('check-colab-gpu-status', async () => {
     }
 });
 
+async function resolveLiveColabTunnelUrl(fallbackUrl = '') {
+    if (colabMcpClient && colabMcpClient.isConnected && colabMcpClient.baseUrl) {
+        return String(colabMcpClient.baseUrl).trim().replace(/\/+$/, '');
+    }
+    try {
+        const resp = await fetch('http://127.0.0.1:7868/status', { signal: AbortSignal.timeout(1500) });
+        if (resp.ok) {
+            const data = await resp.json();
+            if (data && data.is_connected && data.colab_url) {
+                return String(data.colab_url).trim().replace(/\/+$/, '');
+            }
+        }
+    } catch (_) {}
+    return String(fallbackUrl || '').trim().replace(/\/+$/, '');
+}
+
+ipcMain.handle('get-colab-models', async (_event, payload) => {
+    try {
+        const baseUrl = await resolveLiveColabTunnelUrl(payload?.baseUrl || '');
+        if (!baseUrl) {
+            return { success: false, offline: true, error: 'Chưa kết nối máy ảo Colab GPU.' };
+        }
+        const resp = await fetch(`${baseUrl}/models`, { signal: AbortSignal.timeout(8000) });
+        if (resp.status === 404) {
+            return {
+                success: false,
+                legacyServer: true,
+                error: 'Phiên Colab đang chạy bản server cũ chưa hỗ trợ Quản lý Models. Hãy bấm Dừng GPU rồi Khởi chạy GPU T4 lại.'
+            };
+        }
+        if (!resp.ok) {
+            return { success: false, error: `Colab server trả về HTTP ${resp.status}.` };
+        }
+        const data = await resp.json();
+        return { success: true, ...data, colab_url: baseUrl };
+    } catch (e) {
+        return { success: false, error: e?.message || 'Không thể kết nối tới Colab GPU server.' };
+    }
+});
+
+ipcMain.handle('control-colab-model', async (_event, payload) => {
+    try {
+        const modelId = String(payload?.modelId || '').trim();
+        const action = String(payload?.action || '').trim().toLowerCase();
+        if (!modelId || !['start', 'stop', 'restart'].includes(action)) {
+            return { success: false, error: 'Thiếu modelId hoặc hành động không hợp lệ (start/stop/restart).' };
+        }
+        const baseUrl = await resolveLiveColabTunnelUrl(payload?.baseUrl || '');
+        if (!baseUrl) {
+            return { success: false, offline: true, error: 'Chưa kết nối máy ảo Colab GPU.' };
+        }
+        const resp = await fetch(`${baseUrl}/models/${encodeURIComponent(modelId)}/${encodeURIComponent(action)}`, {
+            method: 'POST',
+            signal: AbortSignal.timeout(25000)
+        });
+        if (resp.status === 404) {
+            return {
+                success: false,
+                legacyServer: true,
+                error: 'Phiên Colab đang chạy bản server cũ. Hãy bấm Dừng GPU rồi Khởi chạy GPU T4 lại.'
+            };
+        }
+        const data = await resp.json().catch(() => ({}));
+        if (!resp.ok) {
+            return { success: false, error: data?.detail || data?.error || `Lỗi HTTP ${resp.status}` };
+        }
+        return { success: true, ...data, colab_url: baseUrl };
+    } catch (e) {
+        return { success: false, error: e?.message || 'Không thể gửi lệnh điều khiển model tới Colab GPU.' };
+    }
+});
+
 ipcMain.on('zalo-plugin:require-login', () => {
     // Không làm gì cả vì người dùng chỉ dùng trong Web Tools sidebar
 });
@@ -9695,10 +10561,15 @@ ipcMain.handle('extract-online-video-stream', async (event, payload) => {
 
 ipcMain.handle('download-video', async (event, payload) => {
     try {
-        const { urls } = payload;
+        const { urls } = payload || {};
         if (!urls || urls.length === 0) {
             return { success: false, error: 'Không có URL hợp lệ' };
         }
+
+        const quality = payload?.quality === 'audio' ? 'audio' : 'hd';
+        const mode = payload?.mode === 'parallel' ? 'parallel' : 'sequential';
+        const isAudioOnly = quality === 'audio';
+        const mediaLabel = isAudioOnly ? 'audio MP3' : 'video';
 
         const ytdlpPath = binaries.ytdlp || "yt-dlp";
 
@@ -9711,11 +10582,13 @@ ipcMain.handle('download-video', async (event, payload) => {
         // Output template cho yt-dlp: Downloads/AI.TYPING/{channel_name}/{title}.{ext}
         const outputTemplate = path.join(aiTypingDir, '%(uploader)s', '%(title)s.%(ext)s');
 
-        sendToRenderer("tools-log", `[Download] �?ang tiến hành tải dữ liệu chất lượng tốt nhất...`);
+        sendToRenderer(
+            "tools-log",
+            `[Download] Đang tiến hành tải ${mediaLabel} (${isAudioOnly ? 'MP3 320kbps/VBR0' : 'chất lượng cao nhất MP4'}, chế độ ${mode === 'parallel' ? 'song song' : 'tuần tự'})...`
+        );
 
-        for (let i = 0; i < urls.length; i++) {
+        const downloadOne = async (i) => {
             const url = urls[i];
-            // Tải best video & audio
             const args = [
                 '-o', outputTemplate,
                 '--newline',
@@ -9723,10 +10596,21 @@ ipcMain.handle('download-video', async (event, payload) => {
                 '--rm-cache-dir',
                 '--force-overwrites',
                 '--js-runtimes', 'node',
-                '-S', 'res,fps',
-                '-f', 'bestvideo*+bestaudio/best',
-                '--merge-output-format', 'mp4'
             ];
+            if (isAudioOnly) {
+                args.push(
+                    '-f', 'bestaudio/best',
+                    '-x',
+                    '--audio-format', 'mp3',
+                    '--audio-quality', '0',
+                );
+            } else {
+                args.push(
+                    '-S', 'res,fps',
+                    '-f', 'bestvideo*+bestaudio/best',
+                    '--merge-output-format', 'mp4',
+                );
+            }
             if (binaries.ffmpeg) {
                 args.push('--ffmpeg-location', binaries.ffmpeg);
             }
@@ -9748,63 +10632,108 @@ ipcMain.handle('download-video', async (event, payload) => {
                 percent: 0,
                 speed: '',
                 eta: '',
-                status: `Đang tải video ${i + 1}/${urls.length}...`
+                status: `Đang tải ${mediaLabel} ${i + 1}/${urls.length}...`
             });
 
-            await new Promise((resolve, reject) => {
-                const child = spawn(ytdlpPath, args);
+            try {
+                await new Promise((resolve, reject) => {
+                    const child = spawn(ytdlpPath, args);
 
-                child.stdout.on('data', (data) => {
-                    const line = data.toString().trim();
-                    if (line) {
-                        sendToRenderer("tools-log", `[Download] ${line}`);
-                        // Bắt % tiến trình từ yt-dlp
-                        const match = line.match(/\[download\]\s+([\d\.]+)%\s+of\s+([^\s]+)\s+at\s+([^\s]+)\s+ETA\s+([^\s]+)/) ||
-                                      line.match(/\[download\]\s+([\d\.]+)%/);
-                        if (match && match[1]) {
-                            const percent = Math.round(parseFloat(match[1]));
-                            const speed = match[3] || '';
-                            const eta = match[4] || '';
-                            if (percent !== lastPercent) {
-                                lastPercent = percent;
+                    child.on('error', (spawnErr) => {
+                        reject(new Error(`Không thể khởi chạy yt-dlp: ${spawnErr.message}`));
+                    });
+
+                    child.stdout.on('data', (data) => {
+                        const line = data.toString().trim();
+                        if (line) {
+                            sendToRenderer("tools-log", `[Download] ${line}`);
+                            // Bắt % tiến trình từ yt-dlp
+                            const match = line.match(/\[download\]\s+([\d\.]+)%\s+of\s+([^\s]+)\s+at\s+([^\s]+)\s+ETA\s+([^\s]+)/) ||
+                                          line.match(/\[download\]\s+([\d\.]+)%/);
+                            if (match && match[1]) {
+                                const percent = Math.round(parseFloat(match[1]));
+                                const speed = match[3] || '';
+                                const eta = match[4] || '';
+                                if (percent !== lastPercent) {
+                                    lastPercent = percent;
+                                    sendToRenderer('download-video-progress', {
+                                        index: i,
+                                        total: urls.length,
+                                        url: url,
+                                        source: payload.source || '',
+                                        percent,
+                                        speed,
+                                        eta,
+                                        status: `Đang tải ${mediaLabel} ${i + 1}/${urls.length}: ${percent}%`
+                                    });
+                                }
+                            } else if (isAudioOnly && /\[ExtractAudio\]/i.test(line)) {
                                 sendToRenderer('download-video-progress', {
                                     index: i,
                                     total: urls.length,
                                     url: url,
                                     source: payload.source || '',
-                                    percent,
-                                    speed,
-                                    eta,
-                                    status: `Đang tải video ${i + 1}/${urls.length}: ${percent}%`
+                                    percent: 99,
+                                    speed: '',
+                                    eta: '',
+                                    status: `Đang chuyển sang MP3 ${i + 1}/${urls.length}...`
                                 });
                             }
                         }
-                    }
-                });
+                    });
 
-                child.stderr.on('data', (data) => {
-                    const line = data.toString().trim();
-                    if (line) sendToRenderer("tools-log", `[Download] ${line}`);
-                });
+                    child.stderr.on('data', (data) => {
+                        const line = data.toString().trim();
+                        if (line) sendToRenderer("tools-log", `[Download] ${line}`);
+                    });
 
-                child.on('close', (code) => {
-                    if (code === 0) {
-                        sendToRenderer('download-video-progress', {
-                            index: i,
-                            total: urls.length,
-                            url: url,
-                            source: payload.source || '',
-                            percent: 100,
-                            speed: '',
-                            eta: '',
-                            status: `Tải xong video ${i + 1}/${urls.length}`
-                        });
-                        resolve();
-                    } else {
-                        reject(new Error(`Thất bại với mã thoát: ${code}`));
-                    }
+                    child.on('close', (code) => {
+                        if (code === 0) {
+                            sendToRenderer('download-video-progress', {
+                                index: i,
+                                total: urls.length,
+                                url: url,
+                                source: payload.source || '',
+                                percent: 100,
+                                speed: '',
+                                eta: '',
+                                status: `Tải xong ${mediaLabel} ${i + 1}/${urls.length}`
+                            });
+                            resolve();
+                        } else {
+                            reject(new Error(`Thất bại với mã thoát: ${code}`));
+                        }
+                    });
                 });
+            } finally {
+                if (tempCookiePath && fs.existsSync(tempCookiePath)) {
+                    try { fs.unlinkSync(tempCookiePath); } catch (_) {}
+                }
+            }
+        };
+
+        if (mode === 'parallel' && urls.length > 1) {
+            const concurrency = Math.min(3, urls.length);
+            let nextIdx = 0;
+            const errors = [];
+            const workers = Array.from({ length: concurrency }, async () => {
+                while (nextIdx < urls.length) {
+                    const currentIdx = nextIdx++;
+                    try {
+                        await downloadOne(currentIdx);
+                    } catch (err) {
+                        errors.push(`#${currentIdx + 1}: ${err.message}`);
+                    }
+                }
             });
+            await Promise.all(workers);
+            if (errors.length > 0) {
+                throw new Error(errors.join('; '));
+            }
+        } else {
+            for (let i = 0; i < urls.length; i++) {
+                await downloadOne(i);
+            }
         }
 
         sendToRenderer('download-video-progress', {
@@ -9814,9 +10743,12 @@ ipcMain.handle('download-video', async (event, payload) => {
             percent: 100,
             speed: '',
             eta: '',
-            status: 'Hoàn tất tải toàn bộ video!'
+            status: `Hoàn tất tải toàn bộ ${mediaLabel}!`
         });
-        sendNotification("Tải Video", "Tải video hoàn tất vào thư mục AI.TYPING!");
+        sendNotification(
+            isAudioOnly ? "Tải Audio MP3" : "Tải Video",
+            `Tải ${mediaLabel} hoàn tất vào thư mục AI.TYPING!`
+        );
         return { success: true };
 
     } catch (err) {

@@ -159,7 +159,25 @@
                         </div>
                     }
 
-                    <div class="flex items-center justify-end w-full mt-4">
+                    <div class="flex items-center justify-between gap-3 w-full mt-4">
+                        <mat-form-field
+                            class="w-44 field-hidden-subscript fuse-mat-dense"
+                            [subscriptSizing]="'dynamic'"
+                            (click)="$event.stopPropagation()"
+                        >
+                            <mat-select
+                                [(ngModel)]="quality"
+                                [disabled]="isDownloading"
+                            >
+                                <mat-option [value]="'hd'">
+                                    Cao nhất (MP4)
+                                </mat-option>
+                                <mat-option [value]="'audio'">
+                                    Chỉ audio (MP3)
+                                </mat-option>
+                            </mat-select>
+                        </mat-form-field>
+
                         <button
                             mat-flat-button
                             color="primary"
@@ -181,8 +199,9 @@
                             <span class="ml-2">{{
                                 isDownloading
                                     ? "Đang tải (" + downloadPercent + "%)..."
-                                    : ("app.download_video_1" | transloco) +
-                                      " ngay"
+                                    : (quality === "audio"
+                                          ? "Tải MP3 ngay"
+                                          : ("app.download_video_1" | transloco) + " ngay")
                             }}</span>
                         </button>
                     </div>

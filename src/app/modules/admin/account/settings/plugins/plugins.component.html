@@ -332,6 +332,166 @@
                 </div>
             }
 
+            <!-- Quản lý các Models đang chạy trên Colab GPU -->
+            @if (getPlugin('colab_agent')?.enabled && isColabLoggedIn && colabStatus.is_connected) {
+                <div class="w-full sm:w-2/3 mt-6 pt-5 border-t border-slate-200 dark:border-slate-700">
+                    <div class="flex items-center justify-between mb-3">
+                        <div class="flex items-center gap-2">
+                            <mat-icon
+                                class="icon-size-4 text-primary-500"
+                                [svgIcon]="'feather:cpu'"
+                            ></mat-icon>
+                            <span class="text-base font-semibold text-slate-800 dark:text-slate-100">
+                                Quản lý Models trên GPU
+                            </span>
+                            @if (colabModels.length > 0) {
+                                <span class="px-2 py-0.5 text-[11px] font-medium rounded-full bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+                                    {{ getRunningModelsCount() }}/{{ colabModels.length }} hoạt động
+                                </span>
+                            }
+                        </div>
+                        <button
+                            mat-icon-button
+                            class="!w-8 !h-8 text-slate-500 hover:text-primary-500"
+                            (click)="loadColabModels(false)"
+                            [disabled]="colabModelsLoading"
+                            matTooltip="Làm mới trạng thái Models & VRAM"
+                        >
+                            <mat-icon
+                                class="icon-size-4"
+                                [class.animate-spin]="colabModelsLoading"
+                                [svgIcon]="'feather:refresh-cw'"
+                            ></mat-icon>
+                        </button>
+                    </div>
+
+                    @if (colabGpuMemory && colabGpuMemory.memory_total_mb > 0) {
+                        <div class="mb-3 p-3 rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-900/40">
+                            <div class="flex items-center justify-between text-xs text-slate-600 dark:text-slate-300 mb-1.5">
+                                <span>
+                                    VRAM:
+                                    <strong>{{ formatMbToGb(colabGpuMemory.memory_used_mb) }}</strong>
+                                    / {{ formatMbToGb(colabGpuMemory.memory_total_mb) }}
+                                    ({{ getColabVramPercent() }}%)
+                                </span>
+                                <span>
+                                    GPU Load:
+                                    <strong>{{ colabGpuMemory.utilization_pct || 0 }}%</strong>
+                                </span>
+                            </div>
+                            <div class="w-full h-1.5 rounded-full bg-slate-200 dark:bg-slate-700 overflow-hidden">
+                                <div
+                                    class="h-full rounded-full transition-all duration-300"
+                                    [style.width.%]="getColabVramPercent()"
+                                    [class.bg-emerald-500]="getColabVramPercent() < 70"
+                                    [class.bg-amber-500]="getColabVramPercent() >= 70 && getColabVramPercent() < 88"
+                                    [class.bg-red-500]="getColabVramPercent() >= 88"
+                                ></div>
+                            </div>
+                        </div>
+                    }
+
+                    @if (colabModelsLegacyServer) {
+                        <div class="p-3 rounded-md border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 text-xs text-amber-800 dark:text-amber-200 leading-relaxed">
+                            Phiên Colab hiện tại đang chạy bản server cũ chưa có API Quản lý Models. Hãy bấm
+                            <strong>Dừng GPU</strong> rồi bấm <strong>Khởi chạy GPU T4</strong> lại để nạp bản server mới.
+                        </div>
+                    } @else if (colabModelsError) {
+                        <div class="p-3 rounded-md border border-red-200 dark:border-red-800 bg-red-50 dark:bg-red-950/30 text-xs text-red-700 dark:text-red-300 flex items-center justify-between gap-2">
+                            <span>{{ colabModelsError }}</span>
+                            <button
+                                mat-button
+                                class="!min-w-0 !px-2 !h-7 text-xs shrink-0"
+                                (click)="loadColabModels(false)"
+                            >
+                                Thử lại
+                            </button>
+                        </div>
+                    } @else if (colabModelsLoading && colabModels.length === 0) {
+                        <div class="text-xs text-slate-400 py-2">
+                            Đang đọc danh sách models đang chạy trên Colab GPU...
+                        </div>
+                    } @else if (colabModels.length > 0) {
+                        <div class="flex flex-col gap-2">
+                            @for (m of colabModels; track m.id) {
+                                <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3 rounded-md border border-slate-200 dark:border-slate-700 bg-white/60 dark:bg-slate-900/30">
+                                    <div class="flex flex-col min-w-0 flex-1">
+                                        <div class="flex items-center flex-wrap gap-2">
+                                            <span class="text-sm font-semibold text-slate-800 dark:text-slate-100">
+                                                {{ m.name }}
+                                            </span>
+                                            <span [class]="'inline-flex items-center gap-1.5 px-2 py-0.5 text-[11px] font-medium rounded-full shrink-0 ' + getModelBadgeClass(m.status)">
+                                                @if (m.status === 'running' || m.status === 'busy' || m.status === 'starting') {
+                                                    <span class="w-1.5 h-1.5 rounded-full bg-current animate-pulse"></span>
+                                                }
+                                                <span>{{ getModelStatusLabel(m.status) }}</span>
+                                            </span>
+                                            @if (m.active_tasks > 0) {
+                                                <span class="px-1.5 py-0.5 text-[10px] font-medium rounded bg-blue-50 text-blue-700 dark:bg-blue-950/50 dark:text-blue-300 shrink-0">
+                                                    {{ m.active_tasks }} tác vụ
+                                                </span>
+                                            }
+                                        </div>
+                                        <div
+                                            class="text-xs text-slate-500 dark:text-slate-400 mt-1 truncate"
+                                            [matTooltip]="m.error || m.detail || m.description"
+                                        >
+                                            {{ m.detail || m.description }}
+                                        </div>
+                                    </div>
+
+                                    <div class="flex items-center gap-1.5 shrink-0">
+                                        <button
+                                            mat-stroked-button
+                                            class="!min-w-0 !px-2.5 !h-8 !text-xs"
+                                            (click)="controlColabModel(m, 'start')"
+                                            [disabled]="!!colabModelBusyMap[m.id] || !m.can_start"
+                                            matTooltip="Khởi chạy / nạp sẵn model lên Colab GPU"
+                                        >
+                                            <mat-icon
+                                                class="icon-size-3.5 text-emerald-600 dark:text-emerald-400"
+                                                [class.animate-spin]="colabModelBusyMap[m.id] === 'start'"
+                                                [svgIcon]="'feather:play'"
+                                            ></mat-icon>
+                                            <span class="ml-1">Start</span>
+                                        </button>
+
+                                        <button
+                                            mat-stroked-button
+                                            class="!min-w-0 !px-2.5 !h-8 !text-xs"
+                                            (click)="controlColabModel(m, 'stop')"
+                                            [disabled]="!!colabModelBusyMap[m.id] || !m.can_stop"
+                                            matTooltip="Dừng model và xả bộ nhớ VRAM"
+                                        >
+                                            <mat-icon
+                                                class="icon-size-3.5 text-amber-600 dark:text-amber-400"
+                                                [svgIcon]="'feather:square'"
+                                            ></mat-icon>
+                                            <span class="ml-1">Stop</span>
+                                        </button>
+
+                                        <button
+                                            mat-stroked-button
+                                            class="!min-w-0 !px-2.5 !h-8 !text-xs"
+                                            (click)="controlColabModel(m, 'restart')"
+                                            [disabled]="!!colabModelBusyMap[m.id]"
+                                            matTooltip="Xả VRAM cũ và khởi động lại model"
+                                        >
+                                            <mat-icon
+                                                class="icon-size-3.5"
+                                                [class.animate-spin]="colabModelBusyMap[m.id] === 'restart'"
+                                                [svgIcon]="'feather:rotate-cw'"
+                                            ></mat-icon>
+                                            <span class="ml-1">Restart</span>
+                                        </button>
+                                    </div>
+                                </div>
+                            }
+                        </div>
+                    }
+                </div>
+            }
+
             <div class="w-full flex items-center justify-between mt-8">
                 <div class="text-sm text-gray-400">
                     Phiên bản Plugin: v{{ getPlugin("colab_agent")?.version }}

@@ -66,18 +66,12 @@
                                     "app.quality_1" | transloco
                                 }}</mat-label>
                                 <mat-select [(ngModel)]="quality">
-                                    <mat-option [value]="'low'">{{
-                                        "app.lowest" | transloco
-                                    }}</mat-option>
-                                    <mat-option [value]="'medium'">{{
-                                        "app.normal_1" | transloco
-                                    }}</mat-option>
-                                    <mat-option [value]="'hd'">{{
-                                        "app.highest" | transloco
-                                    }}</mat-option>
-                                    <mat-option [value]="'audio'">{{
-                                        "app.audio_only" | transloco
-                                    }}</mat-option>
+                                    <mat-option [value]="'hd'">
+                                        Cao nhất (MP4)
+                                    </mat-option>
+                                    <mat-option [value]="'audio'">
+                                        Chỉ audio (MP3)
+                                    </mat-option>
                                 </mat-select>
                             </mat-form-field>
 
@@ -120,11 +114,12 @@
 
             <mat-step [label]="'app.videos_found' | transloco">
                 <!-- CONTENT GOES HERE -->
-                <div class="flex items-start justify-start h-full pt-8">
+                <div class="flex items-start justify-start h-full pt-3">
                     <ngx-datatable
                         [virtualization]="true"
                         #mydatatable
-                        class="material shadow-none w-full h-100 border rounded-lg"
+                        class="material shadow-none w-full border rounded-lg"
+                        style="height: calc(100vh - 380px); min-height: 520px;"
                         [headerHeight]="50"
                         [columnMode]="ColumnMode.force"
                         [footerHeight]="50"
@@ -237,7 +232,7 @@
 
                         <ngx-datatable-column
                             [name]="'app.functions' | transloco"
-                            [width]="240"
+                            [width]="330"
                             [sortable]="false"
                             [canAutoResize]="false"
                             [draggable]="false"
@@ -250,7 +245,7 @@
                                 ngx-datatable-cell-template
                             >
                                 <div
-                                    class="flex items-center justify-end w-full"
+                                    class="flex items-center justify-end w-full whitespace-nowrap"
                                 >
                                     @if (getRowProgress(row); as prog) {
                                         @if (prog.isDownloading) {
@@ -285,6 +280,15 @@
                                             >{{
                                                 "app.download_video" | transloco
                                             }}</mat-label
+                                        >
+                                    }
+
+                                    @if (isYoutubeVideoRow(row)) {
+                                        <mat-label
+                                            (click)="editYoutubeVideo(row)"
+                                            matTooltip="Dùng AI sửa tiêu đề, mô tả, tags và cập nhật trực tiếp lên YouTube"
+                                            class="h-7 leading-7 items-center px-3 ml-2 rounded-full cursor-pointer text-sm font-semibold bg-amber-500 hover:bg-amber-600 text-white"
+                                            >Sửa YT</mat-label
                                         >
                                     }
 

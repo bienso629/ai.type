@@ -1,0 +1,416 @@
+<!-- Header -->
+<div class="yt-edit-dialog-header">
+    <div class="yt-edit-dialog-header-left">
+        @if (thumbnailUrl) {
+            <img [src]="thumbnailUrl" alt="Thumbnail" class="yt-edit-thumb" />
+        }
+        <div class="min-w-0 flex-1">
+            <div class="yt-edit-title-row">
+                <h2 class="yt-edit-title">Sửa nội dung video trên YouTube</h2>
+                <span class="yt-edit-video-id">{{ videoId }}</span>
+            </div>
+            <p class="yt-edit-subtitle" [title]="originalTitle">
+                Gốc: {{ originalTitle || "(Đang tải tiêu đề...)" }}
+            </p>
+        </div>
+    </div>
+    <div class="flex items-center gap-1 shrink-0">
+        <button
+            mat-icon-button
+            (click)="openYoutubeWatch()"
+            matTooltip="Xem video trên YouTube"
+        >
+            <mat-icon class="icon-size-5" [svgIcon]="'feather:external-link'"></mat-icon>
+        </button>
+        <button
+            mat-icon-button
+            (click)="close()"
+            matTooltip="Đóng"
+        >
+            <mat-icon [svgIcon]="'heroicons_outline:x'"></mat-icon>
+        </button>
+    </div>
+</div>
+
+<!-- Body -->
+<mat-dialog-content class="yt-edit-body">
+    <!-- Thanh trạng thái kết nối YouTube -->
+    <div class="yt-edit-account-card">
+        <div class="yt-edit-account-row">
+            <div class="yt-edit-account-info">
+                @if (isAuthenticated && authChannelAvatar) {
+                    <img [src]="authChannelAvatar" alt="Channel" class="yt-edit-avatar" />
+                } @else {
+                    <div class="yt-edit-avatar-placeholder">
+                        <mat-icon class="icon-size-4" [svgIcon]="'feather:youtube'"></mat-icon>
+                    </div>
+                }
+                <div class="min-w-0">
+                    @if (authChecking) {
+                        <span>Đang kiểm tra kết nối tài khoản YouTube...</span>
+                    } @else if (!isOAuthConfigured) {
+                        <span>
+                            Chưa cấu hình Google OAuth trong <strong>Cài đặt &gt; Tài khoản</strong> (mục Google OAuth).
+                        </span>
+                    } @else if (isAuthenticated) {
+                        <div class="flex items-center gap-2">
+                            <span class="yt-edit-status-dot"></span>
+                            <span class="font-semibold truncate">
+                                Kênh đang kết nối: {{ authChannelTitle || "Đã đăng nhập Google" }}
+                            </span>
+                        </div>
+                    } @else {
+                        <span>
+                            Chưa kết nối tài khoản YouTube (cần đăng nhập để lưu trực tiếp lên YouTube).
+                        </span>
+                    }
+                </div>
+            </div>
+
+            <div class="yt-edit-account-actions">
+                @if (!isOAuthConfigured) {
+                    <button
+                        mat-flat-button
+                        color="primary"
+                        (click)="openAccountOAuthSettings()"
+                    >
+                        <mat-icon class="icon-size-4" [svgIcon]="'feather:settings'"></mat-icon>
+                        <span class="ml-2">Mở Cài đặt Tài khoản</span>
+                    </button>
+                } @else if (!isAuthenticated) {
+                    <button
+                        mat-flat-button
+                        color="primary"
+                        (click)="loginYouTube()"
+                        [disabled]="authLoggingIn || !isDesktopApp"
+                    >
+                        <mat-icon class="icon-size-4" [svgIcon]="'feather:log-in'"></mat-icon>
+                        <span class="ml-2">{{ authLoggingIn ? "Đang chờ..." : "Kết nối YouTube" }}</span>
+                    </button>
+                    <button
+                        mat-icon-button
+                        (click)="openAccountOAuthSettings()"
+                        matTooltip="Mở cấu hình Google OAuth trong Cài đặt > Tài khoản"
+                    >
+                        <mat-icon class="icon-size-5" [svgIcon]="'feather:settings'"></mat-icon>
+                    </button>
+                } @else {
+                    <button
+                        mat-stroked-button
+                        (click)="loginYouTube()"
+                        [disabled]="authLoggingIn"
+                    >
+                        Đổi tài khoản
+                    </button>
+                    <button
+                        mat-button
+                        (click)="logoutYouTube()"
+                    >
+                        Đăng xuất
+                    </button>
+                    <button
+                        mat-icon-button
+                        (click)="openAccountOAuthSettings()"
+                        matTooltip="Mở cấu hình Google OAuth trong Cài đặt > Tài khoản"
+                    >
+                        <mat-icon class="icon-size-5" [svgIcon]="'feather:settings'"></mat-icon>
+                    </button>
+                }
+            </div>
+        </div>
+
+        @if (isChannelMismatch) {
+            <div class="yt-edit-alert yt-edit-alert-warn">
+                Kênh đang kết nối (<strong>{{ authChannelTitle }}</strong>) khác với kênh sở hữu video này (<strong>{{ channelTitle }}</strong>). Hãy bấm <strong>Đổi tài khoản</strong> để chọn đúng chủ kênh.
+            </div>
+        }
+
+        @if (authWarning) {
+            <div class="yt-edit-alert yt-edit-alert-warn">
+                {{ authWarning }}
+            </div>
+        }
+    </div>
+
+    <!-- Dữ liệu nội dung video đầu vào cho AI -->
+    <div class="yt-edit-section">
+        <div class="yt-edit-section-header">
+            <div class="yt-edit-section-title">
+                <mat-icon class="icon-size-5 text-primary-500" [svgIcon]="'feather:film'"></mat-icon>
+                <span>Dữ liệu nội dung video đầu vào cho AI</span>
+            </div>
+            <button
+                mat-button
+                class="text-primary-600"
+                (click)="loadVideoContext()"
+                [disabled]="isExtractingContext || !isDesktopApp"
+            >
+                <mat-icon
+                    class="icon-size-4"
+                    [class.animate-spin]="isExtractingContext"
+                    [svgIcon]="'feather:refresh-cw'"
+                ></mat-icon>
+                <span class="ml-1.5">{{ isExtractingContext ? "Đang quét..." : "Quét lại" }}</span>
+            </button>
+        </div>
+
+        @if (isExtractingContext) {
+            <div class="yt-edit-alert yt-edit-alert-info">
+                Đang đọc tiêu đề, mô tả gốc, phụ đề lời thoại và trích xuất khung hình đại diện từ video YouTube...
+            </div>
+        } @else {
+            <div class="yt-edit-badges">
+                @if (durationSec > 0) {
+                    <span class="yt-edit-badge yt-edit-badge-neutral">
+                        Thời lượng: {{ formatDuration(durationSec) }}
+                    </span>
+                }
+                @if (transcript) {
+                    <span
+                        class="yt-edit-badge yt-edit-badge-success"
+                        (click)="showTranscriptPreview = !showTranscriptPreview"
+                        matTooltip="Bấm để xem hoặc ẩn lời thoại trích xuất"
+                    >
+                        {{ transcriptSource || "Phụ đề" }} ({{ transcriptLang || "auto" }} · {{ transcript.length }} ký tự)
+                    </span>
+                } @else {
+                    <span class="yt-edit-badge yt-edit-badge-warn">
+                        Không có phụ đề — AI phân tích qua khung hình và tiêu đề
+                    </span>
+                }
+                @if (frames.length > 0) {
+                    <span class="yt-edit-badge yt-edit-badge-info">
+                        {{ frames.length }} khung hình video
+                    </span>
+                }
+            </div>
+
+            @if (contextError) {
+                <div class="yt-edit-alert yt-edit-alert-warn">
+                    {{ contextError }}
+                </div>
+            }
+
+            @if (frames.length > 0) {
+                <div class="yt-edit-frames-grid">
+                    @for (frame of frames; track frame.label) {
+                        <div class="yt-edit-frame-item">
+                            <img
+                                [src]="'data:' + frame.mimeType + ';base64,' + frame.base64"
+                                [alt]="frame.label"
+                                class="yt-edit-frame-img"
+                            />
+                            <span class="yt-edit-frame-time">{{ frame.label }}</span>
+                        </div>
+                    }
+                </div>
+            }
+
+            @if (showTranscriptPreview && transcript) {
+                <div class="yt-edit-transcript-box">{{ transcript }}</div>
+            }
+
+            @if (aiVideoSummary) {
+                <div class="yt-edit-alert yt-edit-alert-info">
+                    <strong>AI nhận diện nội dung video:</strong> {{ aiVideoSummary }}
+                </div>
+            }
+        }
+    </div>
+
+    <!-- Custom Prompt cho AI -->
+    <div class="yt-edit-section yt-edit-section-divider">
+        <div class="yt-edit-section-header">
+            <div class="yt-edit-section-title">
+                <mat-icon class="icon-size-5 text-primary-500" [svgIcon]="'feather:sliders'"></mat-icon>
+                <span>Custom Prompt cho AI</span>
+            </div>
+            <div class="yt-edit-presets">
+                @for (preset of promptPresets; track preset.id) {
+                    <button
+                        type="button"
+                        class="yt-edit-preset-btn"
+                        (click)="applyPreset(preset)"
+                    >
+                        {{ preset.label }}
+                    </button>
+                }
+            </div>
+        </div>
+
+        <mat-form-field
+            class="w-full custom-textarea yt-edit-textarea-field fuse-mat-dense fuse-mat-emphasized-affix"
+            [subscriptSizing]="'dynamic'"
+        >
+            <textarea
+                matInput
+                spellcheck="false"
+                rows="3"
+                cdkTextareaAutosize
+                cdkAutosizeMinRows="3"
+                cdkAutosizeMaxRows="6"
+                [(ngModel)]="customPrompt"
+                (ngModelChange)="onCustomPromptChange()"
+                placeholder="Nhập yêu cầu tùy chỉnh cho AI (phong cách tiêu đề, từ khóa cần chèn, link mô tả, hashtag...)"
+            ></textarea>
+        </mat-form-field>
+
+        <div class="yt-edit-ai-controls">
+            <div class="yt-edit-checkboxes">
+                <mat-checkbox
+                    [(ngModel)]="includeVideoFrames"
+                    color="primary"
+                    [disabled]="frames.length === 0"
+                >
+                    Gửi kèm khung hình video cho AI
+                </mat-checkbox>
+                <mat-checkbox
+                    [(ngModel)]="keepOriginalLinks"
+                    color="primary"
+                >
+                    Giữ link / liên hệ ở mô tả gốc
+                </mat-checkbox>
+            </div>
+
+            <button
+                mat-flat-button
+                class="yt-edit-ai-btn bg-amber-500 hover:bg-amber-600 text-white shrink-0"
+                (click)="generateWithAI()"
+                [disabled]="isGeneratingAi || isExtractingContext"
+            >
+                <mat-icon
+                    class="icon-size-4 text-white"
+                    [class.animate-spin]="isGeneratingAi"
+                    [svgIcon]="isGeneratingAi ? 'feather:loader' : 'feather:zap'"
+                ></mat-icon>
+                <span class="ml-2 text-white font-medium">{{
+                    isGeneratingAi ? "Đang viết lại..." : "AI viết lại nội dung"
+                }}</span>
+            </button>
+        </div>
+    </div>
+
+    <!-- Form nội dung sẽ cập nhật lên YouTube -->
+    <div class="yt-edit-section-divider yt-edit-form-stack">
+        <!-- Tiêu đề -->
+        <div class="yt-edit-field-group">
+            <div class="yt-edit-field-header">
+                <span class="yt-edit-field-label">Tiêu đề video trên YouTube</span>
+                <div class="yt-edit-field-meta">
+                    <span [class.text-red-600]="title.length > 100">
+                        {{ title.length }}/100 ký tự
+                    </span>
+                    <a class="yt-edit-link-action" (click)="copyText(title, 'tiêu đề')">Copy</a>
+                    @if (originalTitle && title !== originalTitle) {
+                        <a class="yt-edit-link-muted" (click)="restoreOriginal('title')">Khôi phục gốc</a>
+                    }
+                </div>
+            </div>
+            <mat-form-field class="w-full yt-edit-input-field fuse-mat-dense fuse-mat-emphasized-affix" [subscriptSizing]="'dynamic'">
+                <input
+                    matInput
+                    spellcheck="false"
+                    maxlength="100"
+                    [(ngModel)]="title"
+                    placeholder="Nhập tiêu đề video YouTube..."
+                />
+            </mat-form-field>
+        </div>
+
+        <!-- Mô tả -->
+        <div class="yt-edit-field-group">
+            <div class="yt-edit-field-header">
+                <span class="yt-edit-field-label">Mô tả video (Description)</span>
+                <div class="yt-edit-field-meta">
+                    <span [class.text-red-600]="description.length > 5000">
+                        {{ description.length }}/5000 ký tự
+                    </span>
+                    <a class="yt-edit-link-action" (click)="copyText(description, 'mô tả')">Copy</a>
+                    @if (description !== originalDescription) {
+                        <a class="yt-edit-link-muted" (click)="restoreOriginal('description')">Khôi phục gốc</a>
+                    }
+                </div>
+            </div>
+            <mat-form-field
+                class="w-full custom-textarea yt-edit-textarea-field fuse-mat-dense fuse-mat-emphasized-affix"
+                [subscriptSizing]="'dynamic'"
+            >
+                <textarea
+                    matInput
+                    spellcheck="false"
+                    rows="7"
+                    maxlength="5000"
+                    [(ngModel)]="description"
+                    style="min-height: 165px; max-height: 280px; overflow-y: auto; resize: vertical;"
+                    placeholder="Nhập mô tả chi tiết cho video..."
+                ></textarea>
+            </mat-form-field>
+        </div>
+
+        <!-- Tags & Quyền riêng tư -->
+        <div class="yt-edit-tags-privacy-row">
+            <div class="yt-edit-field-group">
+                <div class="yt-edit-field-header">
+                    <span class="yt-edit-field-label">Thẻ Tags (ngăn cách dấu phẩy)</span>
+                    <div class="yt-edit-field-meta">
+                        <span [class.text-red-600]="tagsCharCount > 500">
+                            {{ parsedTags.length }} tag · {{ tagsCharCount }}/500
+                        </span>
+                        <a class="yt-edit-link-action" (click)="copyText(tagsText, 'thẻ tags')">Copy</a>
+                        @if (originalTags.length > 0) {
+                            <a class="yt-edit-link-muted" (click)="restoreOriginal('tags')">Gốc</a>
+                        }
+                    </div>
+                </div>
+                <mat-form-field class="w-full yt-edit-input-field fuse-mat-dense fuse-mat-emphasized-affix" [subscriptSizing]="'dynamic'">
+                    <input
+                        matInput
+                        spellcheck="false"
+                        [(ngModel)]="tagsText"
+                        placeholder="vĩnh xuân quyền, võ thuật cận chiến, tự vệ..."
+                    />
+                </mat-form-field>
+            </div>
+
+            <div class="yt-edit-field-group">
+                <div class="yt-edit-field-header">
+                    <span class="yt-edit-field-label">Quyền riêng tư</span>
+                </div>
+                <mat-form-field class="w-full yt-edit-input-field fuse-mat-dense fuse-mat-emphasized-affix" [subscriptSizing]="'dynamic'">
+                    <mat-select [(ngModel)]="privacyStatus">
+                        <mat-option [value]="''">Giữ nguyên hiện tại</mat-option>
+                        <mat-option [value]="'public'">Công khai (Public)</mat-option>
+                        <mat-option [value]="'unlisted'">Không công khai (Unlisted)</mat-option>
+                        <mat-option [value]="'private'">Riêng tư (Private)</mat-option>
+                    </mat-select>
+                </mat-form-field>
+            </div>
+        </div>
+
+        @if (updateError) {
+            <div class="yt-edit-alert yt-edit-alert-error">
+                {{ updateError }}
+            </div>
+        }
+    </div>
+</mat-dialog-content>
+
+<!-- Footer -->
+<mat-dialog-actions class="yt-edit-footer">
+    <button mat-button (click)="close()" [disabled]="isUpdatingYoutube">
+        Đóng
+    </button>
+    <button
+        mat-flat-button
+        color="primary"
+        (click)="updateToYoutube()"
+        [disabled]="isUpdatingYoutube || !title.trim() || !isDesktopApp"
+    >
+        <mat-icon
+            class="icon-size-4"
+            [class.animate-spin]="isUpdatingYoutube"
+            [svgIcon]="isUpdatingYoutube ? 'feather:loader' : 'feather:upload-cloud'"
+        ></mat-icon>
+        <span class="ml-2">{{ isUpdatingYoutube ? "Đang cập nhật..." : "Cập nhật lên YouTube" }}</span>
+    </button>
+</mat-dialog-actions>

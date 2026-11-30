@@ -35,7 +35,7 @@ export class AllTubeComponent implements OnInit, OnDestroy {
     drawerOpened: boolean = true;
 
     downloadJsonHref: any;
-    quality = 'medium';
+    quality: 'hd' | 'audio' = 'hd';
 
     strLinks: string = '';
     isDownloading: boolean = false;
@@ -64,7 +64,8 @@ export class AllTubeComponent implements OnInit, OnDestroy {
             this.downloadStatus = 'Đang bắt đầu tải...';
             this.downloadSpeed = '';
             this.downloadEta = '';
-            this.toastr.info('Đang bắt đầu tải video...');
+            const mediaLabel = this.quality === 'audio' ? 'audio MP3' : 'video';
+            this.toastr.info(`Đang bắt đầu tải ${mediaLabel}...`);
             this._changeDetectorRef.detectChanges();
 
             const settings = getSettings() || {};
@@ -74,13 +75,15 @@ export class AllTubeComponent implements OnInit, OnDestroy {
                     urls: urls,
                     customCookies: customCookies,
                     source: 'quick',
+                    quality: this.quality,
+                    mode: 'sequential',
                 })
                 .then((result: any) => {
                     this.isDownloading = false;
                     if (result && result.success) {
                         this.downloadPercent = 100;
-                        this.downloadStatus = 'Tải video thành công!';
-                        this.toastr.success('Tải video về thành công!');
+                        this.downloadStatus = `Tải ${mediaLabel} thành công!`;
+                        this.toastr.success(`Tải ${mediaLabel} về thành công!`);
                     } else {
                         this.downloadStatus = 'Tải thất bại!';
                         this.toastr.warning(

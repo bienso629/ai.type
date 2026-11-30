@@ -41,6 +41,15 @@ export class SettingsPluginsComponent implements OnInit, OnDestroy {
     colabConfigUrl: string = '';
     colabSourceMode: 'binary' | 'config' = 'binary';
 
+    colabModels: any[] = [];
+    colabGpuMemory: any = null;
+    colabActiveGpuTask: any = null;
+    colabModelsLoading: boolean = false;
+    colabModelsError: string = '';
+    colabModelsLegacyServer: boolean = false;
+    colabModelBusyMap: { [id: string]: 'start' | 'stop' | 'restart' | null } = {};
+    private _colabModelsPollTimer: any = null;
+
     user: User;
     private _unsubscribeAll: Subject<any> = new Subject<any>();
 
@@ -92,6 +101,9 @@ export class SettingsPluginsComponent implements OnInit, OnDestroy {
                     this.getPluginsStatus();
                     this.checkColabStatus();
                 } else {
+                    this.stopColabModelsPolling();
+                    this.colabModels = [];
+                    this.colabGpuMemory = null;
                     this.plugins = [];
                     this.cd.detectChanges();
                 }
@@ -111,6 +123,7 @@ export class SettingsPluginsComponent implements OnInit, OnDestroy {
     }
 
     ngOnDestroy(): void {
+        this.stopColabModelsPolling();
         this._unsubscribeAll.next(null);
         this._unsubscribeAll.complete();
     }
@@ -505,7 +518,241 @@ export class SettingsPluginsComponent implements OnInit, OnDestroy {
             this.colabStatus = { status: 'offline', is_connected: false };
         } finally {
             this.colabChecking = false;
+            if (this.colabStatus?.is_connected && this.hasPluginAccess) {
+                this.loadColabModels(true);
+                this.startColabModelsPolling();
+            } else {
+                this.stopColabModelsPolling();
+                this.colabModels = [];
+                this.colabGpuMemory = null;
+                this.colabActiveGpuTask = null;
+                this.colabModelsError = '';
+                this.colabModelsLegacyServer = false;
+            }
             this.cd.detectChanges();
+        }
+    }
+
+    startColabModelsPolling() {
+        if (!this.hasPluginAccess || !this.colabStatus?.is_connected) {
+            this.stopColabModelsPolling();
+            return;
+        }
+        if (this._colabModelsPollTimer) {
+            return;
+        }
+        this._colabModelsPollTimer = setInterval(() => {
+            if (!this.colabStatus?.is_connected || !this.hasPluginAccess) {
+                this.stopColabModelsPolling();
+                return;
+            }
+            if (!this.colabModelsLoading && !this.colabModelsLegacyServer) {
+                this.loadColabModels(true);
+            }
+        }, 8000);
+    }
+
+    stopColabModelsPolling() {
+        if (this._colabModelsPollTimer) {
+            clearInterval(this._colabModelsPollTimer);
+            this._colabModelsPollTimer = null;
+        }
+    }
+
+    async loadColabModels(silent: boolean = false) {
+        if (!this._ensurePluginAccess(false)) {
+            this.stopColabModelsPolling();
+            return;
+        }
+        if (!this.colabStatus?.is_connected) {
+            this.stopColabModelsPolling();
+            this.colabModels = [];
+            this.colabGpuMemory = null;
+            this.colabActiveGpuTask = null;
+            this.colabModelsError = '';
+            this.colabModelsLegacyServer = false;
+            this.cd.detectChanges();
+            return;
+        }
+        if (!silent) {
+            this.colabModelsLoading = true;
+            this.cd.detectChanges();
+        }
+        try {
+            const fallbackUrl = (this.colabStatus?.colab_url || this.colabConfigUrl || '').trim();
+            let res: any = null;
+            if ((window as any).electronAPI && (window as any).electronAPI.getColabModels) {
+                res = await (window as any).electronAPI.getColabModels({ baseUrl: fallbackUrl });
+            } else {
+                const baseUrl = (fallbackUrl || this.getColabBaseUrl()).replace(/\/+$/, '');
+                const resp = await this.fetchWithTimeout(`${baseUrl}/models`, {}, 8000);
+                if (resp.status === 404) {
+                    res = {
+                        success: false,
+                        legacyServer: true,
+                        error: 'Phiên Colab đang chạy bản server cũ chưa hỗ trợ Quản lý Models. Hãy bấm Dừng GPU rồi Khởi chạy GPU T4 lại.'
+                    };
+                } else if (resp.ok) {
+                    const data = await resp.json();
+                    res = { success: true, ...data };
+                } else {
+                    res = { success: false, error: `Colab server trả về HTTP ${resp.status}.` };
+                }
+            }
+
+            if (res && res.success) {
+                this.colabModels = Array.isArray(res.models) ? res.models : [];
+                this.colabGpuMemory = res.gpu || null;
+                this.colabActiveGpuTask = res.active_gpu_task || null;
+                this.colabModelsError = '';
+                this.colabModelsLegacyServer = false;
+            } else if (res && res.legacyServer) {
+                this.colabModelsLegacyServer = true;
+                this.colabModelsError = res.error || 'Phiên Colab đang chạy bản server cũ.';
+                this.colabModels = [];
+                this.stopColabModelsPolling();
+            } else if (res && res.offline) {
+                this.colabModels = [];
+                this.colabGpuMemory = null;
+                this.colabActiveGpuTask = null;
+                this.colabModelsError = '';
+                this.stopColabModelsPolling();
+            } else {
+                this.colabModelsError = res?.error || 'Không thể lấy trạng thái model từ Colab GPU.';
+            }
+        } catch (e: any) {
+            if (!silent) {
+                this.colabModelsError = e?.message || 'Lỗi kết nối tới Colab GPU server.';
+            }
+        } finally {
+            this.colabModelsLoading = false;
+            this.cd.detectChanges();
+        }
+    }
+
+    async controlColabModel(model: any, action: 'start' | 'stop' | 'restart') {
+        if (!this._ensurePluginAccess(true)) return;
+        if (!model || !model.id || this.colabModelBusyMap[model.id]) return;
+
+        const modelId = model.id;
+        this.colabModelBusyMap[modelId] = action;
+        this.cd.detectChanges();
+
+        try {
+            const fallbackUrl = (this.colabStatus?.colab_url || this.colabConfigUrl || '').trim();
+            let res: any = null;
+            if ((window as any).electronAPI && (window as any).electronAPI.controlColabModel) {
+                res = await (window as any).electronAPI.controlColabModel({
+                    modelId,
+                    action,
+                    baseUrl: fallbackUrl
+                });
+            } else {
+                const baseUrl = (fallbackUrl || this.getColabBaseUrl()).replace(/\/+$/, '');
+                const resp = await this.fetchWithTimeout(
+                    `${baseUrl}/models/${encodeURIComponent(modelId)}/${encodeURIComponent(action)}`,
+                    { method: 'POST' },
+                    25000
+                );
+                if (resp.status === 404) {
+                    res = {
+                        success: false,
+                        legacyServer: true,
+                        error: 'Phiên Colab đang chạy bản server cũ. Hãy bấm Dừng GPU rồi Khởi chạy GPU T4 lại.'
+                    };
+                } else {
+                    const data = await resp.json().catch(() => ({}));
+                    res = resp.ok
+                        ? { success: true, ...data }
+                        : { success: false, error: data?.detail || data?.error || `Lỗi HTTP ${resp.status}` };
+                }
+            }
+
+            if (res && res.success) {
+                if (Array.isArray(res.models)) {
+                    this.colabModels = res.models;
+                }
+                if (res.gpu) {
+                    this.colabGpuMemory = res.gpu;
+                }
+                if (res.active_gpu_task !== undefined) {
+                    this.colabActiveGpuTask = res.active_gpu_task;
+                }
+                this.colabModelsError = '';
+                this.colabModelsLegacyServer = false;
+
+                if (res.status === 'starting') {
+                    this.toastr.info(res.message || `Đang khởi chạy ${model.name} trên Colab GPU...`);
+                } else {
+                    this.toastr.success(res.message || `Đã thực hiện ${action} cho ${model.name}.`);
+                }
+
+                setTimeout(() => this.loadColabModels(true), 2500);
+                if (action === 'start' || action === 'restart') {
+                    setTimeout(() => this.loadColabModels(true), 7000);
+                }
+            } else {
+                if (res && res.legacyServer) {
+                    this.colabModelsLegacyServer = true;
+                    this.colabModelsError = res.error || '';
+                    this.stopColabModelsPolling();
+                }
+                this.toastr.error(this.formatErrorMessage(res?.error || `Không thể ${action} model ${model.name}.`));
+            }
+        } catch (e: any) {
+            this.toastr.error(this.formatErrorMessage('Lỗi điều khiển model: ' + (e?.message || e)));
+        } finally {
+            this.colabModelBusyMap[modelId] = null;
+            this.cd.detectChanges();
+        }
+    }
+
+    getColabVramPercent(): number {
+        const total = Number(this.colabGpuMemory?.memory_total_mb || 0);
+        const used = Number(this.colabGpuMemory?.memory_used_mb || 0);
+        if (total <= 0) return 0;
+        return Math.min(100, Math.max(0, Math.round((used / total) * 100)));
+    }
+
+    formatMbToGb(mb: number): string {
+        return `${(Number(mb || 0) / 1024).toFixed(1)} GB`;
+    }
+
+    getRunningModelsCount(): number {
+        return this.colabModels.filter(m => ['running', 'busy', 'ready', 'starting'].includes(m?.status)).length;
+    }
+
+    getModelStatusLabel(status: string): string {
+        switch (status) {
+            case 'running':
+                return 'Đang chạy (VRAM)';
+            case 'busy':
+                return 'Đang xử lý';
+            case 'starting':
+                return 'Đang khởi tạo...';
+            case 'ready':
+                return 'Sẵn sàng';
+            case 'error':
+                return 'Lỗi';
+            default:
+                return 'Đã dừng';
+        }
+    }
+
+    getModelBadgeClass(status: string): string {
+        switch (status) {
+            case 'running':
+                return 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300';
+            case 'busy':
+                return 'bg-blue-100 text-blue-800 dark:bg-blue-950/60 dark:text-blue-300';
+            case 'starting':
+                return 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300';
+            case 'ready':
+                return 'bg-teal-100 text-teal-800 dark:bg-teal-950/60 dark:text-teal-300';
+            case 'error':
+                return 'bg-red-100 text-red-800 dark:bg-red-950/60 dark:text-red-300';
+            default:
+                return 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300';
         }
     }
 
@@ -775,6 +1022,12 @@ export class SettingsPluginsComponent implements OnInit, OnDestroy {
         try {
             const res = await (window as any).electronAPI.stopColabGpu();
             if (res && res.success) {
+                this.stopColabModelsPolling();
+                this.colabModels = [];
+                this.colabGpuMemory = null;
+                this.colabActiveGpuTask = null;
+                this.colabModelsError = '';
+                this.colabModelsLegacyServer = false;
                 this.toastr.success('Đã giải phóng máy ảo Colab GPU.');
                 this.checkColabStatus();
             } else {

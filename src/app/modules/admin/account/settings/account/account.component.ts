@@ -60,6 +60,7 @@ export class SettingsAccountComponent implements OnInit {
     showFigmaToken: boolean = false;
     showFigmaMcp: boolean = false;
     showSmtpPass: boolean = false;
+    showGoogleOAuthSecret: boolean = false;
     private _unsubscribeAll: Subject<any> = new Subject<any>();
 
     /**
@@ -138,6 +139,12 @@ export class SettingsAccountComponent implements OnInit {
                             if (settings.language) {
                                 this._translocoService.setActiveLang(settings.language);
                             }
+
+                            this._syncGoogleOAuthToElectron(
+                                settings.googleOAuthClientId || '',
+                                settings.googleOAuthClientSecret || '',
+                                true
+                            );
                             
                             this.toastr.success(`Lưu cấu hình!`);
                         } else {
@@ -194,6 +201,8 @@ export class SettingsAccountComponent implements OnInit {
                 enableUmodelverse: this.accountForm.value['enableUmodelverse'],
                 customCookies: this.accountForm.value['customCookies'],
                 geminiTextModel: this.accountForm.value['geminiTextModel'],
+                googleOAuthClientId: this.accountForm.value['googleOAuthClientId'],
+                googleOAuthClientSecret: this.accountForm.value['googleOAuthClientSecret'],
             };
 
             if (statusTypeLite) {
@@ -390,6 +399,8 @@ export class SettingsAccountComponent implements OnInit {
             enableUmodelverse: [initialSettings.enableUmodelverse !== undefined ? initialSettings.enableUmodelverse : false],
             customCookies: [initialSettings.customCookies || ''],
             geminiTextModel: [initialSettings.geminiTextModel || ''],
+            googleOAuthClientId: [initialSettings.googleOAuthClientId || ''],
+            googleOAuthClientSecret: [initialSettings.googleOAuthClientSecret || ''],
         });
 
         this.applySettingsToForm(initialSettings);
@@ -487,7 +498,15 @@ export class SettingsAccountComponent implements OnInit {
             enableUmodelverse: settings.enableUmodelverse !== undefined ? settings.enableUmodelverse : false,
             customCookies: settings.customCookies || '',
             geminiTextModel: settings.geminiTextModel || '',
+            googleOAuthClientId: settings.googleOAuthClientId || '',
+            googleOAuthClientSecret: settings.googleOAuthClientSecret || '',
         }, { emitEvent: false });
+
+        this._syncGoogleOAuthToElectron(
+            settings.googleOAuthClientId || '',
+            settings.googleOAuthClientSecret || '',
+            false
+        );
 
         if (settings.secretKey) {
             this.geminiKeys = settings.secretKey.split(';').filter((k: string) => k.trim() !== '');
@@ -500,6 +519,18 @@ export class SettingsAccountComponent implements OnInit {
         this.geminiKeysVisibility = this.geminiKeys.map(() => false);
 
         this.cd.markForCheck();
+    }
+
+    private _syncGoogleOAuthToElectron(clientId: string, clientSecret: string, allowClear: boolean): void {
+        const bridge = (window as any)?.electronAPI || (window as any)?.electron;
+        if (!bridge?.youtubeOAuthSaveConfig) return;
+        const cid = String(clientId || '').trim();
+        const csec = String(clientSecret || '').trim();
+        if (cid && csec) {
+            bridge.youtubeOAuthSaveConfig({ clientId: cid, clientSecret: csec }).catch(() => {});
+        } else if (allowClear && !cid && !csec) {
+            bridge.youtubeOAuthSaveConfig({ clientId: '', clientSecret: '' }).catch(() => {});
+        }
     }
 
     private setupAutocompleteFilters(): void {
