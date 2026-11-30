@@ -98,6 +98,17 @@ export class AIFacePostComponent
     @ViewChild(DatatableComponent) table: DatatableComponent;
 
     preview: any = {};
+    localMediaPort: number = typeof window !== 'undefined' && window.location?.port === '4200' ? 15454 : 5454;
+    isDownloadingPreviewVideo: boolean = false;
+    previewVideoError: string = '';
+    isRewritingPreview: boolean = false;
+    isSharingFacebook: boolean = false;
+    shareStatusText: string = '';
+    originalPreviewText: string = '';
+    isPreviewRewritten: boolean = false;
+    private previewVideoReqSeq: number = 0;
+    private failedVideoDownloads: Set<string> = new Set();
+    private currentPreviewSourceRow: any = null;
     testCreateBlog: any;
     links: any[] = [];
 
@@ -468,52 +479,105 @@ export class AIFacePostComponent
 
     // tiếp tục quét
     async createAllSitemap() {
-        // Tạo uniqueID mỗi lần chụp
-        await (window as any).electron.tools({
-            command: 'close-all-windows',
-        });
+        const inputUrl = String(this.sitemapForm.controls['domain'].value || '').trim();
 
-        // nếu hết link
-        if (this.links[0]) {
-            // set lại
+        // Dừng phiên quét Facebook cũ (nếu đang chạy) trước khi mở phiên mới
+        if ((window as any).electron) {
+            await (window as any).electron.tools({
+                command: 'stop-facebook-crawl',
+            });
+        }
+
+        // Ưu tiên link người dùng nhập trực tiếp trong ô Link*; chỉ fallback sang bộ sưu tập nếu ô trống
+        if (inputUrl) {
+            this.crawl(inputUrl);
+        } else if (this.links && this.links[0]) {
             this.sitemapForm.controls['domain'].setValue(this.links[0].link);
-
-            // cào dữ liệu từ từ từng cái một
             this.crawl(this.links[0].link);
         } else {
             this.toastr.info(
-                'Đã hoàn tất việc quét tất cả các link trong bộ sưu tập.',
+                'Vui lòng nhập link Facebook hoặc chọn bộ sưu tập có sẵn link để quét.',
             );
         }
     }
 
+    private async parseFilterQueryWithAI(rawQuery: string): Promise<any> {
+        const q = String(rawQuery || '').trim();
+        if (!q || q.split(/\s+/).length < 4) return null;
+        const hasAi = this._genaiService.isAiAvailable() || !!this.secretKey;
+        if (!hasAi) return null;
+
+        try {
+            const prompt = [
+                'Phân tích câu yêu cầu lọc bài đăng Facebook sau thành JSON thuần túy (KHÔNG giải thích thêm):',
+                `Yêu cầu: "${q}"`,
+                'Định dạng JSON bắt buộc:',
+                '{',
+                '  "authorKeywords": ["tên Page/nhóm/tác giả nếu người dùng yêu cầu bài của/từ ai đó, ngược lại mảng rỗng"],',
+                '  "includeKeywords": ["từ khóa chủ đề/nội dung cần có nếu người dùng lọc theo chủ đề, ngược lại mảng rỗng"],',
+                '  "excludeKeywords": ["từ khóa cần loại trừ nếu người dùng nói trừ/không lấy/bỏ qua, ngược lại mảng rỗng"],',
+                '  "mediaType": "video" | "image" | "any"',
+                '}',
+                'Quy tắc:',
+                '- Nếu câu là "Chỉ lấy tất cả những bài của Netflix" -> authorKeywords: ["Netflix"], includeKeywords: [], excludeKeywords: [], mediaType: "any".',
+                '- Nếu câu là "Chỉ lấy video của Netflix" -> authorKeywords: ["Netflix"], includeKeywords: [], excludeKeywords: [], mediaType: "video".',
+                '- Nếu câu là "Chỉ lấy bài về AI, trừ quảng cáo" -> authorKeywords: [], includeKeywords: ["AI"], excludeKeywords: ["quảng cáo"], mediaType: "any".',
+                '- KHÔNG bịa thêm từ khóa ngoài ý người dùng.',
+            ].join('\n');
+
+            const aiPromise = this._genaiService.generateContent({
+                model: 'gemini-3.8-flash',
+                contents: [{ role: 'user', parts: [{ text: prompt }] }],
+            });
+            const timeoutPromise = new Promise<null>((resolve) => setTimeout(() => resolve(null), 6000));
+            const resp: any = await Promise.race([aiPromise, timeoutPromise]);
+            if (!resp || !resp.text) return null;
+
+            const parsed = this._h.safeJsonParseFromAI(resp.text);
+            if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+                return parsed;
+            }
+            return null;
+        } catch (_) {
+            return null;
+        }
+    }
+
     async crawl(url: string) {
+        const targetUrl = String(url || '').trim();
+        if (!targetUrl) return;
+
         this.loading = true;
+        this.cd.markForCheck();
+
         const collection = this.sitemapForm.controls['collection'].value;
-
-        // Tạo uniqueID mỗi lần chụp
         const uniqueID = Math.random().toString(36).substr(2, 9);
-        const urlWithId = url + (url.includes('?') ? '&' : '?') + 'uniqueID=' + uniqueID;
+        const filterQuery = String(this.sitemapForm.controls['filterQuery']?.value || '').trim();
 
-        // Phát sự kiện mở trang trên Web Tools
-        window.dispatchEvent(new CustomEvent('open-web-tool', { detail: { url: urlWithId } }));
+        // Phát sự kiện mở trang trên Web Tools bằng URL sạch để không ép reload nếu trang Facebook đã mở sẵn
+        window.dispatchEvent(new CustomEvent('open-web-tool', { detail: { url: targetUrl } }));
 
-        // Các tham số selector truyền vào backend
+        const filterSpec = filterQuery ? await this.parseFilterQueryWithAI(filterQuery) : null;
+
+        // Các tham số selector truyền vào backend (tương thích cả News Feed trang chủ và Group)
         const storySelector = 'data-ad-rendering-role="story_message"';
         const seeMoreSelector =
-            'div[role="feed"] div[data-ad-rendering-role="story_message"] div[role="button"]';
-        const seeMoreText = 'Xem thêm'; // Có thể đổi thành 'See more' tùy tài khoản FB
-        const postContainerSelector = '.x1yztbdb'; // Mã này sẽ truyền vào closest()
+            'div[data-ad-rendering-role="story_message"] div[role="button"], div[role="article"] div[role="button"]';
+        const seeMoreText = 'Xem thêm';
+        const postContainerSelector = 'div[role="article"], .x1yztbdb';
         const profileNameSelector = 'data-ad-rendering-role="profile_name"';
+        const maxPosts = Number(this.sitemapForm.controls['length'].value) || 20;
 
         await (window as any).electron.tools({
-            url: urlWithId,
+            url: targetUrl,
             command: 'facebook-crawl',
-            useWebview: true, // Không tạo cửa sổ mới, chạy thẳng logic
+            useWebview: true, // Quét trực tiếp trên webview Web Tools
             uniqueID,
-            facegroup: collection['_id'],
+            facegroup: collection && collection['_id'] ? collection['_id'] : '',
             type: 'post',
-            maxPosts: this.sitemapForm.controls['length'].value,
+            maxPosts,
+            filterQuery,
+            filterSpec,
             cookiePath: this.fbCookiePath,
             // Tham số động
             storySelector: storySelector,
@@ -689,18 +753,12 @@ export class AIFacePostComponent
                         }
                     },
                     error: () => {
-                        // lỗi cũng cố gắng chạy lại
-                        // data.splice(0, 1);
+                        // Bỏ qua item lỗi để tránh vòng lặp vô hạn
+                        data.splice(0, 1);
                         this.storePost(data);
                     },
                     complete: () => { },
                 });
-        } else {
-            // quét tiếp
-            if (this.links.length > 0) {
-                this.links.splice(0, 1);
-                this.createAllSitemap();
-            }
         }
     }
 
@@ -725,11 +783,13 @@ export class AIFacePostComponent
 
     async stop() {
         this.loading = false;
+        this.cd.markForCheck();
 
-        // Tạo uniqueID mỗi lần chụp
-        await (window as any).electron.tools({
-            command: 'close-all-windows',
-        });
+        if ((window as any).electron) {
+            await (window as any).electron.tools({
+                command: 'stop-facebook-crawl',
+            });
+        }
     }
 
     // chuyển đổi facepost sang archive
@@ -743,33 +803,348 @@ export class AIFacePostComponent
         });
     }
 
+    normalizeLocalMediaUrl(url: any): string {
+        if (!url || typeof url !== 'string') return '';
+        const trimmed = url.trim();
+        if (/^https?:\/\/(localhost|127\.0\.0\.1):(5454|15454)\/data\//i.test(trimmed)) {
+            return trimmed.replace(
+                /^https?:\/\/(localhost|127\.0\.0\.1):(5454|15454)\/data\//i,
+                `http://localhost:${this.localMediaPort}/data/`
+            );
+        }
+        return trimmed;
+    }
+
     previewNow(post: any) {
-        let images = [];
-        let href = [];
+        if (!post) return;
         this.testCreateBlog = null;
+        this.currentPreviewSourceRow = post;
+        this.previewVideoReqSeq++;
+        this.isDownloadingPreviewVideo = false;
+        this.previewVideoError = '';
+        this.isRewritingPreview = false;
+        this.isSharingFacebook = false;
+        this.shareStatusText = '';
+        this.isPreviewRewritten = false;
 
-        if (post['images'] && post['images'].length > 0) {
-            images = post['images'].filter((i: string) => {
-                return i != null;
-            });
+        const images = Array.isArray(post['images'])
+            ? post['images']
+                .filter((i: string) => i != null && String(i).trim() !== '')
+                .map((i: string) => this.normalizeLocalMediaUrl(i))
+            : [];
+        const href = Array.isArray(post['href'])
+            ? post['href']
+                .filter((i: string) => i != null && String(i).trim() !== '')
+                .map((i: string) => this.normalizeLocalMediaUrl(i))
+            : [];
+
+        const rawText = String(post['text'] || '');
+        const formattedText = rawText
+            .replace(/\.(?=\S)/g, '. ')
+            .replace(/,(?=\S)/g, ', ');
+
+        this.originalPreviewText = formattedText;
+
+        // KHÔNG ghi đè trực tiếp post.href để tránh làm mất nút Link trên bảng danh sách
+        this.preview = {
+            ...post,
+            images,
+            href,
+            videoLocal: post['videoLocal'] ? this.normalizeLocalMediaUrl(post['videoLocal']) : post['videoLocal'],
+            video: post['video'] ? this.normalizeLocalMediaUrl(post['video']) : post['video'],
+            videoPoster: post['videoPoster'] ? this.normalizeLocalMediaUrl(post['videoPoster']) : post['videoPoster'],
+            text: formattedText,
+        };
+        this.cd.markForCheck();
+
+        // Nếu bài có link video Facebook chuẩn nhưng chưa có bản MP4 cục bộ (ví dụ nạp từ API cũ) -> tự kiểm tra / tải về local ngay
+        if (!this.getPreviewLocalVideo()) {
+            const videoLink = this.getPreviewVideoLink();
+            const canonVid = this.canonicalizeFacebookVideoUrl(videoLink);
+            if (canonVid) {
+                this.syncPreviewVideoToLocal(canonVid, post, false);
+            }
+        }
+    }
+
+    async syncPreviewVideoToLocal(videoUrl: string, sourceRow: any, forceRetry: boolean): Promise<void> {
+        if (!videoUrl) return;
+        const electronApi = (window as any)?.electron;
+        const invokeLocal = electronApi?.downloadFacebookVideoLocal
+            ? (payload: any) => electronApi.downloadFacebookVideoLocal(payload)
+            : (electronApi?.invoke ? (payload: any) => electronApi.invoke('download-facebook-video-local', payload) : null);
+        if (!invokeLocal) return;
+
+        const reqSeq = ++this.previewVideoReqSeq;
+        const checkOnly = !forceRetry && this.failedVideoDownloads.has(videoUrl);
+
+        if (!checkOnly) {
+            this.isDownloadingPreviewVideo = true;
+            this.previewVideoError = '';
+            this.cd.markForCheck();
         }
 
-        if (post['href'] && post['href'].length >= 1) {
-            href = post['href'].filter((i: string) => {
-                return (
-                    i != null &&
-                    (i.indexOf('/photo/') >= 0 || i.indexOf('/videos/') >= 0)
-                );
+        try {
+            const res = await invokeLocal({
+                videoUrl,
+                videoId: this.preview?.videoId || sourceRow?.videoId || null,
+                checkOnly,
             });
+            if (reqSeq !== this.previewVideoReqSeq) return;
+
+            if (res && res.success && res.localUrl) {
+                this.failedVideoDownloads.delete(videoUrl);
+                this.previewVideoError = '';
+                const mergedHref = Array.isArray(this.preview?.href)
+                    ? (this.preview.href.includes(res.localUrl) ? this.preview.href : [...this.preview.href, res.localUrl])
+                    : [videoUrl, res.localUrl];
+                this.preview = {
+                    ...this.preview,
+                    videoLocal: res.localUrl,
+                    video: res.localUrl,
+                    videoUrl: res.videoUrl || videoUrl,
+                    href: mergedHref,
+                };
+                if (sourceRow) {
+                    sourceRow.videoLocal = res.localUrl;
+                    sourceRow.video = res.localUrl;
+                    sourceRow.videoUrl = res.videoUrl || videoUrl;
+                    if (Array.isArray(sourceRow.href) && !sourceRow.href.includes(res.localUrl)) {
+                        sourceRow.href = [...sourceRow.href, res.localUrl];
+                    }
+                }
+                if (forceRetry) {
+                    this.toastr.success('Đã tải video về máy cục bộ thành công!');
+                }
+            } else if (!checkOnly) {
+                this.failedVideoDownloads.add(videoUrl);
+                this.previewVideoError = res?.error || '';
+                if (forceRetry) {
+                    this.toastr.warning('Tải video thất bại: ' + (res?.error || 'Không thể tải từ đường dẫn này.'));
+                }
+            }
+        } catch (err: any) {
+            if (reqSeq !== this.previewVideoReqSeq) return;
+            if (!checkOnly) {
+                this.failedVideoDownloads.add(videoUrl);
+                this.previewVideoError = err?.message || String(err);
+                if (forceRetry) {
+                    this.toastr.warning('Tải video thất bại: ' + (err?.message || err));
+                }
+            }
+        } finally {
+            if (reqSeq === this.previewVideoReqSeq) {
+                this.isDownloadingPreviewVideo = false;
+                this.cd.markForCheck();
+            }
+        }
+    }
+
+    isStoredOnLocalDisk(url: any): boolean {
+        if (!url || typeof url !== 'string') return false;
+        const u = url.trim().toLowerCase();
+        return (
+            /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?\/data\//.test(u) ||
+            u.startsWith('file://')
+        );
+    }
+
+    isLocalMediaUrl(url: any): boolean {
+        if (!url || typeof url !== 'string') return false;
+        const u = url.trim().toLowerCase();
+        return (
+            this.isStoredOnLocalDisk(u) ||
+            /\.mp4(\?|$)/i.test(u)
+        );
+    }
+
+    async revealLocalMedia(url: string, event?: Event) {
+        if (event) {
+            event.preventDefault();
+            event.stopPropagation();
+        }
+        if (!url) return;
+        const electronApi = (window as any)?.electron;
+        if (electronApi && electronApi.invoke) {
+            try {
+                const ok = await electronApi.invoke('show-item-in-folder', url);
+                if (!ok) {
+                    this.toastr.warning('Không tìm thấy tệp cục bộ trên máy.');
+                }
+            } catch (_) {
+                this.toastr.warning('Không thể mở thư mục chứa tệp cục bộ.');
+            }
+        }
+    }
+
+    canonicalizeFacebookVideoUrl(url: any): string {
+        if (!url || typeof url !== 'string') return '';
+        let u = url.trim();
+        if (!u || this.isStoredOnLocalDisk(u)) return '';
+        if (/l\.facebook\.com\/l\.php\?/i.test(u)) {
+            try {
+                const inner = new URL(u).searchParams.get('u');
+                if (inner) u = inner.trim();
+            } catch (_) {}
+        } else if (/%2F(?:watch|reel|videos)/i.test(u) || /v%3D\d{6,25}/i.test(u)) {
+            try {
+                u = decodeURIComponent(u);
+            } catch (_) {}
+        }
+        if (!u || u.includes('/hashtag/')) return '';
+        const reelMatch = u.match(/\/reels?\/(\d{6,25})/i);
+        if (reelMatch) return `https://www.facebook.com/reel/${reelMatch[1]}`;
+        const watchMatch = u.match(/\/watch\/?\?[^#]*\bv=(\d{6,25})/i);
+        if (watchMatch) return `https://www.facebook.com/watch/?v=${watchMatch[1]}`;
+        const videoPhpMatch = u.match(/\/video\.php\?[^#]*\bv=(\d{6,25})/i);
+        if (videoPhpMatch) return `https://www.facebook.com/watch/?v=${videoPhpMatch[1]}`;
+        const videosMatch = u.match(/\/videos\/(?:[^/?#]+\/)*?(?:vb\.\d+\/)?(\d{6,25})(?:[/?#]|$)/i);
+        if (videosMatch) return `https://www.facebook.com/watch/?v=${videosMatch[1]}`;
+        const shareReelMatch = u.match(/\/share\/r\/([a-zA-Z0-9_-]+)/i);
+        if (shareReelMatch) return `https://www.facebook.com/share/r/${shareReelMatch[1]}/`;
+        const shareVidMatch = u.match(/\/share\/v\/([a-zA-Z0-9_-]+)/i);
+        if (shareVidMatch) return `https://www.facebook.com/share/v/${shareVidMatch[1]}/`;
+        const fbWatchMatch = u.match(/https?:\/\/(?:www\.)?fb\.watch\/([a-zA-Z0-9_-]+)/i);
+        if (fbWatchMatch) return `https://fb.watch/${fbWatchMatch[1]}/`;
+        return '';
+    }
+
+    cleanFacebookPostPermalink(url: any): string {
+        if (!url || typeof url !== 'string') return '';
+        const u = url.trim();
+        if (!u || !/^https?:\/\//i.test(u) || this.isStoredOnLocalDisk(u) || u.includes('/hashtag/')) return '';
+        const canonVid = this.canonicalizeFacebookVideoUrl(u);
+        if (canonVid) return canonVid;
+        if (!/(\/posts\/|\/permalink\/|story_fbid=|pfbid|\/photo\/?\?)/i.test(u)) return '';
+        try {
+            const parsed = new URL(u);
+            for (const key of Array.from(parsed.searchParams.keys())) {
+                if (/^(__cft__|__tn__|ref|mibextid|rdid|share_url|comment_id|reply_comment_id|notif_id|notif_t|acontext)/i.test(key)) {
+                    parsed.searchParams.delete(key);
+                }
+            }
+            return parsed.toString().replace(/\?$/, '');
+        } catch (_) {
+            return u.split('&__cft__')[0].split('?__cft__')[0];
+        }
+    }
+
+    getPrimaryLink(row: any): string {
+        if (!row) return '';
+        const canonVideo = this.canonicalizeFacebookVideoUrl(row.videoUrl) || this.canonicalizeFacebookVideoUrl(row.video);
+        if (canonVideo) return canonVideo;
+        if (row.videoId && /^\d{6,25}$/.test(String(row.videoId))) {
+            return row.isReel
+                ? `https://www.facebook.com/reel/${row.videoId}`
+                : `https://www.facebook.com/watch/?v=${row.videoId}`;
+        }
+        const hrefs: string[] = Array.isArray(row.href) ? row.href : [];
+        for (const u of hrefs) {
+            const c = this.canonicalizeFacebookVideoUrl(u);
+            if (c) return c;
+        }
+        for (const u of hrefs) {
+            const cleanPost = this.cleanFacebookPostPermalink(u);
+            if (cleanPost) return cleanPost;
+        }
+        const cleanVideoField = this.cleanFacebookPostPermalink(row.videoUrl);
+        if (cleanVideoField) return cleanVideoField;
+        const firstValid = hrefs.find((u) =>
+            typeof u === 'string' &&
+            /^https?:\/\//i.test(u) &&
+            !this.isStoredOnLocalDisk(u) &&
+            !u.includes('/hashtag/') &&
+            !/\/watch\/?(\?|$)/i.test(u)
+        );
+        if (firstValid) return firstValid;
+        return '';
+    }
+
+    getPreviewLocalVideo(): string {
+        if (!this.preview) return '';
+        if (this.preview.videoLocal && this.isLocalMediaUrl(this.preview.videoLocal)) {
+            return this.preview.videoLocal;
+        }
+        if (this.preview.video && this.isLocalMediaUrl(this.preview.video)) {
+            return this.preview.video;
+        }
+        const hrefs: string[] = Array.isArray(this.preview.href) ? this.preview.href : [];
+        const localInHref = hrefs.find((u) => this.isStoredOnLocalDisk(u) && /\.mp4(\?|$)/i.test(u));
+        if (localInHref) {
+            return localInHref;
+        }
+        return '';
+    }
+
+    getPreviewVideoLink(): string {
+        if (!this.preview) return '';
+        const directCanon =
+            this.canonicalizeFacebookVideoUrl(this.preview.videoUrl) ||
+            this.canonicalizeFacebookVideoUrl(this.preview.video);
+        if (directCanon) return directCanon;
+
+        if (this.preview.videoId && /^\d{6,25}$/.test(String(this.preview.videoId))) {
+            return this.preview.isReel
+                ? `https://www.facebook.com/reel/${this.preview.videoId}`
+                : `https://www.facebook.com/watch/?v=${this.preview.videoId}`;
         }
 
-        post['images'] = images;
-        post['href'] = href;
+        const hrefs: string[] = Array.isArray(this.preview.href) ? this.preview.href : [];
+        for (const u of hrefs) {
+            const c = this.canonicalizeFacebookVideoUrl(u);
+            if (c) return c;
+        }
 
-        post['text'] = post['text'].split('.').join('. ');
-        post['text'] = post['text'].split(',').join(', ');
+        if (this.preview.hasVideo) {
+            const cleanVidPermalink = this.cleanFacebookPostPermalink(this.preview.videoUrl);
+            if (cleanVidPermalink) return cleanVidPermalink;
+            for (const u of hrefs) {
+                const cleanPost = this.cleanFacebookPostPermalink(u);
+                if (cleanPost) return cleanPost;
+            }
+        }
+        return '';
+    }
 
-        this.preview = post;
+    openExternalUrl(url: string, event?: Event) {
+        if (event) event.preventDefault();
+        if (!url) return;
+        const bridge = (window as any)?.electronAPI || (window as any)?.electron;
+        if (bridge?.launchChromeAppTool) {
+            bridge.launchChromeAppTool({ url }).catch(() => {
+                window.open(url, '_blank', 'noopener,noreferrer');
+            });
+        } else {
+            window.open(url, '_blank', 'noopener,noreferrer');
+        }
+    }
+
+    async copyVideoLink(url: string) {
+        if (!url) return;
+        try {
+            await navigator.clipboard.writeText(url);
+            this.toastr.success('Đã sao chép đường dẫn video.');
+        } catch (_) {
+            this.toastr.warning('Không thể truy cập clipboard.');
+        }
+    }
+
+    saveLocalVideoFile(url: string) {
+        if (!url) return;
+        this.http.get(url, { responseType: 'blob' }).subscribe({
+            next: (blob) => {
+                const link = document.createElement('a');
+                link.href = URL.createObjectURL(blob);
+                link.download = `facebook_video_${Date.now()}.mp4`;
+                document.body.appendChild(link);
+                link.click();
+                document.body.removeChild(link);
+                setTimeout(() => URL.revokeObjectURL(link.href), 5000);
+            },
+            error: () => {
+                this.toastr.warning('Không thể lưu tệp video cục bộ.');
+            },
+        });
     }
 
     createBlogByImages() {
@@ -799,18 +1174,234 @@ export class AIFacePostComponent
     }
 
     checkVideo() {
-        const video = this.preview.href.find((a: string) => {
-            return a.indexOf('video') >= 0;
-        });
+        return !!(this.getPreviewLocalVideo() || this.getPreviewVideoLink());
+    }
 
-        if (video) {
-            return true;
-        } else {
-            return false;
+    hasPreviewContent(): boolean {
+        if (!this.preview) return false;
+        return Boolean(
+            (this.preview.text && String(this.preview.text).trim().length > 0) ||
+            (Array.isArray(this.preview.images) && this.preview.images.length > 0) ||
+            this.getPreviewLocalVideo() ||
+            this.getPreviewVideoLink()
+        );
+    }
+
+    getPreviewMediaSummary(): string {
+        if (this.getPreviewLocalVideo()) return '1 video cục bộ';
+        if (this.getPreviewVideoLink()) return '1 video Facebook';
+        const imgCount = Array.isArray(this.preview?.images) ? this.preview.images.length : 0;
+        if (imgCount > 0) return `${imgCount} hình ảnh`;
+        return 'Nội dung văn bản';
+    }
+
+    private getPlainPreviewText(raw?: string): string {
+        const src = String(raw !== undefined ? raw : (this.preview?.text || ''));
+        return src
+            .replace(/<br\s*\/?>/gi, '\n')
+            .replace(/<\/p>/gi, '\n')
+            .replace(/<[^>]+>/g, '')
+            .replace(/&nbsp;/gi, ' ')
+            .replace(/&amp;/gi, '&')
+            .replace(/&lt;/gi, '<')
+            .replace(/&gt;/gi, '>')
+            .trim();
+    }
+
+    restoreOriginalPreviewText(): void {
+        if (!this.originalPreviewText) return;
+        this.preview = {
+            ...this.preview,
+            text: this.originalPreviewText,
+        };
+        this.isPreviewRewritten = false;
+        this.cd.markForCheck();
+    }
+
+    async rewritePreviewWithAI(silent: boolean = false): Promise<string> {
+        const sourceText = this.getPlainPreviewText(this.originalPreviewText || this.preview?.text || '');
+        if (!sourceText) {
+            if (!silent) {
+                this.toastr.info('Bài viết không có nội dung văn bản để viết lại.');
+            }
+            return '';
+        }
+
+        const hasAi = this._genaiService.isAiAvailable() || !!this.secretKey;
+        if (!hasAi) {
+            if (!silent) {
+                this.toastr.warning('Dịch vụ AI chưa sẵn sàng. Vui lòng bật AI Agent hoặc cấu hình API Key trong Cài đặt.');
+            } else {
+                this.toastr.info('AI chưa được cấu hình, giữ nguyên nội dung gốc để chia sẻ.');
+            }
+            return sourceText;
+        }
+
+        this.isRewritingPreview = true;
+        this.cd.markForCheck();
+
+        try {
+            const prompt = [
+                'Bạn là chuyên gia viết nội dung mạng xã hội Facebook.',
+                'Hãy viết lại bài đăng dưới đây theo văn phong tự nhiên, thu hút, giữ đúng ý chính nhưng diễn đạt mới mẻ (không sao chép nguyên văn).',
+                'Quy tắc bắt buộc:',
+                '- Dùng đúng ngôn ngữ của bài gốc (tiếng Việt có dấu chuẩn nếu bài gốc là tiếng Việt).',
+                '- Không dùng ký tự Markdown như **, ##, ``` và không thêm lời mở đầu kiểu "Dưới đây là...".',
+                '- Trình bày ngắn gọn, rõ đoạn, có thể kèm 2-4 hashtag phù hợp ở cuối.',
+                '- Chỉ trả về duy nhất nội dung bài viết sẵn sàng đăng Facebook.',
+                '',
+                'Nội dung gốc:',
+                sourceText,
+            ].join('\n');
+
+            const response = await this._genaiService.generateContent({
+                model: 'gemini-3.8-flash',
+                contents: [{ role: 'user', parts: [{ text: prompt }] }],
+            });
+
+            const rawOut = String(response?.text || '').trim();
+            const cleaned = rawOut
+                .replace(/^```[\w-]*\s*/i, '')
+                .replace(/\s*```$/, '')
+                .replace(/^["“]+|["”]+$/g, '')
+                .trim();
+
+            if (cleaned) {
+                this.preview = {
+                    ...this.preview,
+                    text: cleaned,
+                };
+                this.isPreviewRewritten = true;
+                if (!silent) {
+                    this.toastr.success('Đã viết lại nội dung bài đăng bằng AI.');
+                }
+                return cleaned;
+            }
+            if (!silent) {
+                this.toastr.warning('AI chưa trả về nội dung viết lại, giữ nguyên bản gốc.');
+            }
+            return sourceText;
+        } catch (err: any) {
+            console.error('[Trend] Lỗi viết lại bằng AI:', err);
+            if (!silent) {
+                this.toastr.warning('Không thể viết lại bằng AI: ' + (err?.message || err));
+            }
+            return sourceText;
+        } finally {
+            this.isRewritingPreview = false;
+            this.cd.markForCheck();
+        }
+    }
+
+    async rewriteAndShareFacebook(): Promise<void> {
+        if (this.isSharingFacebook || !this.hasPreviewContent()) return;
+
+        this.isSharingFacebook = true;
+        this.shareStatusText = 'Đang chuẩn bị...';
+        this.cd.markForCheck();
+
+        try {
+            // 1. Tự động viết lại nội dung bằng AI nếu có văn bản và chưa viết lại trước đó
+            let caption = this.getPlainPreviewText();
+            if (caption && !this.isPreviewRewritten) {
+                this.shareStatusText = 'Đang viết lại AI...';
+                this.cd.markForCheck();
+                caption = await this.rewritePreviewWithAI(true);
+            }
+
+            if (caption) {
+                try {
+                    await navigator.clipboard.writeText(caption);
+                } catch (_) {}
+            }
+
+            // 2. Mở Facebook trên Web Tools
+            this.shareStatusText = 'Đang mở Facebook & tải lên...';
+            this.cd.markForCheck();
+            window.dispatchEvent(
+                new CustomEvent('open-web-tool', {
+                    detail: {
+                        name: 'Facebook',
+                        url: 'https://www.facebook.com/',
+                    },
+                }),
+            );
+
+            // 3. Gọi Electron tự động mở khung tạo bài viết, upload ảnh/video local và dán caption
+            const electronApi = (window as any)?.electron;
+            const invokeShare = electronApi?.shareToFacebookWebview
+                ? (payload: any) => electronApi.shareToFacebookWebview(payload)
+                : (electronApi?.invoke ? (payload: any) => electronApi.invoke('share-to-facebook-webview', payload) : null);
+
+            if (!invokeShare) {
+                this.toastr.info('Đã mở Facebook và sao chép sẵn nội dung vào clipboard.');
+                return;
+            }
+
+            const res = await invokeShare({
+                caption,
+                images: Array.isArray(this.preview?.images) ? this.preview.images : [],
+                videoLocal: this.getPreviewLocalVideo() || '',
+                videoUrl: this.getPreviewVideoLink() || '',
+                videoId: this.preview?.videoId || '',
+            });
+
+            if (res && res.success) {
+                const mediaNote =
+                    res.uploadedCount > 0
+                        ? (res.mediaKind === 'video' ? 'đã tải lên 1 video MP4' : `đã tải lên ${res.uploadedCount} hình ảnh`)
+                        : 'không có tệp media đính kèm';
+                const captionNote = res.pastedCaption ? ' và điền sẵn nội dung' : '';
+                this.toastr.success(`Đã mở Facebook, ${mediaNote}${captionNote}. Hãy kiểm tra rồi bấm Đăng!`);
+            } else if (res && res.needLogin) {
+                this.toastr.warning(res.error);
+            } else {
+                this.toastr.warning(res?.error || 'Đã mở Facebook và sao chép sẵn nội dung vào clipboard.');
+            }
+        } catch (err: any) {
+            this.toastr.warning('Lỗi khi chia sẻ lên Facebook: ' + (err?.message || err));
+        } finally {
+            this.isSharingFacebook = false;
+            this.shareStatusText = '';
+            this.cd.markForCheck();
         }
     }
 
     downloadVideo(url: string) {
+        if (!url) return;
+        if (this.isLocalMediaUrl(url)) {
+            this.saveLocalVideoFile(url);
+            return;
+        }
+        const electronApi = (window as any)?.electron;
+        if (electronApi && (electronApi.downloadFacebookVideoLocal || electronApi.invoke)) {
+            if (/facebook\.com|fb\.watch/i.test(url)) {
+                this.syncPreviewVideoToLocal(url, this.currentPreviewSourceRow || this.preview, true);
+                return;
+            }
+            const settings = getSettings() || {};
+            this.toastr.info('Đang tải video về máy...');
+            electronApi
+                .invoke('download-video', {
+                    urls: [url],
+                    customCookies: settings.customCookies || '',
+                    source: 'trend',
+                    quality: 'hd',
+                    mode: 'sequential',
+                })
+                .then((result: any) => {
+                    if (result && result.success) {
+                        this.toastr.success('Tải video về thành công!');
+                    } else {
+                        this.toastr.warning('Tải video thất bại: ' + (result?.error || 'Không thể tải từ đường dẫn này.'));
+                    }
+                })
+                .catch((err: any) => {
+                    this.toastr.warning('Tải video thất bại: ' + (err?.message || err));
+                });
+            return;
+        }
+
         this._youtubeService
             .download({
                 URLS: url,
@@ -909,6 +1500,7 @@ export class AIFacePostComponent
             createvideo: [false, Validators.required],
             autopost: [false, Validators.required],
             length: [3, Validators.required],
+            filterQuery: [''],
         });
 
         // lấy secretKey và searchAPIKey
@@ -949,7 +1541,7 @@ export class AIFacePostComponent
 
         // Nhận phản hồi, theo dõi hoạt động từ main process
         if ((window as any).electron) { this.unsubscribeRes = (window as any).electron.onToolsResponse(
-            (data: { action: string; success: any; posts: any }) => {
+            (data: { action: string; success: any; posts?: any; error?: string; skippedByFilter?: number; filterQuery?: string }) => {
                 if (data.action === 'facebook-crawl-stream' && data.success) {
                     if (data && data.posts && data.posts.length > 0) {
                         console.log('Realtime post:', data.posts[0]);
@@ -969,21 +1561,30 @@ export class AIFacePostComponent
                         this.cd.markForCheck();
                     }
                 }
-                else if (data.action === 'facebook-crawl' && data.success) {
+                else if (data.action === 'facebook-crawl') {
                     this.loading = false;
-                    this.toastr.success(`Hoàn tất quét Facebook! Đã lấy đủ số lượng hoặc cuộn hết trang.`);
+                    if (data.success) {
+                        const count = Array.isArray(data.posts) ? data.posts.length : 0;
+                        const skipped = Number(data.skippedByFilter || 0);
+                        if (data.filterQuery) {
+                            this.toastr.success(
+                                `Hoàn tất quét Facebook! Đã lấy ${count} bài khớp bộ lọc "${data.filterQuery}"${skipped > 0 ? ` (bỏ qua ${skipped} bài không khớp)` : ''}.`
+                            );
+                        } else {
+                            this.toastr.success(`Hoàn tất quét Facebook! Đã lấy ${count} bài viết.`);
+                        }
+                    } else {
+                        this.toastr.error(data.error || 'Không thể quét bài viết Facebook.');
+                    }
                     this.cd.markForCheck();
                 }
             },
         ); }
 
-        // Nhận phản hồi
+        // Nhận phản hồi log từ main process (KHÔNG tắt loading khi mới nhận log tiến độ)
         if ((window as any).electron) { this.unsubscribeLog = (window as any).electron.onToolsLog(
             (msg: any) => {
-                this.loading = false;
                 console.log('Log từ main:', msg);
-
-                // lam moi lai giao dien
                 this.cd.markForCheck();
             },
         ); }
@@ -1009,6 +1610,20 @@ export class AIFacePostComponent
                 // lam moi lai giao dien
                 this.cd.markForCheck();
             });
+
+        // Lấy đúng cổng media cục bộ đang chạy từ Electron (Dev 15454 / Production 5454)
+        const electronBridge = (window as any)?.electron;
+        if (electronBridge?.getLocalMediaPort) {
+            electronBridge.getLocalMediaPort().then((port: any) => {
+                const p = Number(port);
+                if (p > 0) {
+                    this.localMediaPort = p;
+                    if (this.currentPreviewSourceRow) {
+                        this.previewNow(this.currentPreviewSourceRow);
+                    }
+                }
+            }).catch(() => {});
+        }
 
         // Đọc dữ liệu từ localStorage khi load trang
         const savedTrend = localStorage.getItem('trend_analysis_result');

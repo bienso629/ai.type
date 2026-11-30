@@ -381,8 +381,25 @@
                             </button>
                         </mat-form-field>
                     </div>
-                    <div class="mt-1 text-md text-hint">
-                        Dùng để kết nối và chỉnh sửa nội dung video trực tiếp trên YouTube (OAuth Desktop App, Redirect URI: <code>http://localhost:5455/google</code>, bật YouTube Data API v3 trên Google Cloud Console).
+                    <div class="mt-2 text-md text-hint leading-relaxed">
+                        Bạn chưa có Google OAuth Client ID và Client Secret? Tạo mới (loại <strong>Desktop app</strong>, Redirect URI: <code>http://localhost:5455/google</code>) tại
+                        <a
+                            href="https://console.cloud.google.com/apis/credentials"
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            (click)="openExternalLink($event, 'https://console.cloud.google.com/apis/credentials')"
+                            class="font-semibold text-primary-600 hover:underline"
+                            >Google Cloud Credentials</a
+                        >, đồng thời bật
+                        <a
+                            href="https://console.cloud.google.com/apis/library/youtube.googleapis.com"
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            (click)="openExternalLink($event, 'https://console.cloud.google.com/apis/library/youtube.googleapis.com')"
+                            class="font-semibold text-primary-600 hover:underline"
+                            >YouTube Data API v3</a
+                        >
+                        trên cùng Project.
                     </div>
                 </div>
             </mat-tab>

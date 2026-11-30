@@ -521,6 +521,16 @@ export class SettingsAccountComponent implements OnInit {
         this.cd.markForCheck();
     }
 
+    openExternalLink(event: MouseEvent, url: string): void {
+        const bridge = (window as any)?.electronAPI || (window as any)?.electron;
+        if (bridge?.launchChromeAppTool) {
+            event.preventDefault();
+            bridge.launchChromeAppTool({ url }).catch(() => {
+                window.open(url, '_blank', 'noopener,noreferrer');
+            });
+        }
+    }
+
     private _syncGoogleOAuthToElectron(clientId: string, clientSecret: string, allowClear: boolean): void {
         const bridge = (window as any)?.electronAPI || (window as any)?.electron;
         if (!bridge?.youtubeOAuthSaveConfig) return;

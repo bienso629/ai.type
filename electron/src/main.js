@@ -17,8 +17,10 @@ const {
     net,
     safeStorage,
     shell,
+    clipboard,
     nativeImage,
-    components
+    components,
+    webContents: electronWebContents
 } = require("electron");
 
 app.commandLine.appendSwitch('no-sandbox');
@@ -957,28 +959,151 @@ async function websiteCrawl(
     }
 }
 
+function canonicalizeFacebookVideoUrl(rawUrl) {
+    if (!rawUrl || typeof rawUrl !== "string") return null;
+    let u = rawUrl.trim();
+    if (!u || /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?\//i.test(u) || u.startsWith("file://")) return null;
+    // Giải mã link redirect l.facebook.com hoặc URL bị mã hóa query
+    if (/l\.facebook\.com\/l\.php\?/i.test(u)) {
+        try {
+            const inner = new URL(u).searchParams.get("u");
+            if (inner) u = inner.trim();
+        } catch (_) {}
+    } else if (/%2F(?:watch|reel|videos)/i.test(u) || /v%3D\d{6,25}/i.test(u)) {
+        try {
+            u = decodeURIComponent(u);
+        } catch (_) {}
+    }
+    if (!u || u.includes("/hashtag/")) return null;
+    const reelMatch = u.match(/\/reels?\/(\d{6,25})/i);
+    if (reelMatch) return `https://www.facebook.com/reel/${reelMatch[1]}`;
+    const watchMatch = u.match(/\/watch\/?\?[^#]*\bv=(\d{6,25})/i);
+    if (watchMatch) return `https://www.facebook.com/watch/?v=${watchMatch[1]}`;
+    const videoPhpMatch = u.match(/\/video\.php\?[^#]*\bv=(\d{6,25})/i);
+    if (videoPhpMatch) return `https://www.facebook.com/watch/?v=${videoPhpMatch[1]}`;
+    const videosMatch = u.match(/\/videos\/(?:[^/?#]+\/)*?(?:vb\.\d+\/)?(\d{6,25})(?:[/?#]|$)/i);
+    if (videosMatch) return `https://www.facebook.com/watch/?v=${videosMatch[1]}`;
+    const shareReelMatch = u.match(/\/share\/r\/([a-zA-Z0-9_-]+)/i);
+    if (shareReelMatch) return `https://www.facebook.com/share/r/${shareReelMatch[1]}/`;
+    const shareVidMatch = u.match(/\/share\/v\/([a-zA-Z0-9_-]+)/i);
+    if (shareVidMatch) return `https://www.facebook.com/share/v/${shareVidMatch[1]}/`;
+    const fbWatchMatch = u.match(/https?:\/\/(?:www\.)?fb\.watch\/([a-zA-Z0-9_-]+)/i);
+    if (fbWatchMatch) return `https://fb.watch/${fbWatchMatch[1]}/`;
+    return null;
+}
+
+function cleanFacebookPostPermalink(rawUrl) {
+    if (!rawUrl || typeof rawUrl !== "string") return null;
+    const u = rawUrl.trim();
+    if (!u || !/^https?:\/\//i.test(u)) return null;
+    if (/^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?\//i.test(u) || u.includes("/hashtag/")) return null;
+    const canonVid = canonicalizeFacebookVideoUrl(u);
+    if (canonVid) return canonVid;
+    if (!/(\/posts\/|\/permalink\/|story_fbid=|pfbid|\/photo\/?\?)/i.test(u)) return null;
+    try {
+        const parsed = new URL(u);
+        for (const key of Array.from(parsed.searchParams.keys())) {
+            if (/^(__cft__|__tn__|ref|mibextid|rdid|share_url|comment_id|reply_comment_id|notif_id|notif_t|acontext)/i.test(key)) {
+                parsed.searchParams.delete(key);
+            }
+        }
+        return parsed.toString().replace(/\?$/, "");
+    } catch (_) {
+        return u.split("&__cft__")[0].split("?__cft__")[0];
+    }
+}
+
 function extractFacebookPostsFromHTML(html, facegroup, storySelector, postContainerSelector, profileNameSelector, seeMoreText) {
     if (!html) return [];
     const $ = cheerio.load(html);
     const results = [];
+    const seenNodes = new Set();
+    const candidates = [];
 
-    $(postContainerSelector).each((index, element) => {
-        const post = $(element);
+    const storyAttrSelector = storySelector && storySelector.startsWith("[")
+        ? storySelector
+        : `[${storySelector || 'data-ad-rendering-role="story_message"'}]`;
+    const profileAttrSelector = profileNameSelector && profileNameSelector.startsWith("[")
+        ? profileNameSelector
+        : `[${profileNameSelector || 'data-ad-rendering-role="profile_name"'}]`;
+
+    const isCommentArticle = (el) => {
+        const $el = $(el);
+        const aria = ($el.attr("aria-label") || "").toLowerCase();
+        if (/(bình luận|comment|trả lời|reply)/i.test(aria)) return true;
+        if ($el.parents('div[role="article"]').length > 0) return true;
+        return false;
+    };
+
+    const addCandidate = (el) => {
+        if (!el || seenNodes.has(el)) return;
+        if (isCommentArticle(el)) return;
+        seenNodes.add(el);
+        candidates.push(el);
+    };
+
+    // 1) Ưu tiên các bài viết dạng div[role="article"] cấp ngoài cùng (tương thích News Feed & Group)
+    $('div[role="article"]').each((_, el) => addCandidate(el));
+
+    // 2) Bổ sung các FeedUnit / aria-posinset trên News Feed trang chủ
+    $('[data-pagelet^="FeedUnit"], div[aria-posinset]').each((_, el) => {
+        const innerArticle = $(el).find('div[role="article"]').filter((__, a) => !isCommentArticle(a)).first();
+        if (innerArticle.length) {
+            addCandidate(innerArticle[0]);
+        } else {
+            addCandidate(el);
+        }
+    });
+
+    // 3) Bổ sung theo story_message leo ngược lên container bài viết (phòng Facebook đổi class)
+    $(`${storyAttrSelector}, [data-ad-preview="message"]`).each((_, msgEl) => {
+        const container = $(msgEl).closest('div[role="article"], [data-pagelet^="FeedUnit"], div[aria-posinset], .x1yztbdb');
+        if (container.length) addCandidate(container[0]);
+    });
+
+    // 4) Fallback theo postContainerSelector người dùng truyền vào
+    if (postContainerSelector) {
+        try {
+            $(postContainerSelector).each((_, el) => addCandidate(el));
+        } catch (_) {}
+    }
+
+    const uiNoiseRegex = /^(thích|bình luận|chia sẻ|gửi|xem thêm|see more|xem bản dịch|see translation|xem thêm bình luận|view more comments|theo dõi|follow|tham gia|join|viết bình luận|write a comment)$/i;
+
+    candidates.forEach((element, idx) => {
+        const post = $(element).clone();
+
+        // Loại bỏ bình luận lồng bên trong để tránh lẫn text/ảnh bình luận vào nội dung bài viết
+        post.find('div[role="article"]').remove();
+
+        // Bỏ qua bài quảng cáo "Được tài trợ" / "Sponsored" trên News Feed trang chủ
+        const headerOnly = post.clone();
+        headerOnly.find(`${storyAttrSelector}, [data-ad-preview="message"]`).remove();
+        const headerText = headerOnly.text().replace(/\s+/g, " ");
+        if (headerText.toLowerCase().includes("được tài trợ") || /\bsponsored\b/i.test(headerText)) {
+            return;
+        }
 
         // --- 1. LẤY MẢNG HREF & LỌC THỜI GIAN ---
         let postUrls = [];
         let timeText = "";
 
-        post.find('a[role="link"]').each((i, el) => {
-            const txt = $(el).text().toLowerCase();
-            const href = $(el).attr('href');
+        post.find('a[role="link"], a[href]').each((_, el) => {
+            const txt = $(el).text().trim();
+            const txtLower = txt.toLowerCase();
+            const href = $(el).attr("href");
 
-            if (href && href !== '#' && !href.startsWith('mailto:')) {
-                const fullHref = href.startsWith('http') ? href : `https://www.facebook.com${href}`;
+            if (href && href !== "#" && !href.startsWith("mailto:") && !href.startsWith("javascript:")) {
+                const fullHref = href.startsWith("http") ? href : `https://www.facebook.com${href}`;
                 postUrls.push(fullHref);
             }
 
-            if (/(vừa xong|just now|hôm qua|yesterday)/i.test(txt) || /\d+\s*(phút|gi�?|ngày|tháng|năm|m|h|d|y|hr|hrs|mins|thg|jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)/i.test(txt)) {
+            if (
+                !timeText &&
+                txt.length <= 40 &&
+                (/(vừa xong|just now|hôm qua|yesterday)/i.test(txtLower) ||
+                    /^\d+\s*(giây|phút|giờ|ngày|tuần|tháng|năm|s|m|h|d|w|y|hr|hrs|min|mins|thg|jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)(?=$|\s|[·.,])/i.test(txtLower))
+            ) {
                 timeText = txt;
             }
         });
@@ -986,56 +1111,171 @@ function extractFacebookPostsFromHTML(html, facegroup, storySelector, postContai
         if (!timeText) timeText = "Unknown time";
         postUrls = [...new Set(postUrls)];
 
-        // --- 2. LẤY T�?C GIẢ ---
+        // --- 2. LẤY TÁC GIẢ ---
         let authorName = "N/A";
         let authorLink = "";
-        const profileContainer = post.find(`[${profileNameSelector}]`);
-        if (profileContainer.length) {
-            const aTag = profileContainer.find('a[role="link"]').first();
-            if (aTag.length) {
-                authorName = aTag.text().trim();
-                let href = aTag.attr('href');
-                if (href) {
-                    authorLink = href.startsWith('http') ? href : `https://www.facebook.com${href}`;
-                }
+        let aTag = post.find(profileAttrSelector).find('a[role="link"], a[href]').first();
+        if (!aTag.length) {
+            aTag = post.find('h2 a[role="link"], h3 a[role="link"], h4 a[role="link"], strong a[role="link"]').first();
+        }
+        if (aTag.length) {
+            authorName = aTag.text().replace(/\s+/g, " ").replace(/·\s*(theo dõi|tham gia|follow|join).*$/i, "").trim() || "N/A";
+            const href = aTag.attr("href");
+            if (href && href !== "#") {
+                authorLink = href.startsWith("http") ? href : `https://www.facebook.com${href}`;
+            }
+        }
+        if (authorName === "N/A") {
+            const headingText = post.find('h2, h3, h4').first().text().replace(/\s+/g, " ").replace(/·\s*(theo dõi|tham gia|follow|join).*$/i, "").trim();
+            if (headingText && headingText.length <= 120) {
+                authorName = headingText;
             }
         }
 
         // --- 3. LẤY NỘI DUNG VĂN BẢN (TEXT) ---
-        const contentEl = post.find(`[${storySelector}]`);
-        const content = contentEl.text().trim();
+        let contentEl = post.find(storyAttrSelector);
+        if (!contentEl.length) {
+            contentEl = post.find('[data-ad-preview="message"]');
+        }
 
-        // Kiểm tra bung "Xem thêm"
-        if (content.includes(seeMoreText)) return;
+        let content = "";
+        if (contentEl.length) {
+            content = contentEl.text().trim();
+        } else {
+            const parts = [];
+            post.find('div[dir="auto"]').each((_, el) => {
+                const t = $(el).text().trim();
+                if (t && t.length >= 15 && !uiNoiseRegex.test(t) && t !== authorName) {
+                    parts.push(t);
+                }
+            });
+            content = [...new Set(parts)].join("\n").trim();
+        }
+
+        // Làm sạch cụm "Xem thêm" / "See more" / "Ẩn bớt" / "See less"
+        const escapedSeeMore = (seeMoreText || "Xem thêm").replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+        content = content
+            .replace(new RegExp(`(\\.{2,3}|…)?\\s*(${escapedSeeMore}|See more|Ẩn bớt|See less)\\s*$`, "i"), "")
+            .trim();
+
+        // Đọc metadata sống (React Fiber / <video>) được gắn từ webview trước khi chụp HTML
+        let liveMedia = {};
+        try {
+            const rawMediaAttr = $(element).attr("data-aitype-fb-media") || post.find("[data-aitype-fb-media]").first().attr("data-aitype-fb-media");
+            if (rawMediaAttr) {
+                liveMedia = JSON.parse(rawMediaAttr) || {};
+            }
+        } catch (_) {}
 
         // --- 4. HÌNH ẢNH (IMAGES) ---
         const images = [];
-        post.find('img').each((i, img) => {
-            const src = $(img).attr('src');
-            const alt = $(img).attr('alt') || "";
-            if (src && src.includes('https://scontent') && !alt.toLowerCase().includes('hồ sơ') && !alt.toLowerCase().includes('profile')) {
-                images.push(src);
+        post.find("img").each((_, img) => {
+            const srcUrl = $(img).attr("src");
+            const alt = ($(img).attr("alt") || "").toLowerCase();
+            const w = parseInt($(img).attr("width") || "0", 10);
+            const h = parseInt($(img).attr("height") || "0", 10);
+            if (
+                srcUrl &&
+                srcUrl.includes("scontent") &&
+                !alt.includes("hồ sơ") &&
+                !alt.includes("profile") &&
+                !alt.includes("ảnh đại diện") &&
+                !(w > 0 && w <= 64 && h > 0 && h <= 64)
+            ) {
+                images.push(srcUrl);
             }
         });
 
         const finalImages = [...new Set(images)];
 
-        // --- �?IỀU KIỆN MỚI: BỎ QUA NẾU KHÔNG CÓ TEXT VÀ KHÔNG CÓ ẢNH ---
-        if (!content && finalImages.length === 0) {
-            return; // B�? qua bài post "trống" (chỉ có video hoặc chỉ có sticker/link)
+        // --- 5. VIDEO LINK & PERMALINK ---
+        let domVideoUrl = null;
+        post.find('a[href*="/videos/"], a[href*="/watch"], a[href*="/reel"], a[href*="/share/v/"], a[href*="/share/r/"], a[href*="video.php"], a[href*="fb.watch"]').each((_, el) => {
+            if (domVideoUrl) return;
+            const candidate = $(el).attr("href") || "";
+            const fullCandidate = candidate.startsWith("http") ? candidate : `https://www.facebook.com${candidate}`;
+            const canonical = canonicalizeFacebookVideoUrl(fullCandidate);
+            if (canonical) {
+                domVideoUrl = canonical;
+            }
+        });
+
+        let videoPageUrl = canonicalizeFacebookVideoUrl(liveMedia.videoPageUrl) || domVideoUrl || null;
+        const resolvedVideoId = liveMedia.videoId && /^\d{6,25}$/.test(String(liveMedia.videoId)) ? String(liveMedia.videoId) : null;
+        if (!videoPageUrl && resolvedVideoId) {
+            videoPageUrl = liveMedia.isReel
+                ? `https://www.facebook.com/reel/${resolvedVideoId}`
+                : `https://www.facebook.com/watch/?v=${resolvedVideoId}`;
         }
 
-        // --- 5. VIDEO LINK ---
-        let videoUrl = post.find('a[href*="/videos/"], a[href*="/watch/"]').first().attr('href') || null;
-        if (videoUrl && !videoUrl.startsWith('http')) videoUrl = `https://www.facebook.com${videoUrl}`;
+        let postPermalink = liveMedia.postPermalink || null;
+        if (postPermalink && !postPermalink.startsWith("http")) {
+            postPermalink = `https://www.facebook.com${postPermalink}`;
+        }
+        const canonicalPermalinkVideo = canonicalizeFacebookVideoUrl(postPermalink);
+        if (!videoPageUrl && canonicalPermalinkVideo) {
+            videoPageUrl = canonicalPermalinkVideo;
+        }
+        const cleanPermalink = cleanFacebookPostPermalink(postPermalink);
 
-        // --- 6. TƯƠNG T�?C ---
-        const reactions = post.find('[aria-label*="cảm xúc"], [aria-label*="reactions"]').attr('aria-label') || "0";
+        // Ưu tiên đưa link video chuẩn (watch/?v= hoặc reel/) và permalink sạch lên đầu mảng href
+        const priorityLinks = [];
+        if (videoPageUrl) priorityLinks.push(videoPageUrl);
+        if (cleanPermalink) priorityLinks.push(cleanPermalink);
+        for (const u of postUrls) {
+            if (u.includes("/hashtag/")) continue;
+            const canonVid = canonicalizeFacebookVideoUrl(u);
+            if (canonVid) {
+                priorityLinks.push(canonVid);
+            } else {
+                const cleanPost = cleanFacebookPostPermalink(u);
+                if (cleanPost) priorityLinks.push(cleanPost);
+            }
+        }
+        const remainingLinks = postUrls.filter(
+            (u) => !priorityLinks.includes(u) && !u.includes("/hashtag/") && !(/\/watch\/?(\?|$)/i.test(u) && !canonicalizeFacebookVideoUrl(u))
+        );
+        postUrls = [...new Set([...priorityLinks, ...remainingLinks])];
+
+        const hasVideo = Boolean(
+            liveMedia.hasVideo ||
+            post.find("video").length > 0 ||
+            videoPageUrl ||
+            resolvedVideoId ||
+            liveMedia.directMp4Url
+        );
+
+        if (hasVideo && !videoPageUrl) {
+            for (const u of postUrls) {
+                const canonVid = canonicalizeFacebookVideoUrl(u);
+                if (canonVid) {
+                    videoPageUrl = canonVid;
+                    break;
+                }
+            }
+            if (!videoPageUrl) {
+                for (const u of postUrls) {
+                    const cleanPost = cleanFacebookPostPermalink(u);
+                    if (cleanPost) {
+                        videoPageUrl = cleanPost;
+                        break;
+                    }
+                }
+            }
+        }
+
+        // Bỏ qua các khối DOM trống không có nội dung lẫn media
+        if (!content && finalImages.length === 0 && !hasVideo) {
+            return;
+        }
+
+        // --- 6. TƯƠNG TÁC ---
+        const reactions = post.find('[aria-label*="cảm xúc"], [aria-label*="reactions"], [aria-label*="All reactions"]').attr("aria-label") || "0";
         let commentCount = "0", shareCount = "0";
-        post.find('div[role="button"]').each((i, btn) => {
+        post.find('div[role="button"], span[role="button"]').each((_, btn) => {
             const txt = $(btn).text().toLowerCase();
-            if (txt.includes('bình luận')) commentCount = txt.replace(/[^0-9kK]/g, '');
-            if (txt.includes('chia sẻ')) shareCount = txt.replace(/[^0-9kK]/g, '');
+            if (txt.includes("bình luận") || txt.includes("comment")) commentCount = txt.replace(/[^0-9kKmM.,]/g, "") || commentCount;
+            if (txt.includes("chia sẻ") || txt.includes("share")) shareCount = txt.replace(/[^0-9kKmM.,]/g, "") || shareCount;
         });
 
         results.push({
@@ -1045,17 +1285,25 @@ function extractFacebookPostsFromHTML(html, facegroup, storySelector, postContai
             time: timeText,
             text: content,
             images: finalImages,
-            video: videoUrl,
+            hasVideo,
+            videoId: resolvedVideoId,
+            isReel: Boolean(liveMedia.isReel || (videoPageUrl && /\/reel\//i.test(videoPageUrl))),
+            video: videoPageUrl,
+            videoUrl: videoPageUrl,
+            videoLocal: null,
+            videoPoster: liveMedia.posterUrl || null,
+            videoDirectUrl: liveMedia.directMp4Url || null,
             reactions: reactions,
             commentCount,
             shareCount,
             used: 0,
-            uuid: new Date().getTime()
+            uuid: Date.now() * 1000 + idx
         });
     });
 
     return results;
 }
+
 async function downloadFacebookImage(url, destDir) {
     if (!fs.existsSync(destDir)) {
         fs.mkdirSync(destDir, { recursive: true });
@@ -1064,100 +1312,1335 @@ async function downloadFacebookImage(url, destDir) {
     const destPath = path.join(destDir, filename);
 
     return new Promise((resolve) => {
-        const client = url.startsWith('https') ? https : http;
+        const client = url.startsWith("https") ? https : http;
         client.get(url, (res) => {
             if (res.statusCode !== 200) {
                 return resolve(url);
             }
             const file = fs.createWriteStream(destPath);
             res.pipe(file);
-            file.on('finish', () => {
+            file.on("finish", () => {
                 file.close(() => resolve(`http://localhost:${fallbackPort}/data/facebook/${filename}`));
             });
-            file.on('error', () => {
+            file.on("error", () => {
                 fs.unlink(destPath, () => {});
                 resolve(url);
             });
-        }).on('error', () => resolve(url));
+        }).on("error", () => resolve(url));
     });
+}
+
+async function writeFacebookSessionCookies(fbWc, destDir) {
+    try {
+        const cookieMap = new Map();
+        const sessions = [];
+        if (fbWc && !fbWc.isDestroyed() && fbWc.session) sessions.push(fbWc.session);
+        if (session.defaultSession && !sessions.includes(session.defaultSession)) {
+            sessions.push(session.defaultSession);
+        }
+        try {
+            const wvSess = session.fromPartition("persist:gemini-webview");
+            if (wvSess && !sessions.includes(wvSess)) sessions.push(wvSess);
+        } catch (_) {}
+
+        for (const sess of sessions) {
+            try {
+                const list = await sess.cookies.get({});
+                for (const c of list) {
+                    const dom = String(c.domain || "").toLowerCase();
+                    if (!dom.includes("facebook.com") && !dom.includes("fbcdn.net")) continue;
+                    const normalizedDom = dom.startsWith(".") ? dom : `.${dom}`;
+                    const includeSub = normalizedDom.startsWith(".") ? "TRUE" : "FALSE";
+                    const p = c.path || "/";
+                    const secure = c.secure ? "TRUE" : "FALSE";
+                    const exp = c.expirationDate ? Math.round(c.expirationDate) : 0;
+                    const line = `${normalizedDom}\t${includeSub}\t${p}\t${secure}\t${exp}\t${c.name}\t${c.value}`;
+                    cookieMap.set(`${normalizedDom}|${p}|${c.name}`, line);
+                }
+            } catch (_) {}
+        }
+
+        if (cookieMap.size === 0) return null;
+        const header = "# Netscape HTTP Cookie File\n# Generated by AI.Type\n\n";
+        const cookiePath = path.join(
+            destDir && fs.existsSync(destDir) ? destDir : app.getPath("temp"),
+            `fb_cookies_${Date.now()}_${Math.random().toString(36).slice(2, 6)}.txt`
+        );
+        fs.writeFileSync(cookiePath, header + Array.from(cookieMap.values()).join("\n") + "\n", "utf8");
+        return cookiePath;
+    } catch (_) {
+        return null;
+    }
+}
+
+function extractFacebookVideoIdFromUrl(rawUrl) {
+    if (!rawUrl || typeof rawUrl !== "string") return null;
+    const u = rawUrl.trim();
+    const m =
+        u.match(/\/reels?\/(\d{6,25})/i) ||
+        u.match(/\/watch\/?\?[^#]*\bv=(\d{6,25})/i) ||
+        u.match(/\/video\.php\?[^#]*\bv=(\d{6,25})/i) ||
+        u.match(/\/videos\/(?:[^/?#]+\/)*?(?:vb\.\d+\/)?(\d{6,25})(?:[/?#]|$)/i);
+    return m ? m[1] : null;
+}
+
+async function downloadFacebookVideo({ directMp4Url, videoPageUrl, videoId, destDir, fbWc, isCancelled }) {
+    if (!fs.existsSync(destDir)) {
+        fs.mkdirSync(destDir, { recursive: true });
+    }
+    const maxBytes = 120 * 1024 * 1024; // Giới hạn 120MB tránh treo khi gặp livestream/video quá dài
+    const resolvedId =
+        (videoId && /^\d{6,25}$/.test(String(videoId)) ? String(videoId) : null) ||
+        extractFacebookVideoIdFromUrl(videoPageUrl);
+    const filename = resolvedId
+        ? `fb_vid_${resolvedId}.mp4`
+        : "fb_vid_" + Date.now() + "_" + Math.random().toString(36).slice(2, 7) + ".mp4";
+    const destPath = path.join(destDir, filename);
+
+    // Nếu đã có sẵn file MP4 theo videoId trên máy -> trả về ngay không cần tải lại
+    if (resolvedId && fs.existsSync(destPath)) {
+        try {
+            if (fs.statSync(destPath).size > 15000) {
+                return {
+                    localUrl: `http://localhost:${fallbackPort}/data/facebook/${filename}`,
+                    localPath: destPath,
+                    cached: true,
+                };
+            }
+            fs.unlinkSync(destPath);
+        } catch (_) {}
+    }
+
+    // Bước 1: Nếu đã trích được link MP4 trực tiếp từ React Fiber -> tải thẳng cực nhanh
+    if (directMp4Url && /^https?:\/\//i.test(directMp4Url) && !directMp4Url.startsWith("blob:")) {
+        try {
+            const resp = await fetch(directMp4Url, {
+                headers: {
+                    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
+                    "Referer": "https://www.facebook.com/",
+                },
+                signal: AbortSignal.timeout(45000),
+            });
+            const ctype = String(resp.headers.get("content-type") || "").toLowerCase();
+            const clen = Number(resp.headers.get("content-length") || 0);
+            if (resp.ok && !ctype.includes("text/html") && (clen === 0 || clen <= maxBytes) && resp.body) {
+                const ws = fs.createWriteStream(destPath);
+                const reader = resp.body.getReader();
+                let written = 0;
+                let aborted = false;
+                try {
+                    while (true) {
+                        if (isCancelled && isCancelled()) {
+                            aborted = true;
+                            break;
+                        }
+                        const { done, value } = await reader.read();
+                        if (done) break;
+                        written += value.byteLength;
+                        if (written > maxBytes) {
+                            aborted = true;
+                            break;
+                        }
+                        ws.write(Buffer.from(value));
+                    }
+                } finally {
+                    try { await reader.cancel(); } catch (_) {}
+                    await new Promise((r) => ws.end(r));
+                }
+                if (!aborted && fs.existsSync(destPath) && fs.statSync(destPath).size > 15000) {
+                    return {
+                        localUrl: `http://localhost:${fallbackPort}/data/facebook/${filename}`,
+                        localPath: destPath,
+                    };
+                }
+                try { if (fs.existsSync(destPath)) fs.unlinkSync(destPath); } catch (_) {}
+            }
+        } catch (directErr) {
+            try { if (fs.existsSync(destPath)) fs.unlinkSync(destPath); } catch (_) {}
+            console.warn("[FB-Crawl] Tải trực tiếp MP4 thất bại, chuyển sang yt-dlp:", directErr?.message || directErr);
+        }
+    }
+
+    // Bước 2: Dùng yt-dlp (thử không cookie trước cho reel/watch công khai, sau đó thử kèm cookie phiên webview cho nhóm kín)
+    let lastError = "";
+    if (videoPageUrl && /^https?:\/\//i.test(videoPageUrl) && (!isCancelled || !isCancelled())) {
+        const ytdlpPath = binaries.ytdlp || "yt-dlp";
+        let tempCookiePath = null;
+        try {
+            const runYtDlp = (useCookie) => new Promise((resolve) => {
+                const args = [
+                    "--no-warnings",
+                    "--no-progress",
+                    "--no-playlist",
+                    "--force-overwrites",
+                    "--js-runtimes", "node",
+                    "--max-filesize", "120M",
+                    "-f", "best[ext=mp4]/bestvideo[ext=mp4]+bestaudio[ext=m4a]/best",
+                    "--merge-output-format", "mp4",
+                    "-o", destPath,
+                ];
+                if (binaries.ffmpeg && fs.existsSync(binaries.ffmpeg)) {
+                    args.push("--ffmpeg-location", binaries.ffmpeg);
+                }
+                if (useCookie && tempCookiePath && fs.existsSync(tempCookiePath)) {
+                    args.push("--cookies", tempCookiePath);
+                }
+                args.push(videoPageUrl);
+
+                let stderrBuf = "";
+                const child = spawn(ytdlpPath, args, { stdio: ["ignore", "pipe", "pipe"] });
+                if (child.stdout) {
+                    child.stdout.on("data", () => {});
+                }
+                if (child.stderr) {
+                    child.stderr.on("data", (chunk) => {
+                        stderrBuf = (stderrBuf + chunk.toString()).slice(-1500);
+                    });
+                }
+
+                const timer = setTimeout(() => {
+                    lastError = "Hết thời gian tải video (90s)";
+                    try { child.kill("SIGKILL"); } catch (_) {}
+                    resolve(false);
+                }, 90000);
+
+                child.on("error", (err) => {
+                    clearTimeout(timer);
+                    lastError = err?.message || String(err);
+                    resolve(false);
+                });
+                child.on("close", (code) => {
+                    clearTimeout(timer);
+                    const ok = code === 0 && fs.existsSync(destPath) && fs.statSync(destPath).size > 15000;
+                    if (!ok && stderrBuf.trim()) {
+                        lastError = stderrBuf.trim().split("\n").slice(-3).join(" | ");
+                    }
+                    resolve(ok);
+                });
+            });
+
+            let ok = await runYtDlp(false);
+            if (!ok && (!isCancelled || !isCancelled())) {
+                try { if (fs.existsSync(destPath)) fs.unlinkSync(destPath); } catch (_) {}
+                tempCookiePath = await writeFacebookSessionCookies(fbWc, app.getPath("temp"));
+                if (tempCookiePath && fs.existsSync(tempCookiePath)) {
+                    ok = await runYtDlp(true);
+                }
+            }
+            if (ok) {
+                return {
+                    localUrl: `http://localhost:${fallbackPort}/data/facebook/${filename}`,
+                    localPath: destPath,
+                };
+            }
+            if (lastError) {
+                console.warn(`[FB-Crawl] yt-dlp thất bại (${videoPageUrl}): ${lastError}`);
+            }
+            try { if (fs.existsSync(destPath)) fs.unlinkSync(destPath); } catch (_) {}
+        } catch (ytErr) {
+            try { if (fs.existsSync(destPath)) fs.unlinkSync(destPath); } catch (_) {}
+            lastError = ytErr?.message || String(ytErr);
+            console.warn("[FB-Crawl] yt-dlp không tải được video Facebook:", lastError);
+        } finally {
+            if (tempCookiePath && fs.existsSync(tempCookiePath)) {
+                try { fs.unlinkSync(tempCookiePath); } catch (_) {}
+            }
+        }
+    }
+
+    return { localUrl: null, localPath: null, error: lastError || null };
+}
+
+ipcMain.handle("download-facebook-video-local", async (event, payload) => {
+    try {
+        const rawUrl = String(payload?.videoUrl || payload?.url || "").trim();
+        const canonicalUrl = canonicalizeFacebookVideoUrl(rawUrl) || cleanFacebookPostPermalink(rawUrl) || rawUrl;
+        const videoId =
+            (payload?.videoId && /^\d{6,25}$/.test(String(payload.videoId)) ? String(payload.videoId) : null) ||
+            extractFacebookVideoIdFromUrl(canonicalUrl);
+        const destDir = path.join(os.homedir(), "Documents", "ai.type", "data", "facebook");
+
+        if (videoId) {
+            const cachedFilename = `fb_vid_${videoId}.mp4`;
+            const cachedPath = path.join(destDir, cachedFilename);
+            if (fs.existsSync(cachedPath) && fs.statSync(cachedPath).size > 15000) {
+                return {
+                    success: true,
+                    cached: true,
+                    localUrl: `http://localhost:${fallbackPort}/data/facebook/${cachedFilename}`,
+                    localPath: cachedPath,
+                    videoUrl: canonicalUrl,
+                };
+            }
+        }
+
+        if (payload?.checkOnly) {
+            return { success: false, cached: false, localUrl: null };
+        }
+
+        if (!canonicalUrl || !/^https?:\/\//i.test(canonicalUrl)) {
+            return { success: false, error: "Đường dẫn video Facebook không hợp lệ." };
+        }
+
+        const fbWc = findFacebookWebContents(null, null, true);
+        const dlRes = await downloadFacebookVideo({
+            directMp4Url: payload?.directMp4Url || null,
+            videoPageUrl: canonicalUrl,
+            videoId,
+            destDir,
+            fbWc,
+        });
+
+        if (dlRes && dlRes.localUrl) {
+            return {
+                success: true,
+                cached: Boolean(dlRes.cached),
+                localUrl: dlRes.localUrl,
+                localPath: dlRes.localPath,
+                videoUrl: canonicalUrl,
+            };
+        }
+        return {
+            success: false,
+            localUrl: null,
+            error: dlRes?.error || "Không thể tải video từ Facebook.",
+        };
+    } catch (err) {
+        return { success: false, localUrl: null, error: err?.message || String(err) };
+    }
+});
+
+ipcMain.handle("share-to-facebook-webview", async (event, payload) => {
+    const caption = String(payload?.caption || "").trim();
+    const images = Array.isArray(payload?.images) ? payload.images : [];
+    const videoLocal = payload?.videoLocal ? String(payload.videoLocal).trim() : "";
+    const videoUrl = payload?.videoUrl ? String(payload.videoUrl).trim() : "";
+    const videoId = payload?.videoId ? String(payload.videoId).trim() : "";
+    const destDir = path.join(os.homedir(), "Documents", "ai.type", "data", "facebook");
+
+    if (caption) {
+        try { clipboard.writeText(caption); } catch (_) {}
+    }
+
+    // 1. Chuẩn bị danh sách tệp ảnh / video thật trên ổ cứng
+    const uploadFiles = [];
+    let mediaKind = "text";
+
+    try {
+        // Ưu tiên video nếu bài là bài video
+        let localVideoPath = "";
+        if (videoLocal) {
+            const p = resolveLocalMediaFilePath(videoLocal);
+            if (p && fs.existsSync(p) && fs.statSync(p).size > 15000) {
+                localVideoPath = p;
+            }
+        }
+        if (!localVideoPath && (videoUrl || videoId)) {
+            const canonVid = canonicalizeFacebookVideoUrl(videoUrl) || videoUrl;
+            const resolvedVidId = (videoId && /^\d{6,25}$/.test(videoId) ? videoId : null) || extractFacebookVideoIdFromUrl(canonVid);
+            if (resolvedVidId) {
+                const candidatePath = path.join(destDir, `fb_vid_${resolvedVidId}.mp4`);
+                if (fs.existsSync(candidatePath) && fs.statSync(candidatePath).size > 15000) {
+                    localVideoPath = candidatePath;
+                }
+            }
+            if (!localVideoPath && canonVid && /^https?:\/\//i.test(canonVid)) {
+                const fbWcForDl = findFacebookWebContents(null, null, true);
+                const dlRes = await downloadFacebookVideo({
+                    videoPageUrl: canonVid,
+                    videoId: resolvedVidId,
+                    destDir,
+                    fbWc: fbWcForDl,
+                });
+                if (dlRes && dlRes.localPath && fs.existsSync(dlRes.localPath)) {
+                    localVideoPath = dlRes.localPath;
+                }
+            }
+        }
+
+        if (localVideoPath) {
+            uploadFiles.push(localVideoPath);
+            mediaKind = "video";
+        } else if (images.length > 0) {
+            for (const rawImg of images.slice(0, 10)) {
+                if (!rawImg || typeof rawImg !== "string") continue;
+                let filePath = resolveLocalMediaFilePath(rawImg);
+                if ((!filePath || !fs.existsSync(filePath)) && /^https?:\/\//i.test(rawImg) && !/^https?:\/\/(localhost|127\.0\.0\.1)/i.test(rawImg)) {
+                    try {
+                        const localUrl = await downloadFacebookImage(rawImg, destDir);
+                        filePath = resolveLocalMediaFilePath(localUrl);
+                    } catch (_) {}
+                }
+                if (filePath && fs.existsSync(filePath) && fs.statSync(filePath).size > 500) {
+                    uploadFiles.push(filePath);
+                }
+            }
+            if (uploadFiles.length > 0) {
+                mediaKind = "images";
+            }
+        }
+    } catch (prepErr) {
+        console.warn("[FB-Share] Lỗi chuẩn bị tệp media:", prepErr?.message || prepErr);
+    }
+
+    // 2. Chờ Web Tools mở webview Facebook
+    const pickBestFacebookWebview = () => {
+        const allFb = electronWebContents.getAllWebContents().filter((wc) => {
+            if (!wc || wc.isDestroyed()) return false;
+            if (mainWindow && !mainWindow.isDestroyed() && wc.id === mainWindow.webContents.id) return false;
+            const u = (wc.getURL() || "").toLowerCase();
+            return (u.includes("facebook.com") || u.includes("fb.com")) && !u.startsWith("devtools://");
+        });
+        if (allFb.length === 0) return null;
+        const webviews = allFb.filter((wc) => typeof wc.getType === "function" && wc.getType() === "webview");
+        const pool = webviews.length > 0 ? webviews : allFb;
+        const homeWv = pool.find((wc) => /^https?:\/\/(www\.|m\.)?facebook\.com\/?(\?.*)?$/i.test(wc.getURL() || ""));
+        return homeWv || pool[pool.length - 1];
+    };
+
+    let fbWc = null;
+    for (let i = 0; i < 30; i++) {
+        fbWc = pickBestFacebookWebview();
+        if (fbWc) break;
+        await new Promise((r) => setTimeout(r, 400));
+    }
+
+    if (!fbWc || fbWc.isDestroyed()) {
+        return {
+            success: false,
+            uploadedCount: 0,
+            mediaKind,
+            error: "Không tìm thấy cửa sổ Facebook trong Web Tools. Đã sao chép sẵn nội dung vào clipboard.",
+        };
+    }
+
+    // Nếu webview đang ở trang khác (không phải trang chủ Facebook) -> chuyển về trang chủ để mở hộp đăng bài
+    try {
+        const curUrl = fbWc.getURL() || "";
+        if (!/^https?:\/\/(www\.|m\.)?facebook\.com\/?(\?.*)?$/i.test(curUrl)) {
+            await fbWc.loadURL("https://www.facebook.com/");
+        }
+    } catch (_) {}
+
+    // Đợi trang Facebook tải xong (tối đa 14s)
+    for (let i = 0; i < 28; i++) {
+        if (fbWc.isDestroyed()) break;
+        if (!fbWc.isLoading()) break;
+        await new Promise((r) => setTimeout(r, 500));
+    }
+    await new Promise((r) => setTimeout(r, 1500));
+
+    if (fbWc.isDestroyed()) {
+        return { success: false, error: "Cửa sổ Facebook đã bị đóng." };
+    }
+
+    // Kiểm tra trạng thái đăng nhập Facebook
+    const loginState = await fbWc.executeJavaScript(`
+        (() => {
+            const url = location.href.toLowerCase();
+            const hasLoginInput = !!document.querySelector('input[name="email"], input[name="pass"]');
+            const hasComposer = Array.from(document.querySelectorAll('[role="button"], span')).some((el) =>
+                /(bạn đang nghĩ gì|what's on your mind|ảnh\\/video|photo\\/video)/i.test((el.textContent || "").trim())
+            );
+            return { isLoginPage: (url.includes("/login") || hasLoginInput) && !hasComposer, hasComposer };
+        })();
+    `, true).catch(() => ({ isLoginPage: false, hasComposer: false }));
+
+    if (loginState?.isLoginPage) {
+        return {
+            success: false,
+            needLogin: true,
+            uploadedCount: 0,
+            mediaKind,
+            error: "Bạn chưa đăng nhập Facebook trong Web Tools. Hãy đăng nhập rồi bấm lại nút Viết lại & Share.",
+        };
+    }
+
+    // 3. Mở hộp thoại Tạo bài viết (div[role="dialog"]) nếu chưa mở sẵn
+    const openComposerResult = await fbWc.executeJavaScript(`
+        (() => {
+            const findCreateDialog = () => {
+                const dialogs = Array.from(document.querySelectorAll('div[role="dialog"]'));
+                return dialogs.find((d) =>
+                    d.querySelector('div[role="textbox"][contenteditable="true"]') ||
+                    d.querySelector('input[type="file"]') ||
+                    /(tạo bài viết|create post)/i.test((d.textContent || "").slice(0, 120))
+                ) || null;
+            };
+            if (findCreateDialog()) return { opened: true, alreadyOpen: true };
+
+            const candidates = Array.from(document.querySelectorAll('[role="button"]')).filter((el) => {
+                if (el.closest('div[role="dialog"]')) return false;
+                const r = el.getBoundingClientRect();
+                return r.width > 40 && r.height > 18 && r.top >= 0 && r.top < window.innerHeight + 300;
+            });
+
+            const trigger =
+                candidates.find((el) => /(bạn đang nghĩ gì|what's on your mind|viết gì đó|write something)/i.test((el.innerText || el.textContent || "").trim())) ||
+                candidates.find((el) => /(tạo bài viết|create post)/i.test((el.getAttribute("aria-label") || el.innerText || "").trim()));
+
+            if (trigger) {
+                trigger.scrollIntoView({ block: "center" });
+                trigger.click();
+                return { opened: true, clicked: true };
+            }
+            return { opened: false };
+        })();
+    `, true).catch(() => ({ opened: false }));
+
+    // Đợi hộp thoại Tạo bài viết xuất hiện (tối đa 6s)
+    let dialogReady = false;
+    for (let i = 0; i < 20; i++) {
+        dialogReady = await fbWc.executeJavaScript(`
+            (() => {
+                const dialogs = Array.from(document.querySelectorAll('div[role="dialog"]'));
+                return dialogs.some((d) =>
+                    !!d.querySelector('div[role="textbox"][contenteditable="true"]') ||
+                    !!d.querySelector('input[type="file"]')
+                );
+            })();
+        `, true).catch(() => false);
+        if (dialogReady) break;
+        await new Promise((r) => setTimeout(r, 300));
+    }
+
+    // 4. Upload tệp ảnh / video bằng CDP DOM.setFileInputFiles + chặn hộp thoại chọn file OS
+    let uploadedCount = 0;
+    let pastedCaption = false;
+    let attachedHere = false;
+    let fileChooserBackendNodeId = null;
+    const onDebuggerMessage = (_ev, method, params) => {
+        if (method === "Page.fileChooserOpened" && params && params.backendNodeId) {
+            fileChooserBackendNodeId = params.backendNodeId;
+        }
+    };
+
+    try {
+        if (!fbWc.debugger.isAttached()) {
+            fbWc.debugger.attach("1.3");
+            attachedHere = true;
+        }
+        fbWc.debugger.on("message", onDebuggerMessage);
+        await fbWc.debugger.sendCommand("DOM.enable");
+        await fbWc.debugger.sendCommand("Page.enable");
+        await fbWc.debugger.sendCommand("Page.setInterceptFileChooserDialog", { enabled: true }).catch(() => {});
+
+        if (uploadFiles.length > 0) {
+            const evalFindFileInput = async () => {
+                const evalRes = await fbWc.debugger.sendCommand("Runtime.evaluate", {
+                    expression: `(() => {
+                        const dialogs = Array.from(document.querySelectorAll('div[role="dialog"]'));
+                        const composerDialog = dialogs.find((d) =>
+                            d.querySelector('div[role="textbox"][contenteditable="true"]') ||
+                            d.querySelector('input[type="file"]')
+                        ) || dialogs[dialogs.length - 1] || document;
+                        const inputs = Array.from(composerDialog.querySelectorAll('input[type="file"]'));
+                        const mediaInput =
+                            inputs.find((inp) => /image|video/i.test(inp.getAttribute("accept") || "") && inp.multiple) ||
+                            inputs.find((inp) => /image|video/i.test(inp.getAttribute("accept") || "")) ||
+                            inputs[0] ||
+                            null;
+                        return mediaInput;
+                    })()`,
+                    objectGroup: "fb-share-upload",
+                    returnByValue: false,
+                });
+                return evalRes?.result?.objectId || null;
+            };
+
+            let inputObjectId = await evalFindFileInput();
+
+            // Nếu input[type="file"] chưa gắn vào dialog -> bấm nút Ảnh/video để Facebook tạo input (đã chặn dialog OS)
+            if (!inputObjectId) {
+                await fbWc.executeJavaScript(`
+                    (() => {
+                        const dialogs = Array.from(document.querySelectorAll('div[role="dialog"]'));
+                        const scope = dialogs[dialogs.length - 1] || document;
+                        const btns = Array.from(scope.querySelectorAll('[role="button"], button'));
+                        const mediaBtn = btns.find((b) => {
+                            const label = ((b.getAttribute("aria-label") || "") + " " + (b.innerText || "")).trim();
+                            return /(ảnh\\/video|photo\\/video|ảnh hoặc video|thêm ảnh|add photos)/i.test(label);
+                        });
+                        if (mediaBtn) {
+                            mediaBtn.click();
+                            return true;
+                        }
+                        return false;
+                    })();
+                `, true).catch(() => false);
+
+                for (let i = 0; i < 12; i++) {
+                    await new Promise((r) => setTimeout(r, 250));
+                    if (fileChooserBackendNodeId) break;
+                    inputObjectId = await evalFindFileInput();
+                    if (inputObjectId) break;
+                }
+            }
+
+            let targetBackendNodeId = fileChooserBackendNodeId;
+            if (!targetBackendNodeId && inputObjectId) {
+                const desc = await fbWc.debugger.sendCommand("DOM.describeNode", { objectId: inputObjectId });
+                targetBackendNodeId = desc?.node?.backendNodeId || null;
+            }
+
+            if (targetBackendNodeId) {
+                await fbWc.debugger.sendCommand("DOM.setFileInputFiles", {
+                    files: uploadFiles,
+                    backendNodeId: targetBackendNodeId,
+                });
+                uploadedCount = uploadFiles.length;
+                await new Promise((r) => setTimeout(r, 1200));
+            }
+
+            await fbWc.debugger.sendCommand("Runtime.releaseObjectGroup", { objectGroup: "fb-share-upload" }).catch(() => {});
+        }
+
+        // 5. Dán nội dung bài viết vào ô soạn thảo Lexical của Facebook
+        if (caption) {
+            const focused = await fbWc.executeJavaScript(`
+                (() => {
+                    const dialogs = Array.from(document.querySelectorAll('div[role="dialog"]'));
+                    const scope = dialogs.find((d) => d.querySelector('div[role="textbox"][contenteditable="true"]')) || dialogs[dialogs.length - 1] || document;
+                    const box = scope.querySelector('div[role="textbox"][contenteditable="true"]');
+                    if (!box) return false;
+                    box.scrollIntoView({ block: "center" });
+                    box.click();
+                    box.focus();
+                    return true;
+                })();
+            `, true).catch(() => false);
+
+            if (focused) {
+                await new Promise((r) => setTimeout(r, 250));
+                try {
+                    clipboard.writeText(caption);
+                    fbWc.focus();
+                    fbWc.paste();
+                } catch (_) {}
+                await new Promise((r) => setTimeout(r, 400));
+
+                const hasText = await fbWc.executeJavaScript(`
+                    (() => {
+                        const dialogs = Array.from(document.querySelectorAll('div[role="dialog"]'));
+                        const scope = dialogs.find((d) => d.querySelector('div[role="textbox"][contenteditable="true"]')) || dialogs[dialogs.length - 1] || document;
+                        const box = scope.querySelector('div[role="textbox"][contenteditable="true"]');
+                        return Boolean(box && (box.innerText || "").trim().length > 0);
+                    })();
+                `, true).catch(() => false);
+
+                if (hasText) {
+                    pastedCaption = true;
+                } else {
+                    try {
+                        await fbWc.debugger.sendCommand("Input.insertText", { text: caption });
+                        pastedCaption = true;
+                    } catch (_) {}
+                }
+            }
+        }
+
+        return {
+            success: true,
+            dialogOpened: dialogReady || Boolean(openComposerResult?.opened),
+            uploadedCount,
+            totalMedia: uploadFiles.length,
+            mediaKind,
+            pastedCaption,
+        };
+    } catch (shareErr) {
+        console.error("[FB-Share] Lỗi tự động tải lên Facebook:", shareErr);
+        return {
+            success: false,
+            uploadedCount,
+            mediaKind,
+            pastedCaption,
+            error: shareErr?.message || String(shareErr),
+        };
+    } finally {
+        try {
+            fbWc.debugger.removeListener("message", onDebuggerMessage);
+        } catch (_) {}
+        try {
+            if (!fbWc.isDestroyed() && fbWc.debugger.isAttached()) {
+                await fbWc.debugger.sendCommand("Page.setInterceptFileChooserDialog", { enabled: false }).catch(() => {});
+                if (attachedHere) {
+                    fbWc.debugger.detach();
+                }
+            }
+        } catch (_) {}
+    }
+});
+
+let activeFacebookCrawlId = null;
+
+function findFacebookWebContents(targetUrl, uniqueID, useWebview) {
+    const allWc = electronWebContents.getAllWebContents().filter((wc) => {
+        if (!wc || wc.isDestroyed()) return false;
+        if (mainWindow && !mainWindow.isDestroyed() && wc.id === mainWindow.webContents.id) return false;
+        const u = (wc.getURL() || "").toLowerCase();
+        if (!u || u.startsWith("devtools://")) return false;
+        return u.includes("facebook.com") || u.includes("fb.com");
+    });
+
+    if (allWc.length === 0) return null;
+
+    if (uniqueID) {
+        const byUnique = allWc.find((wc) => (wc.getURL() || "").includes(`uniqueID=${uniqueID}`));
+        if (byUnique) return byUnique;
+    }
+
+    const webviews = allWc.filter((wc) => typeof wc.getType === "function" && wc.getType() === "webview");
+    const pool = useWebview && webviews.length > 0 ? webviews : allWc;
+
+    if (targetUrl) {
+        try {
+            const wantPath = new URL(targetUrl).pathname.replace(/\/+$/, "");
+            if (wantPath) {
+                const exactPath = pool.find((wc) => {
+                    try {
+                        return new URL(wc.getURL()).pathname.replace(/\/+$/, "") === wantPath;
+                    } catch (_) {
+                        return false;
+                    }
+                });
+                if (exactPath) return exactPath;
+            }
+        } catch (_) {}
+    }
+
+    return pool[pool.length - 1] || null;
+}
+
+function foldVietnameseText(str) {
+    return String(str || "")
+        .toLowerCase()
+        .normalize("NFD")
+        .replace(/[\u0300-\u036f]/g, "")
+        .replace(/đ/g, "d")
+        .replace(/\s+/g, " ")
+        .trim();
+}
+
+function splitFilterTerms(raw) {
+    if (!raw || typeof raw !== "string") return [];
+    return raw
+        .split(/[,;|]|\b(?:hoặc|hay|or)\b/i)
+        .map((s) =>
+            s
+                .replace(/^["'“”`]+|["'“”`]+$/g, "")
+                .replace(/^(?:trang|page|fanpage|nhóm|group|kênh|tác\s+giả|chủ\s+đề|từ\s+khóa)\s+/i, "")
+                .trim()
+        )
+        .filter((s) => s.length >= 2);
+}
+
+function parseFacebookCrawlFilter(rawQuery, providedSpec) {
+    const cleanSpec = (spec) => {
+        const authorKeywords = Array.isArray(spec?.authorKeywords)
+            ? [...new Set(spec.authorKeywords.map((x) => String(x || "").trim()).filter((x) => x.length >= 2))]
+            : [];
+        const includeKeywords = Array.isArray(spec?.includeKeywords)
+            ? [...new Set(spec.includeKeywords.map((x) => String(x || "").trim()).filter((x) => x.length >= 2))]
+            : [];
+        const excludeKeywords = Array.isArray(spec?.excludeKeywords)
+            ? [...new Set(spec.excludeKeywords.map((x) => String(x || "").trim()).filter((x) => x.length >= 2))]
+            : [];
+        const mediaType = spec?.mediaType === "video" || spec?.mediaType === "image" ? spec.mediaType : "any";
+        const active =
+            authorKeywords.length > 0 ||
+            includeKeywords.length > 0 ||
+            excludeKeywords.length > 0 ||
+            mediaType !== "any";
+        return { raw: String(rawQuery || "").trim(), authorKeywords, includeKeywords, excludeKeywords, mediaType, active };
+    };
+
+    if (providedSpec && typeof providedSpec === "object") {
+        const cleaned = cleanSpec(providedSpec);
+        if (cleaned.active) return cleaned;
+    }
+
+    const raw = String(rawQuery || "").trim();
+    if (!raw) {
+        return { raw: "", authorKeywords: [], includeKeywords: [], excludeKeywords: [], mediaType: "any", active: false };
+    }
+
+    let work = raw;
+    let mediaType = "any";
+    if (/(?:chỉ\s*lấy\s*(?:tất\s*cả\s*)?(?:những\s*|các\s*)?(?:video|reel)|có\s*video|chỉ\s*video|chỉ\s*reel|only\s*video)/i.test(work)) {
+        mediaType = "video";
+    } else if (/(?:chỉ\s*lấy\s*(?:tất\s*cả\s*)?(?:những\s*|các\s*)?(?:hình\s*)?ảnh|có\s*(?:hình\s*)?ảnh|chỉ\s*(?:hình\s*)?ảnh|only\s*(?:image|photo))/i.test(work)) {
+        mediaType = "image";
+    }
+
+    let excludeKeywords = [];
+    const exclMatch = work.match(/(?:^|[,;\s])(?:trừ|không\s+lấy|ko\s+lấy|bỏ\s+qua|loại\s+bỏ|loại\s+trừ|ngoại\s+trừ|exclude|without)\s+(.+)$/i);
+    if (exclMatch) {
+        excludeKeywords = splitFilterTerms(exclMatch[1]);
+        work = work.slice(0, exclMatch.index).trim();
+    }
+
+    let authorKeywords = [];
+    let includeKeywords = [];
+
+    const stripFillerPhrases = (text) => {
+        const fillerRe = /(?:^|[\s,;.:!?()\-/]+)(?:chỉ\s*lấy|chỉ|lấy|lọc|tất\s*cả|những|các|bài\s*viết|bài\s*đăng|bài|posts?|videos?|reels?|hình\s*ảnh|ảnh|có|chứa|về|liên\s*quan\s*đến|liên\s*quan|chủ\s*đề|từ\s*khóa|only|all|get|filter|about|containing|with)(?=$|[\s,;.:!?()\-/]+)/gi;
+        let out = ` ${text} `;
+        let prev = "";
+        while (out !== prev) {
+            prev = out;
+            out = out.replace(fillerRe, " ");
+        }
+        return out.replace(/\s+/g, " ").trim();
+    };
+
+    const authorMatch = work.match(/(?:^|[\s,;])(?:của|từ\s+(?:trang|page|fanpage|nhóm|group|kênh)?|bởi|page|fanpage|tác\s+giả|from|by)\s+(.+)$/i);
+    if (authorMatch && authorMatch[1].trim()) {
+        authorKeywords = splitFilterTerms(authorMatch[1]);
+        const beforeAuthor = work.slice(0, authorMatch.index).trim();
+        const cleanedBefore = stripFillerPhrases(beforeAuthor);
+        if (cleanedBefore.length >= 2) {
+            includeKeywords = splitFilterTerms(cleanedBefore);
+        }
+    } else {
+        const cleanedWork = stripFillerPhrases(work);
+        includeKeywords = splitFilterTerms(cleanedWork);
+    }
+
+    return cleanSpec({ authorKeywords, includeKeywords, excludeKeywords, mediaType });
+}
+
+function matchesFacebookCrawlFilter(post, filterSpec) {
+    if (!filterSpec || !filterSpec.active) return true;
+
+    if (filterSpec.mediaType === "video") {
+        const hasVid = Boolean(post.hasVideo || post.videoDirectUrl || post.videoUrl || post.videoId);
+        if (!hasVid) return false;
+    } else if (filterSpec.mediaType === "image") {
+        if (!Array.isArray(post.images) || post.images.length === 0) return false;
+    }
+
+    const authorName = post.author && post.author.name && post.author.name !== "N/A" ? post.author.name : "";
+    const authorLink = post.author && post.author.link ? post.author.link : "";
+    const hrefJoined = Array.isArray(post.href) ? post.href.join(" ") : "";
+
+    const authorHaystack = foldVietnameseText([authorName, authorLink, hrefJoined].filter(Boolean).join(" "));
+    const fullHaystack = foldVietnameseText([authorName, authorLink, post.text || "", hrefJoined].filter(Boolean).join(" "));
+
+    const termMatches = (haystack, term) => {
+        const t = foldVietnameseText(term);
+        if (!t) return false;
+        return haystack.includes(t);
+    };
+
+    if (filterSpec.excludeKeywords.length > 0) {
+        if (filterSpec.excludeKeywords.some((kw) => termMatches(fullHaystack, kw))) {
+            return false;
+        }
+    }
+
+    if (filterSpec.authorKeywords.length > 0) {
+        const searchPool = authorName || authorLink ? authorHaystack : fullHaystack;
+        if (!filterSpec.authorKeywords.some((kw) => termMatches(searchPool, kw))) {
+            return false;
+        }
+    }
+
+    if (filterSpec.includeKeywords.length > 0) {
+        if (!filterSpec.includeKeywords.some((kw) => termMatches(fullHaystack, kw))) {
+            return false;
+        }
+    }
+
+    return true;
 }
 
 async function facebookCrawl(args) {
     const {
-        uniqueID, facegroup, maxPosts,
+        url: requestedUrl,
+        uniqueID, facegroup, maxPosts = 20,
         storySelector, postContainerSelector, profileNameSelector,
-        seeMoreSelector, seeMoreText
+        seeMoreSelector, seeMoreText,
+        filterQuery = "", filterSpec: providedFilterSpec = null
     } = args;
 
-    let browser = null;
+    const crawlId = uniqueID || createUniqueID();
+    activeFacebookCrawlId = crawlId;
+    const isCancelled = () => activeFacebookCrawlId !== crawlId;
+    const activeFilter = parseFacebookCrawlFilter(filterQuery, providedFilterSpec);
+
     let allPosts = [];
     let seenIds = new Set();
+    let skippedByFilter = 0;
     let count = 0;
 
     try {
-        sendToRenderer("tools-log", "[FB-Crawl] 🚀 Khởi động trình quét...");
+        sendToRenderer("tools-log", "[FB-Crawl] Khởi động trình quét Facebook trực tiếp trên WebContents...");
+        if (activeFilter.active) {
+            const parts = [];
+            if (activeFilter.authorKeywords.length) parts.push(`tác giả/page: [${activeFilter.authorKeywords.join(", ")}]`);
+            if (activeFilter.includeKeywords.length) parts.push(`từ khóa: [${activeFilter.includeKeywords.join(", ")}]`);
+            if (activeFilter.excludeKeywords.length) parts.push(`loại trừ: [${activeFilter.excludeKeywords.join(", ")}]`);
+            if (activeFilter.mediaType !== "any") parts.push(`loại media: ${activeFilter.mediaType}`);
+            sendToRenderer("tools-log", `[FB-Crawl] Áp dụng bộ lọc "${activeFilter.raw}" -> ${parts.join(" | ")}`);
+        }
 
-        const res = await fetch(`http://localhost:${REMOTE_DEBUG_PORT}/json/version`);
-        const json = await res.json();
-        browser = await puppeteer.connect({
-            browserWSEndpoint: json.webSocketDebuggerUrl,
-            defaultViewport: null,
-        });
-
-        let facebookPage = null;
-        let retries = 15;
-        while (retries > 0 && !facebookPage) {
-            const targets = await browser.targets();
-            const target = targets.find((t) => t.url().includes(`uniqueID=${uniqueID}`) || (args.useWebview && t.url().includes('facebook.com')));
-
-            if (target) {
-                facebookPage = await target.page();
-            }
-
-            if (facebookPage) break;
-
-            sendToRenderer("tools-log", `�?� �?ang đợi tab Facebook mở... (${retries}s)`);
-            await new Promise(r => setTimeout(r, 2000));
+        let fbWc = null;
+        let retries = 20;
+        while (retries > 0 && !fbWc && !isCancelled()) {
+            fbWc = findFacebookWebContents(requestedUrl, uniqueID, args.useWebview);
+            if (fbWc) break;
+            sendToRenderer("tools-log", `[FB-Crawl] Đang đợi tab Facebook mở... (${retries}s)`);
+            await new Promise((r) => setTimeout(r, 1000));
             retries--;
         }
 
-        if (!facebookPage) {
-            sendToRenderer("tools-log", "�?� Không tìm thấy tab Facebook.");
+        if (isCancelled()) {
+            sendToRenderer("tools-response", {
+                action: "facebook-crawl",
+                success: true,
+                posts: allPosts,
+            });
             return;
         }
 
-        try {
-            await facebookPage.bringToFront();
-        } catch (e) {
-            // Có thể b�? qua nếu là webview không hỗ trợ bringToFront
+        if (!fbWc || fbWc.isDestroyed()) {
+            const errMsg = "Không tìm thấy tab/webview Facebook đang mở trong Web Tools.";
+            sendToRenderer("tools-log", `[FB-Crawl] Lỗi: ${errMsg}`);
+            sendToRenderer("tools-response", {
+                action: "facebook-crawl",
+                success: false,
+                error: errMsg,
+                posts: [],
+            });
+            return;
         }
+
+        // Nếu webview đang ở trang Facebook khác với URL yêu cầu (ví dụ đang ở Group nhưng muốn quét trang chủ hoặc ngược lại), điều hướng đúng URL
+        if (requestedUrl) {
+            try {
+                const currentParsed = new URL(fbWc.getURL());
+                const wantedParsed = new URL(requestedUrl);
+                const curPath = currentParsed.pathname.replace(/\/+$/, "");
+                const wantPath = wantedParsed.pathname.replace(/\/+$/, "");
+                if (curPath !== wantPath) {
+                    sendToRenderer("tools-log", `[FB-Crawl] Đang chuyển webview tới: ${requestedUrl}`);
+                    await fbWc.loadURL(requestedUrl);
+                }
+            } catch (_) {}
+        }
+
+        // Đợi trang tải hoàn tất (tối đa 15s)
+        let loadWait = 30;
+        while (loadWait > 0 && !fbWc.isDestroyed() && fbWc.isLoading() && !isCancelled()) {
+            await new Promise((r) => setTimeout(r, 500));
+            loadWait--;
+        }
+        await new Promise((r) => setTimeout(r, 1500));
 
         let noNewPostLoops = 0;
         let previousPostCount = 0;
+        let previousSeenRawCount = 0;
+        let scrollsWithoutMatch = 0;
 
-        while (allPosts.length < maxPosts && count < 1000) {
+        while (allPosts.length < maxPosts && count < 1000 && !isCancelled()) {
             count++;
-            // If using targetWindow and it's closed, stop. But for webview, targetWindow might be null, so check !useWebview.
+            if (fbWc.isDestroyed()) break;
             if (!args.useWebview && (!targetWindow || targetWindow.isDestroyed())) break;
 
-            await facebookPage.evaluate(() => window.scrollBy(0, 2000));
-            await new Promise(r => setTimeout(r, 3000));
+            // Lượt đầu (count === 1) lấy ngay các bài đang hiển thị trên đầu trang; từ lượt 2 mới cuộn xuống
+            if (count > 1) {
+                await fbWc.executeJavaScript(`
+                    (() => {
+                        const prevY = window.scrollY;
+                        window.scrollBy({ top: 1800, behavior: 'smooth' });
+                        if (window.scrollY === prevY && document.scrollingElement) {
+                            document.scrollingElement.scrollTop += 1800;
+                        }
+                        return window.scrollY;
+                    })();
+                `, true).catch(() => {});
+                await new Promise((r) => setTimeout(r, 2500));
+            }
 
-            // Click Xem thêm
-            await facebookPage.evaluate(async (sel, txt) => {
-                const btns = Array.from(document.querySelectorAll(sel));
-                for (const btn of btns) {
-                    if (btn.innerText.includes(txt)) {
-                        btn.scrollIntoView();
-                        btn.click();
-                        await new Promise(r => setTimeout(r, 1000));
+            if (isCancelled() || fbWc.isDestroyed()) break;
+
+            // Bấm nút "Xem thêm" / "See more" trên nội dung bài viết (tránh bấm nhầm "Xem thêm bình luận")
+            const safeSeeMoreText = JSON.stringify(seeMoreText || "Xem thêm");
+            const safeSeeMoreSel = JSON.stringify(
+                seeMoreSelector || 'div[data-ad-rendering-role="story_message"] div[role="button"], div[role="article"] div[role="button"]'
+            );
+            await fbWc.executeJavaScript(`
+                (async () => {
+                    const targetText = (${safeSeeMoreText}).toLowerCase();
+                    const selector = ${safeSeeMoreSel};
+                    const btns = Array.from(document.querySelectorAll(selector));
+                    let clicked = 0;
+                    for (const btn of btns) {
+                        const t = (btn.innerText || "").trim().toLowerCase();
+                        if (t === targetText || t === "see more") {
+                            try {
+                                btn.scrollIntoView({ block: "center" });
+                                btn.click();
+                                clicked++;
+                                await new Promise(r => setTimeout(r, 350));
+                            } catch (_) {}
+                        }
+                        if (clicked >= 8) break;
                     }
-                }
-            }, seeMoreSelector, seeMoreText).catch(() => { });
+                    return clicked;
+                })();
+            `, true).catch(() => {});
 
-            await new Promise(r => setTimeout(r, 1500));
+            await new Promise((r) => setTimeout(r, 1000));
+            if (isCancelled() || fbWc.isDestroyed()) break;
 
-            const html = await facebookPage.content();
+            // Trích xuất metadata video/link sống từ React Fiber & thẻ <video> rồi gắn vào DOM trước khi lấy outerHTML
+            const html = await fbWc.executeJavaScript(`
+                (() => {
+                    const isCommentEl = (el) => {
+                        const aria = (el.getAttribute("aria-label") || "").toLowerCase();
+                        if (/(bình luận|comment|trả lời|reply)/i.test(aria)) return true;
+                        let p = el.parentElement;
+                        while (p) {
+                            if (p.getAttribute && p.getAttribute("role") === "article") return true;
+                            p = p.parentElement;
+                        }
+                        return false;
+                    };
+
+                    const normalizeFbUrl = (u) => {
+                        if (!u || typeof u !== "string") return "";
+                        const s = u.trim();
+                        if (!s || s === "#" || s.startsWith("blob:") || s.startsWith("javascript:")) return "";
+                        if (s.startsWith("http://") || s.startsWith("https://")) return s;
+                        if (s.startsWith("/")) return "https://www.facebook.com" + s;
+                        return "";
+                    };
+
+                    const parseCanonicalVideoUrl = (raw) => {
+                        let u = normalizeFbUrl(raw);
+                        if (!u) return null;
+                        if (/%2F(?:watch|reel|videos)/i.test(u) || /v%3D\\d{6,25}/i.test(u)) {
+                            try { u = decodeURIComponent(u); } catch (_) {}
+                        }
+                        if (u.includes("/hashtag/")) return null;
+                        const reelM = u.match(/\\/reels?\\/(\\d{6,25})/i);
+                        if (reelM) return { url: "https://www.facebook.com/reel/" + reelM[1], id: reelM[1], isReel: true };
+                        const watchM = u.match(/\\/watch\\/?\\?[^#]*\\bv=(\\d{6,25})/i);
+                        if (watchM) return { url: "https://www.facebook.com/watch/?v=" + watchM[1], id: watchM[1], isReel: false };
+                        const vPhpM = u.match(/\\/video\\.php\\?[^#]*\\bv=(\\d{6,25})/i);
+                        if (vPhpM) return { url: "https://www.facebook.com/watch/?v=" + vPhpM[1], id: vPhpM[1], isReel: false };
+                        const vidsM = u.match(/\\/videos\\/(?:[^/?#]+\\/)*?(?:vb\\.\\d+\\/)?(\\d{6,25})(?:[/?#]|$)/i);
+                        if (vidsM) return { url: "https://www.facebook.com/watch/?v=" + vidsM[1], id: vidsM[1], isReel: false };
+                        const shareRM = u.match(/\\/share\\/r\\/([a-zA-Z0-9_-]+)/i);
+                        if (shareRM) return { url: "https://www.facebook.com/share/r/" + shareRM[1] + "/", id: "", isReel: true };
+                        const shareVM = u.match(/\\/share\\/v\\/([a-zA-Z0-9_-]+)/i);
+                        if (shareVM) return { url: "https://www.facebook.com/share/v/" + shareVM[1] + "/", id: "", isReel: false };
+                        const fbwM = u.match(/https?:\\/\\/(?:www\\.)?fb\\.watch\\/([a-zA-Z0-9_-]+)/i);
+                        if (fbwM) return { url: "https://fb.watch/" + fbwM[1] + "/", id: "", isReel: false };
+                        return null;
+                    };
+
+                    const inspectFiberMedia = (startElements) => {
+                        const info = {
+                            directMp4Hd: "",
+                            directMp4Sd: "",
+                            videoPageUrl: "",
+                            postPermalink: "",
+                            posterUrl: "",
+                            videoId: "",
+                            isReel: false,
+                        };
+                        const visited = new WeakSet();
+                        let totalInspected = 0;
+                        const MAX_TOTAL = 4500;
+                        const MAX_PER_HOP = 140;
+                        const SKIP_KEYS = new Set([
+                            "children", "_owner", "stateNode", "return", "sibling", "alternate",
+                            "ref", "style", "xstyle", "className", "trackingNodes", "impressionLogging",
+                            "__proto__", "window", "document", "ownerDocument", "parentNode", "parentElement",
+                            "nextSibling", "previousSibling", "firstChild", "lastChild"
+                        ]);
+
+                        const recordVideoId = (val, forceReel) => {
+                            if (val === null || val === undefined) return;
+                            const s = String(val).trim();
+                            if (/^\\d{6,25}$/.test(s)) {
+                                if (!info.videoId) info.videoId = s;
+                                if (forceReel) info.isReel = true;
+                            }
+                        };
+
+                        const scanObj = (obj, depth, hopCounter) => {
+                            if (!obj || typeof obj !== "object" || depth > 7 || totalInspected > MAX_TOTAL || hopCounter.n > MAX_PER_HOP) return;
+                            if (typeof Node !== "undefined" && obj instanceof Node) return;
+                            if (visited.has(obj)) return;
+                            visited.add(obj);
+                            totalInspected++;
+                            hopCounter.n++;
+
+                            if (Array.isArray(obj)) {
+                                for (let i = 0; i < Math.min(obj.length, 20); i++) {
+                                    scanObj(obj[i], depth + 1, hopCounter);
+                                }
+                                return;
+                            }
+
+                            const pickStr = (k) => (typeof obj[k] === "string" ? obj[k].trim() : "");
+
+                            // Direct MP4 URLs (hỗ trợ cả Comet mới progressive_urls và legacy fields)
+                            if (!info.directMp4Hd) {
+                                const hd = pickStr("browser_native_hd_url") || pickStr("playable_url_quality_hd") || pickStr("hd_src_no_ratelimit") || pickStr("hd_src");
+                                if (hd && hd.startsWith("http")) info.directMp4Hd = hd;
+                            }
+                            if (!info.directMp4Sd) {
+                                const sd = pickStr("browser_native_sd_url") || pickStr("playable_url") || pickStr("sd_src_no_ratelimit") || pickStr("sd_src");
+                                if (sd && sd.startsWith("http")) info.directMp4Sd = sd;
+                            }
+                            const progUrl = pickStr("progressive_url");
+                            if (progUrl && progUrl.startsWith("http")) {
+                                const q = String((obj.metadata && obj.metadata.quality) || obj.quality || "").toUpperCase();
+                                if (q === "HD" && !info.directMp4Hd) info.directMp4Hd = progUrl;
+                                else if (!info.directMp4Sd) info.directMp4Sd = progUrl;
+                            }
+
+                            // Poster / thumbnail
+                            if (!info.posterUrl) {
+                                const thumb =
+                                    (obj.preferred_thumbnail && obj.preferred_thumbnail.image && obj.preferred_thumbnail.image.uri) ||
+                                    (obj.thumbnailImage && obj.thumbnailImage.uri) ||
+                                    pickStr("video_thumbnail_url");
+                                if (typeof thumb === "string" && thumb.startsWith("http")) {
+                                    info.posterUrl = thumb;
+                                }
+                            }
+
+                            // Controller getter (Facebook Comet VideoPlayerController.getVideoID())
+                            if (!info.videoId && typeof obj.getVideoID === "function") {
+                                try {
+                                    recordVideoId(obj.getVideoID(), false);
+                                } catch (_) {}
+                            }
+
+                            // Reel / Short-form flags
+                            const typeName = String(obj.__typename || "");
+                            if (
+                                /reel|short_form/i.test(typeName) ||
+                                obj.is_reel === true ||
+                                obj.isReel === true ||
+                                obj.is_short_form_video === true ||
+                                !!obj.short_form_video_context
+                            ) {
+                                info.isReel = true;
+                            }
+
+                            // Video ID trực tiếp từ mọi tên khóa Comet / Relay
+                            const reelIdVal = pickStr("reel_id") || pickStr("reelID") || pickStr("reelId");
+                            if (reelIdVal) recordVideoId(reelIdVal, true);
+
+                            for (const idKey of ["videoID", "video_id", "videoId", "targetVideoID", "video_fbid", "videoFbid", "story_video_id"]) {
+                                const v = obj[idKey];
+                                if (typeof v === "string" || typeof v === "number") {
+                                    recordVideoId(v, false);
+                                }
+                            }
+
+                            // Video ID trên đối tượng Video / Relay fragment có trường id
+                            if (
+                                !info.videoId &&
+                                (typeof obj.id === "string" || typeof obj.id === "number") &&
+                                /^\\d{6,25}$/.test(String(obj.id)) &&
+                                (
+                                    /video|reel/i.test(typeName) ||
+                                    obj.playable_url ||
+                                    obj.playable_url_quality_hd ||
+                                    obj.browser_native_sd_url ||
+                                    obj.browser_native_hd_url ||
+                                    obj.videoDeliveryResponseFragment ||
+                                    obj.videoDeliveryLegacyFields ||
+                                    obj.dash_manifest ||
+                                    obj.dash_manifest_xml_string ||
+                                    obj.playable_duration_in_ms !== undefined ||
+                                    obj.is_playable !== undefined ||
+                                    obj.is_video_broadcast !== undefined ||
+                                    obj.preferred_thumbnail ||
+                                    obj.short_form_video_context
+                                )
+                            ) {
+                                recordVideoId(obj.id, /reel|short_form/i.test(typeName) || !!obj.short_form_video_context);
+                            }
+
+                            // Permalink / video URL (chỉ nhận link video thật: /reel/<id>, /watch/?v=<id>, /videos/<id>, fb.watch/<slug>)
+                            for (const key of ["permalink_url", "shareable_url", "wwwURL", "canonical_url", "watch_url", "video_url", "url", "href"]) {
+                                const raw = pickStr(key);
+                                if (!raw) continue;
+                                const parsedVid = parseCanonicalVideoUrl(raw);
+                                if (parsedVid) {
+                                    if (!info.videoPageUrl || (parsedVid.isReel && !/\\/reel\\//i.test(info.videoPageUrl))) {
+                                        info.videoPageUrl = parsedVid.url;
+                                    }
+                                    if (parsedVid.id) recordVideoId(parsedVid.id, parsedVid.isReel);
+                                    if (parsedVid.isReel) info.isReel = true;
+                                } else {
+                                    const u = normalizeFbUrl(raw);
+                                    if (u && !u.includes("/hashtag/") && !info.postPermalink && /(\\/posts\\/|\\/permalink\\/|\\/groups\\/[^/]+\\/posts\\/|story_fbid=|pfbid)/i.test(u)) {
+                                        info.postPermalink = u;
+                                    }
+                                }
+                            }
+
+                            const keys = Object.keys(obj);
+                            for (let i = 0; i < Math.min(keys.length, 48); i++) {
+                                const k = keys[i];
+                                if (SKIP_KEYS.has(k)) continue;
+                                let val;
+                                try { val = obj[k]; } catch (_) { continue; }
+                                if (val && typeof val === "object") {
+                                    scanObj(val, depth + 1, hopCounter);
+                                }
+                            }
+                        };
+
+                        for (const el of startElements) {
+                            if (!el || totalInspected > MAX_TOTAL) continue;
+                            if (info.videoPageUrl && info.directMp4Hd) break;
+
+                            // Kiểm tra data-video-id / data-ft trực tiếp trên DOM element
+                            try {
+                                if (el.getAttribute) {
+                                    const dVid = el.getAttribute("data-video-id");
+                                    if (dVid) recordVideoId(dVid, false);
+                                    const dFt = el.getAttribute("data-ft");
+                                    if (dFt && dFt.includes("video")) {
+                                        const mFt = dFt.match(/"(?:video_id|top_level_post_id|mf_story_key)"\\s*:\\s*"?(\\d{6,25})"?/);
+                                        if (mFt) recordVideoId(mFt[1], false);
+                                    }
+                                }
+                            } catch (_) {}
+
+                            const fiberKey = Object.keys(el).find((k) => k.startsWith("__reactFiber$") || k.startsWith("__reactInternalInstance$"));
+                            const propsKey = Object.keys(el).find((k) => k.startsWith("__reactProps$"));
+                            if (propsKey && el[propsKey]) {
+                                try { scanObj(el[propsKey], 0, { n: 0 }); } catch (_) {}
+                            }
+                            if (fiberKey && el[fiberKey]) {
+                                let node = el[fiberKey];
+                                let hops = 0;
+                                while (node && hops < 45 && totalInspected < MAX_TOTAL) {
+                                    if (info.videoPageUrl && info.directMp4Hd) break;
+                                    const hopCounter = { n: 0 };
+                                    try {
+                                        if (node.memoizedProps) scanObj(node.memoizedProps, 0, hopCounter);
+                                    } catch (_) {}
+                                    // Quét React 18 Hooks state (nơi Relay useFragment lưu object Video thật)
+                                    try {
+                                        let hook = node.memoizedState;
+                                        let hookCount = 0;
+                                        while (hook && hookCount < 25 && hopCounter.n <= MAX_PER_HOP) {
+                                            if (hook.memoizedState && typeof hook.memoizedState === "object") {
+                                                scanObj(hook.memoizedState, 0, hopCounter);
+                                            }
+                                            hook = hook.next;
+                                            hookCount++;
+                                        }
+                                    } catch (_) {}
+                                    node = node.return;
+                                    hops++;
+                                }
+                            }
+                        }
+
+                        // Luôn ưu tiên link chuẩn /reel/<id> hoặc /watch/?v=<id> khi đã có videoId
+                        if (info.videoId) {
+                            const canonicalById = info.isReel
+                                ? "https://www.facebook.com/reel/" + info.videoId
+                                : "https://www.facebook.com/watch/?v=" + info.videoId;
+                            if (!info.videoPageUrl || (info.isReel && !/\\/reel\\//i.test(info.videoPageUrl))) {
+                                info.videoPageUrl = canonicalById;
+                            }
+                        }
+                        return info;
+                    };
+
+                    const seen = new Set();
+                    const containers = [];
+                    document.querySelectorAll('div[role="article"], [data-pagelet^="FeedUnit"], div[aria-posinset]').forEach((el) => {
+                        if (seen.has(el) || isCommentEl(el)) return;
+                        seen.add(el);
+                        containers.push(el);
+                    });
+
+                    for (const container of containers) {
+                        try {
+                            const videos = Array.from(container.querySelectorAll("video")).filter((v) => {
+                                let p = v.parentElement;
+                                while (p && p !== container) {
+                                    if (p.getAttribute && p.getAttribute("role") === "article") return false;
+                                    p = p.parentElement;
+                                }
+                                return true;
+                            });
+
+                            const hasVideoEl = videos.length > 0;
+                            const videoLinkEl = Array.from(
+                                container.querySelectorAll('a[href*="/videos/"], a[href*="/watch"], a[href*="/reel"], a[href*="/share/v/"], a[href*="/share/r/"], a[href*="video.php"], a[href*="fb.watch"]')
+                            ).find((a) => !!parseCanonicalVideoUrl(a.getAttribute("href") || "")) || null;
+                            const videoTriggerEl = container.querySelector('[data-video-id], [aria-label*="video" i], [aria-label*="reel" i], [aria-label*="phát" i], [aria-label*="play" i]');
+                            const hasVideoHint = hasVideoEl || !!videoLinkEl;
+                            const hasRealPostLink = !!container.querySelector('a[href*="/posts/"], a[href*="/permalink/"], a[href*="story_fbid="], a[href*="pfbid"]');
+
+                            if (!hasVideoHint && hasRealPostLink && !videoTriggerEl) continue;
+
+                            const probes = [];
+                            if (videos[0]) {
+                                const p1 = videos[0].parentElement;
+                                const p2 = p1 && p1.parentElement;
+                                const p3 = p2 && p2.parentElement;
+                                probes.push(videos[0], p1, p2, p3);
+                            }
+                            if (videoLinkEl) probes.push(videoLinkEl);
+                            if (videoTriggerEl) probes.push(videoTriggerEl);
+                            probes.push(container);
+                            const fiberInfo = inspectFiberMedia(probes);
+
+                            let directMp4Url = fiberInfo.directMp4Hd || fiberInfo.directMp4Sd || "";
+                            let posterUrl = fiberInfo.posterUrl || "";
+                            if (videos[0]) {
+                                const vSrc = normalizeFbUrl(videos[0].currentSrc || videos[0].src || "");
+                                if (!directMp4Url && vSrc) directMp4Url = vSrc;
+                                const vPoster = normalizeFbUrl(videos[0].poster || "");
+                                if (!posterUrl && vPoster) posterUrl = vPoster;
+                            }
+                            if (!posterUrl && hasVideoEl && videos[0]) {
+                                const nearbyImg = (videos[0].closest("div") && videos[0].closest("div").querySelector('img[src*="scontent"]')) || null;
+                                if (nearbyImg && nearbyImg.src) posterUrl = nearbyImg.src;
+                            }
+
+                            const domParsed = videoLinkEl ? parseCanonicalVideoUrl(videoLinkEl.getAttribute("href") || "") : null;
+                            const resolvedVideoPageUrl =
+                                fiberInfo.videoPageUrl ||
+                                (domParsed ? domParsed.url : "") ||
+                                (fiberInfo.videoId ? (fiberInfo.isReel ? "https://www.facebook.com/reel/" + fiberInfo.videoId : "https://www.facebook.com/watch/?v=" + fiberInfo.videoId) : "");
+
+                            const payload = {
+                                hasVideo: hasVideoHint || !!directMp4Url || !!resolvedVideoPageUrl || !!fiberInfo.videoId,
+                                directMp4Url,
+                                videoPageUrl: resolvedVideoPageUrl,
+                                postPermalink: fiberInfo.postPermalink || "",
+                                posterUrl,
+                                videoId: fiberInfo.videoId || (domParsed ? domParsed.id : ""),
+                                isReel: !!(fiberInfo.isReel || (domParsed && domParsed.isReel)),
+                            };
+
+                            if (payload.hasVideo || payload.postPermalink || payload.videoPageUrl) {
+                                container.setAttribute("data-aitype-fb-media", JSON.stringify(payload));
+                            }
+                        } catch (_) {}
+                    }
+
+                    return document.documentElement.outerHTML;
+                })();
+            `, true);
             const matches = extractFacebookPostsFromHTML(
                 html,
                 facegroup,
@@ -1168,11 +2651,26 @@ async function facebookCrawl(args) {
             );
 
             for (const post of matches) {
-                const primaryUrl = post.href.find(u => u.includes('/posts/') || u.includes('/groups/')) || post.href[0];
-                const key = primaryUrl || post.text.substring(0, 100);
+                if (isCancelled()) break;
+                const primaryUrl =
+                    canonicalizeFacebookVideoUrl(post.videoUrl) ||
+                    cleanFacebookPostPermalink(post.videoUrl) ||
+                    post.href.map((u) => canonicalizeFacebookVideoUrl(u)).find(Boolean) ||
+                    post.href.map((u) => cleanFacebookPostPermalink(u)).find(Boolean) ||
+                    "";
+                const key = primaryUrl ||
+                    (post.videoId ? `fb_video_${post.videoId}` : "") ||
+                    (post.text ? `${post.author.name}::${post.text.substring(0, 120)}` : "") ||
+                    (post.images[0] || post.video || "");
 
                 if (key && !seenIds.has(key)) {
                     seenIds.add(key);
+
+                    // Kiểm tra bộ lọc TRƯỚC khi tải ảnh/video để tiết kiệm thời gian & băng thông
+                    if (activeFilter.active && !matchesFacebookCrawlFilter(post, activeFilter)) {
+                        skippedByFilter++;
+                        continue;
+                    }
 
                     const dataPath = path.join(os.homedir(), "Documents", "ai.type", "data", "facebook");
                     const newImages = [];
@@ -1180,16 +2678,66 @@ async function facebookCrawl(args) {
                         try {
                             const newImg = await downloadFacebookImage(img, dataPath);
                             newImages.push(newImg);
-                        } catch(e) {
+                        } catch (_) {
                             newImages.push(img);
                         }
                     }
                     post.images = newImages;
 
-                    allPosts.push(post);
-                    sendToRenderer("tools-log", `[FB-Crawl] ✅ �?ã lấy: ${post.author.name} (${post.images.length} ảnh)`);
+                    // Tải poster video về cục bộ (nếu có)
+                    if (post.videoPoster && /^https?:\/\//i.test(post.videoPoster)) {
+                        try {
+                            post.videoPoster = await downloadFacebookImage(post.videoPoster, dataPath);
+                        } catch (_) {}
+                    }
 
-                    // Phát luồng trực tiếp v�? frontend
+                    // Tự động tải video về máy; nếu không tải được thì giữ nguyên link video chuẩn (watch/?v= hoặc reel/)
+                    let videoLog = "";
+                    if (post.hasVideo || post.videoDirectUrl || post.videoUrl || post.videoId) {
+                        const targetVideoLink =
+                            canonicalizeFacebookVideoUrl(post.videoUrl) ||
+                            (post.videoId
+                                ? (post.isReel
+                                    ? `https://www.facebook.com/reel/${post.videoId}`
+                                    : `https://www.facebook.com/watch/?v=${post.videoId}`)
+                                : null) ||
+                            cleanFacebookPostPermalink(post.videoUrl) ||
+                            cleanFacebookPostPermalink(primaryUrl) ||
+                            null;
+                        sendToRenderer("tools-log", `[FB-Crawl] Đang tải video bài viết của ${post.author.name}${targetVideoLink ? ` (${targetVideoLink})` : ""}...`);
+                        const dlRes = await downloadFacebookVideo({
+                            directMp4Url: post.videoDirectUrl,
+                            videoPageUrl: targetVideoLink,
+                            videoId: post.videoId,
+                            destDir: dataPath,
+                            fbWc,
+                            isCancelled,
+                        });
+                        if (dlRes && dlRes.localUrl) {
+                            post.videoLocal = dlRes.localUrl;
+                            post.video = dlRes.localUrl;
+                            post.videoUrl = targetVideoLink;
+                            videoLog = ", đã tải video MP4";
+                            // Lưu kèm local MP4 URL vào cuối post.href để không bị mất khi tải lại từ API cũ
+                            if (!post.href.includes(dlRes.localUrl)) {
+                                post.href = [...post.href, dlRes.localUrl];
+                            }
+                        } else {
+                            post.videoLocal = null;
+                            post.videoUrl = targetVideoLink;
+                            post.video = targetVideoLink;
+                            videoLog = targetVideoLink ? `, giữ link video (${targetVideoLink})` : ", video không có link";
+                        }
+                        if (targetVideoLink && !post.href.includes(targetVideoLink)) {
+                            post.href = [targetVideoLink, ...post.href];
+                        }
+                    }
+                    delete post.videoDirectUrl;
+
+                    allPosts.push(post);
+                    sendToRenderer("tools-log", `[FB-Crawl] Đã lấy (${allPosts.length}/${maxPosts}): ${post.author.name} (${post.images.length} ảnh${videoLog})`);
+
+                    // Phát luồng trực tiếp về frontend
                     sendToRenderer("tools-response", {
                         action: "facebook-crawl-stream",
                         success: true,
@@ -1199,37 +2747,64 @@ async function facebookCrawl(args) {
                 if (allPosts.length >= maxPosts) break;
             }
 
-            // Kiểm tra tiến độ để tránh vòng lặp vô hạn
+            // Kiểm tra tiến độ để tránh vòng lặp vô hạn (khi có bộ lọc, cho phép cuộn sâu hơn nếu trang vẫn còn nạp bài mới)
+            const hasNewRawPosts = seenIds.size > previousSeenRawCount;
+            previousSeenRawCount = seenIds.size;
+
             if (allPosts.length === previousPostCount) {
-                noNewPostLoops++;
+                scrollsWithoutMatch++;
+                if (!activeFilter.active || !hasNewRawPosts) {
+                    noNewPostLoops++;
+                } else {
+                    noNewPostLoops = 0;
+                    sendToRenderer(
+                        "tools-log",
+                        `[FB-Crawl] Đang cuộn lọc "${activeFilter.raw}": đã khớp ${allPosts.length}/${maxPosts}, bỏ qua ${skippedByFilter} bài không khớp...`
+                    );
+                }
             } else {
                 noNewPostLoops = 0;
+                scrollsWithoutMatch = 0;
             }
             previousPostCount = allPosts.length;
 
-            if (noNewPostLoops >= 5) {
-                sendToRenderer("tools-log", `[FB-Crawl] ⚠�? Không tìm thấy bài đăng mới sau nhi�?u lần cuộn. Dừng quét tại ${allPosts.length} bài.`);
+            const maxNoMatchScrolls = activeFilter.active ? 28 : 6;
+            if (noNewPostLoops >= 6 || scrollsWithoutMatch >= maxNoMatchScrolls) {
+                sendToRenderer(
+                    "tools-log",
+                    `[FB-Crawl] Dừng quét tại ${allPosts.length} bài${activeFilter.active ? ` (đã lọc bỏ ${skippedByFilter} bài không khớp)` : ""}.`
+                );
                 break;
             }
-
-            if (allPosts.length >= maxPosts) break;
         }
 
         sendToRenderer("tools-response", {
             action: "facebook-crawl",
             success: true,
             posts: allPosts.slice(0, maxPosts),
+            skippedByFilter,
+            filterQuery: activeFilter.raw,
         });
 
-        if (browser) await browser.disconnect();
         if (!args.useWebview && targetWindow && !targetWindow.isDestroyed()) {
             targetWindow.close();
         }
     } catch (err) {
-        sendToRenderer("tools-log", `�?� Lỗi: ${err.message}`);
-        if (browser) await browser.disconnect();
+        sendToRenderer("tools-log", `[FB-Crawl] Lỗi: ${err.message}`);
+        sendToRenderer("tools-response", {
+            action: "facebook-crawl",
+            success: false,
+            error: err.message,
+            posts: allPosts,
+        });
+    } finally {
+        if (activeFacebookCrawlId === crawlId) {
+            activeFacebookCrawlId = null;
+        }
     }
 }
+
+ipcMain.handle("get-local-media-port", () => fallbackPort);
 
 // ==== FALLBACK SERVER ====
 function startFallbackServer() {
@@ -1251,6 +2826,28 @@ function startFallbackServer() {
             `[✓] Fallback server chạy tại http://localhost:${fallbackPort}`,
         );
     });
+
+    // Tự động chuyển hướng URL media cục bộ lưu giữa cổng Production (5454) và Dev (15454) về đúng cổng đang chạy
+    try {
+        const otherPort = fallbackPort === 15454 ? 5454 : 15454;
+        session.defaultSession.webRequest.onBeforeRequest(
+            {
+                urls: [
+                    `http://localhost:${otherPort}/data/*`,
+                    `http://127.0.0.1:${otherPort}/data/*`,
+                ],
+            },
+            (details, callback) => {
+                const redirected = details.url.replace(
+                    new RegExp(`^http://(localhost|127\\.0\\.0\\.1):${otherPort}/data/`, "i"),
+                    `http://localhost:${fallbackPort}/data/`
+                );
+                callback({ redirectURL: redirected });
+            }
+        );
+    } catch (e) {
+        console.warn("[Fallback] Không thể đăng ký chuyển hướng cổng media:", e?.message || e);
+    }
 
     server.on('error', (err) => {
         if (err.code === 'EADDRINUSE') {
@@ -8662,6 +10259,26 @@ app.whenReady().then(async () => {
                     getFacebookCookies(data.uniqueID, event);
                     break;
                 }
+                case "stop-facebook-crawl": {
+                    activeFacebookCrawlId = null;
+                    sendToRenderer("tools-log", "[FB-Crawl] Đã dừng phiên quét Facebook.");
+                    event.reply("tools-response", {
+                        success: true,
+                        action: "stop-facebook-crawl",
+                    });
+                    break;
+                }
+                case "close-all-windows": {
+                    activeFacebookCrawlId = null;
+                    if (targetWindow && !targetWindow.isDestroyed() && !targetWindow.isWebview) {
+                        try { targetWindow.close(); } catch (_) {}
+                    }
+                    event.reply("tools-response", {
+                        success: true,
+                        action: "close-all-windows",
+                    });
+                    break;
+                }
                 case "facebook-crawl": {
                     const uniqueID = data.uniqueID || createUniqueID();
                     const maxPosts = data.maxPosts || 3;
@@ -11002,10 +12619,40 @@ ipcMain.handle('list-documents-in-folder', async (event, folderPath) => {
     }
 });
 
+function resolveLocalMediaFilePath(inputPath) {
+    if (!inputPath || typeof inputPath !== 'string') return '';
+    const trimmed = inputPath.trim();
+    if (!trimmed) return '';
+    if (/^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?\/data\//i.test(trimmed)) {
+        try {
+            const parsed = new URL(trimmed);
+            const relPath = decodeURIComponent(parsed.pathname.replace(/^\/data\//i, ''));
+            const dataRoot = path.resolve(os.homedir(), 'Documents', 'ai.type', 'data');
+            const resolved = path.resolve(dataRoot, relPath);
+            if (resolved.startsWith(dataRoot + path.sep) || resolved === dataRoot) {
+                return resolved;
+            }
+        } catch (_) {
+            return '';
+        }
+        return '';
+    }
+    if (trimmed.startsWith('file://')) {
+        try {
+            const { fileURLToPath } = require('url');
+            return fileURLToPath(trimmed);
+        } catch (_) {
+            return '';
+        }
+    }
+    return trimmed;
+}
+
 ipcMain.handle('open-file-path', async (event, filePath) => {
     try {
-        if (filePath && fs.existsSync(filePath)) {
-            await shell.openPath(filePath);
+        const resolvedPath = resolveLocalMediaFilePath(filePath);
+        if (resolvedPath && fs.existsSync(resolvedPath)) {
+            await shell.openPath(resolvedPath);
             return true;
         }
         return false;
@@ -11017,8 +12664,9 @@ ipcMain.handle('open-file-path', async (event, filePath) => {
 
 ipcMain.handle('show-item-in-folder', async (event, filePath) => {
     try {
-        if (filePath && fs.existsSync(filePath)) {
-            shell.showItemInFolder(filePath);
+        const resolvedPath = resolveLocalMediaFilePath(filePath);
+        if (resolvedPath && fs.existsSync(resolvedPath)) {
+            shell.showItemInFolder(resolvedPath);
             return true;
         }
         return false;

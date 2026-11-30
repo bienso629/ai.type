@@ -262,11 +262,23 @@ function getArticlesDatabase(username) {
                 text TEXT,
                 images_json TEXT,
                 href_json TEXT,
+                video TEXT,
+                video_local TEXT,
+                video_url TEXT,
+                video_poster TEXT,
+                has_video INTEGER DEFAULT 0,
+                author_json TEXT,
                 username TEXT DEFAULT 'admin',
                 created_at TEXT,
                 updated_at TEXT
             )
         `);
+        dbInstance.run(`ALTER TABLE local_facebook_posts ADD COLUMN video TEXT`, () => {});
+        dbInstance.run(`ALTER TABLE local_facebook_posts ADD COLUMN video_local TEXT`, () => {});
+        dbInstance.run(`ALTER TABLE local_facebook_posts ADD COLUMN video_url TEXT`, () => {});
+        dbInstance.run(`ALTER TABLE local_facebook_posts ADD COLUMN video_poster TEXT`, () => {});
+        dbInstance.run(`ALTER TABLE local_facebook_posts ADD COLUMN has_video INTEGER DEFAULT 0`, () => {});
+        dbInstance.run(`ALTER TABLE local_facebook_posts ADD COLUMN author_json TEXT`, () => {});
         dbInstance.run(`CREATE INDEX IF NOT EXISTS idx_local_fb_posts_facegroup ON local_facebook_posts(facegroup)`);
         dbInstance.run(`CREATE INDEX IF NOT EXISTS idx_local_fb_posts_created_at ON local_facebook_posts(created_at)`);
 
@@ -4078,11 +4090,15 @@ function registerLocalArticlesHandlers() {
             const docs = rows.map(r => {
                 let parsedImages = [];
                 let parsedHref = [];
+                let parsedAuthor = null;
                 try {
                     if (r.images_json) parsedImages = JSON.parse(r.images_json);
                 } catch (e) {}
                 try {
                     if (r.href_json) parsedHref = JSON.parse(r.href_json);
+                } catch (e) {}
+                try {
+                    if (r.author_json) parsedAuthor = JSON.parse(r.author_json);
                 } catch (e) {}
 
                 return {
@@ -4094,6 +4110,12 @@ function registerLocalArticlesHandlers() {
                     text: r.text,
                     images: parsedImages,
                     href: parsedHref,
+                    video: r.video || r.video_local || r.video_url || null,
+                    videoLocal: r.video_local || null,
+                    videoUrl: r.video_url || null,
+                    videoPoster: r.video_poster || null,
+                    hasVideo: Boolean(r.has_video || r.video_local || r.video_url || r.video),
+                    author: parsedAuthor || undefined,
                     createdAt: r.created_at,
                     updatedAt: r.updated_at
                 };
@@ -4117,6 +4139,68 @@ function registerLocalArticlesHandlers() {
                 },
                 error: error.message
             };
+        }
+    });
+
+    /**
+     * Lưu bài viết Facebook (kèm ảnh/video đã tải cục bộ) vào SQLite local
+     */
+    ipcMain.handle('save-local-facebook-post', async (event, payload) => {
+        try {
+            const item = (payload && payload.data) || payload || {};
+            const targetUser = (payload && payload.username) || item.username || getActiveLocalUsername();
+            const db = getArticlesDatabase(targetUser);
+
+            const now = new Date().toISOString();
+            const uuidVal = Number(item.uuid) || Date.now();
+            const id = String(item._id || item.id || `fb_${uuidVal}_${Math.random().toString(36).slice(2, 7)}`);
+            const used = item.used ? Number(item.used) : 0;
+            const facegroup = item.facegroup ? String(item.facegroup) : '';
+            const text = item.text ? String(item.text) : '';
+            const imagesJson = JSON.stringify(Array.isArray(item.images) ? item.images : []);
+            const hrefJson = JSON.stringify(Array.isArray(item.href) ? item.href : []);
+            const video = item.video ? String(item.video) : null;
+            const videoLocal = item.videoLocal ? String(item.videoLocal) : null;
+            const videoUrl = item.videoUrl ? String(item.videoUrl) : null;
+            const videoPoster = item.videoPoster ? String(item.videoPoster) : null;
+            const hasVideo = item.hasVideo || videoLocal || videoUrl || video ? 1 : 0;
+            const authorJson = item.author ? JSON.stringify(item.author) : null;
+            const createdAt = item.createdAt || now;
+            const updatedAt = now;
+
+            await new Promise((resolve, reject) => {
+                db.run(
+                    `INSERT OR REPLACE INTO local_facebook_posts (
+                        id, uuid, used, facegroup, text, images_json, href_json,
+                        video, video_local, video_url, video_poster, has_video, author_json,
+                        username, created_at, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+                    [
+                        id, uuidVal, used, facegroup, text, imagesJson, hrefJson,
+                        video, videoLocal, videoUrl, videoPoster, hasVideo, authorJson,
+                        targetUser, createdAt, updatedAt
+                    ],
+                    (err) => {
+                        if (err) reject(err);
+                        else resolve();
+                    }
+                );
+            });
+
+            return {
+                success: true,
+                data: {
+                    ...item,
+                    _id: id,
+                    id,
+                    uuid: uuidVal,
+                    createdAt,
+                    updatedAt,
+                }
+            };
+        } catch (error) {
+            console.error('[save-local-facebook-post] Lỗi:', error);
+            return { success: false, error: error.message };
         }
     });
 
