@@ -14,10 +14,13 @@ import { MatStepperModule } from '@angular/material/stepper';
 import { MatTooltipModule } from '@angular/material/tooltip';
 import { MatMenuModule } from '@angular/material/menu';
 import { MatSelectModule } from '@angular/material/select';
+import { MatDialogModule } from '@angular/material/dialog';
+import { TextFieldModule } from '@angular/cdk/text-field';
 import { TimeagoModule } from 'ngx-timeago';
 import { SharedModule } from 'app/shared.module';
 import { AllTubeComponent } from 'app/modules/admin/content/all-tube/all-tube.component';
 import { ScanVideoLinkFormComponent } from 'app/modules/admin/content/all-tube/form/scan.component';
+import { EditYoutubeVideoDialogComponent } from 'app/modules/admin/content/all-tube/form/edit-youtube-video-dialog.component';
 
 const Routes: Route[] = [
     {
@@ -29,7 +32,8 @@ const Routes: Route[] = [
 @NgModule({
     declarations: [
         AllTubeComponent,
-        ScanVideoLinkFormComponent
+        ScanVideoLinkFormComponent,
+        EditYoutubeVideoDialogComponent
     ],
     imports: [
         TranslocoModule,
@@ -50,6 +54,8 @@ const Routes: Route[] = [
         MatTooltipModule,
         MatMenuModule,
         MatSelectModule,
+        MatDialogModule,
+        TextFieldModule,
         TimeagoModule.forRoot(),
         SharedModule
     ],

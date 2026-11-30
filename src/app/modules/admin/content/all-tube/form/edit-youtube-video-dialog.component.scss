@@ -1,0 +1,535 @@
+.yt-edit-dialog-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    padding-bottom: 16px;
+    margin-bottom: 18px;
+    border-bottom: 1px solid #e2e8f0;
+    flex-shrink: 0;
+}
+
+.yt-edit-dialog-header-left {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    min-width: 0;
+    flex: 1;
+}
+
+.yt-edit-thumb {
+    width: 64px;
+    height: 44px;
+    border-radius: 6px;
+    object-fit: cover;
+    border: 1px solid #e2e8f0;
+    flex-shrink: 0;
+}
+
+.yt-edit-title-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+}
+
+.yt-edit-title {
+    margin: 0;
+    font-size: 19px;
+    font-weight: 600;
+    line-height: 1.3;
+    color: #0f172a;
+}
+
+.yt-edit-video-id {
+    display: inline-block;
+    padding: 2px 9px;
+    border-radius: 6px;
+    background: #f1f5f9;
+    color: #475569;
+    font-family: 'IBM Plex Mono', monospace;
+    font-size: 13px;
+    font-weight: 500;
+}
+
+.yt-edit-subtitle {
+    margin: 4px 0 0 0;
+    font-size: 14px;
+    color: #64748b;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.yt-edit-body {
+    display: flex !important;
+    flex-direction: column !important;
+    gap: 22px !important;
+    padding: 2px 4px 16px 2px !important;
+    margin: 0 !important;
+    max-height: none !important;
+    overflow-y: auto !important;
+    overflow-x: hidden !important;
+    -ms-overflow-style: none;
+    scrollbar-width: none;
+
+    &::-webkit-scrollbar {
+        display: none;
+    }
+
+    > * {
+        flex-shrink: 0;
+    }
+}
+
+.yt-edit-account-card {
+    padding: 14px 16px;
+    border-radius: 10px;
+    border: 1px solid #e2e8f0;
+    background: #f8fafc;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+}
+
+.yt-edit-account-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+}
+
+.yt-edit-account-info {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    min-width: 0;
+    flex: 1;
+    font-size: 14px;
+    line-height: 1.5;
+    color: #334155;
+}
+
+.yt-edit-account-actions {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-shrink: 0;
+}
+
+.yt-edit-avatar {
+    width: 34px;
+    height: 34px;
+    border-radius: 9999px;
+    object-fit: cover;
+    border: 1px solid #cbd5e1;
+    flex-shrink: 0;
+}
+
+.yt-edit-avatar-placeholder {
+    width: 34px;
+    height: 34px;
+    border-radius: 9999px;
+    background: #fee2e2;
+    color: #dc2626;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+}
+
+.yt-edit-status-dot {
+    width: 9px;
+    height: 9px;
+    border-radius: 9999px;
+    background: #10b981;
+    flex-shrink: 0;
+}
+
+.yt-edit-alert {
+    padding: 12px 14px;
+    border-radius: 8px;
+    font-size: 14px;
+    line-height: 1.55;
+}
+
+.yt-edit-alert-warn {
+    background: #fffbeb;
+    border: 1px solid #fde68a;
+    color: #92400e;
+}
+
+.yt-edit-alert-error {
+    background: #fef2f2;
+    border: 1px solid #fecaca;
+    color: #b91c1c;
+}
+
+.yt-edit-alert-info {
+    background: #eef2ff;
+    border: 1px solid #c7d2fe;
+    color: #312e81;
+}
+
+.yt-edit-section {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+}
+
+.yt-edit-section-divider {
+    padding-top: 20px;
+    border-top: 1px solid #e2e8f0;
+}
+
+.yt-edit-section-header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+}
+
+.yt-edit-section-title {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 16px;
+    font-weight: 600;
+    color: #0f172a;
+}
+
+.yt-edit-badges {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px;
+}
+
+.yt-edit-badge {
+    display: inline-flex;
+    align-items: center;
+    padding: 5px 12px;
+    border-radius: 9999px;
+    font-size: 13.5px;
+    font-weight: 500;
+    line-height: 1.3;
+}
+
+.yt-edit-badge-neutral {
+    background: #f1f5f9;
+    color: #334155;
+}
+
+.yt-edit-badge-success {
+    background: #d1fae5;
+    color: #065f46;
+    cursor: pointer;
+}
+
+.yt-edit-badge-warn {
+    background: #fef3c7;
+    color: #92400e;
+}
+
+.yt-edit-badge-info {
+    background: #dbeafe;
+    color: #1e40af;
+}
+
+.yt-edit-frames-grid {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 12px;
+    width: 100%;
+}
+
+.yt-edit-frame-item {
+    position: relative;
+    border-radius: 8px;
+    overflow: hidden;
+    border: 1px solid #e2e8f0;
+    background: #000;
+}
+
+.yt-edit-frame-img {
+    width: 100%;
+    height: 98px;
+    object-fit: cover;
+    display: block;
+}
+
+.yt-edit-frame-time {
+    position: absolute;
+    bottom: 6px;
+    right: 6px;
+    padding: 2px 7px;
+    border-radius: 4px;
+    background: rgba(0, 0, 0, 0.72);
+    color: #fff;
+    font-size: 12px;
+    font-weight: 500;
+    line-height: 1.2;
+}
+
+.yt-edit-transcript-box {
+    padding: 12px 14px;
+    border-radius: 8px;
+    background: #f8fafc;
+    border: 1px solid #e2e8f0;
+    max-height: 160px;
+    overflow-y: auto;
+    font-size: 14px;
+    line-height: 1.6;
+    color: #334155;
+    white-space: pre-line;
+}
+
+.yt-edit-presets {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+}
+
+.yt-edit-preset-btn {
+    padding: 6px 14px;
+    border-radius: 9999px;
+    font-size: 13.5px;
+    font-weight: 500;
+    border: 1px solid #cbd5e1;
+    background: #ffffff;
+    color: #334155;
+    cursor: pointer;
+    transition: all 0.15s ease;
+
+    &:hover {
+        border-color: var(--fuse-primary, #0d9488);
+        color: var(--fuse-primary, #0d9488);
+        background: #f0fdfa;
+    }
+}
+
+.yt-edit-ai-controls {
+    display: flex;
+    flex-wrap: nowrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 14px;
+}
+
+.yt-edit-checkboxes {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 16px;
+    min-width: 0;
+
+    .mdc-label {
+        font-size: 14px !important;
+        color: #334155;
+    }
+}
+
+.yt-edit-ai-btn,
+button.yt-edit-ai-btn.mat-mdc-unelevated-button {
+    flex-shrink: 0;
+    white-space: nowrap;
+    min-width: 196px;
+    color: #ffffff !important;
+
+    mat-icon,
+    .mat-icon,
+    mat-icon svg,
+    .mat-icon svg {
+        color: #ffffff !important;
+        opacity: 1 !important;
+    }
+
+    &:disabled mat-icon,
+    &:disabled .mat-icon {
+        color: #ffffff !important;
+        opacity: 0.9 !important;
+    }
+}
+
+.yt-edit-form-stack {
+    display: flex;
+    flex-direction: column;
+    gap: 20px;
+}
+
+.yt-edit-field-group {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    min-width: 0;
+}
+
+.yt-edit-field-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+}
+
+.yt-edit-field-label {
+    font-size: 15px;
+    font-weight: 600;
+    color: #0f172a;
+}
+
+.yt-edit-field-meta {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    font-size: 13.5px;
+    color: #64748b;
+    flex-shrink: 0;
+    white-space: nowrap;
+}
+
+.yt-edit-link-action {
+    color: var(--fuse-primary, #0d9488);
+    font-weight: 500;
+    cursor: pointer;
+
+    &:hover {
+        text-decoration: underline;
+    }
+}
+
+.yt-edit-link-muted {
+    color: #64748b;
+    cursor: pointer;
+
+    &:hover {
+        text-decoration: underline;
+        color: #334155;
+    }
+}
+
+.yt-edit-tags-privacy-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 230px;
+    gap: 18px;
+    align-items: start;
+}
+
+.yt-edit-textarea-field {
+    &.mat-mdc-form-field .mat-mdc-text-field-wrapper {
+        max-height: none !important;
+        height: auto !important;
+    }
+
+    textarea.mat-mdc-input-element {
+        margin-top: 0 !important;
+        margin-bottom: 0 !important;
+        padding: 12px 14px !important;
+        font-size: 15px !important;
+        line-height: 1.6 !important;
+        box-sizing: border-box !important;
+    }
+}
+
+.yt-edit-input-field {
+    input.mat-mdc-input-element,
+    .mat-mdc-select-value-text {
+        font-size: 15px !important;
+    }
+}
+
+.yt-edit-footer {
+    display: flex !important;
+    flex-wrap: wrap !important;
+    align-items: center !important;
+    justify-content: flex-end !important;
+    gap: 12px !important;
+    padding: 16px 0 0 0 !important;
+    margin: 16px 0 0 0 !important;
+    border-top: 1px solid #e2e8f0;
+    flex-shrink: 0;
+}
+
+@media (max-width: 720px) {
+    .yt-edit-ai-controls {
+        flex-wrap: wrap;
+    }
+
+    .yt-edit-tags-privacy-row {
+        grid-template-columns: 1fr;
+    }
+
+    .yt-edit-frames-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+}
+
+/* Dark mode */
+.dark {
+    .yt-edit-dialog-header,
+    .yt-edit-section-divider,
+    .yt-edit-footer {
+        border-color: #334155;
+    }
+
+    .yt-edit-title,
+    .yt-edit-section-title,
+    .yt-edit-field-label {
+        color: #f1f5f9;
+    }
+
+    .yt-edit-subtitle,
+    .yt-edit-field-meta,
+    .yt-edit-link-muted {
+        color: #94a3b8;
+    }
+
+    .yt-edit-video-id,
+    .yt-edit-badge-neutral {
+        background: #1e293b;
+        color: #cbd5e1;
+    }
+
+    .yt-edit-account-card,
+    .yt-edit-transcript-box {
+        background: #1e293b;
+        border-color: #334155;
+        color: #e2e8f0;
+    }
+
+    .yt-edit-account-info,
+    .yt-edit-checkboxes .mdc-label {
+        color: #e2e8f0;
+    }
+
+    .yt-edit-preset-btn {
+        background: #1e293b;
+        border-color: #475569;
+        color: #e2e8f0;
+    }
+
+    .yt-edit-alert-warn {
+        background: rgba(120, 53, 15, 0.35);
+        border-color: #92400e;
+        color: #fde68a;
+    }
+
+    .yt-edit-alert-error {
+        background: rgba(127, 29, 29, 0.35);
+        border-color: #991b1b;
+        color: #fecaca;
+    }
+
+    .yt-edit-alert-info {
+        background: rgba(49, 46, 129, 0.35);
+        border-color: #4338ca;
+        color: #c7d2fe;
+    }
+
+    .yt-edit-frame-item,
+    .yt-edit-thumb {
+        border-color: #334155;
+    }
+}

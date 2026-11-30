@@ -39,7 +39,7 @@ const ALLOWED_INVOKE_CHANNELS = new Set([
     'extract-video-frames', 'fetch-domain-metadata',
     'fetch-shopee-product-images', 'fetch-tiktok-product-details', 'find-latest-analyzed-video', 'fonts:delete-file', 'fonts:delete-folder',
     'fonts:get-dir', 'fonts:import-file', 'fonts:import-zip', 'fonts:list', 'fonts:open-dir',
-    'ga:report', 'generate-shopee-affiliate-links', 'get-ai-agent-context', 'get-app-version', 'get-colab-auth-status', 'get-colab-voices',
+    'ga:report', 'generate-shopee-affiliate-links', 'get-ai-agent-context', 'get-app-version', 'get-colab-auth-status', 'get-colab-models', 'get-colab-voices', 'control-colab-model',
     'get-local-chat-total', 'get-local-chatbot-history', 'get-local-deleted-chatbot-threads',
     'get-local-faiss-context', 'get-local-faiss-metadata', 'get-local-links-in-collection',
     'get-local-node-details', 'get-local-nodes-total', 'get-local-script', 'get-local-shopee-offer', 'get-local-shopee-offers-by-ids', 'get-local-statistics', 'get-local-tiktok-offer',
@@ -84,7 +84,9 @@ const ALLOWED_INVOKE_CHANNELS = new Set([
     'workspace:list-dir', 'workspace:open-item', 'workspace:preview-item', 'workspace:remove-custom-root',
     'workspace:rename-item', 'workspace:save-text-file', 'wp:categories', 'wp:create-category',
     'wp:create-post', 'wp:create-tag', 'wp:delete-post', 'wp:posts', 'wp:tags', 'wp:update-post',
-    'wp:upload-media', 'zalo-plugin:get-pending-sends', 'zalo-plugin:get-reply'
+    'wp:upload-media', 'youtube-extract-video-context', 'youtube-oauth-login', 'youtube-oauth-logout',
+    'youtube-oauth-save-config', 'youtube-oauth-status', 'youtube-update-video',
+    'zalo-plugin:get-pending-sends', 'zalo-plugin:get-reply'
 ]);
 
 const ALLOWED_ON_CHANNELS = new Set([
@@ -410,6 +412,12 @@ if (isInternalAppOrigin) contextBridge.exposeInMainWorld('electron', {
     getTerminalLastDirectory: () => ipcRenderer.invoke('terminal:get-last-directory'),
     googleStealthLogin: (url) => ipcRenderer.invoke('google-stealth-login', url),
     launchChromeAppTool: (payload) => ipcRenderer.invoke('launch-chrome-app-tool', payload),
+    youtubeOAuthStatus: (payload) => ipcRenderer.invoke('youtube-oauth-status', payload),
+    youtubeOAuthLogin: (payload) => ipcRenderer.invoke('youtube-oauth-login', payload),
+    youtubeOAuthLogout: () => ipcRenderer.invoke('youtube-oauth-logout'),
+    youtubeOAuthSaveConfig: (payload) => ipcRenderer.invoke('youtube-oauth-save-config', payload),
+    youtubeExtractVideoContext: (payload) => ipcRenderer.invoke('youtube-extract-video-context', payload),
+    youtubeUpdateVideo: (payload) => ipcRenderer.invoke('youtube-update-video', payload),
 });
 
 // ... (Phần DREAMINA AUTO-DOWNLOAD giữ nguyên) ...
@@ -444,11 +452,19 @@ contextBridge.exposeInMainWorld('electronAPI', {
     startColabGpu: () => ipcRenderer.invoke('start-colab-gpu'),
     stopColabGpu: () => ipcRenderer.invoke('stop-colab-gpu'),
     checkColabGpuStatus: () => ipcRenderer.invoke('check-colab-gpu-status'),
+    getColabModels: (payload) => ipcRenderer.invoke('get-colab-models', payload),
+    controlColabModel: (payload) => ipcRenderer.invoke('control-colab-model', payload),
     getPluginsStatus: () => ipcRenderer.invoke('get-plugins-status'),
     installPlugin: (pluginId) => ipcRenderer.invoke('install-plugin', pluginId),
     uninstallPlugin: (pluginId) => ipcRenderer.invoke('uninstall-plugin', pluginId),
     googleStealthLogin: (url) => ipcRenderer.invoke('google-stealth-login', url),
     launchChromeAppTool: (payload) => ipcRenderer.invoke('launch-chrome-app-tool', payload),
+    youtubeOAuthStatus: (payload) => ipcRenderer.invoke('youtube-oauth-status', payload),
+    youtubeOAuthLogin: (payload) => ipcRenderer.invoke('youtube-oauth-login', payload),
+    youtubeOAuthLogout: () => ipcRenderer.invoke('youtube-oauth-logout'),
+    youtubeOAuthSaveConfig: (payload) => ipcRenderer.invoke('youtube-oauth-save-config', payload),
+    youtubeExtractVideoContext: (payload) => ipcRenderer.invoke('youtube-extract-video-context', payload),
+    youtubeUpdateVideo: (payload) => ipcRenderer.invoke('youtube-update-video', payload),
     onGoogleAuthSynced: (callback) => {
         const listener = (_event, data) => callback(data);
         ipcRenderer.on('google-auth-synced', listener);

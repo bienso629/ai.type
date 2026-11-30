@@ -14,6 +14,7 @@ import { User } from 'app/core/user/user.types';
 import { Subject, takeUntil } from 'rxjs';
 
 import { ColumnMode, SelectionType } from '@swimlane/ngx-datatable';
+import { MatDialog } from '@angular/material/dialog';
 import { YoutubeService } from 'app/_services/youtube';
 import { ToastrService } from 'ngx-toastr';
 import { LogService } from 'app/_services/link';
@@ -21,6 +22,7 @@ import { LogService } from 'app/_services/link';
 import { GenaiService } from 'app/genai.service';
 
 import { getSettings } from 'app/_services/user-settings.service';
+import { EditYoutubeVideoDialogComponent } from './edit-youtube-video-dialog.component';
 
 @Component({
     selector: 'scanvideolinkform',
@@ -39,8 +41,8 @@ export class ScanVideoLinkFormComponent implements OnInit, OnDestroy {
 
     options: string[] = ['One', 'Two', 'Three'];
 
-    quality = 'medium';
-    mode = 'sequential';
+    quality: 'hd' | 'audio' = 'hd';
+    mode: 'sequential' | 'parallel' = 'sequential';
     channel = 'https://www.youtube.com/@vothuatcanchien';
     tiktoker = '';
     channels = [];
@@ -353,7 +355,8 @@ export class ScanVideoLinkFormComponent implements OnInit, OnDestroy {
                     error: false,
                 };
             });
-            this.toastr.info('Đang bắt đầu tải video...');
+            const mediaLabel = this.quality === 'audio' ? 'audio MP3' : 'video';
+            this.toastr.info(`Đang bắt đầu tải ${mediaLabel}...`);
             this.cd.detectChanges();
 
             const settings = getSettings() || {};
@@ -364,12 +367,14 @@ export class ScanVideoLinkFormComponent implements OnInit, OnDestroy {
                     urls: urls,
                     customCookies: customCookies,
                     source: 'scan',
+                    quality: this.quality,
+                    mode: this.mode,
                 })
                 .then((result: any) => {
                     this.isDownloading = false;
                     if (result && result.success) {
                         this.downloadPercent = 100;
-                        this.downloadStatus = 'Tải video thành công!';
+                        this.downloadStatus = `Tải ${mediaLabel} thành công!`;
                         urls.forEach((u) => {
                             this.downloadProgressMap[u] = {
                                 isDownloading: false,
@@ -379,7 +384,7 @@ export class ScanVideoLinkFormComponent implements OnInit, OnDestroy {
                                 error: false,
                             };
                         });
-                        this.toastr.success('Tải video về thành công!');
+                        this.toastr.success(`Tải ${mediaLabel} về thành công!`);
                     } else {
                         this.downloadStatus = 'Tải thất bại!';
                         urls.forEach((u) => {
@@ -428,6 +433,59 @@ export class ScanVideoLinkFormComponent implements OnInit, OnDestroy {
         this._triggerYtDlpDownload(this.videos);
     }
 
+    isYoutubeVideoRow(row: any): boolean {
+        if (!row) return false;
+        if (row.id?.kind === 'youtube#video' && row.id?.videoId) return true;
+        return Boolean(
+            row.id?.videoId &&
+                row.id?.kind !== 'tiktoker' &&
+                row.id?.kind !== 'youtube#playlist' &&
+                !String(row.id.videoId).startsWith('http'),
+        );
+    }
+
+    editYoutubeVideo(row: any) {
+        if (!this.isYoutubeVideoRow(row)) {
+            this.toastr.warning('Tính năng sửa nội dung chỉ áp dụng cho video YouTube.');
+            return;
+        }
+        const videoId = String(row.id.videoId).trim();
+        const dialogRef = this._matDialog.open(EditYoutubeVideoDialogComponent, {
+            width: '900px',
+            maxWidth: '95vw',
+            maxHeight: '90vh',
+            disableClose: false,
+            data: {
+                videoId,
+                title: row.snippet?.title || '',
+                description: row.snippet?.description || '',
+                thumbnailUrl:
+                    row.snippet?.thumbnails?.high?.url ||
+                    row.snippet?.thumbnails?.default?.url ||
+                    `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`,
+                channelTitle: row.snippet?.channelTitle || '',
+            },
+        });
+
+        dialogRef
+            .afterClosed()
+            .pipe(takeUntil(this._unsubscribeAll))
+            .subscribe((result: any) => {
+                if (result?.updated && result?.video) {
+                    if (row.snippet) {
+                        if (result.video.title) {
+                            row.snippet.title = result.video.title;
+                        }
+                        if (result.video.description !== undefined) {
+                            row.snippet.description = result.video.description;
+                        }
+                    }
+                    this.items = [...this.items];
+                    this.cd.detectChanges();
+                }
+            });
+    }
+
     async createPost(row: any) {
         const response = await this._genaiService.generateContent({
             model: 'gemini-3.8-flash',
@@ -462,6 +520,7 @@ export class ScanVideoLinkFormComponent implements OnInit, OnDestroy {
         private toastr: ToastrService,
         private cd: ChangeDetectorRef,
         private _genaiService: GenaiService,
+        private _matDialog: MatDialog,
     ) {
         // Subscribe to user changes
         this._userService.user$

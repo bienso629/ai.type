@@ -316,6 +316,75 @@
                         </button>
                     </mat-form-field>
                 </div>
+
+                <!-- Section: Google OAuth (YouTube) -->
+                <div class="w-full mt-10">
+                    <div class="text-secondary">
+                        Google OAuth (YouTube)
+                    </div>
+                </div>
+
+                <!-- Divider -->
+                <div class="mt-2 mb-2 border-t"></div>
+
+                <div class="flex flex-col mt-4">
+                    <div class="grid sm:grid-cols-2 gap-4">
+                        <mat-form-field
+                            class="fuse-mat-dense fuse-mat-emphasized-affix"
+                            [subscriptSizing]="'dynamic'"
+                        >
+                            <mat-label>Google OAuth Client ID</mat-label>
+                            <mat-icon
+                                class="icon-size-4"
+                                [svgIcon]="'feather:key'"
+                                matPrefix
+                            ></mat-icon>
+                            <input
+                                matInput
+                                [formControlName]="'googleOAuthClientId'"
+                                placeholder="xxx.apps.googleusercontent.com"
+                            />
+                        </mat-form-field>
+
+                        <mat-form-field
+                            class="fuse-mat-dense fuse-mat-emphasized-affix"
+                            [subscriptSizing]="'dynamic'"
+                        >
+                            <mat-label>Google OAuth Client Secret</mat-label>
+                            <mat-icon
+                                class="icon-size-4"
+                                [svgIcon]="'heroicons_solid:key'"
+                                matPrefix
+                            ></mat-icon>
+                            <input
+                                matInput
+                                [type]="
+                                    showGoogleOAuthSecret ? 'text' : 'password'
+                                "
+                                [formControlName]="'googleOAuthClientSecret'"
+                                placeholder="GOCSPX-..."
+                            />
+                            <button
+                                mat-icon-button
+                                type="button"
+                                matSuffix
+                                (click)="
+                                    showGoogleOAuthSecret =
+                                        !showGoogleOAuthSecret
+                                "
+                            >
+                                <mat-icon class="icon-size-4">{{
+                                    showGoogleOAuthSecret
+                                        ? "visibility_off"
+                                        : "visibility"
+                                }}</mat-icon>
+                            </button>
+                        </mat-form-field>
+                    </div>
+                    <div class="mt-1 text-md text-hint">
+                        Dùng để kết nối và chỉnh sửa nội dung video trực tiếp trên YouTube (OAuth Desktop App, Redirect URI: <code>http://localhost:5455/google</code>, bật YouTube Data API v3 trên Google Cloud Console).
+                    </div>
+                </div>
             </mat-tab>
 
             <mat-tab label="{{ 'account.tabs.jobs' | transloco }}">
