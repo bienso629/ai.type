@@ -2723,10 +2723,22 @@
     }
 }
 
+.ai-video-3d__sec-head {
+    gap: 6px 8px;
+    flex-wrap: wrap;
+}
+
+.ai-video-3d__sec-title {
+    white-space: nowrap;
+    flex-shrink: 0;
+}
+
 .ai-video-3d__head-links {
     display: flex;
     align-items: center;
-    gap: 10px;
+    gap: 8px;
+    flex-wrap: nowrap;
+    margin-left: auto;
 }
 
 .ai-video-3d__model-bar {

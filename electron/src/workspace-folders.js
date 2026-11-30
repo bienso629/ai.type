@@ -224,9 +224,41 @@ function listDirectoryEntries(dirPath) {
             const isDirectory = st.isDirectory();
             const ext = isDirectory ? '' : path.extname(entry.name);
             let childCount = 0;
+            let videoCount = 0;
+            let generatedVideoCount = 0;
+            let latestVideoName = '';
+            let latestVideoMtime = -1;
+            let latestGenVideoName = '';
+            let latestGenVideoMtime = -1;
             if (isDirectory) {
                 try {
-                    childCount = fs.readdirSync(fullPath).filter(n => !shouldSkipEntry(fullPath, n)).length;
+                    const subEntries = fs.readdirSync(fullPath, { withFileTypes: true });
+                    for (const sub of subEntries) {
+                        if (shouldSkipEntry(fullPath, sub.name)) continue;
+                        childCount++;
+                        if (sub.isFile()) {
+                            const subExt = path.extname(sub.name);
+                            if (classifyFileCategory(subExt) === 'video') {
+                                videoCount++;
+                                const isGenerated = /^video_/i.test(sub.name);
+                                let subMtime = 0;
+                                try {
+                                    subMtime = fs.statSync(path.join(fullPath, sub.name)).mtimeMs || 0;
+                                } catch (_) {}
+                                if (isGenerated) {
+                                    generatedVideoCount++;
+                                    if (subMtime >= latestGenVideoMtime) {
+                                        latestGenVideoMtime = subMtime;
+                                        latestGenVideoName = sub.name;
+                                    }
+                                }
+                                if (subMtime >= latestVideoMtime) {
+                                    latestVideoMtime = subMtime;
+                                    latestVideoName = sub.name;
+                                }
+                            }
+                        }
+                    }
                 } catch (_) {}
             }
             items.push({
@@ -237,7 +269,12 @@ function listDirectoryEntries(dirPath) {
                 mtimeMs: st.mtimeMs || 0,
                 ext: ext ? ext.toLowerCase() : '',
                 category: isDirectory ? 'folder' : classifyFileCategory(ext),
-                childCount
+                childCount,
+                videoCount,
+                generatedVideoCount,
+                hasVideo: videoCount > 0,
+                hasGeneratedVideo: generatedVideoCount > 0,
+                latestVideoName: latestGenVideoName || latestVideoName
             });
         } catch (_) {}
     }

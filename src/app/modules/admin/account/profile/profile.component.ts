@@ -8497,7 +8497,7 @@ ${currentClipJson}
   private formatAiMotionError(err: any): string {
     const raw = String(err?.message || err || '').trim();
     // Giữ nguyên thông báo chi tiết nếu có lỗi từ AI Agent cục bộ (AGY / Claude CLI) để không che nguyên nhân gốc
-    if (/AI Agent|AGY|Claude|CLI|nhóm-x-cms/i.test(raw)) {
+    if (/AI Agent|AGY|Claude|CLI|nhóm-sử-dụng-plugins|nhóm-x-cms/i.test(raw)) {
       return raw;
     }
     if (/503|UNAVAILABLE|overloaded|high demand/i.test(raw)) {

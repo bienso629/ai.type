@@ -2703,7 +2703,7 @@ export class GenaiService {
 
         const canUsePlugins = this._userService.canAccessPlugins(this._getActiveUser());
         if (!canUsePlugins) {
-            throw new Error('Chỉ tài khoản thuộc nhóm "nhóm-x-cms" mới được phép sử dụng Plugin AI Agent.');
+            throw new Error('Chỉ tài khoản thuộc nhóm "nhóm-sử-dụng-plugins" mới được phép sử dụng Plugin AI Agent.');
         }
 
         let isAiAgentActive = settings.enableAiAgent === true;

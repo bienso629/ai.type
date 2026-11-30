@@ -43,6 +43,12 @@ export interface WorkspaceTreeNode {
     ext: string;
     category: string;
     childCount: number;
+    videoCount?: number;
+    generatedVideoCount?: number;
+    hasVideo?: boolean;
+    hasGeneratedVideo?: boolean;
+    latestVideoName?: string;
+    videoStatsLoaded?: boolean;
     depth: number;
     expanded?: boolean;
     loading?: boolean;
@@ -510,6 +516,9 @@ export class WorkspaceFoldersComponent implements OnInit {
 
                 node.children = res.items.map((item: any) => {
                     const prev = existingMap.get(item.path);
+                    const hasMainStats =
+                        !item.isDirectory ||
+                        (typeof item.videoCount === 'number' && typeof item.generatedVideoCount === 'number');
                     return {
                         id: item.path,
                         name: item.name,
@@ -520,6 +529,12 @@ export class WorkspaceFoldersComponent implements OnInit {
                         ext: item.ext || '',
                         category: item.category || (item.isDirectory ? 'folder' : 'other'),
                         childCount: item.childCount || 0,
+                        videoCount: hasMainStats ? (item.videoCount || 0) : (prev?.videoCount || 0),
+                        generatedVideoCount: hasMainStats ? (item.generatedVideoCount || 0) : (prev?.generatedVideoCount || 0),
+                        hasVideo: hasMainStats ? (!!item.hasVideo || (item.videoCount || 0) > 0) : !!prev?.hasVideo,
+                        hasGeneratedVideo: hasMainStats ? (!!item.hasGeneratedVideo || (item.generatedVideoCount || 0) > 0) : !!prev?.hasGeneratedVideo,
+                        latestVideoName: hasMainStats ? (item.latestVideoName || '') : (prev?.latestVideoName || ''),
+                        videoStatsLoaded: hasMainStats ? true : !!prev?.videoStatsLoaded,
                         depth: node.depth + 1,
                         expanded: prev ? prev.expanded : false,
                         loaded: prev ? prev.loaded : false,
@@ -528,14 +543,73 @@ export class WorkspaceFoldersComponent implements OnInit {
                     } as WorkspaceTreeNode;
                 });
                 node.childCount = node.children.length;
+                const directVideos = node.children.filter(c => !c.isDirectory && c.category === 'video');
+                const directGenVideos = directVideos.filter(c => /^video_/i.test(c.name || ''));
+                node.videoCount = directVideos.length;
+                node.generatedVideoCount = directGenVideos.length;
+                node.hasVideo = directVideos.length > 0;
+                node.hasGeneratedVideo = directGenVideos.length > 0;
+                const latestVid = (directGenVideos[0] || directVideos[0]);
+                node.latestVideoName = latestVid ? latestVid.name : '';
+                node.videoStatsLoaded = true;
                 node.loaded = true;
                 node.exists = true;
+
+                // Fallback quét nhanh trạng thái video của các thư mục con khi tiến trình Electron chưa nạp bản workspace-folders.js mới
+                if (this.selectedNode?.path === node.path) {
+                    void this._hydrateChildDirectoryVideoStats(node);
+                }
             }
         } catch (err: any) {
             this._toastr.error('Lỗi đọc thư mục: ' + (err?.message || err), 'Thư mục làm việc');
         } finally {
             node.loading = false;
             this._cdr.markForCheck();
+        }
+    }
+
+    private _applyVideoStatsFromEntries(target: WorkspaceTreeNode, entries: any[]): void {
+        const directVideos = (entries || []).filter(
+            (e: any) => !e.isDirectory && (e.category === 'video' || /\.(mp4|webm|mov|mkv|avi|m4v)$/i.test(e.name || ''))
+        );
+        const directGenVideos = directVideos.filter((e: any) => /^video_/i.test(e.name || ''));
+        directGenVideos.sort((a: any, b: any) => (b.mtimeMs || 0) - (a.mtimeMs || 0));
+        directVideos.sort((a: any, b: any) => (b.mtimeMs || 0) - (a.mtimeMs || 0));
+
+        target.videoCount = directVideos.length;
+        target.generatedVideoCount = directGenVideos.length;
+        target.hasVideo = directVideos.length > 0;
+        target.hasGeneratedVideo = directGenVideos.length > 0;
+        const latest = directGenVideos[0] || directVideos[0];
+        target.latestVideoName = latest ? latest.name : '';
+        target.videoStatsLoaded = true;
+    }
+
+    private async _hydrateChildDirectoryVideoStats(parentNode: WorkspaceTreeNode, forceRefresh = false): Promise<void> {
+        if (!this._electron?.invoke || !parentNode?.children?.length) return;
+        const targets = parentNode.children.filter(
+            c => c.isDirectory && !c.isRoot && (forceRefresh || !c.videoStatsLoaded)
+        );
+        if (targets.length === 0) return;
+
+        const batchSize = 6;
+        let updated = false;
+        for (let i = 0; i < targets.length; i += batchSize) {
+            const batch = targets.slice(i, i + batchSize);
+            await Promise.all(
+                batch.map(async (child) => {
+                    try {
+                        const res = await this._electron.invoke('workspace:list-dir', { dirPath: child.path });
+                        if (res?.success && Array.isArray(res.items)) {
+                            this._applyVideoStatsFromEntries(child, res.items);
+                            updated = true;
+                        }
+                    } catch (_) {}
+                })
+            );
+            if (updated) {
+                this._cdr.markForCheck();
+            }
         }
     }
 
@@ -560,6 +634,7 @@ export class WorkspaceFoldersComponent implements OnInit {
             }
             this.currentDirItems = node.children || [];
             this._cdr.markForCheck();
+            void this._hydrateChildDirectoryVideoStats(node);
         } else if (!isSameFile) {
             await this.loadFilePreview(node);
         }
@@ -1896,6 +1971,7 @@ Trả về duy nhất 1 đối tượng JSON hợp lệ (không bọc markdown c
             if (this.selectedNode?.isDirectory) {
                 await this.loadNodeChildren(this.selectedNode);
                 this.currentDirItems = this.selectedNode.children || [];
+                void this._hydrateChildDirectoryVideoStats(this.selectedNode, true);
             }
             this._cdr.markForCheck();
         } catch (err: any) {
@@ -2342,6 +2418,31 @@ Trả về duy nhất 1 đối tượng JSON hợp lệ (không bọc markdown c
                 this._toastr.error(res?.error || 'Lỗi khi dọn thư mục tạm.');
             }
         });
+    }
+
+    hasFolderVideo(node: WorkspaceTreeNode | null | undefined): boolean {
+        if (!node || !node.isDirectory || node.isRoot) return false;
+        return !!(node.hasVideo || (node.videoCount && node.videoCount > 0));
+    }
+
+    getFolderVideoBadgeLabel(node: WorkspaceTreeNode): string {
+        const genCount = node.generatedVideoCount || 0;
+        const total = node.videoCount || 0;
+        if (node.hasGeneratedVideo || genCount > 0) {
+            return genCount > 1 ? `Đã tạo ${genCount} video` : 'Đã tạo video';
+        }
+        return total > 1 ? `Đã có ${total} video` : 'Đã có video';
+    }
+
+    getFolderVideoTooltip(node: WorkspaceTreeNode): string {
+        const genCount = node.generatedVideoCount || 0;
+        const total = node.videoCount || 0;
+        const latest = node.latestVideoName ? ` — mới nhất: ${node.latestVideoName}` : '';
+        if (node.hasGeneratedVideo || genCount > 0) {
+            const extra = total > genCount ? ` (tổng ${total} tệp video)` : '';
+            return `Thư mục đã tạo được ${genCount || 1} video${latest}${extra}`;
+        }
+        return `Thư mục đang có ${total} tệp video${latest}`;
     }
 
     getNodeIcon(node: WorkspaceTreeNode): string {

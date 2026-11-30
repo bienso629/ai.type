@@ -453,31 +453,6 @@
                                         <span>Chọn tất cả</span>
                                     </button>
                                 }
-                                <button
-                                    type="button"
-                                    class="ws-btn ws-btn--sm ws-btn--ghost"
-                                    (click)="copySelectedPaths()"
-                                    title="Sao chép danh sách đường dẫn các mục đã chọn"
-                                >
-                                    <mat-icon>content_copy</mat-icon>
-                                    <span>Copy đường dẫn</span>
-                                </button>
-                                <button
-                                    type="button"
-                                    class="ws-btn ws-btn--sm ws-btn--danger"
-                                    [disabled]="isBulkDeleting"
-                                    (click)="deleteSelectedTableItems()"
-                                >
-                                    <mat-icon>delete_outline</mat-icon>
-                                    <span>{{ isBulkDeleting ? 'Đang xóa...' : 'Xóa đã chọn (' + selectedTableItems.length + ')' }}</span>
-                                </button>
-                                <button
-                                    type="button"
-                                    class="ws-btn ws-btn--sm ws-btn--ghost"
-                                    (click)="clearTableSelection()"
-                                >
-                                    <span>Bỏ chọn</span>
-                                </button>
                             </div>
                         </div>
                     }
@@ -550,6 +525,15 @@
                                                         {{ getNodeIcon(item) }}
                                                     </mat-icon>
                                                     <span class="ws-table__name" [title]="item.path">{{ item.name }}</span>
+                                                    @if (hasFolderVideo(item)) {
+                                                        <span
+                                                            class="ws-folder-video-pill"
+                                                            [matTooltip]="getFolderVideoTooltip(item)"
+                                                        >
+                                                            <mat-icon>movie</mat-icon>
+                                                            <span>{{ getFolderVideoBadgeLabel(item) }}</span>
+                                                        </span>
+                                                    }
                                                 </div>
                                             </td>
                                             <td>

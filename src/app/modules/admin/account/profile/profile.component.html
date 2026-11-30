@@ -1422,8 +1422,11 @@
 
                         <!-- 2. Video chuyển động ghi từ Canvas 3D (MoCap 3D phân vùng khớp / Cảnh 3D gốc / DWPose 2D) -->
                         <div class="prop-texture-studio__sec">
-                            <div class="prop-texture-studio__sec-head">
-                                <span>{{ aiVideo3dCaptureStyle === 'dwpose' ? 'Khung xương DWPose 3D' : (aiVideo3dCaptureStyle === 'mocap_suit' ? 'Video MoCap 3D (@Video 1)' : 'Video cảnh 3D (@Video 1)') }}</span>
+                            <div class="prop-texture-studio__sec-head ai-video-3d__sec-head">
+                                <span
+                                    class="ai-video-3d__sec-title"
+                                    [title]="aiVideo3dCaptureStyle === 'dwpose' ? 'Khung xương DWPose 3D' : (aiVideo3dCaptureStyle === 'mocap_suit' ? 'Video MoCap 3D (@Video 1)' : 'Video cảnh 3D (@Video 1)')"
+                                >{{ aiVideo3dCaptureStyle === 'dwpose' ? 'DWPose 3D' : (aiVideo3dCaptureStyle === 'mocap_suit' ? 'MoCap (@Video 1)' : 'Cảnh 3D (@Video 1)') }}</span>
                                 <div class="ai-video-3d__head-links">
                                     @if (aiVideo3dCaptureStyle === 'mocap_suit') {
                                         <button
@@ -1432,7 +1435,7 @@
                                             title="Bật/tắt xem trực tiếp mốc phân vùng tay/chân trái-phải và hướng mặt trước-sau trên canvas 3D"
                                             (click)="toggleAiVideo3dMocapPreview()"
                                         >
-                                            {{ aiVideo3dMocapPreviewOnCanvas ? 'Ẩn khớp 3D' : 'Xem khớp 3D' }}
+                                            {{ aiVideo3dMocapPreviewOnCanvas ? 'Ẩn khớp' : 'Xem khớp' }}
                                         </button>
                                     }
                                     @if (aiVideo3dCapturedPreviewUrl) {
@@ -1442,14 +1445,15 @@
                                             [title]="aiVideo3dCapturedIsDwpose ? 'Tải xuống video khung xương DWPose MP4' : 'Tải xuống bản ghi 3D MP4 gốc'"
                                             (click)="downloadCaptured3dMotionVideo()"
                                         >
-                                            {{ aiVideo3dCapturedIsDwpose ? 'Tải DWPose MP4' : 'Tải MP4 3D' }}
+                                            Tải MP4
                                         </button>
                                         <button
                                             type="button"
                                             class="prop-texture-studio__link-btn"
+                                            title="Xóa bản ghi video 3D hiện tại"
                                             (click)="clearCaptured3dMotionVideo()"
                                         >
-                                            Xóa bản ghi
+                                            Xóa
                                         </button>
                                     }
                                 </div>
@@ -1855,9 +1859,12 @@
                                     <input type="checkbox" [(ngModel)]="aiVideo3dShowViewfinder" (ngModelChange)="scheduleSaveAiVideo3dState()" />
                                     <span>Hiện khung ngắm tỷ lệ ({{ aiVideo3dAspectRatio }}) trên canvas</span>
                                 </label>
-                                <label class="prop-texture-studio__check">
+                                <label
+                                    class="prop-texture-studio__check"
+                                    title="Ẩn lưới sàn & tự tăng tương phản nền (lộ rõ tuyết/đồ vật) khi ghi"
+                                >
                                     <input type="checkbox" [(ngModel)]="aiVideo3dHideGrid" (ngModelChange)="scheduleSaveAiVideo3dState()" />
-                                    <span>Ẩn lưới sàn &amp; tự tăng tương phản nền (lộ rõ tuyết/đồ vật) khi ghi</span>
+                                    <span>Ẩn lưới sàn &amp; tăng tương phản khi ghi</span>
                                 </label>
                             </div>
                         </div>

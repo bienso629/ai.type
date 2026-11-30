@@ -8,6 +8,7 @@ import { User } from 'app/core/user/user.types';
 })
 export class UserService {
     public static readonly PURCHASED_GROUP_SLUG = 'nhóm-đã-mua-ai-type';
+    public static readonly PLUGINS_GROUP_SLUG = 'nhóm-sử-dụng-plugins';
 
     private _user: ReplaySubject<User> = new ReplaySubject<User>(1);
     private _purchasedGroupRevoked: Subject<{ user: User | null; reason?: string }> = new Subject();
@@ -269,7 +270,7 @@ export class UserService {
     }
 
     public canAccessPlugins(user: User | null | undefined): boolean {
-        return this.hasGroup(user, 'nhóm-x-cms');
+        return this.hasGroup(user, UserService.PLUGINS_GROUP_SLUG);
     }
 
     public canAccessAffiliate(user: User | null | undefined): boolean {

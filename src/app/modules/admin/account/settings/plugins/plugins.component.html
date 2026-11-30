@@ -1,4 +1,5 @@
 <div class="w-full">
+    @if (hasPluginAccess) {
     <mat-tab-group
         class="border rounded-lg"
         animationDuration="0ms"
@@ -736,4 +737,9 @@
             </div>
         </mat-tab>
     </mat-tab-group>
+    } @else {
+        <div class="p-6 border rounded-lg bg-amber-50 text-amber-800 text-sm">
+            Chỉ tài khoản thuộc nhóm <strong>nhóm-sử-dụng-plugins</strong> mới được phép quản lý và sử dụng các Plugins.
+        </div>
+    }
 </div>
