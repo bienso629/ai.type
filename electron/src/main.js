@@ -1757,31 +1757,44 @@ function ytFormatApiError(err) {
     const reason = apiErr?.errors?.[0]?.reason || "";
     const rawMsg = apiErr?.message || err?.message || "Lỗi không xác định từ YouTube API.";
 
+    console.error("[YouTube-API Error]", { status, reason, rawMsg, details: apiErr?.errors });
+
     if (status === 401 || /invalid_grant|unauthorized|invalid credentials/i.test(rawMsg)) {
         return {
             needAuth: true,
-            message: "Phiên đăng nhập YouTube đã hết hạn hoặc bị thu hồi. Vui lòng bấm Kết nối lại tài khoản YouTube.",
+            message: `Phiên đăng nhập YouTube đã hết hạn hoặc bị thu hồi. Vui lòng bấm Kết nối lại tài khoản YouTube. (${rawMsg})`,
         };
     }
-    if (reason === "videoForbidden" || reason === "forbidden" || (status === 403 && /forbidden|permission|not authorized/i.test(rawMsg))) {
+    if (reason === "insufficientPermissions" || /insufficient.*scope|ACCESS_TOKEN_SCOPE_INSUFFICIENT/i.test(rawMsg)) {
         return {
-            needAuth: false,
-            message: "Tài khoản YouTube đang kết nối không có quyền chỉnh sửa video này. Hãy bấm Đổi tài khoản và chọn đúng kênh sở hữu video.",
+            needAuth: true,
+            message: `Tài khoản chưa được cấp đủ quyền chỉnh sửa YouTube. Hãy bấm Đăng xuất, kết nối lại và tích chọn ô cấp quyền quản lý YouTube trên màn hình Google. (${rawMsg})`,
         };
     }
-    if (status === 403 && /has not been used|disabled|accessNotConfigured/i.test(rawMsg)) {
+    if (reason === "videoForbidden" || reason === "forbidden" || (status === 403 && /videoForbidden|not authorized/i.test(rawMsg))) {
         return {
             needAuth: false,
-            message: "YouTube Data API v3 chưa được bật trên Google Cloud Project của OAuth Client. Hãy bật YouTube Data API v3 trên Google Cloud Console hoặc cập nhật Client ID/Secret trong Cài đặt > Tài khoản.",
+            message: `Tài khoản YouTube đang kết nối không có quyền chỉnh sửa video này. Hãy bấm Đổi tài khoản và chọn đúng kênh sở hữu video. (${rawMsg})`,
+        };
+    }
+    if (
+        reason === "accessNotConfigured" ||
+        (status === 403 && /has not been used in project|SERVICE_DISABLED|accessNotConfigured|API.*disabled/i.test(rawMsg))
+    ) {
+        const projMatch = rawMsg.match(/project\s+(\d+)/i);
+        const projNote = projMatch ? ` (Project ID: ${projMatch[1]})` : "";
+        return {
+            needAuth: false,
+            message: `Google báo YouTube Data API v3 chưa bật trên Project${projNote}. Nếu bạn vừa bật xong, hãy chờ 2-3 phút để Google đồng bộ hoặc kiểm tra lại đúng Project ID trong Google Cloud Console. Chi tiết từ Google: ${rawMsg}`,
         };
     }
     if (reason === "quotaExceeded" || /quota/i.test(rawMsg)) {
         return {
             needAuth: false,
-            message: "Hạn mức YouTube Data API v3 hôm nay đã đạt giới hạn (quotaExceeded). Vui lòng thử lại sau hoặc dùng OAuth Client dự án khác.",
+            message: `Hạn mức YouTube Data API v3 hôm nay đã đạt giới hạn (quotaExceeded). Vui lòng thử lại sau. (${rawMsg})`,
         };
     }
-    return { needAuth: false, message: rawMsg };
+    return { needAuth: false, message: `${rawMsg}${reason ? ` [${reason}]` : ""}` };
 }
 
 function ytDecodeHtmlEntities(str) {

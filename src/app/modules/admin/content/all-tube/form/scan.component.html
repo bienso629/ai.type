@@ -98,13 +98,25 @@
                                 class="mt-0"
                                 color="primary"
                                 (click)="start()"
+                                [disabled]="isScanning"
                             >
                                 <mat-icon
                                     class="icon-size-4"
-                                    [svgIcon]="'feather:activity'"
+                                    [class.animate-spin]="isScanning"
+                                    [svgIcon]="
+                                        isScanning
+                                            ? 'feather:loader'
+                                            : 'feather:activity'
+                                    "
                                 ></mat-icon>
                                 <mat-label class="ml-2">{{
-                                    "app.start_scanning" | transloco
+                                    isScanning
+                                        ? items.length > 0
+                                            ? "Đang quét (" +
+                                              items.length +
+                                              " video)..."
+                                            : "Đang quét..."
+                                        : ("app.start_scanning" | transloco)
                                 }}</mat-label>
                             </button>
                         </p>
@@ -148,7 +160,7 @@
 
                         <ngx-datatable-column
                             [name]="'app.image' | transloco"
-                            [width]="100"
+                            [width]="76"
                             [sortable]="false"
                             [canAutoResize]="false"
                             [draggable]="false"
@@ -191,8 +203,71 @@
                         </ngx-datatable-column>
 
                         <ngx-datatable-column
+                            name="Lượt xem"
+                            prop="viewCount"
+                            [width]="115"
+                            [sortable]="true"
+                            [canAutoResize]="false"
+                            [draggable]="false"
+                            [resizeable]="false"
+                            headerClass="text-right"
+                            cellClass="text-right"
+                        >
+                            <ng-template
+                                let-row="row"
+                                ngx-datatable-cell-template
+                            >
+                                <div class="text-right w-full font-medium tabular-nums">
+                                    {{ formatMetric(row.viewCount) }}
+                                </div>
+                            </ng-template>
+                        </ngx-datatable-column>
+
+                        <ngx-datatable-column
+                            name="Like"
+                            prop="likeCount"
+                            [width]="90"
+                            [sortable]="true"
+                            [canAutoResize]="false"
+                            [draggable]="false"
+                            [resizeable]="false"
+                            headerClass="text-right"
+                            cellClass="text-right"
+                        >
+                            <ng-template
+                                let-row="row"
+                                ngx-datatable-cell-template
+                            >
+                                <div class="text-right w-full tabular-nums">
+                                    {{ formatMetric(row.likeCount) }}
+                                </div>
+                            </ng-template>
+                        </ngx-datatable-column>
+
+                        <ngx-datatable-column
+                            name="Comment"
+                            prop="commentCount"
+                            [width]="100"
+                            [sortable]="true"
+                            [canAutoResize]="false"
+                            [draggable]="false"
+                            [resizeable]="false"
+                            headerClass="text-right"
+                            cellClass="text-right"
+                        >
+                            <ng-template
+                                let-row="row"
+                                ngx-datatable-cell-template
+                            >
+                                <div class="text-right w-full tabular-nums">
+                                    {{ formatMetric(row.commentCount) }}
+                                </div>
+                            </ng-template>
+                        </ngx-datatable-column>
+
+                        <ngx-datatable-column
                             [name]="'app.data_type' | transloco"
-                            [width]="160"
+                            [width]="135"
                             [sortable]="false"
                             [canAutoResize]="false"
                             [draggable]="false"
@@ -212,7 +287,7 @@
 
                         <ngx-datatable-column
                             name="Video ID"
-                            [width]="180"
+                            [width]="135"
                             [sortable]="false"
                             [canAutoResize]="false"
                             [draggable]="false"
@@ -232,7 +307,7 @@
 
                         <ngx-datatable-column
                             [name]="'app.functions' | transloco"
-                            [width]="330"
+                            [width]="315"
                             [sortable]="false"
                             [canAutoResize]="false"
                             [draggable]="false"

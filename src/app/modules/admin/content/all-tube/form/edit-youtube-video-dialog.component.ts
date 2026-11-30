@@ -528,6 +528,22 @@ Chỉ trả về đúng 1 JSON object hợp lệ (không bọc markdown code blo
         }
     }
 
+    extractFirstUrl(text: string): string {
+        const match = String(text || '').match(/https?:\/\/[^\s"'<>]+/i);
+        if (!match) return '';
+        return match[0].replace(/[.,;)]+$/, '');
+    }
+
+    async openExternalUrl(url: string): Promise<void> {
+        if (!url) return;
+        const bridge = this._electronBridge;
+        if (bridge?.launchChromeAppTool) {
+            await bridge.launchChromeAppTool({ url });
+        } else {
+            window.open(url, '_blank', 'noopener,noreferrer');
+        }
+    }
+
     async openYoutubeWatch(): Promise<void> {
         const url = `https://www.youtube.com/watch?v=${this.videoId}`;
         const bridge = this._electronBridge;
