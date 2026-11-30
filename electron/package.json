@@ -7,6 +7,7 @@
     "dev": "nodemon --watch src --exec electron --no-sandbox src/main.js",
     "obfuscate": "node compile-bytecode.js",
     "build:win": "npm run obfuscate && electron-builder --win -p always",
+    "build:win:store": "npm run obfuscate && electron-builder --win appx -c build-win-store.json --publish never",
     "build:mac": "npm run obfuscate && electron-builder --mac",
     "build:linux": "npm run obfuscate && electron-builder --linux",
     "build:all": "npm run obfuscate && electron-builder --win --mac --linux",

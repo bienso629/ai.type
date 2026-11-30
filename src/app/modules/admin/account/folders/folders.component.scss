@@ -1101,6 +1101,7 @@
 
 .ws-table {
     width: 100%;
+    table-layout: fixed;
     border-collapse: separate;
     border-spacing: 0;
     background: #ffffff;
@@ -1110,7 +1111,7 @@
 
     th {
         text-align: left;
-        padding: 12px 16px;
+        padding: 12px 14px;
         font-size: 13px;
         font-weight: 700;
         text-transform: uppercase;
@@ -1118,13 +1119,15 @@
         color: #64748b;
         background: #f8fafc;
         border-bottom: 1px solid var(--fuse-border, #e2e8f0);
+        white-space: nowrap;
     }
 
     td {
-        padding: 11px 16px;
+        padding: 11px 14px;
         font-size: 14px;
         color: #1e293b;
         border-bottom: 1px solid #f1f5f9;
+        vertical-align: middle;
     }
 
     &__check-col,
@@ -1134,6 +1137,34 @@
         padding-left: 12px !important;
         padding-right: 4px !important;
         cursor: pointer;
+    }
+
+    &__name-col {
+        width: auto;
+    }
+
+    &__cat-col,
+    &__cat-cell {
+        width: 148px;
+        white-space: nowrap;
+    }
+
+    &__size-col,
+    &__size-cell {
+        width: 108px;
+        white-space: nowrap;
+    }
+
+    &__time-col,
+    &__time-cell {
+        width: 144px;
+        white-space: nowrap;
+    }
+
+    &__actions-col,
+    &__actions-cell {
+        width: 148px;
+        white-space: nowrap;
     }
 
     &__row {
@@ -1167,11 +1198,14 @@
         align-items: center;
         gap: 10px;
         min-width: 0;
+        max-width: 100%;
     }
 
     &__name {
         font-size: 14px;
         font-weight: 500;
+        min-width: 0;
+        flex: 0 1 auto;
         overflow: hidden;
         text-overflow: ellipsis;
         white-space: nowrap;
@@ -1217,6 +1251,7 @@
     border-radius: 999px;
     font-size: 13.5px;
     font-weight: 600;
+    white-space: nowrap;
     background: #f1f5f9;
     color: #475569;
 

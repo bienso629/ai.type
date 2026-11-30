@@ -1,0 +1,241 @@
+name: Build Windows Store (AppX)
+
+on:
+  workflow_dispatch:
+    inputs:
+      identity_name:
+        description: 'Package/Identity/Name từ Partner Center (để trống sẽ lấy từ Secret MS_STORE_IDENTITY_NAME)'
+        required: false
+        type: string
+        default: ''
+      publisher:
+        description: 'Package/Identity/Publisher dạng CN=... từ Partner Center (để trống sẽ lấy từ Secret MS_STORE_PUBLISHER)'
+        required: false
+        type: string
+        default: ''
+      publisher_display_name:
+        description: 'PublisherDisplayName từ Partner Center (để trống sẽ lấy từ Secret MS_STORE_PUBLISHER_DISPLAY_NAME)'
+        required: false
+        type: string
+        default: ''
+      app_version:
+        description: 'Ghi đè phiên bản 3 số x.y.z (tùy chọn, Store tự xuất x.y.z.0; để trống dùng version trong electron/package.json)'
+        required: false
+        type: string
+        default: ''
+      include_ytdlp:
+        description: 'Đóng gói kèm yt-dlp-win.exe (tắt nếu Microsoft Store yêu cầu bỏ công cụ tải video)'
+        required: false
+        type: boolean
+        default: true
+      sign_for_sideload:
+        description: 'Ký gói .appx bằng WIN_CSC_LINK để cài thử trực tiếp (tắt khi nộp Microsoft Store để Store tự ký)'
+        required: false
+        type: boolean
+        default: false
+  push:
+    branches: [ main ]
+
+jobs:
+  build-windows-store:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    env:
+      CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+      NODE_OPTIONS: --max-old-space-size=8192
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Setup Python (đóng gói edge-tts)
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Use bash for npm scripts
+        run: npm config set script-shell "C:\\Program Files\\Git\\bin\\bash.exe"
+
+      - name: Force git URLs to HTTPS
+        run: git config --global url."https://github.com/".insteadOf "ssh://git@github.com/" && git config --global url."https://github.com/".insteadOf "git@github.com:"
+
+      - name: Install dependencies & Build Angular
+        run: |
+          for i in 1 2 3; do
+            npm install && break || {
+              if [ $i -eq 3 ]; then exit 1; fi
+              echo "::warning::npm install failed (attempt $i), retrying in 15s..."
+              sleep 15
+            }
+          done
+          npm run build:frontend
+
+      - name: Install Electron dependencies
+        working-directory: electron
+        run: |
+          for i in 1 2 3; do
+            npm install && break || {
+              if [ $i -eq 3 ]; then exit 1; fi
+              echo "::warning::npm install failed (attempt $i), retrying in 15s..."
+              sleep 15
+            }
+          done
+
+      - name: Download ffmpeg & optional yt-dlp
+        working-directory: electron
+        env:
+          INCLUDE_YTDLP: ${{ inputs.include_ytdlp }}
+        run: |
+          curl -fsSL -o ffmpeg.zip https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl.zip
+          unzip -q ffmpeg.zip -d ffmpeg_tmp
+          cp ffmpeg_tmp/*/bin/ffmpeg.exe ffmpeg-win.exe
+          rm -rf ffmpeg.zip ffmpeg_tmp
+          if [ "$INCLUDE_YTDLP" != "false" ]; then
+            curl -fsSL -o yt-dlp-win.exe https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe
+          else
+            echo "Bỏ qua yt-dlp-win.exe theo tùy chọn include_ytdlp=false"
+            rm -f yt-dlp-win.exe
+          fi
+          mkdir -p bin
+          ls -la *.exe
+
+      - name: Build edge-tts-win.exe
+        working-directory: electron
+        run: |
+          python -m pip install --upgrade pip
+          pip install edge-tts pyinstaller
+          printf 'from edge_tts.util import main\nif __name__ == "__main__":\n    main()\n' > edge_tts_entry.py
+          pyinstaller --onefile --name edge-tts-win edge_tts_entry.py
+          cp dist/edge-tts-win.exe edge-tts-win.exe
+          rm -rf build dist/edge-tts-win.exe edge_tts_entry.py edge-tts-win.spec
+
+      - name: Setup MSVC Developer Environment (x64)
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: Install latest node-gyp (VS 2022/2026 support)
+        run: npm install -g node-gyp@latest
+
+      - name: Obfuscate Electron source & Build Native C++ Vault
+        working-directory: electron
+        env:
+          REQUIRE_NATIVE_VAULT: '1'
+        run: npm run obfuscate
+
+      - name: Inject Microsoft Store Identity & Validate Config
+        working-directory: electron
+        env:
+          INPUT_IDENTITY_NAME: ${{ inputs.identity_name }}
+          INPUT_PUBLISHER: ${{ inputs.publisher }}
+          INPUT_PUBLISHER_DISPLAY_NAME: ${{ inputs.publisher_display_name }}
+          INPUT_APP_VERSION: ${{ inputs.app_version }}
+          INCLUDE_YTDLP: ${{ inputs.include_ytdlp }}
+          SECRET_IDENTITY_NAME: ${{ secrets.MS_STORE_IDENTITY_NAME }}
+          SECRET_PUBLISHER: ${{ secrets.MS_STORE_PUBLISHER }}
+          SECRET_PUBLISHER_DISPLAY_NAME: ${{ secrets.MS_STORE_PUBLISHER_DISPLAY_NAME }}
+        run: |
+          node -e '
+            const fs = require("fs");
+            const cfgPath = "build-win-store.json";
+            const pkgPath = "package.json";
+            const cfg = JSON.parse(fs.readFileSync(cfgPath, "utf8"));
+            const pkg = JSON.parse(fs.readFileSync(pkgPath, "utf8"));
+
+            const identityName = (process.env.INPUT_IDENTITY_NAME || process.env.SECRET_IDENTITY_NAME || cfg.appx.identityName || "").trim();
+            const publisher = (process.env.INPUT_PUBLISHER || process.env.SECRET_PUBLISHER || cfg.appx.publisher || "").trim();
+            const publisherDisplayName = (process.env.INPUT_PUBLISHER_DISPLAY_NAME || process.env.SECRET_PUBLISHER_DISPLAY_NAME || cfg.appx.publisherDisplayName || "").trim();
+            const overrideVersion = (process.env.INPUT_APP_VERSION || "").trim();
+
+            if (!/^[a-zA-Z0-9.-]{3,50}$/.test(identityName)) {
+              throw new Error("identityName không hợp lệ cho Microsoft Store: " + identityName);
+            }
+            if (!/^CN=.+/i.test(publisher)) {
+              throw new Error("publisher phải bắt đầu bằng CN= (ví dụ CN=XXXXXXXX-...): " + publisher);
+            }
+
+            cfg.appx.identityName = identityName;
+            cfg.appx.publisher = publisher;
+            cfg.appx.publisherDisplayName = publisherDisplayName;
+
+            if (process.env.INCLUDE_YTDLP === "false") {
+              cfg.extraResources = (cfg.extraResources || []).filter((r) => r !== "yt-dlp-win.exe");
+            }
+
+            if (overrideVersion) {
+              if (!/^\d+\.\d+\.\d+$/.test(overrideVersion)) {
+                throw new Error("app_version phải có dạng x.y.z (ví dụ 1.3.2), nhận được: " + overrideVersion);
+              }
+              pkg.version = overrideVersion;
+              fs.writeFileSync(pkgPath, JSON.stringify(pkg, null, 2) + "\n", "utf8");
+            }
+
+            fs.writeFileSync(cfgPath, JSON.stringify(cfg, null, 2) + "\n", "utf8");
+
+            if (publisher === "CN=AIType" || identityName === "AIType.AIType") {
+              console.log("::warning::Đang dùng Identity/Publisher mẫu (CN=AIType). Trước khi nộp lên Microsoft Partner Center, hãy cấu hình 3 Secret MS_STORE_IDENTITY_NAME, MS_STORE_PUBLISHER và MS_STORE_PUBLISHER_DISPLAY_NAME.");
+            }
+            console.log("Microsoft Store Identity:", {
+              identityName: cfg.appx.identityName,
+              publisher: cfg.appx.publisher,
+              publisherDisplayName: cfg.appx.publisherDisplayName,
+              version: pkg.version + ".0",
+              includeYtdlp: process.env.INCLUDE_YTDLP !== "false"
+            });
+          '
+
+      - name: Build Microsoft Store AppX package
+        working-directory: electron
+        env:
+          SIGN_FOR_SIDELOAD: ${{ inputs.sign_for_sideload }}
+          CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
+        run: |
+          if [ "$SIGN_FOR_SIDELOAD" = "true" ] && [ -n "$CSC_LINK" ]; then
+            echo "Bật ký gói .appx cho mục đích sideload nội bộ"
+            export CSC_IDENTITY_AUTO_DISCOVERY=true
+          else
+            echo "Xuất gói .appx chưa ký (chuẩn để tải lên Microsoft Partner Center — Store sẽ tự ký)"
+            export CSC_IDENTITY_AUTO_DISCOVERY=false
+            unset CSC_LINK
+            unset CSC_KEY_PASSWORD
+          fi
+          for i in 1 2 3; do
+            npx electron-builder --win appx -c build-win-store.json --publish never && break || {
+              if [ $i -eq 3 ]; then exit 1; fi
+              echo "::warning::electron-builder appx failed (attempt $i), retrying in 15s..."
+              sleep 15
+            }
+          done
+
+      - name: Verify generated AppX & AppxManifest.xml
+        working-directory: electron
+        run: |
+          ls -lh dist-store/*.appx
+          APPX_FILE=$(ls dist-store/*.appx | head -n 1)
+          echo "=== Inspecting AppxManifest.xml inside $APPX_FILE ==="
+          unzip -p "$APPX_FILE" AppxManifest.xml
+
+      - name: Upload Windows Store AppX artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: AI.Type-Windows-Store-${{ github.run_number }}
+          path: |
+            electron/dist-store/*.appx
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Upload npm debug logs on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Windows-Store-npm-debug-logs-${{ github.run_number }}
+          path: C:\npm\cache\_logs\
+          if-no-files-found: ignore
+          retention-days: 7

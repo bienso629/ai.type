@@ -65,6 +65,7 @@ Thumbs.db
 *.lock
 yarn.lock
 electron/dist
+electron/dist-store
 electron/fallback
 electron/services
 electron/downloader-macos
