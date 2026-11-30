@@ -127,7 +127,28 @@
 
         @if (authWarning) {
             <div class="yt-edit-alert yt-edit-alert-warn">
-                {{ authWarning }}
+                <div>{{ authWarning }}</div>
+                @if (extractFirstUrl(authWarning); as warnUrl) {
+                    <div class="yt-edit-alert-url-bar">
+                        <code class="yt-edit-alert-url-text">{{ warnUrl }}</code>
+                        <div class="yt-edit-alert-url-actions">
+                            <button
+                                type="button"
+                                class="yt-edit-mini-btn"
+                                (click)="copyText(warnUrl, 'đường dẫn')"
+                            >
+                                Copy link
+                            </button>
+                            <button
+                                type="button"
+                                class="yt-edit-mini-btn yt-edit-mini-btn-primary"
+                                (click)="openExternalUrl(warnUrl)"
+                            >
+                                Mở trình duyệt
+                            </button>
+                        </div>
+                    </div>
+                }
             </div>
         }
     </div>
@@ -389,7 +410,28 @@
 
         @if (updateError) {
             <div class="yt-edit-alert yt-edit-alert-error">
-                {{ updateError }}
+                <div>{{ updateError }}</div>
+                @if (extractFirstUrl(updateError); as errUrl) {
+                    <div class="yt-edit-alert-url-bar">
+                        <code class="yt-edit-alert-url-text">{{ errUrl }}</code>
+                        <div class="yt-edit-alert-url-actions">
+                            <button
+                                type="button"
+                                class="yt-edit-mini-btn"
+                                (click)="copyText(errUrl, 'đường dẫn')"
+                            >
+                                Copy link
+                            </button>
+                            <button
+                                type="button"
+                                class="yt-edit-mini-btn yt-edit-mini-btn-primary"
+                                (click)="openExternalUrl(errUrl)"
+                            >
+                                Mở trình duyệt
+                            </button>
+                        </div>
+                    </div>
+                }
             </div>
         }
     </div>

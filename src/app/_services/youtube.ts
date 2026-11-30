@@ -8,7 +8,7 @@ import { User } from 'app/core/user/user.types';
 import { HelperService } from 'app/helper.service';
 
 import { Observable, Observer, Subject, firstValueFrom, of } from 'rxjs';
-import { catchError, tap, map, takeUntil } from 'rxjs/operators';
+import { catchError, tap, map, switchMap, takeUntil } from 'rxjs/operators';
 import { MultiAccountService } from './multi-account.service';
 
 let options = {
@@ -186,16 +186,101 @@ export class YoutubeService {
     }
 
     public crawler(channel: string, maxResults: number, pageToken: string): Observable<any> {
-        const url = `https://www.googleapis.com/youtube/v3/search?key=${this.apiKey}&channelId=${channel}&order=date&part=snippet&type=playlist,video&maxResults=${maxResults}${(pageToken) ? '&pageToken=' + pageToken : ''}`;
+        const cleanId = String(channel || '').trim();
+        const uploadsPlaylistId = /^UC[a-zA-Z0-9_-]+$/.test(cleanId)
+            ? `UU${cleanId.slice(2)}`
+            : cleanId;
 
-        return this.http.get<any>(url).pipe(
-            map(data => {
-                return data;
+        // Dùng playlistItems thay vì search: chỉ tốn 1 đơn vị quota/trang (rẻ hơn 100 lần),
+        // không bị giới hạn Search Queries/ngày và lấy đủ toàn bộ video của kênh (kể cả > 500 video).
+        const playlistUrl =
+            `https://www.googleapis.com/youtube/v3/playlistItems?key=${this.apiKey}` +
+            `&playlistId=${encodeURIComponent(uploadsPlaylistId)}` +
+            `&part=snippet&maxResults=${maxResults || 50}` +
+            (pageToken ? `&pageToken=${encodeURIComponent(pageToken)}` : '');
+
+        return this.http.get<any>(playlistUrl).pipe(
+            switchMap((data) => {
+                const rawItems = Array.isArray(data?.items) ? data.items : [];
+                const normalizedItems = rawItems
+                    .filter((item: any) => item?.snippet?.resourceId?.videoId)
+                    .map((item: any) => {
+                        const videoId = item.snippet.resourceId.videoId;
+                        const thumbs = item.snippet.thumbnails || {};
+                        const fallbackThumb = { url: `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg` };
+                        return {
+                            ...item,
+                            id: {
+                                kind: item.snippet.resourceId.kind || 'youtube#video',
+                                videoId,
+                            },
+                            snippet: {
+                                ...item.snippet,
+                                thumbnails: {
+                                    ...thumbs,
+                                    high: thumbs.high || thumbs.medium || thumbs.default || fallbackThumb,
+                                },
+                            },
+                            statistics: null,
+                            viewCount: null,
+                            likeCount: null,
+                            commentCount: null,
+                        };
+                    });
+
+                const videoIds = normalizedItems
+                    .map((it: any) => it.id?.videoId)
+                    .filter(Boolean);
+
+                if (videoIds.length === 0) {
+                    return of({ ...data, items: normalizedItems });
+                }
+
+                // Gọi gộp 1 lần cho tối đa 50 video (chỉ tốn 1 đơn vị quota) để lấy lượt xem, like, comment
+                const statsUrl =
+                    `https://www.googleapis.com/youtube/v3/videos?key=${this.apiKey}` +
+                    `&id=${encodeURIComponent(videoIds.join(','))}` +
+                    `&part=statistics`;
+
+                return this.http.get<any>(statsUrl).pipe(
+                    map((statsResp) => {
+                        const statsMap = new Map<string, any>();
+                        for (const v of (statsResp?.items || [])) {
+                            if (v?.id && v?.statistics) {
+                                statsMap.set(v.id, v.statistics);
+                            }
+                        }
+                        const enriched = normalizedItems.map((item: any) => {
+                            const st = statsMap.get(item.id.videoId);
+                            if (!st) return item;
+                            const viewCount = st.viewCount !== undefined ? Number(st.viewCount) : null;
+                            const likeCount = st.likeCount !== undefined ? Number(st.likeCount) : null;
+                            const commentCount = st.commentCount !== undefined ? Number(st.commentCount) : null;
+                            return {
+                                ...item,
+                                statistics: { viewCount, likeCount, commentCount },
+                                viewCount,
+                                likeCount,
+                                commentCount,
+                            };
+                        });
+                        return { ...data, items: enriched };
+                    }),
+                    catchError((statsErr) => {
+                        console.warn('[YoutubeService.crawler] Không lấy được statistics:', statsErr);
+                        return of({ ...data, items: normalizedItems });
+                    })
+                );
             }),
-            tap(_ => {
-                // this.log('login');
-            }),
-            catchError(this.handleError('server', []))
+            catchError((err) => {
+                console.error('[YoutubeService.crawler] playlistItems error:', err);
+                const apiMsg = err?.error?.error?.message || err?.message || 'Lỗi kết nối YouTube Data API.';
+                return of({
+                    items: [],
+                    error: true,
+                    errorMessage: apiMsg,
+                });
+            })
         );
     }
 
@@ -230,39 +315,44 @@ export class YoutubeService {
     }
 
     public channelid(channel: string): Observable<any> {
+        const cleanUrl = String(channel || '').trim().split('?')[0].replace(/\/+$/, '');
         let fora = '';
         let value = '';
 
-        let split = channel.split('/user/');
+        // Nếu dán thẳng URL playlist (?list=...)
+        const listMatch = String(channel || '').match(/[?&]list=([a-zA-Z0-9_-]+)/);
+        if (listMatch && listMatch[1] && !cleanUrl.includes('/@') && !cleanUrl.includes('/channel/') && !cleanUrl.includes('/user/')) {
+            return of(listMatch[1]);
+        }
+
+        let split = cleanUrl.split('/user/');
         if (split && split.length > 1) {
             fora = 'forUsername';
-            value = split.at(-1);
+            value = split.at(-1).split('/')[0];
         }
 
-        split = channel.split('/@');
+        split = cleanUrl.split('/@');
         if (split && split.length > 1) {
             fora = 'forHandle';
-            value = `@${split.at(-1)}`;
+            value = `@${split.at(-1).split('/')[0]}`;
         }
 
-        split = channel.split('/channel/');
+        split = cleanUrl.split('/channel/');
         if (split && split.length > 1) {
-            const sequence = new Observable((observer: Observer<string>) => {
-                observer.next(split.at(-1));
-                observer.complete();
-
-                return { unsubscribe() { } };
-            });
-
-            return sequence;
+            const chId = split.at(-1).split('/')[0];
+            return of(chId);
         }
 
-        const url = `https://www.googleapis.com/youtube/v3/channels?key=${this.apiKey}&${fora}=${value}&part=id`;
+        if (!fora || !value) {
+            return of(null);
+        }
+
+        const url = `https://www.googleapis.com/youtube/v3/channels?key=${this.apiKey}&${fora}=${encodeURIComponent(value)}&part=id,contentDetails`;
 
         return this.http.get<any>(url).pipe(
             map(data => {
                 if (data && data.items && data.items.length > 0) {
-                    return data.items[0].id;
+                    return data.items[0].contentDetails?.relatedPlaylists?.uploads || data.items[0].id;
                 } else {
                     return null;
                 }
@@ -270,7 +360,7 @@ export class YoutubeService {
             tap(_ => {
                 // this.log('login');
             }),
-            catchError(this.handleError('server', []))
+            catchError(this.handleError('server', null))
         );
     }
 

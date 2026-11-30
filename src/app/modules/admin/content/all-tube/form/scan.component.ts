@@ -55,6 +55,7 @@ export class ScanVideoLinkFormComponent implements OnInit, OnDestroy {
     ColumnMode = ColumnMode;
     SelectionType = SelectionType;
 
+    isScanning: boolean = false;
     isDownloading: boolean = false;
     downloadPercent: number = 0;
     downloadStatus: string = '';
@@ -90,6 +91,17 @@ export class ScanVideoLinkFormComponent implements OnInit, OnDestroy {
     getRowProgress(item: any) {
         const url = this.getRowUrl(item);
         return url ? this.downloadProgressMap[url] : null;
+    }
+
+    formatMetric(value: any): string {
+        if (value === null || value === undefined || value === '') {
+            return '—';
+        }
+        const num = Number(value);
+        if (isNaN(num)) {
+            return '—';
+        }
+        return num.toLocaleString('vi-VN');
     }
 
     private unsubscribeRes: () => void;
@@ -156,27 +168,42 @@ export class ScanVideoLinkFormComponent implements OnInit, OnDestroy {
     }
 
     start() {
+        if (this.isScanning) return;
+
         if (this.channel && !this.tiktoker) {
+            this.isScanning = true;
+            this.cd.detectChanges();
+
             this._youtubeService
                 .channelid(this.channel)
                 .pipe(takeUntil(this._unsubscribeAll))
                 .subscribe({
                     next: (channelid) => {
-                        if (channelid) {
+                        if (channelid && typeof channelid === 'string') {
                             this.items = []; // clear dữ liệu
                             this.crawling(channelid, null);
                         } else {
+                            this.isScanning = false;
                             this.toastr.warning(`Không tìm thấy kênh.`);
+                            this.cd.detectChanges();
                         }
                     },
                     error: (e: any) => {
+                        this.isScanning = false;
                         this.toastr.warning(`Lỗi quét dữ liệu.`);
+                        this.cd.detectChanges();
                     },
                     complete: () => {},
                 });
         } else if (this.tiktoker) {
+            if (!(window as any).electron || !(window as any).electron.tools) {
+                this.toastr.warning('Vui lòng chạy trên app Desktop để quét kênh TikTok.');
+                return;
+            }
             // GỌI ELECTRON CRAWL TIKTOK
+            this.isScanning = true;
             this.items = []; // Xóa danh sách cũ trước khi bắt đầu quét mới
+            this.cd.detectChanges();
             this.toastr.info(
                 'Vui lòng giải Captcha nếu có để bắt đầu tự động cuộn.',
             );
@@ -211,23 +238,36 @@ export class ScanVideoLinkFormComponent implements OnInit, OnDestroy {
             .pipe(takeUntil(this._unsubscribeAll))
             .subscribe({
                 next: async (links) => {
-                    if (links && links.items.length > 0) {
+                    if (links && Array.isArray(links.items) && links.items.length > 0) {
                         this.items = this.items.concat(links.items);
                         this.stepper.selectedIndex = 1;
 
                         if (links.nextPageToken) {
                             this.toastr.success(`Tiếp tục quét.`);
+                            this.cd.detectChanges();
                             this.crawling(channelid, links.nextPageToken);
                         } else {
                             this.selected = [];
+                            this.isScanning = false;
                             this.toastr.success(`Quét dữ liệu xong.`);
+                            this.cd.detectChanges();
                         }
                     } else {
-                        this.toastr.warning(`Không tìm thấy video.`);
+                        this.isScanning = false;
+                        if (links?.error && links?.errorMessage) {
+                            this.toastr.error(`Lỗi YouTube API: ${links.errorMessage}`);
+                        } else if (this.items.length === 0) {
+                            this.toastr.warning(`Không tìm thấy video.`);
+                        } else {
+                            this.toastr.success(`Quét dữ liệu xong.`);
+                        }
+                        this.cd.detectChanges();
                     }
                 },
                 error: (e: any) => {
+                    this.isScanning = false;
                     this.toastr.warning(`Lỗi quét dữ liệu.`);
+                    this.cd.detectChanges();
                 },
                 complete: () => {
                     // lam moi lai giao dien
@@ -554,7 +594,13 @@ export class ScanVideoLinkFormComponent implements OnInit, OnDestroy {
                     this.updateTable(data.videos);
                 }
                 if (data.action === 'tiktok-crawl-finished') {
+                    this.isScanning = false;
                     this.toastr.success('Hoàn tất quét!');
+                    this.cd.detectChanges();
+                }
+                if (data.action === 'tiktok-crawl' && data.success === false) {
+                    this.isScanning = false;
+                    this.cd.detectChanges();
                 }
             });
 
