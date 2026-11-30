@@ -153,6 +153,15 @@ export class CrawlService {
     }
 
     public facePostStore(dataForm: any): Observable<any> {
+        const isAutoSaveLocal = isAutoSaveLocalEnabled();
+        const electron = (window as any).electron;
+        if (isAutoSaveLocal && electron && electron.saveLocalFacebookPost) {
+            return from(electron.saveLocalFacebookPost(dataForm)).pipe(
+                map((result: any) => result),
+                catchError(this.handleError('saveLocalFacebookPost', { success: false }))
+            );
+        }
+
         let activeInfo = this.multiAccountService.getItem('active_info'); if (!activeInfo) {return of(null);}
         activeInfo = AuthUtils._getActiveInfo(activeInfo); if (!activeInfo) return of(null);
 

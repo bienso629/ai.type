@@ -209,6 +209,40 @@
                                         >
                                     </mat-form-field>
 
+                                    <mat-form-field
+                                        class="w-full mt-1 mb-3 fuse-mat-dense fuse-mat-emphasized-affix"
+                                    >
+                                        <mat-label>Bộ lọc bài viết (tùy chọn)</mat-label>
+                                        <input
+                                            [formControlName]="'filterQuery'"
+                                            type="text"
+                                            placeholder="VD: Chỉ lấy tất cả những bài của Netflix"
+                                            matInput
+                                        />
+                                        <mat-icon
+                                            class="icon-size-4"
+                                            matPrefix
+                                            [svgIcon]="'feather:filter'"
+                                        ></mat-icon>
+                                        @if (sitemapForm.controls['filterQuery']?.value) {
+                                            <button
+                                                type="button"
+                                                mat-icon-button
+                                                matSuffix
+                                                aria-label="Xóa bộ lọc"
+                                                (click)="sitemapForm.controls['filterQuery'].setValue('')"
+                                            >
+                                                <mat-icon
+                                                    class="icon-size-4"
+                                                    [svgIcon]="'feather:x'"
+                                                ></mat-icon>
+                                            </button>
+                                        }
+                                        <mat-hint>
+                                            Nhập tên Page/tác giả, từ khóa hoặc câu lọc (VD: "Chỉ lấy video của Netflix", "AI, trừ quảng cáo")
+                                        </mat-hint>
+                                    </mat-form-field>
+
                                     <div class="mt-2">
                                         @if (!loading) {
                                             <button
@@ -548,7 +582,7 @@
                                                 "
                                             >
                                                 <p
-                                                    class="font-normal truncate hover:text-clip cursor-pointer"
+                                                    class="trend-row-title font-normal truncate hover:text-clip cursor-pointer"
                                                     (click)="previewNow(row)"
                                                     [ngClass]="{
                                                         used: row.used > 0,
@@ -558,43 +592,6 @@
                                                 </p>
                                             </div>
                                         }
-                                    }
-                                </ng-template>
-                            </ngx-datatable-column>
-
-                            <ngx-datatable-column
-                                name=""
-                                [width]="90"
-                                [sortable]="false"
-                                [canAutoResize]="false"
-                                [draggable]="false"
-                                [resizeable]="false"
-                                cellClass="flex items-center justify-end"
-                            >
-                                <ng-template
-                                    let-row="row"
-                                    let-value="value"
-                                    ngx-datatable-cell-template
-                                >
-                                    @if (row) {
-                                        <div
-                                            class="w-full flex items-center justify-end pr-3"
-                                        >
-                                            @if (
-                                                row.href && row.href.length > 0
-                                            ) {
-                                                <a
-                                                    class="h-7 leading-7 items-center cursor-pointer px-3 rounded-full text-sm font-semibold bg-green-500 hover:bg-green-600 text-white shrink-0"
-                                                    [href]="row.href[0]"
-                                                    target="_blank"
-                                                    matTooltipPosition="above"
-                                                    matTooltip="Truy cập vào địa chỉ gốc {{
-                                                        row.author?.name
-                                                    }}"
-                                                    >Link</a
-                                                >
-                                            }
-                                        </div>
                                     }
                                 </ng-template>
                             </ngx-datatable-column>
@@ -794,12 +791,12 @@
                                                         >Trend</span
                                                     >
                                                     <p
-                                                        class="text-base font-semibold mt-2 text-gray-800 dark:text-gray-100"
+                                                        class="trend-analysis-title font-semibold mt-2 text-gray-800 dark:text-gray-100"
                                                     >
                                                         {{ trend.trend_name }}
                                                     </p>
                                                     <p
-                                                        class="text-sm text-secondary mt-1 italic"
+                                                        class="trend-analysis-summary text-secondary mt-1 italic"
                                                     >
                                                         {{ trend.summary }}
                                                     </p>
@@ -811,7 +808,7 @@
                                                     ) {
                                                         <div class="rounded-lg">
                                                             <p
-                                                                class="font-medium text-base text-gray-900 dark:text-white leading-tight"
+                                                                class="trend-analysis-headline font-medium text-gray-900 dark:text-white leading-tight"
                                                             >
                                                                 {{
                                                                     item.headline
@@ -824,7 +821,7 @@
                                                                     class="flex items-center justify-between mb-1"
                                                                 >
                                                                     <span
-                                                                        class="text-[10px] font-semibold uppercase text-gray-500"
+                                                                        class="text-xs font-semibold uppercase text-gray-500"
                                                                         >Image
                                                                         Prompt
                                                                         (AI)</span
@@ -845,7 +842,7 @@
                                                                     </button>
                                                                 </div>
                                                                 <p
-                                                                    class="text-xs text-gray-600 dark:text-gray-400 italic"
+                                                                    class="trend-analysis-prompt text-gray-600 dark:text-gray-400 italic"
                                                                 >
                                                                     {{
                                                                         item.image_prompt
@@ -863,7 +860,7 @@
                                                         track kw
                                                     ) {
                                                         <span
-                                                            class="text-[11px] bg-gray-200 dark:bg-gray-600 px-2 py-0.5 rounded text-secondary"
+                                                            class="trend-analysis-kw bg-gray-200 dark:bg-gray-600 px-2.5 py-0.5 rounded text-secondary"
                                                         >
                                                             #{{ kw }}
                                                         </span>
@@ -880,13 +877,138 @@
                             <div
                                 class="flex flex-col w-full h-full justify-between"
                             >
-                                <main class="w-full overflow-auto">
+                                <main class="w-full flex-1 min-h-0 overflow-auto">
                                     <div class="flex flex-col pb-6">
+                                        <!-- Video đã tự động tải về máy -->
+                                        @if (getPreviewLocalVideo(); as localVideoUrl) {
+                                            <div class="px-6 mt-6">
+                                                <video
+                                                    class="trend-video-player w-full rounded-xl bg-black"
+                                                    style="max-height: 420px;"
+                                                    controls
+                                                    playsinline
+                                                    preload="metadata"
+                                                    [src]="localVideoUrl"
+                                                    [poster]="preview.videoPoster || preview.images?.[0] || ''"
+                                                ></video>
+                                                <div class="trend-media-actions flex flex-wrap items-center justify-between gap-2 mt-3">
+                                                    <span class="trend-media-status text-emerald-600 dark:text-emerald-400 font-medium">
+                                                        Video đã tự động lưu cục bộ trên máy
+                                                    </span>
+                                                    <div class="flex flex-wrap items-center gap-2">
+                                                        @if (isStoredOnLocalDisk(localVideoUrl)) {
+                                                            <button
+                                                                mat-flat-button
+                                                                class="trend-btn-folder"
+                                                                type="button"
+                                                                (click)="revealLocalMedia(localVideoUrl)"
+                                                            >
+                                                                <mat-icon class="icon-size-4" [svgIcon]="'feather:folder'"></mat-icon>
+                                                                <span class="ml-2">Mở thư mục</span>
+                                                            </button>
+                                                        }
+                                                        <button
+                                                            mat-flat-button
+                                                            class="trend-btn-download"
+                                                            type="button"
+                                                            (click)="saveLocalVideoFile(localVideoUrl)"
+                                                        >
+                                                            <mat-icon class="icon-size-4" [svgIcon]="'feather:download'"></mat-icon>
+                                                            <span class="ml-2">Lưu bản sao MP4</span>
+                                                        </button>
+                                                        @if (getPreviewVideoLink(); as origVideoLink) {
+                                                            <button
+                                                                mat-flat-button
+                                                                class="trend-btn-copy"
+                                                                type="button"
+                                                                (click)="copyVideoLink(origVideoLink)"
+                                                            >
+                                                                <mat-icon class="icon-size-4" [svgIcon]="'feather:copy'"></mat-icon>
+                                                                <span class="ml-2">Copy link</span>
+                                                            </button>
+                                                            <button
+                                                                mat-flat-button
+                                                                color="primary"
+                                                                class="trend-btn-open"
+                                                                type="button"
+                                                                (click)="openExternalUrl(origVideoLink)"
+                                                            >
+                                                                <mat-icon class="icon-size-4" [svgIcon]="'feather:external-link'"></mat-icon>
+                                                                <span class="ml-2">Mở link gốc</span>
+                                                            </button>
+                                                        }
+                                                    </div>
+                                                </div>
+                                            </div>
+                                        } @else if (getPreviewVideoLink(); as fallbackVideoLink) {
+                                            <!-- Không tải tự động được video -> hiển thị thẻ link gốc + thử tải lại -->
+                                            <div class="px-6 mt-6">
+                                                <div class="rounded-xl border border-gray-200 dark:border-slate-700 bg-gray-50 dark:bg-slate-800 p-4 flex flex-col gap-3">
+                                                    @if (preview.videoPoster || preview.images?.[0]) {
+                                                        <img
+                                                            [src]="preview.videoPoster || preview.images?.[0]"
+                                                            alt="Video thumbnail"
+                                                            class="w-full object-cover rounded-lg border border-gray-200 dark:border-slate-700"
+                                                            style="max-height: 280px;"
+                                                        />
+                                                    }
+                                                    @if (isDownloadingPreviewVideo) {
+                                                        <div class="trend-video-banner flex items-center gap-3 font-semibold text-primary">
+                                                            <mat-progress-spinner
+                                                                [diameter]="18"
+                                                                [strokeWidth]="2.5"
+                                                                [mode]="'indeterminate'"
+                                                            ></mat-progress-spinner>
+                                                            <span>Đang tự động tải video về máy cục bộ...</span>
+                                                        </div>
+                                                    } @else {
+                                                        <div class="trend-video-banner flex items-center gap-2 font-semibold text-amber-700 dark:text-amber-300">
+                                                            <mat-icon class="icon-size-5" [svgIcon]="'feather:video'"></mat-icon>
+                                                            <span>Không tự tải được file video — dùng đường dẫn gốc bên dưới</span>
+                                                        </div>
+                                                    }
+                                                    <div
+                                                        class="trend-video-url px-3.5 py-2.5 rounded-md bg-white dark:bg-slate-900 border border-gray-200 dark:border-slate-700 font-mono"
+                                                    >
+                                                        {{ fallbackVideoLink }}
+                                                    </div>
+                                                    <div class="trend-media-actions flex flex-wrap items-center gap-2">
+                                                        <button
+                                                            mat-flat-button
+                                                            color="primary"
+                                                            type="button"
+                                                            (click)="openExternalUrl(fallbackVideoLink)"
+                                                        >
+                                                            <mat-icon class="icon-size-4" [svgIcon]="'feather:external-link'"></mat-icon>
+                                                            <span class="ml-2">Mở trên Facebook</span>
+                                                        </button>
+                                                        <button
+                                                            mat-stroked-button
+                                                            type="button"
+                                                            (click)="copyVideoLink(fallbackVideoLink)"
+                                                        >
+                                                            <mat-icon class="icon-size-4" [svgIcon]="'feather:copy'"></mat-icon>
+                                                            <span class="ml-2">Copy link</span>
+                                                        </button>
+                                                        <button
+                                                            mat-stroked-button
+                                                            type="button"
+                                                            [disabled]="isDownloadingPreviewVideo"
+                                                            (click)="downloadVideo(fallbackVideoLink)"
+                                                        >
+                                                            <mat-icon class="icon-size-4" [svgIcon]="'feather:download'"></mat-icon>
+                                                            <span class="ml-2">{{ isDownloadingPreviewVideo ? 'Đang tải...' : 'Thử tải lại' }}</span>
+                                                        </button>
+                                                    </div>
+                                                </div>
+                                            </div>
+                                        }
+
                                         @if (
                                             preview["images"] &&
                                             preview["images"].length > 0
                                         ) {
-                                            <p
+                                            <div
                                                 class="relative flex-auto px-6 mt-6"
                                             >
                                                 <mat-grid-list
@@ -895,98 +1017,57 @@
                                                     gutterSize="24px"
                                                 >
                                                     @for (
-                                                        href of preview.href;
-                                                        track href
+                                                        img of preview.images;
+                                                        track img
                                                     ) {
-                                                        @if (
-                                                            href.indexOf(
-                                                                "video"
-                                                            ) >= 0
-                                                        ) {
-                                                            <mat-grid-tile
-                                                                class="rounded-2xl"
-                                                                [ngStyle]="{
-                                                                    'background-image':
-                                                                        'url(' +
-                                                                        preview
-                                                                            .images[0] +
-                                                                        ')',
-                                                                    'background-size':
-                                                                        'cover',
-                                                                    'background-repeat':
-                                                                        'no-repeat',
-                                                                    'background-position':
-                                                                        'center',
-                                                                }"
-                                                            >
-                                                                @if (
-                                                                    preview[
-                                                                        "href"
-                                                                    ] &&
-                                                                    preview[
-                                                                        "href"
-                                                                    ].length > 0
-                                                                ) {
-                                                                    @for (
-                                                                        href of preview.href;
-                                                                        track href
-                                                                    ) {
-                                                                        <a
-                                                                            class="absolute top-0 left-0 bottom-0 right-0"
-                                                                            [href]="
-                                                                                href
-                                                                            "
-                                                                            target="_blank"
-                                                                            matTooltipPosition="above"
-                                                                            [matTooltip]="
-                                                                                'app.access_this_address'
-                                                                                    | transloco
-                                                                            "
-                                                                        ></a>
-                                                                    }
-                                                                }
-                                                                <a
-                                                                    mat-icon-button
-                                                                    (click)="
-                                                                        downloadVideo(
-                                                                            href
-                                                                        )
-                                                                    "
-                                                                    class="text-white bg-red-500 bg-opacity-30 absolute"
-                                                                    matTooltipPosition="above"
-                                                                    [matTooltip]="
-                                                                        'app.download_video_to_device'
-                                                                            | transloco
-                                                                    "
-                                                                >
-                                                                    <mat-icon
-                                                                        class="icon-size-4 text-white"
-                                                                        [svgIcon]="'feather:video'"
-                                                                    ></mat-icon>
-                                                                </a>
-                                                            </mat-grid-tile>
-                                                        }
-                                                    }
-                                                    @if (!checkVideo()) {
-                                                        @for (
-                                                            img of preview.images;
-                                                            track img
-                                                        ) {
-                                                            <mat-grid-tile
-                                                                class="rounded-2xl"
-                                                                [ngStyle]="{
-                                                                    'background-image':
-                                                                        'url(' +
-                                                                        img +
-                                                                        ')',
-                                                                    'background-size':
-                                                                        'cover',
-                                                                    'background-repeat':
-                                                                        'no-repeat',
-                                                                    'background-position':
-                                                                        'center',
-                                                                }"
-                                                            >
+                                                        <mat-grid-tile
+                                                            class="rounded-2xl"
+                                                            [ngStyle]="{
+                                                                'background-image':
+                                                                    'url(\'' +
+                                                                    img +
+                                                                    '\')',
+                                                                'background-size':
+                                                                    'cover',
+                                                                'background-repeat':
+                                                                    'no-repeat',
+                                                                'background-position':
+                                                                    'center',
+                                                            }"
+                                                        >
+                                                            @if (isStoredOnLocalDisk(img)) {
+                                                                <span class="trend-local-badge">
+                                                                    Đã lưu cục bộ
+                                                                </span>
+                                                                <div class="trend-img-actions">
+                                                                    <button
+                                                                        type="button"
+                                                                        mat-icon-button
+                                                                        class="trend-img-action-btn"
+                                                                        (click)="revealLocalMedia(img, $event)"
+                                                                        matTooltipPosition="above"
+                                                                        matTooltip="Mở thư mục chứa ảnh trên máy"
+                                                                    >
+                                                                        <mat-icon
+                                                                            class="icon-size-4 text-white"
+                                                                            [svgIcon]="'feather:folder'"
+                                                                        ></mat-icon>
+                                                                    </button>
+                                                                    <button
+                                                                        type="button"
+                                                                        mat-icon-button
+                                                                        class="trend-img-action-btn"
+                                                                        (click)="downloadImage(img)"
+                                                                        matTooltipPosition="above"
+                                                                        matTooltip="Lưu bản sao ra thư mục khác"
+                                                                    >
+                                                                        <mat-icon
+                                                                            class="icon-size-4 text-white"
+                                                                            [svgIcon]="'feather:download'"
+                                                                        ></mat-icon>
+                                                                    </button>
+                                                                </div>
+                                                            } @else {
                                                                 <a
                                                                     mat-icon-button
                                                                     (click)="
@@ -1006,30 +1087,89 @@
                                                                         [svgIcon]="'feather:download'"
                                                                     ></mat-icon>
                                                                 </a>
-                                                            </mat-grid-tile>
-                                                        }
+                                                            }
+                                                        </mat-grid-tile>
                                                     }
                                                 </mat-grid-list>
-                                            </p>
+                                            </div>
                                         }
 
                                         @if (preview.text) {
                                             <div
-                                                class="text-base px-6 mt-4"
+                                                class="trend-preview-text px-6 mt-5"
                                                 [innerHTML]="preview.text"
                                             ></div>
                                         }
                                     </div>
                                 </main>
 
-                                <!-- <footer class="px-4 py-2 min-h-[50px] shadow-md border-t">
-            <div class="flex flex-row">
-              <button mat-flat-button [color]="'primary'" (click)="facePost2Node()">
-                <mat-icon class="icon-size-4" [svgIcon]="'feather:edit-3'"></mat-icon>
-                <span class="ml-2">{{ 'app.auto_create_post_1' | transloco }}</span>
-              </button>
-            </div>
-          </footer> -->
+                                @if (hasPreviewContent()) {
+                                    <footer class="trend-preview-footer px-6 py-3 border-t border-gray-200 dark:border-slate-700 bg-white dark:bg-slate-900 flex flex-wrap items-center justify-between gap-3 shrink-0">
+                                        <div class="flex flex-wrap items-center gap-2">
+                                            <span class="trend-footer-chip">
+                                                {{ getPreviewMediaSummary() }}
+                                            </span>
+                                            @if (isPreviewRewritten) {
+                                                <span class="trend-footer-chip trend-footer-chip-ai">
+                                                    Đã viết lại AI
+                                                </span>
+                                                <button
+                                                    type="button"
+                                                    mat-button
+                                                    class="trend-btn-revert"
+                                                    [disabled]="isRewritingPreview || isSharingFacebook"
+                                                    (click)="restoreOriginalPreviewText()"
+                                                >
+                                                    Bản gốc
+                                                </button>
+                                            }
+                                        </div>
+
+                                        <div class="trend-footer-actions flex flex-wrap items-center gap-2.5">
+                                            <button
+                                                type="button"
+                                                mat-flat-button
+                                                class="trend-btn-rewrite"
+                                                [disabled]="isRewritingPreview || isSharingFacebook || !preview.text"
+                                                (click)="rewritePreviewWithAI(false)"
+                                            >
+                                                @if (isRewritingPreview && !isSharingFacebook) {
+                                                    <mat-progress-spinner
+                                                        class="trend-btn-spinner"
+                                                        [diameter]="16"
+                                                        [strokeWidth]="2.5"
+                                                        [mode]="'indeterminate'"
+                                                    ></mat-progress-spinner>
+                                                    <span class="ml-2">Đang viết lại...</span>
+                                                } @else {
+                                                    <mat-icon class="icon-size-4" [svgIcon]="'feather:edit-3'"></mat-icon>
+                                                    <span class="ml-2">Viết lại AI</span>
+                                                }
+                                            </button>
+
+                                            <button
+                                                type="button"
+                                                mat-flat-button
+                                                class="trend-btn-fb-share"
+                                                [disabled]="isSharingFacebook || isRewritingPreview"
+                                                (click)="rewriteAndShareFacebook()"
+                                            >
+                                                @if (isSharingFacebook) {
+                                                    <mat-progress-spinner
+                                                        class="trend-btn-spinner"
+                                                        [diameter]="16"
+                                                        [strokeWidth]="2.5"
+                                                        [mode]="'indeterminate'"
+                                                    ></mat-progress-spinner>
+                                                    <span class="ml-2">{{ shareStatusText || 'Đang xử lý...' }}</span>
+                                                } @else {
+                                                    <mat-icon class="icon-size-4" [svgIcon]="'facebook'"></mat-icon>
+                                                    <span class="ml-2">Viết lại &amp; Share</span>
+                                                }
+                                            </button>
+                                        </div>
+                                    </footer>
+                                }
                             </div>
                         </ng-template>
                     </div>

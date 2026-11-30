@@ -15,6 +15,317 @@
     }
 }
 
+trend {
+    .trend-row-title {
+        font-size: 14px !important;
+        line-height: 1.45 !important;
+    }
+
+    .trend-preview-text {
+        font-size: 16px !important;
+        line-height: 1.75 !important;
+        white-space: pre-line;
+        word-break: break-word;
+        color: #1e293b;
+        -webkit-user-select: text !important;
+        user-select: text !important;
+    }
+
+    .trend-media-status {
+        font-size: 14.5px !important;
+        line-height: 1.5 !important;
+    }
+
+    .trend-video-banner {
+        font-size: 15px !important;
+        line-height: 1.5 !important;
+    }
+
+    .trend-video-url {
+        font-size: 14.5px !important;
+        line-height: 1.6 !important;
+        -webkit-user-select: all !important;
+        user-select: all !important;
+        word-break: break-all;
+    }
+
+    .trend-video-player {
+        border: 0 !important;
+        outline: none !important;
+        display: block;
+    }
+
+    .trend-media-actions button {
+        font-size: 14px !important;
+    }
+
+    button.trend-btn-folder.mat-mdc-unelevated-button {
+        --mdc-filled-button-container-color: #f59e0b !important;
+        --mdc-filled-button-label-text-color: #ffffff !important;
+        background-color: #f59e0b !important;
+        color: #ffffff !important;
+
+        .mat-icon {
+            color: #ffffff !important;
+        }
+
+        &:hover {
+            background-color: #d97706 !important;
+        }
+    }
+
+    button.trend-btn-download.mat-mdc-unelevated-button {
+        --mdc-filled-button-container-color: #10b981 !important;
+        --mdc-filled-button-label-text-color: #ffffff !important;
+        background-color: #10b981 !important;
+        color: #ffffff !important;
+
+        .mat-icon {
+            color: #ffffff !important;
+        }
+
+        &:hover {
+            background-color: #059669 !important;
+        }
+    }
+
+    button.trend-btn-copy.mat-mdc-unelevated-button {
+        --mdc-filled-button-container-color: #3b82f6 !important;
+        --mdc-filled-button-label-text-color: #ffffff !important;
+        background-color: #3b82f6 !important;
+        color: #ffffff !important;
+
+        .mat-icon {
+            color: #ffffff !important;
+        }
+
+        &:hover {
+            background-color: #2563eb !important;
+        }
+    }
+
+    button.trend-btn-open.mat-mdc-unelevated-button {
+        --mdc-filled-button-container-color: #0d9488 !important;
+        --mdc-filled-button-label-text-color: #ffffff !important;
+        background-color: #0d9488 !important;
+        color: #ffffff !important;
+
+        .mat-icon {
+            color: #ffffff !important;
+        }
+
+        &:hover {
+            background-color: #0f766e !important;
+        }
+    }
+
+    .trend-preview-footer {
+        box-shadow: 0 -2px 10px rgba(15, 23, 42, 0.04);
+    }
+
+    .trend-footer-chip {
+        display: inline-flex;
+        align-items: center;
+        padding: 4px 10px;
+        border-radius: 9999px;
+        background: #f1f5f9;
+        color: #475569;
+        font-size: 13px !important;
+        font-weight: 500;
+        line-height: 1.3;
+    }
+
+    .trend-footer-chip-ai {
+        background: #ede9fe;
+        color: #6d28d9;
+    }
+
+    .trend-btn-revert {
+        font-size: 13px !important;
+        min-width: auto !important;
+        padding: 0 10px !important;
+        height: 30px !important;
+        line-height: 30px !important;
+        color: #64748b !important;
+    }
+
+    .trend-footer-actions button {
+        font-size: 14px !important;
+        font-weight: 600 !important;
+        white-space: nowrap !important;
+
+        .mdc-button__label {
+            display: inline-flex !important;
+            align-items: center !important;
+            flex-wrap: nowrap !important;
+        }
+    }
+
+    .trend-btn-spinner {
+        display: inline-block !important;
+
+        circle {
+            stroke: #ffffff !important;
+        }
+    }
+
+    button.trend-btn-rewrite.mat-mdc-unelevated-button {
+        --mdc-filled-button-container-color: #7c3aed !important;
+        --mdc-filled-button-label-text-color: #ffffff !important;
+        background-color: #7c3aed !important;
+        color: #ffffff !important;
+
+        .mat-icon {
+            color: #ffffff !important;
+        }
+
+        &:hover:not(:disabled) {
+            background-color: #6d28d9 !important;
+        }
+
+        &:disabled {
+            opacity: 0.65 !important;
+        }
+    }
+
+    button.trend-btn-fb-share.mat-mdc-unelevated-button {
+        --mdc-filled-button-container-color: #1877f2 !important;
+        --mdc-filled-button-label-text-color: #ffffff !important;
+        background-color: #1877f2 !important;
+        color: #ffffff !important;
+
+        .mat-icon {
+            color: #ffffff !important;
+        }
+
+        &:hover:not(:disabled) {
+            background-color: #166fe5 !important;
+        }
+
+        &:disabled {
+            opacity: 0.72 !important;
+        }
+    }
+
+    .trend-local-badge {
+        position: absolute;
+        top: 10px;
+        left: 10px;
+        z-index: 2;
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        padding: 4px 10px;
+        border-radius: 9999px;
+        background: rgba(15, 23, 42, 0.72);
+        color: #a7f3d0;
+        font-size: 12px !important;
+        font-weight: 600;
+        line-height: 1.2;
+        backdrop-filter: blur(4px);
+        pointer-events: none;
+    }
+
+    .trend-img-actions {
+        position: absolute;
+        right: 10px;
+        bottom: 10px;
+        z-index: 2;
+        display: flex;
+        align-items: center;
+        gap: 8px;
+    }
+
+    button.trend-img-action-btn.mat-mdc-icon-button {
+        --mdc-icon-button-state-layer-size: 36px;
+        width: 36px !important;
+        min-width: 36px !important;
+        max-width: 36px !important;
+        height: 36px !important;
+        min-height: 36px !important;
+        max-height: 36px !important;
+        padding: 0 !important;
+        line-height: 1 !important;
+        display: inline-flex !important;
+        align-items: center !important;
+        justify-content: center !important;
+        box-sizing: border-box !important;
+        border-radius: 50% !important;
+        overflow: hidden !important;
+        background: rgba(15, 23, 42, 0.72) !important;
+        color: #ffffff !important;
+        backdrop-filter: blur(4px);
+        transition: background-color 0.15s ease, transform 0.15s ease;
+
+        .mat-mdc-button-touch-target,
+        .mat-mdc-button-persistent-ripple {
+            width: 36px !important;
+            height: 36px !important;
+            border-radius: 50% !important;
+        }
+
+        .mat-icon {
+            width: 18px !important;
+            height: 18px !important;
+            min-width: 18px !important;
+            min-height: 18px !important;
+            font-size: 18px !important;
+            line-height: 18px !important;
+            margin: 0 !important;
+            display: inline-flex !important;
+            align-items: center !important;
+            justify-content: center !important;
+            color: #ffffff !important;
+        }
+
+        &:hover {
+            background: rgba(16, 185, 129, 0.92) !important;
+            transform: scale(1.06);
+        }
+    }
+
+    .trend-analysis-title {
+        font-size: 16px !important;
+        line-height: 1.45 !important;
+    }
+
+    .trend-analysis-summary {
+        font-size: 14.5px !important;
+        line-height: 1.6 !important;
+    }
+
+    .trend-analysis-headline {
+        font-size: 15.5px !important;
+        line-height: 1.5 !important;
+    }
+
+    .trend-analysis-prompt {
+        font-size: 14px !important;
+        line-height: 1.6 !important;
+    }
+
+    .trend-analysis-kw {
+        font-size: 13px !important;
+        line-height: 1.4 !important;
+    }
+}
+
+.dark trend {
+    .trend-preview-text {
+        color: #e2e8f0;
+    }
+
+    .trend-footer-chip {
+        background: #1e293b;
+        color: #cbd5e1;
+    }
+
+    .trend-footer-chip-ai {
+        background: rgba(124, 58, 237, 0.28);
+        color: #ddd6fe;
+    }
+}
+
 .example-margin {
     margin: 10px;
 }
