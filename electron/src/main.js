@@ -6024,8 +6024,8 @@ app.whenReady().then(async () => {
     registerOperaCodecHandlers(ipcMain);
     registerLocalCliAgentHandlers(ipcMain);
     initDatabase(app, ipcMain);
-    if (process.platform === 'win32') {
-        app.setAppUserModelId("ai.type.vn"); // Thay bằng id app của bạn
+    if (process.platform === 'win32' && !process.windowsStore) {
+        app.setAppUserModelId("ai.type.vn"); // Chỉ đặt AUMID thủ công ngoài bản Microsoft Store (MSIX tự cấp Package Family Name)
     }
 
     // [ANTI-BOT] Lấy User-Agent chuẩn khớp với Chrome thật trên hệ thống

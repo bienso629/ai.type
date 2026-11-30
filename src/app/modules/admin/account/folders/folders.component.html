@@ -488,11 +488,11 @@
                                                 title="Chọn / Bỏ chọn tất cả"
                                             />
                                         </th>
-                                        <th>Tên mục</th>
-                                        <th class="w-40">Phân loại</th>
-                                        <th class="w-36 text-right">SIZE</th>
-                                        <th class="w-44 text-right">Cập nhật</th>
-                                        <th class="w-36 text-right">Thao tác</th>
+                                        <th class="ws-table__name-col">Tên mục</th>
+                                        <th class="ws-table__cat-col">Phân loại</th>
+                                        <th class="ws-table__size-col text-right">SIZE</th>
+                                        <th class="ws-table__time-col text-right">Cập nhật</th>
+                                        <th class="ws-table__actions-col text-right">Thao tác</th>
                                     </tr>
                                 </thead>
                                 <tbody>
@@ -536,12 +536,12 @@
                                                     }
                                                 </div>
                                             </td>
-                                            <td>
+                                            <td class="ws-table__cat-cell">
                                                 <span class="ws-cat-pill" [ngClass]="'ws-cat-pill--' + item.category">
                                                     {{ getCategoryLabel(item.category) }}
                                                 </span>
                                             </td>
-                                            <td class="text-right text-slate-600">
+                                            <td class="ws-table__size-cell text-right text-slate-600">
                                                 @if (item.isDirectory) {
                                                     {{ item.childCount }} mục
                                                 } @else {
@@ -549,12 +549,12 @@
                                                 }
                                             </td>
                                             <td
-                                                class="text-right text-slate-500"
+                                                class="ws-table__time-cell text-right text-slate-500"
                                                 [title]="item.mtimeMs ? (item.mtimeMs | date: 'dd/MM/yyyy HH:mm:ss') : ''"
                                             >
                                                 {{ formatTimeAgo(item.mtimeMs) }}
                                             </td>
-                                            <td class="text-right" (click)="$event.stopPropagation()">
+                                            <td class="ws-table__actions-cell text-right" (click)="$event.stopPropagation()">
                                                 <div class="ws-table__actions">
                                                     <button
                                                         type="button"
