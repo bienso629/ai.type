@@ -175,7 +175,7 @@ export class SettingsComponent implements OnInit, OnDestroy {
     private _rejectPluginsAccess(): void {
         this.selectedPanel = 'account';
         this._requestedTab = 'account';
-        this._toastr.warning('Chỉ tài khoản thuộc nhóm "nhóm-x-cms" mới được phép sử dụng Plugins.');
+        this._toastr.warning('Chỉ tài khoản thuộc nhóm "nhóm-sử-dụng-plugins" mới được phép sử dụng Plugins.');
         this.router.navigate([], {
             relativeTo: this.activatedRoute,
             queryParams: { tab: 'account' },

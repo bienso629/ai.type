@@ -67,13 +67,18 @@ export class SettingsPluginsComponent implements OnInit, OnDestroy {
         this.titleService.setTitle(`plugins | ai.type - công cụ tạo content`);
     }
 
+    get hasPluginAccess(): boolean {
+        const activeUser = this.user || this._userService.user;
+        return this._userService.canAccessPlugins(activeUser);
+    }
+
     private _ensurePluginAccess(notify: boolean = true): boolean {
         const activeUser = this.user || this._userService.user;
         if (this._userService.canAccessPlugins(activeUser)) {
             return true;
         }
         if (notify) {
-            this.toastr.error('Chỉ tài khoản thuộc nhóm "nhóm-x-cms" mới được phép sử dụng Plugins.');
+            this.toastr.error('Chỉ tài khoản thuộc nhóm "nhóm-sử-dụng-plugins" mới được phép sử dụng Plugins.');
         }
         return false;
     }
@@ -388,6 +393,12 @@ export class SettingsPluginsComponent implements OnInit, OnDestroy {
     colabActiveEmail: string = '';
 
     async checkColabStatus() {
+        if (!this._ensurePluginAccess(false)) {
+            this.colabStatus = { status: 'offline', is_connected: false, gpu: '', colab_url: '' };
+            this.colabChecking = false;
+            this.cd.detectChanges();
+            return;
+        }
         this.colabChecking = true;
         try {
             // Lấy cấu hình sst ("Sử dụng Google Colab" trong Cài đặt -> Tài khoản)
@@ -499,6 +510,7 @@ export class SettingsPluginsComponent implements OnInit, OnDestroy {
     }
 
     async switchColabAccount(email: string) {
+        if (!this._ensurePluginAccess(true)) return;
         if (!email || email === this.colabActiveEmail) return;
         this.toastr.info(`Đang chuyển sang tài khoản ${email}...`);
         try {
@@ -533,6 +545,7 @@ export class SettingsPluginsComponent implements OnInit, OnDestroy {
 
     async removeColabAccount(email: string, event?: MouseEvent) {
         if (event) event.stopPropagation();
+        if (!this._ensurePluginAccess(true)) return;
         if (!confirm(`Bạn có chắc muốn xóa tài khoản ${email} khỏi danh sách Colab GPU?`)) return;
 
         try {
@@ -593,6 +606,7 @@ export class SettingsPluginsComponent implements OnInit, OnDestroy {
     }
 
     async loginGoogleColab() {
+        if (!this._ensurePluginAccess(true)) return;
         this.isColabAuthenticating = true;
 
         if ((window as any).electronAPI && (window as any).electronAPI.loginColabGoogle) {
@@ -665,6 +679,7 @@ export class SettingsPluginsComponent implements OnInit, OnDestroy {
     }
 
     async submitColabAuthCode() {
+        if (!this._ensurePluginAccess(true)) return;
         if (!this.colabAuthCode || !this.colabAuthCode.trim()) {
             this.toastr.warning('Vui lòng nhập hoặc dán mã xác thực (4/0A...).');
             return;
@@ -733,6 +748,7 @@ export class SettingsPluginsComponent implements OnInit, OnDestroy {
     }
 
     async startColabGpuCli() {
+        if (!this._ensurePluginAccess(true)) return;
         if (!(window as any).electronAPI || !(window as any).electronAPI.startColabGpu) return;
         this.isColabStarting = true;
         this.toastr.info('Đang khởi tạo máy ảo GPU Tesla T4 trên Colab...');
@@ -754,6 +770,7 @@ export class SettingsPluginsComponent implements OnInit, OnDestroy {
     }
 
     async stopColabGpuCli() {
+        if (!this._ensurePluginAccess(true)) return;
         if (!(window as any).electronAPI || !(window as any).electronAPI.stopColabGpu) return;
         try {
             const res = await (window as any).electronAPI.stopColabGpu();
@@ -770,10 +787,12 @@ export class SettingsPluginsComponent implements OnInit, OnDestroy {
     }
 
     openColabNotebook() {
+        if (!this._ensurePluginAccess(true)) return;
         window.dispatchEvent(new CustomEvent('open-colab-gpu-bridge'));
     }
 
     async restartColabRuntime() {
+        if (!this._ensurePluginAccess(true)) return;
         try {
             // Bước 1: Lấy tunnel URL THẬT của phiên Colab đang chạy từ daemon (cổng 7868) qua Electron IPC.
             // KHÔNG dùng getColabBaseUrl() vì nó chỉ trả cấu hình sst hoặc fallback (không phải tunnel sống).
