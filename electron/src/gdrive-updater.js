@@ -3,9 +3,10 @@
 /**
  * Bộ tự động kiểm tra, tải và ghi đè cập nhật AI.Type trực tiếp từ Google Drive.
  * - Quét thư mục Google Drive công khai (hỗ trợ cả update-manifest.json, latest*.yml và quét tên tệp bộ cài).
+ * - Tải qua Electron net.fetch (tự nhận proxy/VPN/TLS hệ thống) có dự phòng Node https và tự động nối tiếp (HTTP Range Resume) khi rớt mạng giữa chừng.
  * - Tự vượt trang xác nhận quét virus cho tệp dung lượng lớn (>100MB) của Google Drive.
- * - Kiểm tra chữ ký đầu tệp (magic bytes) và SHA-512 (nếu có) trước khi ghi đè.
- * - Ghi đè trực tiếp lên bản đang cài đặt trên Windows (NSIS /S), macOS (.zip/.dmg -> .app), Ubuntu (.AppImage/.deb) rồi khởi động lại ứng dụng.
+ * - Kiểm tra kích thước, chữ ký đầu tệp (magic bytes) và SHA-512 (nếu có) trước khi ghi đè.
+ * - Ghi đè trực tiếp lên bản đang cài đặt trên Windows (NSIS --updated /S --force-run + UAC + UTF-8 BOM), macOS (.zip/.dmg -> .app atomic + xattr -cr + codesign + launchctl Aqua session), Ubuntu (.AppImage/.deb) rồi khởi động lại ứng dụng.
  */
 
 const fs = require('fs');
@@ -64,8 +65,9 @@ function unescapeGoogleDriveJsString(raw) {
 }
 
 function mergeCookies(jar, setCookieHeaders) {
-    if (!Array.isArray(setCookieHeaders)) return;
-    for (const raw of setCookieHeaders) {
+    if (!setCookieHeaders) return;
+    const list = Array.isArray(setCookieHeaders) ? setCookieHeaders : [setCookieHeaders];
+    for (const raw of list) {
         const firstPart = String(raw || '').split(';')[0].trim();
         const eqIdx = firstPart.indexOf('=');
         if (eqIdx > 0) {
@@ -84,7 +86,7 @@ function formatCookieHeader(jar) {
 
 function httpRequest(targetUrl, options = {}) {
     const {
-        timeoutMs = 20000,
+        timeoutMs = 30000,
         maxRedirects = 10,
         cookieJar = new Map(),
         headers = {},
@@ -134,6 +136,8 @@ function httpRequest(targetUrl, options = {}) {
                         const nextUrl = new URL(res.headers.location, currentUrl).toString();
                         return doRequest(nextUrl);
                     }
+                    // Gỡ socket timeout cũ sau khi nhận được header để stream lớn dùng stall watchdog riêng
+                    try { req.setTimeout(0); } catch (_) {}
                     resolve({ res, finalUrl: currentUrl, cookieJar, req });
                 }
             );
@@ -169,9 +173,54 @@ function httpRequest(targetUrl, options = {}) {
     });
 }
 
-async function fetchText(targetUrl, options = {}) {
-    const maxBytes = options.maxBytes || 4 * 1024 * 1024;
-    const { res } = await httpRequest(targetUrl, options);
+async function fetchTextWithNetOrNode(targetUrl, options = {}) {
+    const {
+        net = null,
+        timeoutMs = 20000,
+        maxBytes = 4 * 1024 * 1024,
+        cookieJar = new Map(),
+        headers = {},
+        signal = null,
+    } = options;
+
+    if (net && typeof net.fetch === 'function') {
+        const ctrl = new AbortController();
+        const timer = setTimeout(() => ctrl.abort(new Error('TIMEOUT')), timeoutMs);
+        const onOuterAbort = () => ctrl.abort(new Error('CANCELLED'));
+        if (signal) {
+            if (signal.aborted) {
+                clearTimeout(timer);
+                throw new Error('CANCELLED');
+            }
+            signal.addEventListener('abort', onOuterAbort, { once: true });
+        }
+        try {
+            const reqHeaders = { 'User-Agent': USER_AGENT, Accept: '*/*', ...headers };
+            const cookieStr = formatCookieHeader(cookieJar);
+            if (cookieStr) reqHeaders.Cookie = cookieStr;
+            const res = await net.fetch(targetUrl, {
+                method: 'GET',
+                headers: reqHeaders,
+                redirect: 'follow',
+                signal: ctrl.signal,
+            });
+            if (res.status >= 400) {
+                throw new Error(`HTTP ${res.status} khi truy cập Google Drive`);
+            }
+            const buf = Buffer.from(await res.arrayBuffer());
+            return buf.subarray(0, maxBytes).toString('utf8');
+        } catch (err) {
+            if (signal && signal.aborted) throw new Error('CANCELLED');
+            // Lùi sang Node https nếu net.fetch lỗi tạm thời
+        } finally {
+            clearTimeout(timer);
+            if (signal) {
+                try { signal.removeEventListener('abort', onOuterAbort); } catch (_) {}
+            }
+        }
+    }
+
+    const { res } = await httpRequest(targetUrl, { timeoutMs, cookieJar, headers, signal });
     const code = res.statusCode || 0;
     const chunks = [];
     let total = 0;
@@ -190,11 +239,16 @@ async function fetchText(targetUrl, options = {}) {
     return text;
 }
 
+async function fetchText(targetUrl, options = {}) {
+    return await fetchTextWithNetOrNode(targetUrl, options);
+}
+
 /**
  * Quét danh sách tệp trong thư mục Google Drive công khai mà không cần API key.
  */
-async function listGoogleDriveFolder(folderId = GOOGLE_DRIVE_FOLDER_ID) {
+async function listGoogleDriveFolder(folderId = GOOGLE_DRIVE_FOLDER_ID, opts = {}) {
     const entriesMap = new Map();
+    const net = opts && opts.net ? opts.net : null;
 
     const addEntry = (id, name, sizeBytes = 0) => {
         const cleanId = String(id || '').trim();
@@ -216,7 +270,7 @@ async function listGoogleDriveFolder(folderId = GOOGLE_DRIVE_FOLDER_ID) {
     // 1. Nguồn chính: embeddedfolderview (HTML gọn, ổn định)
     try {
         const embedUrl = `https://drive.google.com/embeddedfolderview?id=${encodeURIComponent(folderId)}#list`;
-        const embedHtml = await fetchText(embedUrl, { timeoutMs: 15000 });
+        const embedHtml = await fetchText(embedUrl, { net, timeoutMs: 20000 });
         const entryRegex =
             /id="entry-([a-zA-Z0-9_-]{15,60})"[\s\S]*?<div class="flip-entry-title">([\s\S]*?)<\/div>/gi;
         let m;
@@ -234,7 +288,7 @@ async function listGoogleDriveFolder(folderId = GOOGLE_DRIVE_FOLDER_ID) {
     // 2. Nguồn phụ: trang chính drive.google.com/drive/folders/<id> để lấy thêm kích thước tệp & fallback
     try {
         const folderUrl = `https://drive.google.com/drive/folders/${encodeURIComponent(folderId)}`;
-        const mainHtml = await fetchText(folderUrl, { timeoutMs: 15000, maxBytes: 8 * 1024 * 1024 });
+        const mainHtml = await fetchText(folderUrl, { net, timeoutMs: 20000, maxBytes: 8 * 1024 * 1024 });
         const unesc = unescapeGoogleDriveJsString(mainHtml);
         const itemRegex = new RegExp(
             `\\["([a-zA-Z0-9_-]{15,60})",\\["${folderId.replace(/[-/\\^$*+?.()|[\]{}]/g, '\\$&')}"\\],"([^"]{1,240})"`,
@@ -244,7 +298,6 @@ async function listGoogleDriveFolder(folderId = GOOGLE_DRIVE_FOLDER_ID) {
         while ((m = itemRegex.exec(unesc)) !== null) {
             const fileId = m[1];
             const name = m[2];
-            // Thử đọc kích thước tệp (bytes) nằm gần sau tên tệp trong mảng metadata của Drive
             const tail = unesc.slice(m.index, m.index + 600);
             const sizeMatch = tail.match(/,(\d{5,12}),null,/);
             const sizeBytes = sizeMatch ? parseInt(sizeMatch[1], 10) : 0;
@@ -260,6 +313,10 @@ async function listGoogleDriveFolder(folderId = GOOGLE_DRIVE_FOLDER_ID) {
  */
 function buildGdriveDirectUrl(fileId) {
     return `https://drive.usercontent.google.com/download?id=${encodeURIComponent(fileId)}&export=download&confirm=t`;
+}
+
+function buildGdriveFallbackUrl(fileId) {
+    return `https://drive.google.com/uc?export=download&id=${encodeURIComponent(fileId)}&confirm=t`;
 }
 
 function parseGoogleDriveConfirmUrl(html, fallbackFileId) {
@@ -309,28 +366,13 @@ function parseGoogleDriveConfirmUrl(html, fallbackFileId) {
     return `https://drive.usercontent.google.com/download?${params.toString()}`;
 }
 
-async function fetchSmallDriveFileText(fileId, timeoutMs = 15000) {
+async function fetchSmallDriveFileText(fileId, timeoutMs = 15000, net = null) {
     const cookieJar = new Map();
     const url1 = buildGdriveDirectUrl(fileId);
-    const { res } = await httpRequest(url1, { timeoutMs, cookieJar });
-    const chunks = [];
-    let total = 0;
-    await new Promise((resolve, reject) => {
-        res.on('data', (c) => {
-            total += c.length;
-            if (total <= 2 * 1024 * 1024) chunks.push(c);
-        });
-        res.on('end', resolve);
-        res.on('error', reject);
-    });
-    const text = Buffer.concat(chunks).toString('utf8');
-    const ctype = String(res.headers['content-type'] || '').toLowerCase();
-    if (ctype.includes('text/html') && text.includes('download-form')) {
+    const text = await fetchText(url1, { net, timeoutMs, cookieJar, maxBytes: 2 * 1024 * 1024 });
+    if (text && text.toLowerCase().includes('<html') && text.includes('download-form')) {
         const nextUrl = parseGoogleDriveConfirmUrl(text, fileId);
-        return await fetchText(nextUrl, { timeoutMs, cookieJar });
-    }
-    if ((res.statusCode || 0) >= 400) {
-        throw new Error(`HTTP ${res.statusCode}`);
+        return await fetchText(nextUrl, { net, timeoutMs, cookieJar, maxBytes: 2 * 1024 * 1024 });
     }
     return text;
 }
@@ -392,7 +434,7 @@ function scoreAssetForPlatform(fileName, ctx) {
         const isZip = lower.endsWith('.zip');
         const isDmg = lower.endsWith('.dmg');
         if (!isZip && !isDmg) return -1;
-        let score = isZip ? 80 : 50; // Ưu tiên .zip vì bung bằng ditto -xk nhanh và sạch hơn DMG
+        let score = isZip ? 80 : 50;
         const isArmFile = lower.includes('arm64') || lower.includes('apple');
         const isX64File = lower.includes('x64') || lower.includes('intel');
         if (ctx.arch === 'arm64') {
@@ -433,18 +475,19 @@ async function resolveUpdateFromDrive({
     platform = process.platform,
     arch = process.arch,
     env = process.env,
+    net = null,
 }) {
     const ctx = detectInstallContext(platform, arch, env);
-    const entries = await listGoogleDriveFolder(folderId);
+    const entries = await listGoogleDriveFolder(folderId, { net });
 
     let releaseNotes = '';
-    let bestCandidate = null; // { version, fileId, fileName, ext, sizeBytes, sha512, source }
+    let bestCandidate = null;
 
     // 1. Ưu tiên đọc update-manifest.json nếu có trong thư mục Google Drive
     const manifestEntry = entries.find((e) => e.name.toLowerCase() === 'update-manifest.json');
     if (manifestEntry) {
         try {
-            const raw = await fetchSmallDriveFileText(manifestEntry.fileId, 12000);
+            const raw = await fetchSmallDriveFileText(manifestEntry.fileId, 15000, net);
             const manifest = JSON.parse(raw);
             if (manifest && typeof manifest.releaseNotes === 'string') {
                 releaseNotes = manifest.releaseNotes;
@@ -488,7 +531,7 @@ async function resolveUpdateFromDrive({
     const ymlEntry = entries.find((e) => e.name.toLowerCase() === ctx.ymlName);
     if (ymlEntry) {
         try {
-            const ymlText = await fetchSmallDriveFileText(ymlEntry.fileId, 12000);
+            const ymlText = await fetchSmallDriveFileText(ymlEntry.fileId, 15000, net);
             const parsedYml = parseLatestYml(ymlText);
             if (parsedYml.version && parsedYml.path) {
                 const matched = findEntryByName(entries, parsedYml.path);
@@ -582,7 +625,6 @@ async function resolveUpdateFromDrive({
 function validateInstallerBinary(filePath, ext) {
     const stat = fs.statSync(filePath);
     if (stat.size < 1024 * 1024) {
-        // Kiểm tra xem có phải HTML lỗi hay không
         const head = fs.readFileSync(filePath).slice(0, 512).toString('utf8').trim().toLowerCase();
         if (head.startsWith('<!doctype') || head.startsWith('<html')) {
             throw new Error('Google Drive trả về trang HTML thay vì tệp cài đặt (có thể tệp chưa mở quyền công khai hoặc bị giới hạn lượt tải).');
@@ -642,6 +684,18 @@ function psSingleQuote(str) {
     return `'${String(str).replace(/'/g, "''")}'`;
 }
 
+function spawnAsync(command, args, options = {}) {
+    return new Promise((resolve, reject) => {
+        const child = spawn(command, args, { stdio: ['ignore', 'pipe', 'pipe'], ...options });
+        let stdout = '';
+        let stderr = '';
+        if (child.stdout) child.stdout.on('data', (d) => { stdout += d.toString(); });
+        if (child.stderr) child.stderr.on('data', (d) => { stderr += d.toString(); });
+        child.on('error', reject);
+        child.on('close', (status, signal) => resolve({ status, signal, stdout, stderr }));
+    });
+}
+
 function findMacAppBundlePath(execPath) {
     let cur = path.resolve(execPath);
     for (let i = 0; i < 6; i++) {
@@ -664,18 +718,19 @@ function resolveMacTargetAppPath(runningAppBundlePath, extractedAppBundlePath) {
     return normRunning;
 }
 
-function readMacBundleShortVersion(appBundlePath) {
+function readMacBundlePlistValue(appBundlePath, keyName) {
     try {
         const plistPath = path.join(appBundlePath, 'Contents', 'Info.plist');
         if (!fs.existsSync(plistPath)) return null;
         const content = fs.readFileSync(plistPath, 'utf8');
-        const m = content.match(/<key>CFBundleShortVersionString<\/key>\s*<string>([^<]+)<\/string>/i);
+        const re = new RegExp(`<key>${keyName}<\\/key>\\s*<string>([^<]+)<\\/string>`, 'i');
+        const m = content.match(re);
         if (m && m[1]) return m[1].trim();
     } catch (_) {}
     if (process.platform === 'darwin') {
         try {
             const plistPath = path.join(appBundlePath, 'Contents', 'Info.plist');
-            const res = spawnSync('/usr/bin/plutil', ['-extract', 'CFBundleShortVersionString', 'raw', plistPath], {
+            const res = spawnSync('/usr/bin/plutil', ['-extract', keyName, 'raw', plistPath], {
                 encoding: 'utf8',
             });
             if (res.status === 0 && res.stdout) return res.stdout.trim();
@@ -684,8 +739,418 @@ function readMacBundleShortVersion(appBundlePath) {
     return null;
 }
 
+function readMacBundleShortVersion(appBundlePath) {
+    return readMacBundlePlistValue(appBundlePath, 'CFBundleShortVersionString');
+}
+
+function readMacBundleExecutableName(appBundlePath) {
+    return readMacBundlePlistValue(appBundlePath, 'CFBundleExecutable') || 'AI.Type';
+}
+
+/**
+ * Tạo kịch bản PowerShell cập nhật Windows:
+ * - Lưu UTF-8 có BOM (\uFEFF) để PowerShell 5.1 không lỗi đường dẫn tiếng Việt có dấu.
+ * - Đợi tiến trình chính thoát và dọn toàn bộ tiến trình con (Renderer/GPU/Helper/ffmpeg/edge-tts) đang khóa tệp trong $installDir.
+ * - Dùng đúng cờ chuẩn electron-builder NSIS: `--updated /S --force-run /currentuser|/allusers /D=<installDir>`.
+ * - Tự nâng quyền UAC (-Verb RunAs) nếu thư mục cài đặt không ghi trực tiếp được (Program Files) hoặc NSIS báo lỗi quyền.
+ * - Nếu NSIS --force-run chưa tự mở lại app, chủ động tìm và mở lại AI.Type.exe. Nếu cài im lặng vẫn lỗi, mở bộ cài giao diện để người dùng không bị kẹt.
+ */
+function buildWindowsUpdatePsScript({
+    pid,
+    downloadedPath,
+    installDir,
+    execPath,
+    expectedVersion = '',
+    logFilePath,
+}) {
+    const cleanInstallDir = String(installDir || '').replace(/[\\/]+$/, '');
+    const exeName = path.basename(execPath || 'AI.Type.exe');
+
+    return [
+        `$ErrorActionPreference = 'Continue'`,
+        `$targetPid = ${Number(pid) || 0}`,
+        `$installer = ${psSingleQuote(downloadedPath)}`,
+        `$installDir = ${psSingleQuote(cleanInstallDir)}`,
+        `$exePath = ${psSingleQuote(execPath)}`,
+        `$exeName = ${psSingleQuote(exeName)}`,
+        `$expectedVer = ${psSingleQuote(expectedVersion)}`,
+        `$logFile = ${psSingleQuote(logFilePath)}`,
+        ``,
+        `function Write-UpdateLog([string]$msg) {`,
+        `  try {`,
+        `    $logParent = Split-Path -Parent $logFile`,
+        `    if ($logParent -and -not (Test-Path -LiteralPath $logParent)) { New-Item -ItemType Directory -Path $logParent -Force | Out-Null }`,
+        `    $line = "[$(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')] $msg"`,
+        `    Add-Content -LiteralPath $logFile -Value $line -Encoding UTF8`,
+        `  } catch {}`,
+        `}`,
+        ``,
+        `Write-UpdateLog "========================================"`,
+        `Write-UpdateLog "Start Windows auto-update: PID=$targetPid expectedVer=$expectedVer"`,
+        `Write-UpdateLog "installer=$installer installDir=$installDir exePath=$exePath"`,
+        ``,
+        `# 1. Đợi tiến trình chính thoát (tối đa 15 giây), nếu kẹt thì ép đóng`,
+        `for ($i = 0; $i -lt 30; $i++) {`,
+        `  if ($targetPid -le 0 -or -not (Get-Process -Id $targetPid -ErrorAction SilentlyContinue)) { break }`,
+        `  if ($i -eq 20) {`,
+        `    Write-UpdateLog "Main PID $targetPid still alive after 10s -> Stop-Process -Force"`,
+        `    Stop-Process -Id $targetPid -Force -ErrorAction SilentlyContinue`,
+        `  }`,
+        `  Start-Sleep -Milliseconds 500`,
+        `}`,
+        ``,
+        `# 2. Dọn sạch toàn bộ tiến trình con đang khóa tệp trong $installDir (Electron Helper, GPU, edge-tts, ffmpeg...)`,
+        `for ($pass = 0; $pass -lt 10; $pass++) {`,
+        `  $lockedProcs = @()`,
+        `  try {`,
+        `    $lockedProcs = @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object {`,
+        `      $_.ProcessId -ne $PID -and $_.ExecutablePath -and $_.ExecutablePath.StartsWith($installDir, [System.StringComparison]::OrdinalIgnoreCase)`,
+        `    })`,
+        `  } catch {}`,
+        `  if ($lockedProcs.Count -eq 0) { break }`,
+        `  Write-UpdateLog "Pass $($pass): found $($lockedProcs.Count) lingering process(es) inside $installDir -> terminating"`,
+        `  foreach ($lp in $lockedProcs) {`,
+        `    try { Stop-Process -Id $lp.ProcessId -Force -ErrorAction SilentlyContinue } catch {}`,
+        `  }`,
+        `  Start-Sleep -Milliseconds 700`,
+        `}`,
+        `Start-Sleep -Milliseconds 1000`,
+        ``,
+        `# 3. Kiểm tra quyền ghi vào $installDir (phân biệt per-user vs per-machine Program Files)`,
+        `$isPerMachine = $false`,
+        `if ($env:ProgramFiles -and $installDir.StartsWith($env:ProgramFiles, [System.StringComparison]::OrdinalIgnoreCase)) { $isPerMachine = $true }`,
+        `if (\${env:ProgramFiles(x86)} -and $installDir.StartsWith(\${env:ProgramFiles(x86)}, [System.StringComparison]::OrdinalIgnoreCase)) { $isPerMachine = $true }`,
+        `$canWriteDir = $false`,
+        `if (-not $isPerMachine) {`,
+        `  try {`,
+        `    $probeFile = Join-Path $installDir (".aitype_write_probe_" + [Guid]::NewGuid().ToString("N"))`,
+        `    [System.IO.File]::WriteAllText($probeFile, "ok")`,
+        `    Remove-Item -LiteralPath $probeFile -Force -ErrorAction SilentlyContinue`,
+        `    $canWriteDir = $true`,
+        `  } catch { $canWriteDir = $false }`,
+        `}`,
+        `Write-UpdateLog "isPerMachine=$isPerMachine canWriteDir=$canWriteDir"`,
+        ``,
+        `function Invoke-NsisSilent([bool]$elevated, [string]$scopeFlag) {`,
+        `  # Lưu ý NSIS: /D=<dir> bắt buộc đứng CUỐI CÙNG và KHÔNG bọc ngoặc kép`,
+        `  $argStr = "--updated /S --force-run $scopeFlag /D=$installDir"`,
+        `  Write-UpdateLog "Running NSIS (elevated=$elevated): $installer $argStr"`,
+        `  try {`,
+        `    if ($elevated) {`,
+        `      $p = Start-Process -FilePath $installer -ArgumentList $argStr -Verb RunAs -Wait -PassThru`,
+        `    } else {`,
+        `      $p = Start-Process -FilePath $installer -ArgumentList $argStr -Wait -PassThru`,
+        `    }`,
+        `    if ($null -eq $p) { return -1 }`,
+        `    Write-UpdateLog "NSIS exit code (elevated=$elevated): $($p.ExitCode)"`,
+        `    return [int]$p.ExitCode`,
+        `  } catch {`,
+        `    Write-UpdateLog "Start-Process exception (elevated=$elevated): $($_.Exception.Message)"`,
+        `    return -1`,
+        `  }`,
+        `}`,
+        ``,
+        `$exitCode = -1`,
+        `if ($canWriteDir) {`,
+        `  $exitCode = Invoke-NsisSilent -elevated $false -scopeFlag "/currentuser"`,
+        `  if ($exitCode -ne 0) {`,
+        `    Write-UpdateLog "Non-elevated NSIS failed ($exitCode) -> retrying with UAC elevation"`,
+        `    $exitCode = Invoke-NsisSilent -elevated $true -scopeFlag "/currentuser"`,
+        `  }`,
+        `} else {`,
+        `  $scope = if ($isPerMachine) { "/allusers" } else { "/currentuser" }`,
+        `  $exitCode = Invoke-NsisSilent -elevated $true -scopeFlag $scope`,
+        `}`,
+        ``,
+        `if ($exitCode -ne 0) {`,
+        `  Write-UpdateLog "Silent NSIS failed (exit=$exitCode) -> launching interactive installer as fallback"`,
+        `  try { Start-Process -FilePath $installer } catch {}`,
+        `  Remove-Item -LiteralPath $PSCommandPath -Force -ErrorAction SilentlyContinue`,
+        `  exit $exitCode`,
+        `}`,
+        ``,
+        `# 4. Đợi ngắn để xem cờ --force-run của NSIS đã tự mở lại app chưa; nếu chưa thì chủ động mở lại`,
+        `Start-Sleep -Seconds 3`,
+        `$alreadyRunning = $false`,
+        `try {`,
+        `  $runningNew = @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object {`,
+        `    $_.Name -ieq $exeName -and $_.ExecutablePath -and $_.ExecutablePath.StartsWith($installDir, [System.StringComparison]::OrdinalIgnoreCase)`,
+        `  })`,
+        `  if ($runningNew.Count -gt 0) { $alreadyRunning = $true }`,
+        `} catch {}`,
+        ``,
+        `if (-not $alreadyRunning) {`,
+        `  $candidates = @(`,
+        `    $exePath,`,
+        `    (Join-Path $installDir $exeName),`,
+        `    (Join-Path $env:LOCALAPPDATA "Programs\\AI.Type\\$exeName"),`,
+        `    (Join-Path $env:LOCALAPPDATA "Programs\\typing\\$exeName"),`,
+        `    (Join-Path $env:ProgramFiles "AI.Type\\$exeName"),`,
+        `    (Join-Path $env:ProgramFiles "typing\\$exeName")`,
+        `  ) | Where-Object { $_ -and (Test-Path -LiteralPath $_) }`,
+        `  $launchExe = $candidates | Select-Object -First 1`,
+        `  if ($launchExe) {`,
+        `    Write-UpdateLog "Relaunching updated app manually: $launchExe"`,
+        `    try {`,
+        `      Start-Process -FilePath $launchExe -WorkingDirectory (Split-Path -Parent $launchExe)`,
+        `    } catch {`,
+        `      Write-UpdateLog "Failed to relaunch $($launchExe): $($_.Exception.Message)"`,
+        `    }`,
+        `  } else {`,
+        `    Write-UpdateLog "WARNING: Could not find updated executable to relaunch!"`,
+        `  }`,
+        `} else {`,
+        `  Write-UpdateLog "Updated app already relaunched by NSIS --force-run."`,
+        `}`,
+        ``,
+        `Start-Sleep -Seconds 1`,
+        `Remove-Item -LiteralPath $installer -Force -ErrorAction SilentlyContinue`,
+        `Remove-Item -LiteralPath $PSCommandPath -Force -ErrorAction SilentlyContinue`,
+    ].join('\r\n');
+}
+
+/**
+ * Tạo cặp script bash (thường + nâng quyền root) để ghi đè atomic và mở lại .app trên macOS.
+ */
+function buildMacUpdateScripts({
+    pid,
+    appBundlePath,
+    targetAppPath,
+    extractedAppPath,
+    stageDir,
+    downloadedPath,
+    rootShPath,
+    expectedVersion,
+    execName,
+    logFilePath,
+}) {
+    const rootShContent = `#!/bin/bash
+set -u
+TARGET_APP=${shSingleQuote(targetAppPath)}
+NEW_APP=${shSingleQuote(extractedAppPath)}
+EXPECTED_VER=${shSingleQuote(expectedVersion)}
+ORIG_OWNER="\${1:-}"
+TARGET_PARENT="$(dirname "$TARGET_APP")"
+STAGE_SIBLING="\${TARGET_APP}.new_update"
+BAK_APP="\${TARGET_APP}.old_update"
+
+mkdir -p "$TARGET_PARENT" || exit 1
+rm -rf "$STAGE_SIBLING" "$BAK_APP" 2>/dev/null || true
+ditto "$NEW_APP" "$STAGE_SIBLING" || { rm -rf "$STAGE_SIBLING" 2>/dev/null || true; exit 2; }
+
+if [ -e "$TARGET_APP" ]; then
+  mv "$TARGET_APP" "$BAK_APP" || { rm -rf "$STAGE_SIBLING" 2>/dev/null || true; exit 3; }
+fi
+
+if ! mv "$STAGE_SIBLING" "$TARGET_APP"; then
+  if [ ! -e "$TARGET_APP" ] && [ -e "$BAK_APP" ]; then
+    mv "$BAK_APP" "$TARGET_APP" 2>/dev/null || true
+  fi
+  rm -rf "$STAGE_SIBLING" 2>/dev/null || true
+  exit 4
+fi
+
+if [ -n "$ORIG_OWNER" ]; then
+  chown -R "$ORIG_OWNER" "$TARGET_APP" 2>/dev/null || true
+fi
+xattr -cr "$TARGET_APP" 2>/dev/null || true
+if ! /usr/bin/codesign --verify --deep --strict "$TARGET_APP" >/dev/null 2>&1; then
+  /usr/bin/codesign --force --deep --sign - "$TARGET_APP" >/dev/null 2>&1 || true
+fi
+rm -rf "$BAK_APP" 2>/dev/null || true
+
+if [ -n "$EXPECTED_VER" ]; then
+  ACTUAL_VER="$(/usr/bin/plutil -extract CFBundleShortVersionString raw "$TARGET_APP/Contents/Info.plist" 2>/dev/null || true)"
+  if [ "$ACTUAL_VER" != "$EXPECTED_VER" ]; then
+    echo "[AutoUpdate][root] Version mismatch after replace: actual='$ACTUAL_VER' expected='$EXPECTED_VER'" >&2
+    exit 5
+  fi
+fi
+exit 0
+`;
+
+    const shContent = `#!/bin/bash
+set -u
+PID=${Number(pid) || 0}
+RUNNING_APP=${shSingleQuote(appBundlePath)}
+TARGET_APP=${shSingleQuote(targetAppPath)}
+NEW_APP=${shSingleQuote(extractedAppPath)}
+STAGE_DIR=${shSingleQuote(stageDir)}
+ARCHIVE=${shSingleQuote(downloadedPath)}
+ROOT_SH=${shSingleQuote(rootShPath)}
+EXPECTED_VER=${shSingleQuote(expectedVersion)}
+EXEC_NAME=${shSingleQuote(execName || 'AI.Type')}
+LOG_FILE=${shSingleQuote(logFilePath)}
+TARGET_PARENT="$(dirname "$TARGET_APP")"
+STAGE_SIBLING="\${TARGET_APP}.new_update"
+BAK_APP="\${TARGET_APP}.old_update"
+UID_NUM="$(id -u)"
+
+exec >>"$LOG_FILE" 2>&1
+echo "========================================"
+echo "[AutoUpdate] $(date -u '+%Y-%m-%dT%H:%M:%SZ') Start macOS update"
+echo "[AutoUpdate] PID=$PID UID=$UID_NUM RUNNING_APP=$RUNNING_APP TARGET_APP=$TARGET_APP EXPECTED_VER=$EXPECTED_VER EXEC_NAME=$EXEC_NAME"
+
+# 1. Đợi tiến trình chính và toàn bộ Electron Helper của bản cũ thoát hoàn toàn
+for i in $(seq 1 30); do
+  if [ "$PID" -le 0 ] || ! kill -0 "$PID" 2>/dev/null; then break; fi
+  if [ "$i" -eq 20 ]; then
+    echo "[AutoUpdate] Main PID $PID still alive after 10s -> sending SIGTERM"
+    kill -TERM "$PID" 2>/dev/null || true
+  fi
+  sleep 0.5
+done
+if [ "$PID" -gt 0 ] && kill -0 "$PID" 2>/dev/null; then
+  echo "[AutoUpdate] Main PID $PID still alive -> sending SIGKILL"
+  kill -KILL "$PID" 2>/dev/null || true
+  sleep 1
+fi
+
+for i in $(seq 1 12); do
+  if ! pgrep -f "$RUNNING_APP/Contents/" >/dev/null 2>&1; then break; fi
+  if [ "$i" -eq 4 ]; then
+    pkill -TERM -f "$RUNNING_APP/Contents/" 2>/dev/null || true
+  elif [ "$i" -eq 9 ]; then
+    pkill -KILL -f "$RUNNING_APP/Contents/" 2>/dev/null || true
+  fi
+  sleep 0.5
+done
+
+ORIG_OWNER="$(id -un):$(id -gn)"
+if [ -e "$TARGET_APP" ]; then
+  FOUND_OWNER="$(stat -f '%Su:%Sg' "$TARGET_APP" 2>/dev/null || true)"
+  if [ -n "$FOUND_OWNER" ] && [ "$FOUND_OWNER" != "root:wheel" ]; then
+    ORIG_OWNER="$FOUND_OWNER"
+  fi
+fi
+
+run_in_gui_session() {
+  if command -v launchctl >/dev/null 2>&1 && [ -n "$UID_NUM" ]; then
+    /bin/launchctl asuser "$UID_NUM" "$@"
+    return $?
+  fi
+  "$@"
+  return $?
+}
+
+verify_installed_version() {
+  [ -f "$TARGET_APP/Contents/Info.plist" ] || return 1
+  local cur_ver
+  cur_ver="$(/usr/bin/plutil -extract CFBundleShortVersionString raw "$TARGET_APP/Contents/Info.plist" 2>/dev/null || true)"
+  echo "[AutoUpdate] Verify Info.plist: actual='$cur_ver' expected='$EXPECTED_VER'"
+  if [ -n "$EXPECTED_VER" ]; then
+    [ "$cur_ver" = "$EXPECTED_VER" ]
+    return $?
+  fi
+  return 0
+}
+
+do_atomic_replace() {
+  mkdir -p "$TARGET_PARENT" || return 1
+  rm -rf "$STAGE_SIBLING" "$BAK_APP" 2>/dev/null || true
+  ditto "$NEW_APP" "$STAGE_SIBLING" || { rm -rf "$STAGE_SIBLING" 2>/dev/null || true; return 1; }
+  if [ -e "$TARGET_APP" ]; then
+    mv "$TARGET_APP" "$BAK_APP" || { rm -rf "$STAGE_SIBLING" 2>/dev/null || true; return 1; }
+  fi
+  if ! mv "$STAGE_SIBLING" "$TARGET_APP"; then
+    if [ ! -e "$TARGET_APP" ] && [ -e "$BAK_APP" ]; then
+      mv "$BAK_APP" "$TARGET_APP" 2>/dev/null || true
+    fi
+    rm -rf "$STAGE_SIBLING" 2>/dev/null || true
+    return 1
+  fi
+  xattr -cr "$TARGET_APP" 2>/dev/null || true
+  if ! /usr/bin/codesign --verify --deep --strict "$TARGET_APP" >/dev/null 2>&1; then
+    echo "[AutoUpdate] Re-signing ad-hoc bundle for Apple Silicon AMFI..."
+    /usr/bin/codesign --force --deep --sign - "$TARGET_APP" >/dev/null 2>&1 || true
+  fi
+  rm -rf "$BAK_APP" 2>/dev/null || true
+  return 0
+}
+
+REPLACED=0
+if do_atomic_replace && verify_installed_version; then
+  echo "[AutoUpdate] Non-privileged atomic replace succeeded."
+  REPLACED=1
+else
+  echo "[AutoUpdate] Non-privileged replace failed (likely /Applications permission or macOS App Management TCC). Escalating via Aqua GUI osascript..."
+  if [ ! -e "$TARGET_APP" ] && [ -e "$BAK_APP" ]; then
+    mv "$BAK_APP" "$TARGET_APP" 2>/dev/null || true
+  fi
+  rm -rf "$STAGE_SIBLING" 2>/dev/null || true
+
+  if run_in_gui_session /usr/bin/osascript - "$ROOT_SH" "$ORIG_OWNER" <<'APPLESCRIPT'
+on run argv
+  set scriptPath to item 1 of argv
+  set ownerArg to item 2 of argv
+  do shell script "/bin/bash " & quoted form of scriptPath & " " & quoted form of ownerArg with administrator privileges
+end run
+APPLESCRIPT
+  then
+    if verify_installed_version; then
+      echo "[AutoUpdate] Privileged atomic replace succeeded."
+      REPLACED=1
+    fi
+  else
+    echo "[AutoUpdate] osascript admin escalation failed or was cancelled."
+  fi
+fi
+
+if [ "$REPLACED" -eq 1 ]; then
+  /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$TARGET_APP" 2>/dev/null || true
+  touch "$TARGET_APP" 2>/dev/null || true
+  rm -rf "$STAGE_DIR" "$ARCHIVE" "$ROOT_SH" "$0" 2>/dev/null || true
+  sleep 1
+  echo "[AutoUpdate] Launching updated app via Aqua GUI session: $TARGET_APP"
+  run_in_gui_session /usr/bin/open -n "$TARGET_APP" || /usr/bin/open -n "$TARGET_APP" || true
+
+  # Xác minh tiến trình mới thực sự đã khởi chạy (tránh im lặng nếu LaunchServices bị nghẽn)
+  LAUNCHED=0
+  for i in $(seq 1 12); do
+    if pgrep -f "$TARGET_APP/Contents/MacOS/" >/dev/null 2>&1; then
+      LAUNCHED=1
+      break
+    fi
+    sleep 0.5
+  done
+
+  if [ "$LAUNCHED" -eq 0 ]; then
+    echo "[AutoUpdate] open -n did not spawn process yet -> trying plain open + direct binary fallback"
+    run_in_gui_session /usr/bin/open "$TARGET_APP" || /usr/bin/open "$TARGET_APP" || true
+    sleep 3
+    if ! pgrep -f "$TARGET_APP/Contents/MacOS/" >/dev/null 2>&1; then
+      BIN_PATH="$TARGET_APP/Contents/MacOS/$EXEC_NAME"
+      if [ ! -x "$BIN_PATH" ]; then
+        BIN_PATH="$(find "$TARGET_APP/Contents/MacOS" -maxdepth 1 -type f -perm +111 | head -n 1)"
+      fi
+      if [ -n "$BIN_PATH" ] && [ -x "$BIN_PATH" ]; then
+        echo "[AutoUpdate] Direct launching binary: $BIN_PATH"
+        nohup "$BIN_PATH" >/dev/null 2>&1 &
+      fi
+    fi
+  fi
+else
+  echo "[AutoUpdate] FAILED to replace $TARGET_APP -> keeping extracted app at $NEW_APP for manual drag-and-drop."
+  rm -f "$ROOT_SH" "$0" 2>/dev/null || true
+  run_in_gui_session /usr/bin/open -R "$NEW_APP" 2>/dev/null || /usr/bin/open -R "$NEW_APP" 2>/dev/null || true
+  run_in_gui_session /usr/bin/open "/Applications" 2>/dev/null || /usr/bin/open "/Applications" 2>/dev/null || true
+  run_in_gui_session /usr/bin/osascript - "$EXPECTED_VER" "$TARGET_APP" "$LOG_FILE" <<'APPLESCRIPT' >/dev/null 2>&1 || true
+on run argv
+  set verStr to item 1 of argv
+  set targetPath to item 2 of argv
+  set logPath to item 3 of argv
+  display dialog "macOS không cho phép tự động ghi đè ứng dụng tại " & targetPath & " (do quyền quản trị hoặc quyền Quản lý Ứng dụng của macOS)." & return & return & "Bản mới AI.Type " & verStr & " đã được giải nén sẵn trong Finder. Hãy kéo thả AI.Type.app vào thư mục Applications để hoàn tất cập nhật." & return & return & "Nhật ký lỗi: " & logPath buttons {"OK"} default button "OK" with title "Cập nhật AI.Type"
+end run
+APPLESCRIPT
+fi
+`;
+
+    return { rootShContent, shContent };
+}
+
 function createGoogleDriveUpdater({
     app,
+    net = null,
     getCurrentVersion,
     emitStatus,
     log,
@@ -693,7 +1158,7 @@ function createGoogleDriveUpdater({
     folderId = GOOGLE_DRIVE_FOLDER_ID,
 }) {
     let currentState = {
-        stage: 'idle', // idle | checking | available | up-to-date | downloading | verifying | installing | dev-ready | error
+        stage: 'idle', // idle | checking | available | up-to-date | downloading | verifying | downloaded | installing | dev-ready | error
         hasUpdate: false,
         currentVersion: getCurrentVersion(),
         remoteVersion: null,
@@ -754,6 +1219,7 @@ function createGoogleDriveUpdater({
             const result = await resolveUpdateFromDrive({
                 folderId,
                 currentVersion,
+                net,
             });
 
             if (result.hasUpdate && result.asset) {
@@ -807,6 +1273,13 @@ function createGoogleDriveUpdater({
         }
     }
 
+    /**
+     * Tải tệp bộ cài dung lượng lớn (400-600 MB) từ Google Drive với:
+     * - Ưu tiên Electron net.fetch (tự dùng proxy/VPN/TLS hệ thống), dự phòng Node https.
+     * - Tự động vượt trang xác nhận quét virus HTML nếu có.
+     * - Tự động nối tiếp (HTTP Range Resume) tối đa 5 lần nếu rớt mạng/nghẽn băng thông giữa chừng (giữ nguyên phần đã tải).
+     * - Bộ giám sát treo luồng (45s không nhận byte nào mới cắt và nối tiếp lại).
+     */
     async function downloadToFile(asset, signal) {
         const tempDir = path.join(app.getPath('temp'), 'ai-type-updater');
         fs.mkdirSync(tempDir, { recursive: true });
@@ -818,122 +1291,341 @@ function createGoogleDriveUpdater({
             if (fs.existsSync(partPath)) fs.unlinkSync(partPath);
         } catch (_) {}
 
-        const cookieJar = new Map();
-        const initialUrl = asset.downloadUrl || buildGdriveDirectUrl(asset.fileId);
+        const candidateBaseUrls = [
+            asset.downloadUrl || buildGdriveDirectUrl(asset.fileId),
+            buildGdriveFallbackUrl(asset.fileId),
+        ].filter((u, idx, arr) => Boolean(u) && arr.indexOf(u) === idx);
 
-        const openBinaryStream = async (url, attempt = 0) => {
-            const { res, finalUrl } = await httpRequest(url, {
-                timeoutMs: 30000,
-                maxRedirects: 10,
-                cookieJar,
-                signal,
-            });
-            const status = res.statusCode || 0;
-            const ctype = String(res.headers['content-type'] || '').toLowerCase();
-
-            if (status >= 400) {
-                res.resume();
-                throw new Error(`Google Drive trả về mã lỗi HTTP ${status}.`);
-            }
-
-            // Nếu Google Drive trả về trang HTML cảnh báo tệp lớn (>100MB), bóc form confirm rồi tải tiếp
-            if (ctype.includes('text/html')) {
-                if (attempt >= 2) {
-                    res.resume();
-                    throw new Error('Không thể vượt trang xác nhận tải xuống của Google Drive.');
-                }
-                const chunks = [];
-                let len = 0;
-                await new Promise((resolve, reject) => {
-                    res.on('data', (c) => {
-                        len += c.length;
-                        if (len <= 512 * 1024) chunks.push(c);
-                    });
-                    res.on('end', resolve);
-                    res.on('error', reject);
-                });
-                const html = Buffer.concat(chunks).toString('utf8');
-                const confirmedUrl = parseGoogleDriveConfirmUrl(html, asset.fileId);
-                writeLog(`[AutoUpdate] Đã xác nhận tải tệp lớn Google Drive -> tiếp tục tải nhị phân...`);
-                return await openBinaryStream(confirmedUrl, attempt + 1);
-            }
-
-            return { res, finalUrl };
-        };
-
-        const { res } = await openBinaryStream(initialUrl, 0);
-        const headerTotal = parseInt(res.headers['content-length'] || '0', 10) || 0;
-        const totalBytes = headerTotal || Number(asset.sizeBytes || 0);
-
+        let expectedTotalBytes = Number(asset.sizeBytes || 0);
         let downloadedBytes = 0;
         const startTs = Date.now();
         let lastEmitTs = 0;
 
-        await new Promise((resolve, reject) => {
-            const out = fs.createWriteStream(partPath);
-            let settled = false;
-            const fail = (err) => {
-                if (settled) return;
-                settled = true;
+        const emitProgress = (force = false) => {
+            const now = Date.now();
+            if (!force && now - lastEmitTs < 180) return;
+            lastEmitTs = now;
+            const elapsedSec = Math.max(0.2, (now - startTs) / 1000);
+            const speed = downloadedBytes / elapsedSec;
+            const percent =
+                expectedTotalBytes > 0
+                    ? Math.min(99, Math.round((downloadedBytes / expectedTotalBytes) * 100))
+                    : 0;
+            const eta =
+                expectedTotalBytes > 0 && speed > 0
+                    ? Math.max(1, Math.round((expectedTotalBytes - downloadedBytes) / speed))
+                    : null;
+            pushState({
+                stage: 'downloading',
+                percent,
+                downloadedBytes,
+                totalBytes: expectedTotalBytes,
+                speedBytesPerSec: Math.round(speed),
+                etaSeconds: eta,
+                message: `Đang tải AI.Type v${currentState.remoteVersion}... (${percent}%)`,
+            });
+        };
+
+        const downloadViaNetFetch = async (baseUrl, resumeFrom) => {
+            const cookieJar = new Map();
+            let targetUrl = baseUrl;
+            for (let confirmAttempt = 0; confirmAttempt < 3; confirmAttempt++) {
+                if (signal && signal.aborted) throw new Error('CANCELLED');
+                const attemptCtrl = new AbortController();
+                let stallTimer = setTimeout(() => attemptCtrl.abort(new Error('STALL_TIMEOUT')), 45000);
+                const bumpStall = () => {
+                    clearTimeout(stallTimer);
+                    stallTimer = setTimeout(() => attemptCtrl.abort(new Error('STALL_TIMEOUT')), 45000);
+                };
+                const onOuterAbort = () => attemptCtrl.abort(new Error('CANCELLED'));
+                if (signal) signal.addEventListener('abort', onOuterAbort, { once: true });
+
                 try {
-                    res.destroy();
-                } catch (_) {}
-                try {
-                    out.destroy();
-                } catch (_) {}
-                try {
-                    if (fs.existsSync(partPath)) fs.unlinkSync(partPath);
-                } catch (_) {}
-                reject(err);
+                    const reqHeaders = { 'User-Agent': USER_AGENT, Accept: '*/*' };
+                    if (resumeFrom > 0) reqHeaders.Range = `bytes=${resumeFrom}-`;
+                    const cookieStr = formatCookieHeader(cookieJar);
+                    if (cookieStr) reqHeaders.Cookie = cookieStr;
+
+                    const res = await net.fetch(targetUrl, {
+                        method: 'GET',
+                        headers: reqHeaders,
+                        redirect: 'follow',
+                        signal: attemptCtrl.signal,
+                    });
+                    bumpStall();
+                    try {
+                        const setCookies =
+                            typeof res.headers.getSetCookie === 'function'
+                                ? res.headers.getSetCookie()
+                                : res.headers.get('set-cookie');
+                        mergeCookies(cookieJar, setCookies);
+                    } catch (_) {}
+
+                    if (res.status >= 400) {
+                        throw new Error(`Google Drive trả về mã lỗi HTTP ${res.status}.`);
+                    }
+
+                    const ctype = String(res.headers.get('content-type') || '').toLowerCase();
+                    if (ctype.includes('text/html')) {
+                        const html = (await res.text()).slice(0, 512 * 1024);
+                        targetUrl = parseGoogleDriveConfirmUrl(html, asset.fileId);
+                        writeLog('[AutoUpdate] Đã xác nhận tải tệp lớn Google Drive (net.fetch) -> tiếp tục tải nhị phân...');
+                        continue;
+                    }
+
+                    const isPartial = res.status === 206 && resumeFrom > 0;
+                    const clen = parseInt(res.headers.get('content-length') || '0', 10) || 0;
+                    const contentRange = String(res.headers.get('content-range') || '');
+                    const rangeTotalMatch = contentRange.match(/\/(\d+)\s*$/);
+                    if (rangeTotalMatch) {
+                        expectedTotalBytes = parseInt(rangeTotalMatch[1], 10);
+                    } else if (clen > 0) {
+                        expectedTotalBytes = isPartial ? resumeFrom + clen : clen;
+                    }
+
+                    if (!isPartial && resumeFrom > 0) {
+                        resumeFrom = 0;
+                        downloadedBytes = 0;
+                    }
+
+                    const out = fs.createWriteStream(partPath, { flags: isPartial ? 'a' : 'w' });
+                    try {
+                        if (!res.body || typeof res.body.getReader !== 'function') {
+                            const arr = await res.arrayBuffer();
+                            const buf = Buffer.from(arr);
+                            await new Promise((resolve, reject) => {
+                                out.write(buf, (err) => (err ? reject(err) : resolve()));
+                            });
+                            downloadedBytes += buf.length;
+                            emitProgress(true);
+                        } else {
+                            const reader = res.body.getReader();
+                            try {
+                                while (true) {
+                                    bumpStall();
+                                    const { done, value } = await reader.read();
+                                    if (done) break;
+                                    if (value && value.byteLength > 0) {
+                                        const chunkBuf = Buffer.from(value.buffer, value.byteOffset, value.byteLength);
+                                        if (!out.write(chunkBuf)) {
+                                            await new Promise((resolve, reject) => {
+                                                out.once('drain', resolve);
+                                                out.once('error', reject);
+                                            });
+                                        }
+                                        downloadedBytes += chunkBuf.length;
+                                        emitProgress(false);
+                                    }
+                                }
+                            } finally {
+                                try { reader.releaseLock(); } catch (_) {}
+                            }
+                        }
+                        await new Promise((resolve, reject) => {
+                            out.on('error', reject);
+                            out.end(resolve);
+                        });
+                    } catch (streamErr) {
+                        try { out.destroy(); } catch (_) {}
+                        throw streamErr;
+                    }
+
+                    return;
+                } finally {
+                    clearTimeout(stallTimer);
+                    if (signal) {
+                        try { signal.removeEventListener('abort', onOuterAbort); } catch (_) {}
+                    }
+                }
+            }
+            throw new Error('Không thể vượt trang xác nhận tải xuống của Google Drive.');
+        };
+
+        const downloadViaNodeHttps = async (baseUrl, resumeFrom) => {
+            const cookieJar = new Map();
+            const openBinaryStream = async (url, attempt = 0) => {
+                const headers = resumeFrom > 0 ? { Range: `bytes=${resumeFrom}-` } : {};
+                const { res, finalUrl } = await httpRequest(url, {
+                    timeoutMs: 30000,
+                    maxRedirects: 10,
+                    cookieJar,
+                    headers,
+                    signal,
+                });
+                const status = res.statusCode || 0;
+                const ctype = String(res.headers['content-type'] || '').toLowerCase();
+
+                if (status >= 400) {
+                    res.resume();
+                    throw new Error(`Google Drive trả về mã lỗi HTTP ${status}.`);
+                }
+
+                if (ctype.includes('text/html')) {
+                    if (attempt >= 2) {
+                        res.resume();
+                        throw new Error('Không thể vượt trang xác nhận tải xuống của Google Drive.');
+                    }
+                    const chunks = [];
+                    let len = 0;
+                    await new Promise((resolve, reject) => {
+                        res.on('data', (c) => {
+                            len += c.length;
+                            if (len <= 512 * 1024) chunks.push(c);
+                        });
+                        res.on('end', resolve);
+                        res.on('error', reject);
+                    });
+                    const html = Buffer.concat(chunks).toString('utf8');
+                    const confirmedUrl = parseGoogleDriveConfirmUrl(html, asset.fileId);
+                    writeLog('[AutoUpdate] Đã xác nhận tải tệp lớn Google Drive (https) -> tiếp tục tải nhị phân...');
+                    return await openBinaryStream(confirmedUrl, attempt + 1);
+                }
+
+                return { res, finalUrl };
             };
 
-            const onAbort = () => fail(new Error('CANCELLED'));
-            if (signal) {
-                if (signal.aborted) return onAbort();
-                signal.addEventListener('abort', onAbort, { once: true });
+            const { res } = await openBinaryStream(baseUrl, 0);
+            const isPartial = res.statusCode === 206 && resumeFrom > 0;
+            const headerTotal = parseInt(res.headers['content-length'] || '0', 10) || 0;
+            const contentRange = String(res.headers['content-range'] || '');
+            const rangeTotalMatch = contentRange.match(/\/(\d+)\s*$/);
+            if (rangeTotalMatch) {
+                expectedTotalBytes = parseInt(rangeTotalMatch[1], 10);
+            } else if (headerTotal > 0) {
+                expectedTotalBytes = isPartial ? resumeFrom + headerTotal : headerTotal;
+            }
+            if (!isPartial && resumeFrom > 0) {
+                resumeFrom = 0;
+                downloadedBytes = 0;
             }
 
-            res.on('data', (chunk) => {
-                downloadedBytes += chunk.length;
-                const now = Date.now();
-                if (now - lastEmitTs >= 180) {
-                    lastEmitTs = now;
-                    const elapsedSec = Math.max(0.2, (now - startTs) / 1000);
-                    const speed = downloadedBytes / elapsedSec;
-                    const percent = totalBytes > 0 ? Math.min(99, Math.round((downloadedBytes / totalBytes) * 100)) : 0;
-                    const eta = totalBytes > 0 && speed > 0 ? Math.max(1, Math.round((totalBytes - downloadedBytes) / speed)) : null;
+            await new Promise((resolve, reject) => {
+                const out = fs.createWriteStream(partPath, { flags: isPartial ? 'a' : 'w' });
+                let settled = false;
+                let stallTimer = setTimeout(() => fail(new Error('STALL_TIMEOUT')), 45000);
+                const bumpStall = () => {
+                    clearTimeout(stallTimer);
+                    stallTimer = setTimeout(() => fail(new Error('STALL_TIMEOUT')), 45000);
+                };
+                const cleanup = () => {
+                    clearTimeout(stallTimer);
+                    if (signal) {
+                        try { signal.removeEventListener('abort', onAbort); } catch (_) {}
+                    }
+                };
+                const fail = (err) => {
+                    if (settled) return;
+                    settled = true;
+                    cleanup();
+                    try { res.destroy(); } catch (_) {}
+                    try { out.destroy(); } catch (_) {}
+                    reject(err);
+                };
+                const onAbort = () => fail(new Error('CANCELLED'));
+                if (signal) {
+                    if (signal.aborted) return onAbort();
+                    signal.addEventListener('abort', onAbort, { once: true });
+                }
+
+                res.on('data', (chunk) => {
+                    bumpStall();
+                    downloadedBytes += chunk.length;
+                    emitProgress(false);
+                });
+                res.on('aborted', () => fail(new Error('Kết nối tải xuống bị ngắt giữa chừng.')));
+                res.on('error', fail);
+                out.on('error', fail);
+                out.on('finish', () => {
+                    if (settled) return;
+                    if (res.aborted || res.complete === false) {
+                        return fail(new Error('Luồng tải xuống kết thúc sớm trước khi đủ dữ liệu.'));
+                    }
+                    settled = true;
+                    cleanup();
+                    resolve();
+                });
+                res.pipe(out);
+            });
+        };
+
+        const maxResumeAttempts = 5;
+        let lastErr = null;
+        let completed = false;
+
+        for (let attempt = 1; attempt <= maxResumeAttempts; attempt++) {
+            if (signal && signal.aborted) throw new Error('CANCELLED');
+            let existingSize = 0;
+            try {
+                if (fs.existsSync(partPath)) {
+                    existingSize = fs.statSync(partPath).size;
+                }
+            } catch (_) {
+                existingSize = 0;
+            }
+            downloadedBytes = existingSize;
+
+            if (expectedTotalBytes > 0 && existingSize >= expectedTotalBytes) {
+                completed = true;
+                break;
+            }
+
+            const baseUrl = candidateBaseUrls[(attempt - 1) % candidateBaseUrls.length];
+            const useNetFetch = Boolean(net && typeof net.fetch === 'function' && attempt <= 3);
+
+            try {
+                if (attempt > 1) {
+                    const mb = (existingSize / (1024 * 1024)).toFixed(1);
+                    writeLog(`[AutoUpdate] Thử nối tiếp tải lần ${attempt}/${maxResumeAttempts} từ ${mb} MB...`);
                     pushState({
                         stage: 'downloading',
-                        percent,
-                        downloadedBytes,
-                        totalBytes,
-                        speedBytesPerSec: Math.round(speed),
-                        etaSeconds: eta,
-                        message: `Đang tải AI.Type v${currentState.remoteVersion}... (${percent}%)`,
+                        message: `Đang nối tiếp tải AI.Type v${currentState.remoteVersion} (lần ${attempt}/${maxResumeAttempts})...`,
                     });
                 }
-            });
 
-            res.on('error', fail);
-            out.on('error', fail);
-            out.on('finish', () => {
-                if (settled) return;
-                settled = true;
-                if (signal) {
-                    try {
-                        signal.removeEventListener('abort', onAbort);
-                    } catch (_) {}
+                if (useNetFetch) {
+                    await downloadViaNetFetch(baseUrl, existingSize);
+                } else {
+                    await downloadViaNodeHttps(baseUrl, existingSize);
                 }
-                resolve();
-            });
-            res.pipe(out);
-        });
+
+                const actualSize = fs.existsSync(partPath) ? fs.statSync(partPath).size : 0;
+                downloadedBytes = actualSize;
+                if (expectedTotalBytes > 0 && actualSize < expectedTotalBytes) {
+                    throw new Error(
+                        `Tệp tải chưa đủ dung lượng (${actualSize}/${expectedTotalBytes} bytes), đang nối tiếp...`
+                    );
+                }
+                completed = true;
+                break;
+            } catch (err) {
+                if (err && err.message === 'CANCELLED') {
+                    try { if (fs.existsSync(partPath)) fs.unlinkSync(partPath); } catch (_) {}
+                    throw err;
+                }
+                lastErr = err;
+                writeLog(`[AutoUpdate] Lần tải ${attempt}/${maxResumeAttempts} gián đoạn: ${err?.message || err}`);
+                // Nếu tệp .part bị lỗi nhỏ (<1MB, có thể là HTML lỗi), xóa để tải lại sạch từ đầu
+                try {
+                    if (fs.existsSync(partPath) && fs.statSync(partPath).size < 1024 * 1024) {
+                        fs.unlinkSync(partPath);
+                    }
+                } catch (_) {}
+                if (attempt < maxResumeAttempts) {
+                    await new Promise((r) => setTimeout(r, 1500 * attempt));
+                }
+            }
+        }
+
+        if (!completed) {
+            try { if (fs.existsSync(partPath)) fs.unlinkSync(partPath); } catch (_) {}
+            throw lastErr || new Error('Không thể tải trọn vẹn bộ cài từ Google Drive sau nhiều lần thử.');
+        }
 
         pushState({
             stage: 'verifying',
             percent: 100,
             downloadedBytes,
-            totalBytes: Math.max(totalBytes, downloadedBytes),
+            totalBytes: Math.max(expectedTotalBytes, downloadedBytes),
             speedBytesPerSec: 0,
             etaSeconds: 0,
             message: 'Đang kiểm tra tính toàn vẹn bộ cài vừa tải...',
@@ -960,7 +1652,7 @@ function createGoogleDriveUpdater({
         return finalPath;
     }
 
-    function applyUpdateAndRestart(downloadedPath) {
+    async function applyUpdateAndRestart(downloadedPath) {
         if (!downloadedPath || !fs.existsSync(downloadedPath)) {
             throw new Error('Không tìm thấy tệp cài đặt đã tải về.');
         }
@@ -980,40 +1672,53 @@ function createGoogleDriveUpdater({
         const execPath = process.execPath;
         const tempDir = path.dirname(downloadedPath);
 
+        let logFilePath = path.join(tempDir, `auto-update-${platform}.log`);
+        try {
+            const logsDir = app.getPath('logs');
+            if (logsDir) {
+                fs.mkdirSync(logsDir, { recursive: true });
+                logFilePath = path.join(logsDir, 'auto-update.log');
+            }
+        } catch (_) {}
+
         pushState({
             stage: 'installing',
             downloadedPath,
-            message: 'Đang đóng bản cũ, ghi đè phiên bản mới và tự động mở lại ứng dụng...',
+            message:
+                platform === 'darwin'
+                    ? 'Đang giải nén bộ cài macOS, vui lòng chờ trong giây lát...'
+                    : 'Đang đóng bản cũ, ghi đè phiên bản mới và tự động mở lại ứng dụng...',
         });
-        writeLog(`[AutoUpdate] Áp dụng cập nhật từ ${downloadedPath} trên ${platform}...`);
+        writeLog(`[AutoUpdate] Áp dụng cập nhật từ ${downloadedPath} trên ${platform} (log=${logFilePath})...`);
 
         if (platform === 'win32') {
             const installDir = path.dirname(execPath);
+            const expectedVersion =
+                currentState.remoteVersion || extractVersionFromName(path.basename(downloadedPath)) || '';
             const psScriptPath = path.join(tempDir, `apply-update-${Date.now()}.ps1`);
-            // NSIS yêu cầu /D=<path> nằm cuối cùng và không bọc dấu ngoặc kép
-            const psContent = [
-                `$ErrorActionPreference = 'SilentlyContinue'`,
-                `$targetPid = ${pid}`,
-                `for ($i = 0; $i -lt 60; $i++) {`,
-                `  if (-not (Get-Process -Id $targetPid -ErrorAction SilentlyContinue)) { break }`,
-                `  Start-Sleep -Milliseconds 500`,
-                `}`,
-                `$installer = ${psSingleQuote(downloadedPath)}`,
-                `$installDir = ${psSingleQuote(installDir)}`,
-                `$exePath = ${psSingleQuote(execPath)}`,
-                `$proc = Start-Process -FilePath $installer -ArgumentList ("/S /D=" + $installDir) -Wait -PassThru`,
-                `Start-Sleep -Seconds 1`,
-                `if (Test-Path $exePath) { Start-Process -FilePath $exePath }`,
-                `Remove-Item -LiteralPath $installer -Force -ErrorAction SilentlyContinue`,
-                `Remove-Item -LiteralPath $PSCommandPath -Force -ErrorAction SilentlyContinue`,
-            ].join('\r\n');
-            fs.writeFileSync(psScriptPath, psContent, 'utf8');
+            const psContent = buildWindowsUpdatePsScript({
+                pid,
+                downloadedPath,
+                installDir,
+                execPath,
+                expectedVersion,
+                logFilePath,
+            });
+            // Bắt buộc ghi UTF-8 có BOM (\uFEFF) cho Windows PowerShell 5.1 khi đường dẫn có dấu tiếng Việt
+            fs.writeFileSync(psScriptPath, '\uFEFF' + psContent, 'utf8');
+
+            const sysRoot = process.env.SystemRoot || 'C:\\Windows';
+            const fullPsExe = path.join(sysRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+            const psBin = fs.existsSync(fullPsExe) ? fullPsExe : 'powershell.exe';
 
             const child = spawn(
-                'powershell.exe',
+                psBin,
                 ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', psScriptPath],
                 { detached: true, stdio: 'ignore', windowsHide: true }
             );
+            if (!child || !child.pid) {
+                throw new Error('Không thể khởi chạy tiến trình PowerShell để cài đặt bản cập nhật trên Windows.');
+            }
             child.unref();
         } else if (platform === 'darwin') {
             const appBundlePath = findMacAppBundlePath(execPath);
@@ -1026,32 +1731,36 @@ function createGoogleDriveUpdater({
             fs.mkdirSync(stageDir, { recursive: true });
 
             if (ext === '.zip') {
-                const unzipRes = spawnSync('ditto', ['-xk', downloadedPath, stageDir], { encoding: 'utf8' });
+                const unzipRes = await spawnAsync('/usr/bin/ditto', ['-xk', downloadedPath, stageDir]);
                 if (unzipRes.status !== 0) {
                     throw new Error(`Không thể giải nén bộ cài macOS: ${unzipRes.stderr || unzipRes.status}`);
                 }
             } else if (ext === '.dmg') {
                 const mountDir = path.join(tempDir, `dmg-mnt-${ts}`);
                 fs.mkdirSync(mountDir, { recursive: true });
-                const attachRes = spawnSync(
-                    'hdiutil',
-                    ['attach', '-nobrowse', '-readonly', '-mountpoint', mountDir, downloadedPath],
-                    { encoding: 'utf8' }
-                );
+                const attachRes = await spawnAsync('/usr/bin/hdiutil', [
+                    'attach',
+                    '-nobrowse',
+                    '-readonly',
+                    '-mountpoint',
+                    mountDir,
+                    downloadedPath,
+                ]);
                 if (attachRes.status !== 0) {
                     throw new Error(`Không thể gắn tệp DMG: ${attachRes.stderr || attachRes.status}`);
                 }
                 try {
                     const dmgApp = fs.readdirSync(mountDir).find((f) => f.endsWith('.app'));
                     if (!dmgApp) throw new Error('Không tìm thấy gói .app bên trong tệp DMG.');
-                    const copyRes = spawnSync('ditto', [path.join(mountDir, dmgApp), path.join(stageDir, dmgApp)], {
-                        encoding: 'utf8',
-                    });
+                    const copyRes = await spawnAsync('/usr/bin/ditto', [
+                        path.join(mountDir, dmgApp),
+                        path.join(stageDir, dmgApp),
+                    ]);
                     if (copyRes.status !== 0) {
                         throw new Error(`Không thể sao chép .app từ DMG: ${copyRes.stderr || copyRes.status}`);
                     }
                 } finally {
-                    spawnSync('hdiutil', ['detach', mountDir, '-force'], { encoding: 'utf8' });
+                    await spawnAsync('/usr/bin/hdiutil', ['detach', mountDir, '-force']).catch(() => {});
                     try {
                         fs.rmdirSync(mountDir);
                     } catch (_) {}
@@ -1086,203 +1795,44 @@ function createGoogleDriveUpdater({
                 currentState.remoteVersion ||
                 extractVersionFromName(path.basename(downloadedPath)) ||
                 '';
+            const execName = readMacBundleExecutableName(extractedAppPath);
             const targetAppPath = resolveMacTargetAppPath(appBundlePath, extractedAppPath);
 
-            // Gỡ sẵn quarantine trên gói vừa giải nén
+            // Gỡ sạch mọi extended attributes (quarantine, provenance, macl...) trên gói vừa giải nén
             try {
-                spawnSync('xattr', ['-dr', 'com.apple.quarantine', extractedAppPath], { encoding: 'utf8' });
+                await spawnAsync('/usr/bin/xattr', ['-cr', extractedAppPath]);
             } catch (_) {}
 
-            let logFilePath = path.join(tempDir, 'auto-update-mac.log');
-            try {
-                const logsDir = app.getPath('logs');
-                if (logsDir) {
-                    fs.mkdirSync(logsDir, { recursive: true });
-                    logFilePath = path.join(logsDir, 'auto-update.log');
-                }
-            } catch (_) {}
-
+            pushState({
+                stage: 'installing',
+                downloadedPath,
+                message: 'Đang đóng bản cũ, ghi đè phiên bản mới và tự động mở lại ứng dụng...',
+            });
             writeLog(
-                `[AutoUpdate][macOS] running=${appBundlePath} target=${targetAppPath} extracted=${extractedAppPath} expectedVer=${expectedVersion} log=${logFilePath}`
+                `[AutoUpdate][macOS] running=${appBundlePath} target=${targetAppPath} extracted=${extractedAppPath} expectedVer=${expectedVersion} exec=${execName} log=${logFilePath}`
             );
 
             const rootShPath = path.join(tempDir, `apply-update-root-${ts}.sh`);
-            const rootShContent = `#!/bin/bash
-set -u
-TARGET_APP=${shSingleQuote(targetAppPath)}
-NEW_APP=${shSingleQuote(extractedAppPath)}
-EXPECTED_VER=${shSingleQuote(expectedVersion)}
-ORIG_OWNER="\${1:-}"
-TARGET_PARENT="$(dirname "$TARGET_APP")"
-STAGE_SIBLING="\${TARGET_APP}.new_update"
-BAK_APP="\${TARGET_APP}.old_update"
-
-mkdir -p "$TARGET_PARENT" || exit 1
-rm -rf "$STAGE_SIBLING" "$BAK_APP" 2>/dev/null || true
-ditto "$NEW_APP" "$STAGE_SIBLING" || { rm -rf "$STAGE_SIBLING" 2>/dev/null || true; exit 2; }
-
-if [ -e "$TARGET_APP" ]; then
-  mv "$TARGET_APP" "$BAK_APP" || { rm -rf "$STAGE_SIBLING" 2>/dev/null || true; exit 3; }
-fi
-
-if ! mv "$STAGE_SIBLING" "$TARGET_APP"; then
-  if [ ! -e "$TARGET_APP" ] && [ -e "$BAK_APP" ]; then
-    mv "$BAK_APP" "$TARGET_APP" 2>/dev/null || true
-  fi
-  rm -rf "$STAGE_SIBLING" 2>/dev/null || true
-  exit 4
-fi
-
-if [ -n "$ORIG_OWNER" ]; then
-  chown -R "$ORIG_OWNER" "$TARGET_APP" 2>/dev/null || true
-fi
-xattr -dr com.apple.quarantine "$TARGET_APP" 2>/dev/null || true
-xattr -dr com.apple.provenance "$TARGET_APP" 2>/dev/null || true
-rm -rf "$BAK_APP" 2>/dev/null || true
-
-if [ -n "$EXPECTED_VER" ]; then
-  ACTUAL_VER="$(/usr/bin/plutil -extract CFBundleShortVersionString raw "$TARGET_APP/Contents/Info.plist" 2>/dev/null || true)"
-  if [ "$ACTUAL_VER" != "$EXPECTED_VER" ]; then
-    echo "[AutoUpdate][root] Version mismatch after replace: actual='$ACTUAL_VER' expected='$EXPECTED_VER'" >&2
-    exit 5
-  fi
-fi
-exit 0
-`;
-            fs.writeFileSync(rootShPath, rootShContent, { mode: 0o755 });
-
             const shPath = path.join(tempDir, `apply-update-${ts}.sh`);
-            const shContent = `#!/bin/bash
-set -u
-PID=${pid}
-RUNNING_APP=${shSingleQuote(appBundlePath)}
-TARGET_APP=${shSingleQuote(targetAppPath)}
-NEW_APP=${shSingleQuote(extractedAppPath)}
-STAGE_DIR=${shSingleQuote(stageDir)}
-ARCHIVE=${shSingleQuote(downloadedPath)}
-ROOT_SH=${shSingleQuote(rootShPath)}
-EXPECTED_VER=${shSingleQuote(expectedVersion)}
-LOG_FILE=${shSingleQuote(logFilePath)}
-TARGET_PARENT="$(dirname "$TARGET_APP")"
-STAGE_SIBLING="\${TARGET_APP}.new_update"
-BAK_APP="\${TARGET_APP}.old_update"
-
-exec >>"$LOG_FILE" 2>&1
-echo "========================================"
-echo "[AutoUpdate] $(date -u '+%Y-%m-%dT%H:%M:%SZ') Start macOS update"
-echo "[AutoUpdate] PID=$PID RUNNING_APP=$RUNNING_APP TARGET_APP=$TARGET_APP EXPECTED_VER=$EXPECTED_VER"
-
-# 1. Đợi tiến trình chính và các Helper của bản cũ thoát hoàn toàn
-for i in $(seq 1 40); do
-  if ! kill -0 "$PID" 2>/dev/null; then break; fi
-  sleep 0.5
-done
-if kill -0 "$PID" 2>/dev/null; then
-  echo "[AutoUpdate] Main PID $PID still alive after 20s -> sending SIGTERM"
-  kill -TERM "$PID" 2>/dev/null || true
-  sleep 2
-fi
-
-# Đợi thêm ngắn cho các Electron Helper đóng hết file handle bên trong .app
-for i in $(seq 1 12); do
-  if ! pgrep -f "$RUNNING_APP/Contents/" >/dev/null 2>&1; then break; fi
-  if [ "$i" -eq 6 ]; then
-    pkill -TERM -f "$RUNNING_APP/Contents/" 2>/dev/null || true
-  fi
-  sleep 0.5
-done
-
-ORIG_OWNER="$(id -un):$(id -gn)"
-if [ -e "$TARGET_APP" ]; then
-  FOUND_OWNER="$(stat -f '%Su:%Sg' "$TARGET_APP" 2>/dev/null || true)"
-  if [ -n "$FOUND_OWNER" ] && [ "$FOUND_OWNER" != "root:wheel" ]; then
-    ORIG_OWNER="$FOUND_OWNER"
-  fi
-fi
-
-verify_installed_version() {
-  [ -f "$TARGET_APP/Contents/Info.plist" ] || return 1
-  local cur_ver
-  cur_ver="$(/usr/bin/plutil -extract CFBundleShortVersionString raw "$TARGET_APP/Contents/Info.plist" 2>/dev/null || true)"
-  echo "[AutoUpdate] Verify Info.plist: actual='$cur_ver' expected='$EXPECTED_VER'"
-  if [ -n "$EXPECTED_VER" ]; then
-    [ "$cur_ver" = "$EXPECTED_VER" ]
-    return $?
-  fi
-  return 0
-}
-
-do_atomic_replace() {
-  mkdir -p "$TARGET_PARENT" || return 1
-  rm -rf "$STAGE_SIBLING" "$BAK_APP" 2>/dev/null || true
-  ditto "$NEW_APP" "$STAGE_SIBLING" || { rm -rf "$STAGE_SIBLING" 2>/dev/null || true; return 1; }
-  if [ -e "$TARGET_APP" ]; then
-    mv "$TARGET_APP" "$BAK_APP" || { rm -rf "$STAGE_SIBLING" 2>/dev/null || true; return 1; }
-  fi
-  if ! mv "$STAGE_SIBLING" "$TARGET_APP"; then
-    if [ ! -e "$TARGET_APP" ] && [ -e "$BAK_APP" ]; then
-      mv "$BAK_APP" "$TARGET_APP" 2>/dev/null || true
-    fi
-    rm -rf "$STAGE_SIBLING" 2>/dev/null || true
-    return 1
-  fi
-  xattr -dr com.apple.quarantine "$TARGET_APP" 2>/dev/null || true
-  xattr -dr com.apple.provenance "$TARGET_APP" 2>/dev/null || true
-  rm -rf "$BAK_APP" 2>/dev/null || true
-  return 0
-}
-
-REPLACED=0
-if do_atomic_replace && verify_installed_version; then
-  echo "[AutoUpdate] Non-privileged atomic replace succeeded."
-  REPLACED=1
-else
-  echo "[AutoUpdate] Non-privileged replace failed (likely /Applications permission or macOS App Management TCC). Escalating via osascript..."
-  if [ ! -e "$TARGET_APP" ] && [ -e "$BAK_APP" ]; then
-    mv "$BAK_APP" "$TARGET_APP" 2>/dev/null || true
-  fi
-  rm -rf "$STAGE_SIBLING" 2>/dev/null || true
-
-  if /usr/bin/osascript - "$ROOT_SH" "$ORIG_OWNER" <<'APPLESCRIPT'
-on run argv
-  set scriptPath to item 1 of argv
-  set ownerArg to item 2 of argv
-  do shell script "/bin/bash " & quoted form of scriptPath & " " & quoted form of ownerArg with administrator privileges
-end run
-APPLESCRIPT
-  then
-    if verify_installed_version; then
-      echo "[AutoUpdate] Privileged atomic replace succeeded."
-      REPLACED=1
-    fi
-  else
-    echo "[AutoUpdate] osascript admin escalation failed or was cancelled."
-  fi
-fi
-
-if [ "$REPLACED" -eq 1 ]; then
-  /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$TARGET_APP" 2>/dev/null || true
-  touch "$TARGET_APP" 2>/dev/null || true
-  rm -rf "$STAGE_DIR" "$ARCHIVE" "$ROOT_SH" "$0" 2>/dev/null || true
-  echo "[AutoUpdate] Launching updated app: $TARGET_APP"
-  open -n "$TARGET_APP"
-else
-  echo "[AutoUpdate] FAILED to replace $TARGET_APP -> keeping extracted app at $NEW_APP for manual drag-and-drop."
-  rm -f "$ROOT_SH" "$0" 2>/dev/null || true
-  open -R "$NEW_APP" 2>/dev/null || true
-  open "/Applications" 2>/dev/null || true
-  /usr/bin/osascript - "$EXPECTED_VER" "$TARGET_APP" "$LOG_FILE" <<'APPLESCRIPT' >/dev/null 2>&1 || true
-on run argv
-  set verStr to item 1 of argv
-  set targetPath to item 2 of argv
-  set logPath to item 3 of argv
-  display dialog "macOS không cho phép tự động ghi đè ứng dụng tại " & targetPath & " (do quyền quản trị hoặc quyền Quản lý Ứng dụng của macOS)." & return & return & "Bản mới AI.Type " & verStr & " đã được giải nén sẵn trong Finder. Hãy kéo thả AI.Type.app vào thư mục Applications để hoàn tất cập nhật." & return & return & "Nhật ký lỗi: " & logPath buttons {"OK"} default button "OK" with title "Cập nhật AI.Type"
-end run
-APPLESCRIPT
-fi
-`;
+            const { rootShContent, shContent } = buildMacUpdateScripts({
+                pid,
+                appBundlePath,
+                targetAppPath,
+                extractedAppPath,
+                stageDir,
+                downloadedPath,
+                rootShPath,
+                expectedVersion,
+                execName,
+                logFilePath,
+            });
+            fs.writeFileSync(rootShPath, rootShContent, { mode: 0o755 });
             fs.writeFileSync(shPath, shContent, { mode: 0o755 });
+
             const child = spawn('/bin/bash', [shPath], { detached: true, stdio: 'ignore' });
+            if (!child || !child.pid) {
+                throw new Error('Không thể khởi chạy tiến trình nền cài đặt cập nhật trên macOS.');
+            }
             child.unref();
         } else {
             // Ubuntu / Linux
@@ -1356,8 +1906,8 @@ nohup "$EXEC_BIN" --no-sandbox >/dev/null 2>&1 &
                 try {
                     app.exit(0);
                 } catch (_) {}
-            }, 3500);
-        }, 300);
+            }, 1500);
+        }, 250);
 
         return { success: true, installing: true };
     }
@@ -1397,7 +1947,7 @@ nohup "$EXEC_BIN" --no-sandbox >/dev/null 2>&1 &
             activeAbortController = null;
 
             if (autoInstall) {
-                return applyUpdateAndRestart(downloadedPath);
+                return await applyUpdateAndRestart(downloadedPath);
             }
 
             pushState({
@@ -1446,12 +1996,12 @@ nohup "$EXEC_BIN" --no-sandbox >/dev/null 2>&1 &
         return { success: false };
     }
 
-    function installDownloadedUpdate() {
+    async function installDownloadedUpdate() {
         if (!currentState.downloadedPath) {
             return { success: false, error: 'Chưa có tệp cập nhật nào được tải về.' };
         }
         try {
-            return applyUpdateAndRestart(currentState.downloadedPath);
+            return await applyUpdateAndRestart(currentState.downloadedPath);
         } catch (err) {
             const errMsg = err && err.message ? err.message : String(err);
             pushState({
@@ -1492,5 +2042,8 @@ module.exports = {
     findMacAppBundlePath,
     resolveMacTargetAppPath,
     readMacBundleShortVersion,
+    readMacBundleExecutableName,
+    buildWindowsUpdatePsScript,
+    buildMacUpdateScripts,
     createGoogleDriveUpdater,
 };
