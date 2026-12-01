@@ -95,9 +95,18 @@ export interface FolderPromptResult {
     loadedFromCache?: boolean;
     isSaving?: boolean;
     referenceImagePaths?: string[];
+    backdropImagePath?: string;
+    backdropImageName?: string;
+    backdropTextPath?: string;
+    modelImagePath?: string;
+    modelImageName?: string;
+    modelTextPath?: string;
     previewImageDataUrl?: string;
     previewImageName?: string;
     previewImagePath?: string;
+    previewImageStatus?: 'idle' | 'generating' | 'done' | 'error';
+    previewImageError?: string;
+    previewImageIsGenerated?: boolean;
     videoStatus?: 'idle' | 'pending' | 'generating' | 'done' | 'error';
     videoStatusText?: string;
     videoPath?: string;
@@ -742,6 +751,10 @@ export class WorkspaceFoldersComponent implements OnInit {
             this.selectedTablePaths = next;
             this._lastSelectionAnchorIndex = index;
         }
+        const target = event.target as HTMLInputElement | null;
+        if (target && target.tagName === 'INPUT' && target.type === 'checkbox') {
+            target.checked = this.selectedTablePaths.has(item.path);
+        }
         this._cdr.markForCheck();
     }
 
@@ -1257,72 +1270,554 @@ export class WorkspaceFoldersComponent implements OnInit {
         return null;
     }
 
+    private _isGeneratedResultVideoFile(
+        file: { name: string; relPath: string },
+        jobName?: string
+    ): boolean {
+        if (!file || file.relPath.includes('/')) return false;
+        const name = (file.name || '').trim();
+        // Chỉ nhận đúng tệp video kết quả do Tạo video nhanh sinh ra: video_<slug>_<13-chữ-số-timestamp>.mp4
+        if (!/^video_[a-z0-9_]+_\d{13}\.mp4$/i.test(name)) return false;
+        if (jobName) {
+            const expectedPrefix = `video_${this._slugifyFilePart(jobName)}_`.toLowerCase();
+            if (!name.toLowerCase().startsWith(expectedPrefix)) return false;
+        }
+        return true;
+    }
+
     private _findExistingResultVideo(
-        files: Array<{ name: string; relPath: string; path: string; ext: string; category: string; size: number; mtimeMs: number }>
+        files: Array<{ name: string; relPath: string; path: string; ext: string; category: string; size: number; mtimeMs: number }>,
+        jobName?: string,
+        minMtimeMs?: number
     ): { name: string; relPath: string; path: string; ext: string; category: string; size: number; mtimeMs: number } | null {
         const vidFiles = files.filter(f => f.category === 'video');
         if (vidFiles.length === 0) return null;
 
-        // Ưu tiên tệp video kết quả do tính năng Tạo video nhanh sinh ra ngay trong thư mục (mới nhất)
+        // Tuyệt đối không lấy video nguồn/tư liệu có sẵn trong thư mục làm video kết quả;
+        // chỉ hiển thị khi thực sự có video kết quả được sinh ra từ prompt của thư mục này.
         const directGenerated = vidFiles
-            .filter(f => !f.relPath.includes('/') && /^video_.+_\d+\./i.test(f.name))
+            .filter(f => {
+                if (!this._isGeneratedResultVideoFile(f, jobName)) return false;
+                if (typeof minMtimeMs === 'number' && minMtimeMs > 0) {
+                    return (f.mtimeMs || 0) + 2000 >= minMtimeMs;
+                }
+                return true;
+            })
             .sort((a, b) => (b.mtimeMs || 0) - (a.mtimeMs || 0));
-        if (directGenerated.length > 0) return directGenerated[0];
 
-        const directVideoPrefix = vidFiles
-            .filter(f => !f.relPath.includes('/') && /^video_/i.test(f.name))
-            .sort((a, b) => (b.mtimeMs || 0) - (a.mtimeMs || 0));
-        if (directVideoPrefix.length > 0) return directVideoPrefix[0];
-
-        const directAnyVideo = vidFiles
-            .filter(f => !f.relPath.includes('/'))
-            .sort((a, b) => (b.mtimeMs || 0) - (a.mtimeMs || 0));
-        if (directAnyVideo.length > 0) return directAnyVideo[0];
-
-        return [...vidFiles].sort((a, b) => (b.mtimeMs || 0) - (a.mtimeMs || 0))[0] || null;
+        return directGenerated[0] || null;
     }
 
-    private _pickPreviewSketchImage(
+    private _isGeneratedSketchFile(file: { name: string }): boolean {
+        return /^anh_phac_hoa\.(png|jpe?g|webp|bmp|gif)$/i.test((file?.name || '').trim());
+    }
+
+    private _normalizeRoleStem(fileName: string): string {
+        return (fileName || '')
+            .replace(/\.[^.]+$/, '')
+            .normalize('NFD')
+            .replace(/[\u0300-\u036f]/g, '')
+            .replace(/đ/g, 'd')
+            .replace(/Đ/g, 'D')
+            .trim()
+            .toLowerCase();
+    }
+
+    private _isBackdropAssetFile(file: { name: string }): boolean {
+        const stem = this._normalizeRoleStem(file?.name || '');
+        return /^boi[_ -]?canh(?:[_ -].+)?$/.test(stem);
+    }
+
+    private _isModelAssetFile(file: { name: string }): boolean {
+        const stem = this._normalizeRoleStem(file?.name || '');
+        return /^nguoi[_ -]?mau(?:[_ -].+)?$/.test(stem);
+    }
+
+    private _pickBestRoleFile(
+        files: Array<{ name: string; relPath: string; path: string; ext: string; category: string; size: number; mtimeMs: number }>,
+        role: 'boi_canh' | 'nguoi_mau',
+        kind: 'image' | 'text'
+    ): { name: string; relPath: string; path: string; ext: string; category: string; size: number; mtimeMs: number } | null {
+        const exactStem = role;
+        const matched = files.filter(f => {
+            const isRole = role === 'boi_canh' ? this._isBackdropAssetFile(f) : this._isModelAssetFile(f);
+            if (!isRole) return false;
+            if (kind === 'image') return f.category === 'image';
+            return ['.txt', '.md'].includes((f.ext || '').toLowerCase());
+        });
+        if (matched.length === 0) return null;
+
+        matched.sort((a, b) => {
+            const aRoot = a.relPath.includes('/') ? 1 : 0;
+            const bRoot = b.relPath.includes('/') ? 1 : 0;
+            if (aRoot !== bRoot) return aRoot - bRoot;
+            const aExact = this._normalizeRoleStem(a.name) === exactStem ? 0 : 1;
+            const bExact = this._normalizeRoleStem(b.name) === exactStem ? 0 : 1;
+            if (aExact !== bExact) return aExact - bExact;
+            return (b.mtimeMs || 0) - (a.mtimeMs || 0) || (b.size || 0) - (a.size || 0);
+        });
+        return matched[0] || null;
+    }
+
+    private _assignRoleAssetsToJob(
+        job: FolderPromptResult,
+        files: Array<{ name: string; relPath: string; path: string; ext: string; category: string; size: number; mtimeMs: number }>
+    ): {
+        imgFiles: Array<{ name: string; relPath: string; path: string; ext: string; category: string; size: number; mtimeMs: number }>;
+        sourceImgFiles: Array<{ name: string; relPath: string; path: string; ext: string; category: string; size: number; mtimeMs: number }>;
+        backdropImg: { name: string; relPath: string; path: string; ext: string; category: string; size: number; mtimeMs: number } | null;
+        modelImg: { name: string; relPath: string; path: string; ext: string; category: string; size: number; mtimeMs: number } | null;
+        productImgFiles: Array<{ name: string; relPath: string; path: string; ext: string; category: string; size: number; mtimeMs: number }>;
+    } {
+        const imgFiles = files.filter(f => f.category === 'image');
+        const sourceImgFiles = imgFiles.filter(f => !this._isGeneratedSketchFile(f));
+
+        const backdropImg = this._pickBestRoleFile(sourceImgFiles, 'boi_canh', 'image');
+        const modelImg = this._pickBestRoleFile(sourceImgFiles, 'nguoi_mau', 'image');
+        const backdropTxt = this._pickBestRoleFile(files, 'boi_canh', 'text');
+        const modelTxt = this._pickBestRoleFile(files, 'nguoi_mau', 'text');
+
+        job.backdropImagePath = backdropImg?.path;
+        job.backdropImageName = backdropImg?.name;
+        job.backdropTextPath = backdropTxt?.path;
+        job.modelImagePath = modelImg?.path;
+        job.modelImageName = modelImg?.name;
+        job.modelTextPath = modelTxt?.path;
+
+        const productImgFiles = sourceImgFiles
+            .filter(f => f.path !== backdropImg?.path && f.path !== modelImg?.path)
+            .sort((a, b) => (b.size || 0) - (a.size || 0));
+
+        // Giữ ảnh sản phẩm + người mẫu + bối cảnh để dùng chung cho ảnh phác họa và video nhanh
+        const prioritizedPaths: string[] = [];
+        for (const p of [
+            ...productImgFiles.map(im => im.path),
+            ...(modelImg ? [modelImg.path] : []),
+            ...(backdropImg ? [backdropImg.path] : [])
+        ]) {
+            if (p && !prioritizedPaths.includes(p)) {
+                prioritizedPaths.push(p);
+            }
+        }
+        job.referenceImagePaths = prioritizedPaths;
+
+        return { imgFiles, sourceImgFiles, backdropImg, modelImg, productImgFiles };
+    }
+
+    private _findExistingGeneratedSketch(
         imgFiles: Array<{ name: string; relPath: string; path: string; ext: string; category: string; size: number; mtimeMs: number }>
     ): { name: string; relPath: string; path: string; ext: string; category: string; size: number; mtimeMs: number } | null {
-        if (imgFiles.length === 0) return null;
-        // Ưu tiên Ảnh phác họa / storyboard / preview nếu có đặt tên rõ ràng
-        const sketchNamed = imgFiles
-            .filter(f => /sketch|phac[_ -]?hoa|phác[_ -]?họa|storyboard|preview|cover/i.test(f.name))
-            .sort((a, b) => {
-                const aRoot = a.relPath.includes('/') ? 1 : 0;
-                const bRoot = b.relPath.includes('/') ? 1 : 0;
-                if (aRoot !== bRoot) return aRoot - bRoot;
-                return (b.mtimeMs || 0) - (a.mtimeMs || 0) || (b.size || 0) - (a.size || 0);
-            });
-        if (sketchNamed.length > 0) return sketchNamed[0];
-
-        // Fallback: ảnh đại diện chất lượng tốt nhất (dung lượng lớn nhất) trong thư mục
-        const sortedBySize = [...imgFiles].sort((a, b) => (b.size || 0) - (a.size || 0));
-        return sortedBySize[0] || null;
+        const directSketches = imgFiles
+            .filter(f => !f.relPath.includes('/') && this._isGeneratedSketchFile(f))
+            .sort((a, b) => (b.mtimeMs || 0) - (a.mtimeMs || 0));
+        if (directSketches.length > 0) return directSketches[0];
+        return null;
     }
 
-    private async _loadPreviewImageForJob(
+    private async _loadExistingPreviewImage(
         job: FolderPromptResult,
-        imgFiles: Array<{ name: string; relPath: string; path: string; ext: string; category: string; size: number; mtimeMs: number }>
-    ): Promise<void> {
-        const picked = this._pickPreviewSketchImage(imgFiles);
-        if (!picked || !this._electron?.invoke) {
-            job.previewImageDataUrl = undefined;
-            job.previewImageName = undefined;
-            job.previewImagePath = undefined;
-            return;
-        }
+        file: { name: string; path: string }
+    ): Promise<boolean> {
+        if (!file?.path || !this._electron?.invoke) return false;
         try {
-            const prevRes = await this._electron.invoke('workspace:preview-item', { itemPath: picked.path });
+            const prevRes = await this._electron.invoke('workspace:preview-item', { itemPath: file.path });
             if (prevRes?.success && prevRes.dataUrl) {
                 job.previewImageDataUrl = String(prevRes.dataUrl);
-                job.previewImageName = picked.name;
-                job.previewImagePath = picked.path;
+                job.previewImageName = file.name;
+                job.previewImagePath = file.path;
+                job.previewImageIsGenerated = true;
+                job.previewImageStatus = 'done';
+                job.previewImageError = undefined;
+                return true;
             }
         } catch (err) {
-            console.warn('[FolderPrompt] Không thể nạp ảnh phác họa:', picked.path, err);
+            console.warn('[FolderPrompt] Không thể nạp ảnh phác họa đã lưu:', file.path, err);
         }
+        return false;
+    }
+
+    private async _readSmallTextAsset(filePath?: string): Promise<string> {
+        if (!filePath || !this._electron?.invoke) return '';
+        try {
+            const res = await this._electron.invoke('workspace:preview-item', { itemPath: filePath });
+            if (res?.success && res.type === 'text' && res.content) {
+                return String(res.content).trim().slice(0, 2000);
+            }
+        } catch (err) {
+            console.warn('[FolderSketch] Không thể đọc tệp mô tả bổ trợ:', filePath, err);
+        }
+        return '';
+    }
+
+    private async _prepareSketchReferenceContext(
+        job: FolderPromptResult,
+        maxProductImages = 3
+    ): Promise<{
+        parts: Array<{ inlineData: { mimeType: string; data: string } }>;
+        guideLines: string[];
+        backdropText: string;
+        modelText: string;
+    }> {
+        if (!this._electron?.invoke) {
+            return { parts: [], guideLines: [], backdropText: '', modelText: '' };
+        }
+
+        // Quét lại thư mục để luôn nhận đủ boi_canh.*, nguoi_mau.* và ảnh sản phẩm mới nhất trước khi vẽ
+        if (job.isDirectory && job.path) {
+            const latestFiles = await this._collectFilesInDirectory(job.path);
+            if (latestFiles.length > 0) {
+                this._assignRoleAssetsToJob(job, latestFiles);
+            }
+        }
+
+        const orderedCandidates: Array<{ path: string; name: string; role: 'model' | 'backdrop' | 'product' }> = [];
+        const seenPaths = new Set<string>();
+
+        if (job.modelImagePath) {
+            seenPaths.add(job.modelImagePath);
+            orderedCandidates.push({
+                path: job.modelImagePath,
+                name: job.modelImageName || job.modelImagePath.split(/[/\\]/).pop() || 'nguoi_mau',
+                role: 'model'
+            });
+        }
+        if (job.backdropImagePath && !seenPaths.has(job.backdropImagePath)) {
+            seenPaths.add(job.backdropImagePath);
+            orderedCandidates.push({
+                path: job.backdropImagePath,
+                name: job.backdropImageName || job.backdropImagePath.split(/[/\\]/).pop() || 'boi_canh',
+                role: 'backdrop'
+            });
+        }
+
+        let addedProducts = 0;
+        for (const imgPath of (job.referenceImagePaths || [])) {
+            if (addedProducts >= maxProductImages) break;
+            if (!imgPath || seenPaths.has(imgPath)) continue;
+            seenPaths.add(imgPath);
+            orderedCandidates.push({
+                path: imgPath,
+                name: imgPath.split(/[/\\]/).pop() || 'san_pham',
+                role: 'product'
+            });
+            addedProducts++;
+        }
+
+        const parts: Array<{ inlineData: { mimeType: string; data: string } }> = [];
+        const guideLines: string[] = [];
+
+        for (const cand of orderedCandidates) {
+            try {
+                const prevRes = await this._electron.invoke('workspace:preview-item', { itemPath: cand.path });
+                if (!prevRes?.success || !prevRes.dataUrl || !String(prevRes.dataUrl).startsWith('data:image/')) {
+                    continue;
+                }
+                const rawDataUrl = String(prevRes.dataUrl);
+                const mimeMatch = rawDataUrl.match(/^data:(image\/[^;]+);base64,(.+)$/i);
+                if (!mimeMatch || !mimeMatch[2]) continue;
+
+                const inspected = await this._inspectAndNormalizeRefImage(rawDataUrl, mimeMatch[1]);
+                const finalDataUrl = inspected?.dataUrl || rawDataUrl;
+                const finalMatch = finalDataUrl.match(/^data:(image\/[^;]+);base64,(.+)$/i);
+                if (finalMatch && finalMatch[2]) {
+                    const idx = parts.length + 1;
+                    parts.push({
+                        inlineData: {
+                            mimeType: finalMatch[1],
+                            data: finalMatch[2]
+                        }
+                    });
+                    if (cand.role === 'model') {
+                        guideLines.push(
+                            `- Ảnh tham chiếu #${idx} (${cand.name}): ẢNH NGƯỜI MẪU (nguoi_mau) — BẮT BUỘC dùng đúng khuôn mặt, kiểu tóc, vóc dáng, trang phục/phong thái của người mẫu trong ảnh này làm nhân vật chính.`
+                        );
+                    } else if (cand.role === 'backdrop') {
+                        guideLines.push(
+                            `- Ảnh tham chiếu #${idx} (${cand.name}): ẢNH BỐI CẢNH (boi_canh) — BẮT BUỘC dựng khung hình đặt trong đúng không gian, phông nền, nội thất, bố cục và ánh sáng của bối cảnh này.`
+                        );
+                    } else {
+                        guideLines.push(
+                            `- Ảnh tham chiếu #${idx} (${cand.name}): ẢNH SẢN PHẨM / CHỦ THỂ — BẮT BUỘC giữ nguyên chính xác sản phẩm (phom dáng, màu sắc, chất liệu, chi tiết nhận diện) khớp 1:1 với ảnh gốc.`
+                        );
+                    }
+                }
+            } catch (err) {
+                console.warn('[FolderSketch] Bỏ qua ảnh tham chiếu lỗi:', cand.path, err);
+            }
+        }
+
+        const [backdropText, modelText] = await Promise.all([
+            this._readSmallTextAsset(job.backdropTextPath),
+            this._readSmallTextAsset(job.modelTextPath)
+        ]);
+
+        return { parts, guideLines, backdropText, modelText };
+    }
+
+    private async _extractGeneratedImageFromResponse(response: any): Promise<{ base64: string; mimeType: string } | null> {
+        if (!response) return null;
+
+        const parseDataUrl = (val: string): { base64: string; mimeType: string } | null => {
+            const m = String(val || '').match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,([A-Za-z0-9+/=\s]+)$/i);
+            if (m && m[2]) {
+                return { mimeType: m[1].toLowerCase(), base64: m[2].replace(/\s+/g, '') };
+            }
+            return null;
+        };
+
+        const fetchUrlToBase64 = async (url: string): Promise<{ base64: string; mimeType: string } | null> => {
+            try {
+                const resp = await fetch(url);
+                if (!resp.ok) return null;
+                const blob = await resp.blob();
+                const mimeType = blob.type && blob.type.startsWith('image/') ? blob.type : 'image/png';
+                const dataUrl = await new Promise<string>((resolve, reject) => {
+                    const reader = new FileReader();
+                    reader.onloadend = () => resolve(String(reader.result || ''));
+                    reader.onerror = reject;
+                    reader.readAsDataURL(blob);
+                });
+                const parsed = parseDataUrl(dataUrl);
+                return parsed ? { base64: parsed.base64, mimeType } : null;
+            } catch {
+                return null;
+            }
+        };
+
+        const readLocalFile = async (rawPath: string): Promise<{ base64: string; mimeType: string } | null> => {
+            if (!this._electron?.invoke) return null;
+            let filePath = String(rawPath || '').trim().replace(/^file:\/\//i, '');
+            try {
+                filePath = decodeURIComponent(filePath);
+            } catch (_) {}
+            if (/^\/[a-zA-Z]:[\\/]/.test(filePath)) {
+                filePath = filePath.slice(1);
+            }
+            try {
+                const res = await this._electron.invoke('read-file-base64', { filePath });
+                const rawB64 = typeof res === 'string' ? res : (res?.base64 || res?.data || '');
+                if (!rawB64) return null;
+                const parsed = parseDataUrl(rawB64);
+                if (parsed) return parsed;
+                const ext = filePath.split('.').pop()?.toLowerCase() || 'png';
+                const mimeType = ext === 'jpg' || ext === 'jpeg' ? 'image/jpeg' : (ext === 'webp' ? 'image/webp' : 'image/png');
+                return { base64: rawB64, mimeType };
+            } catch {
+                return null;
+            }
+        };
+
+        if (response.image?.base64) {
+            const parsed = parseDataUrl(response.image.base64);
+            return parsed || { base64: String(response.image.base64), mimeType: response.image.mimeType || 'image/png' };
+        }
+        if (typeof response.image === 'string' && response.image.length > 50) {
+            const parsed = parseDataUrl(response.image);
+            return parsed || { base64: response.image, mimeType: 'image/png' };
+        }
+        if (response.data?.[0]?.b64_json) {
+            return { base64: String(response.data[0].b64_json), mimeType: 'image/png' };
+        }
+        if (response.data?.[0]?.url && /^https?:\/\//i.test(response.data[0].url)) {
+            const fetched = await fetchUrlToBase64(response.data[0].url);
+            if (fetched) return fetched;
+        }
+
+        const parts = response.candidates?.[0]?.content?.parts || response.parts || [];
+        if (!Array.isArray(parts)) return null;
+
+        for (const part of parts) {
+            if (!part) continue;
+            if (part.inlineData?.data) {
+                const parsed = parseDataUrl(part.inlineData.data);
+                if (parsed) return parsed;
+                return {
+                    base64: String(part.inlineData.data).replace(/\s+/g, ''),
+                    mimeType: part.inlineData.mimeType || 'image/png'
+                };
+            }
+            if (typeof part.imageUrl === 'string' && part.imageUrl) {
+                const parsed = parseDataUrl(part.imageUrl);
+                if (parsed) return parsed;
+                if (/^https?:\/\//i.test(part.imageUrl)) {
+                    const fetched = await fetchUrlToBase64(part.imageUrl);
+                    if (fetched) return fetched;
+                } else if (part.imageUrl.startsWith('file://') || part.imageUrl.startsWith('/') || /^[a-zA-Z]:[\\/]/.test(part.imageUrl)) {
+                    const localImg = await readLocalFile(part.imageUrl);
+                    if (localImg) return localImg;
+                }
+            }
+            if (typeof part.image === 'string' && part.image.length > 50) {
+                const parsed = parseDataUrl(part.image);
+                return parsed || { base64: part.image, mimeType: 'image/png' };
+            }
+            if (typeof part.text === 'string' && part.text) {
+                const dataUrlMatch = part.text.match(/data:(image\/(?:png|jpe?g|webp));base64,([A-Za-z0-9+/=]+)/i);
+                if (dataUrlMatch && dataUrlMatch[2]) {
+                    return { mimeType: dataUrlMatch[1].toLowerCase(), base64: dataUrlMatch[2] };
+                }
+                const localMatch =
+                    part.text.match(/\[LOCAL_IMAGE:\s*(.+?)\]/) ||
+                    part.text.match(/!\[[^\]]*\]\((file:\/\/\/?[^)]+|\/[^)]+|[a-zA-Z]:[\\/][^)]+)\)/);
+                if (localMatch && localMatch[1]) {
+                    const localImg = await readLocalFile(localMatch[1]);
+                    if (localImg) return localImg;
+                }
+            }
+        }
+        return null;
+    }
+
+    private async _generatePreviewSketchForJob(job: FolderPromptResult, notifyOnResult = false): Promise<void> {
+        if (!job?.prompt?.trim()) return;
+        job.previewImageStatus = 'generating';
+        job.previewImageError = undefined;
+        this._cdr.markForCheck();
+
+        try {
+            const aspectRatio = this._detectAspectRatioFromPrompt(job.prompt);
+            const { parts: refParts, guideLines, backdropText, modelText } = await this._prepareSketchReferenceContext(job, 3);
+            if (this._promptGenAborted) return;
+
+            const refGuideBlock = guideLines.length > 0
+                ? `\n\nDANH SÁCH ẢNH THAM CHIẾU ĐÍNH KÈM (BẮT BUỘC TẬN DỤNG ĐẦY ĐỦ):\n${guideLines.join('\n')}`
+                : '';
+            const extraTextNotes: string[] = [];
+            if (modelText) {
+                extraTextNotes.push(`MÔ TẢ NGƯỜI MẪU (từ tệp nguoi_mau.*):\n${modelText}`);
+            }
+            if (backdropText) {
+                extraTextNotes.push(`MÔ TẢ BỐI CẢNH (từ tệp boi_canh.*):\n${backdropText}`);
+            }
+            const extraNotesBlock = extraTextNotes.length > 0
+                ? `\n\n${extraTextNotes.join('\n\n')}`
+                : '';
+
+            const hasModelRef = Boolean(job.modelImagePath || modelText);
+            const hasBackdropRef = Boolean(job.backdropImagePath || backdropText);
+            const roleRules: string[] = [
+                `- Tỉ lệ khung hình bắt buộc: ${aspectRatio}.`
+            ];
+            if (hasModelRef) {
+                roleRules.push('- Tận dụng triệt để tệp NGƯỜI MẪU (nguoi_mau.*): giữ đúng khuôn mặt, kiểu tóc, vóc dáng và thần thái của người mẫu trong khung hình.');
+            }
+            if (hasBackdropRef) {
+                roleRules.push('- Tận dụng triệt để tệp BỐI CẢNH (boi_canh.*): dựng cảnh quay trong đúng không gian, phông nền, nội thất và ánh sáng của bối cảnh đã cung cấp.');
+            }
+            if (refParts.length > 0) {
+                roleRules.push('- Giữ nguyên CHÍNH XÁC sản phẩm / chủ thể từ ảnh sản phẩm tham chiếu đính kèm (đúng phom dáng, màu sắc, chất liệu, chi tiết nhận diện; không biến đổi thành sản phẩm khác).');
+            }
+            roleRules.push(
+                '- Bố cục, góc máy, hành động, ánh sáng và không khí PHẢI khớp hoàn toàn với câu PROMPT VIDEO ở trên.',
+                '- Trình bày như một khung hình cắt trực tiếp từ video hoàn chỉnh; KHÔNG chèn chữ, phụ đề, logo lạ, watermark hay khung viền.'
+            );
+
+            const sketchInstruction = `Tạo ĐÚNG 1 ảnh phác họa khung hình xem trước (keyframe mở đầu video) chất lượng cao, bám sát 100% nội dung, bố cục và phong cách của câu PROMPT VIDEO dưới đây.
+
+PROMPT VIDEO BẮT BUỘC BÁM SÁT:
+${job.prompt.trim()}${refGuideBlock}${extraNotesBlock}
+
+QUY TẮC BẮT BUỘC:
+${roleRules.join('\n')}`;
+
+            const imgRes = await this._genaiService.generateContent({
+                model: 'gemini-3.1-flash-image-preview',
+                contents: [
+                    {
+                        role: 'user',
+                        parts: [{ text: sketchInstruction }, ...refParts]
+                    }
+                ],
+                config: {
+                    aspectRatio,
+                    responseModalities: ['IMAGE'],
+                    imageConfig: {
+                        aspectRatio,
+                        imageSize: '1K'
+                    }
+                } as any
+            });
+
+            if (this._promptGenAborted) return;
+
+            const extracted = await this._extractGeneratedImageFromResponse(imgRes);
+            if (!extracted || !extracted.base64) {
+                throw new Error('AI không trả về dữ liệu ảnh phác họa hợp lệ.');
+            }
+
+            const ext = extracted.mimeType.includes('jpeg') || extracted.mimeType.includes('jpg')
+                ? 'jpg'
+                : (extracted.mimeType.includes('webp') ? 'webp' : 'png');
+            const fileName = `anh_phac_hoa.${ext}`;
+            let savedPath: string | undefined;
+
+            if (job.path && this._electron?.invoke) {
+                const sep = job.path.includes('\\') ? '\\' : '/';
+                const cleanBase = job.path.replace(/[/\\]+$/, '');
+                const targetSketchPath = `${cleanBase}${sep}${fileName}`;
+                try {
+                    const saveRes = await this._electron.invoke('overwrite-file-base64', {
+                        filePath: targetSketchPath,
+                        base64: extracted.base64
+                    });
+                    if (saveRes?.success) {
+                        savedPath = targetSketchPath;
+                        const matchedNode = this._findNodeByPath(this.treeRoots, job.path);
+                        if (matchedNode?.isDirectory) {
+                            await this.loadNodeChildren(matchedNode);
+                        }
+                        if (this.selectedNode?.isDirectory && this.selectedNode.path === job.path) {
+                            await this.loadNodeChildren(this.selectedNode);
+                            this.currentDirItems = this.selectedNode.children || [];
+                        }
+                    }
+                } catch (saveErr) {
+                    console.warn('[FolderSketch] Không thể lưu ảnh phác họa vào thư mục:', targetSketchPath, saveErr);
+                }
+            }
+
+            job.previewImageDataUrl = `data:${extracted.mimeType};base64,${extracted.base64}`;
+            job.previewImageName = fileName;
+            job.previewImagePath = savedPath;
+            job.previewImageIsGenerated = true;
+            job.previewImageStatus = 'done';
+            job.previewImageError = undefined;
+            this._cdr.markForCheck();
+
+            if (notifyOnResult) {
+                this._toastr.success(`Đã tạo lại ảnh phác họa khớp theo prompt cho "${job.name}".`);
+            }
+        } catch (err: any) {
+            if (this._promptGenAborted) return;
+            job.previewImageStatus = 'error';
+            job.previewImageError = err?.message || String(err || 'Không thể tạo ảnh phác họa theo prompt.');
+            this._cdr.markForCheck();
+            if (notifyOnResult) {
+                this._toastr.error(`Lỗi tạo ảnh phác họa "${job.name}": ${job.previewImageError}`);
+            }
+        }
+    }
+
+    async regeneratePreviewImageForJob(job: FolderPromptResult): Promise<void> {
+        if (
+            !job ||
+            job.status !== 'done' ||
+            !job.prompt?.trim() ||
+            job.previewImageStatus === 'generating' ||
+            this.isGeneratingQuickVideos
+        ) {
+            return;
+        }
+        this._promptGenAborted = false;
+        if (job.path) {
+            await this.savePromptToFolder(job, true);
+        }
+        await this._generatePreviewSketchForJob(job, true);
+    }
+
+    getPreviewMediaAspectRatio(job: FolderPromptResult): string {
+        const ratio = this._detectAspectRatioFromPrompt(job?.prompt || '');
+        return ratio.replace(':', ' / ');
     }
 
     private _base64ToFile(base64: string, fileName: string, mimeType: string): File {
@@ -1378,6 +1873,20 @@ export class WorkspaceFoldersComponent implements OnInit {
         job.error = undefined;
         job.loadedFromCache = false;
         job.statusText = 'Đang quét danh sách tệp bên trong...';
+        if (forceRegenerate) {
+            job.previewImageDataUrl = undefined;
+            job.previewImageName = undefined;
+            job.previewImagePath = undefined;
+            job.previewImageStatus = 'idle';
+            job.previewImageError = undefined;
+            job.previewImageIsGenerated = false;
+            job.videoPreviewSafeUrl = undefined;
+            job.videoPath = undefined;
+            job.videoFileName = undefined;
+            job.videoStatus = 'idle';
+            job.videoStatusText = undefined;
+            job.videoError = undefined;
+        }
         this._cdr.markForCheck();
 
         try {
@@ -1397,8 +1906,9 @@ export class WorkspaceFoldersComponent implements OnInit {
             }
 
             job.totalFilesScanned = files.length;
-            const imgFiles = files.filter(f => f.category === 'image');
+            const { imgFiles, sourceImgFiles, backdropImg, modelImg, productImgFiles } = this._assignRoleAssetsToJob(job, files);
             const vidFiles = files.filter(f => f.category === 'video');
+            const sourceVidFiles = vidFiles.filter(f => !this._isGeneratedResultVideoFile(f, job.name));
             const audFiles = files.filter(f => f.category === 'audio');
             const docOrTextFiles = files.filter(f =>
                 f.category === 'code' ||
@@ -1407,8 +1917,8 @@ export class WorkspaceFoldersComponent implements OnInit {
             );
 
             const statParts: string[] = [];
-            if (imgFiles.length > 0) statParts.push(`${imgFiles.length} ảnh`);
-            if (vidFiles.length > 0) statParts.push(`${vidFiles.length} video`);
+            if (sourceImgFiles.length > 0) statParts.push(`${sourceImgFiles.length} ảnh`);
+            if (sourceVidFiles.length > 0) statParts.push(`${sourceVidFiles.length} video`);
             if (docOrTextFiles.length > 0) statParts.push(`${docOrTextFiles.length} tài liệu/văn bản`);
             if (audFiles.length > 0) statParts.push(`${audFiles.length} âm thanh`);
             const otherCount = Math.max(0, files.length - imgFiles.length - vidFiles.length - docOrTextFiles.length - audFiles.length);
@@ -1417,15 +1927,20 @@ export class WorkspaceFoldersComponent implements OnInit {
                 ? `${files.length} tệp (${statParts.join(', ')})`
                 : 'Thư mục trống';
 
-            const sortedImgFiles = [...imgFiles].sort((a, b) => (b.size || 0) - (a.size || 0));
-            job.referenceImagePaths = sortedImgFiles.map(im => im.path);
+            // Ưu tiên đưa nguoi_mau.* và boi_canh.* lên đầu cùng các ảnh sản phẩm để AI không bỏ sót khi viết prompt
+            const promptImgFiles = [
+                ...(modelImg ? [modelImg] : []),
+                ...(backdropImg ? [backdropImg] : []),
+                ...productImgFiles
+            ];
             this._cdr.markForCheck();
 
             if (this._promptGenAborted) return;
 
-            // Nếu đã có sẵn file prompt + video kết quả (hoặc prompt có sẵn) thì nạp thẳng ra dialog, không gọi AI tạo lại
+            // Nếu đã có sẵn file prompt + video kết quả thực sự (hoặc prompt có sẵn) thì nạp thẳng ra dialog, không gọi AI tạo lại
             const existingPromptFile = this._findExistingPromptFile(files);
-            const existingVideoFile = this._findExistingResultVideo(files);
+            const existingVideoFile = this._findExistingResultVideo(files, job.name, existingPromptFile?.mtimeMs);
+            const existingSketch = this._findExistingGeneratedSketch(imgFiles);
 
             if (!forceRegenerate && existingPromptFile) {
                 try {
@@ -1450,21 +1965,29 @@ export class WorkspaceFoldersComponent implements OnInit {
                             job.videoError = undefined;
                             job.status = 'done';
                             job.statusText = 'Đã có prompt & video kết quả';
-                        } else {
-                            await this._loadPreviewImageForJob(job, imgFiles);
-                            job.status = 'done';
-                            job.statusText = 'Đã có sẵn prompt';
+                            this._cdr.markForCheck();
+                            return;
                         }
+
+                        job.status = 'done';
+                        job.statusText = 'Đã có sẵn prompt';
                         this._cdr.markForCheck();
+
+                        // Nếu đã có sẵn anh_phac_hoa.* trong thư mục thì nạp trực tiếp, KHÔNG tự động tạo lại mỗi lần mở dialog
+                        if (existingSketch) {
+                            const loaded = await this._loadExistingPreviewImage(job, existingSketch);
+                            this._cdr.markForCheck();
+                            if (loaded) return;
+                        }
+
+                        // Chỉ tự tạo lần đầu khi thư mục chưa có anh_phac_hoa.*
+                        await this._generatePreviewSketchForJob(job, false);
                         return;
                     }
                 } catch (cacheErr) {
                     console.warn('[FolderPrompt] Lỗi đọc prompt có sẵn, chuyển sang tạo mới bằng AI:', cacheErr);
                 }
             }
-
-            // Nạp ảnh phác họa / ảnh đại diện để hiển thị bên trái prompt (khi chưa có video kết quả)
-            await this._loadPreviewImageForJob(job, imgFiles);
 
             // Đọc chi tiết nội dung từng nhóm tệp để Agent hiểu sâu nội dung thư mục
             const textExcerpts: string[] = [];
@@ -1516,8 +2039,8 @@ export class WorkspaceFoldersComponent implements OnInit {
                 }
             }
 
-            // 2. Đọc tối đa 6 ảnh đại diện (ưu tiên ảnh dung lượng lớn / độ phân giải cao)
-            for (const img of sortedImgFiles.slice(0, 6)) {
+            // 2. Đọc tối đa 6 ảnh đại diện (luôn ưu tiên nguoi_mau.*, boi_canh.* trước rồi tới ảnh sản phẩm dung lượng lớn)
+            for (const img of promptImgFiles.slice(0, 6)) {
                 if (this._promptGenAborted || inlineParts.length >= 10) break;
                 job.statusText = `Đang xem ảnh: ${img.name}...`;
                 this._cdr.markForCheck();
@@ -1537,8 +2060,8 @@ export class WorkspaceFoldersComponent implements OnInit {
                 }
             }
 
-            // 3. Nếu có video và còn slot hình ảnh, thử trích xuất tối đa 3 khung hình đại diện từ 1-2 video
-            for (const vid of vidFiles.slice(0, 2)) {
+            // 3. Nếu có video nguồn và còn slot hình ảnh, thử trích xuất tối đa 3 khung hình đại diện từ 1-2 video
+            for (const vid of sourceVidFiles.slice(0, 2)) {
                 if (this._promptGenAborted || inlineParts.length >= 10) break;
                 job.statusText = `Đang trích xuất khung hình video: ${vid.name}...`;
                 this._cdr.markForCheck();
@@ -1582,8 +2105,14 @@ export class WorkspaceFoldersComponent implements OnInit {
             job.statusText = 'AI Agent đang tổng hợp nội dung và viết câu prompt gợi ý...';
             this._cdr.markForCheck();
 
-            const fileManifest = files.length > 0
-                ? files.slice(0, 60).map((f, idx) => `${idx + 1}. ${f.relPath} [${this.getCategoryLabel(f.category)}, ${this.formatBytes(f.size)}]`).join('\n')
+            const manifestFiles = files.filter(
+                f =>
+                    !this._isGeneratedSketchFile(f) &&
+                    !this._isGeneratedResultVideoFile(f, job.name) &&
+                    f.name.toLowerCase() !== 'prompt_video.txt'
+            );
+            const fileManifest = manifestFiles.length > 0
+                ? manifestFiles.slice(0, 60).map((f, idx) => `${idx + 1}. ${f.relPath} [${this.getCategoryLabel(f.category)}, ${this.formatBytes(f.size)}]`).join('\n')
                 : '(Thư mục hiện chưa có tệp nào, hãy tạo câu prompt gợi ý bám theo tên thư mục)';
 
             const textSection = textExcerpts.length > 0
@@ -1596,6 +2125,15 @@ export class WorkspaceFoldersComponent implements OnInit {
 
             const aspectOpt = this.promptAspectRatioOptions.find(o => o.value === this.promptAspectRatio) || this.promptAspectRatioOptions[0];
 
+            const roleHintLines: string[] = [];
+            if (modelImg || job.modelTextPath) {
+                roleHintLines.push(`- Tệp NGƯỜI MẪU có sẵn: ${modelImg?.name || 'nguoi_mau.*'} (hãy bám sát người mẫu này làm nhân vật trong prompt video).`);
+            }
+            if (backdropImg || job.backdropTextPath) {
+                roleHintLines.push(`- Tệp BỐI CẢNH có sẵn: ${backdropImg?.name || 'boi_canh.*'} (hãy bám sát bối cảnh này làm không gian quay trong prompt video).`);
+            }
+            const roleHintSection = roleHintLines.length > 0 ? `\n${roleHintLines.join('\n')}` : '';
+
             const agentInstruction = `Bạn là AI Agent chuyên phân tích tư liệu thư mục và sáng tạo câu prompt làm video ngắn cực cuốn, sát thực tế.
 
 THÔNG TIN THƯ MỤC ĐANG KIỂM TRA:
@@ -1603,7 +2141,7 @@ THÔNG TIN THƯ MỤC ĐANG KIỂM TRA:
 - Đường dẫn: "${job.path}"
 - Thống kê tư liệu: ${job.fileStatsText}
 - Yêu cầu thời lượng video: ${durationText} (giới hạn min = ${this.promptDurationMin}s, max = ${this.promptDurationMax}s).
-- Yêu cầu tỉ lệ khung hình video: ${aspectOpt.value} (${aspectOpt.promptDesc}).
+- Yêu cầu tỉ lệ khung hình video: ${aspectOpt.value} (${aspectOpt.promptDesc}).${roleHintSection}
 
 DANH SÁCH CÁC TỆP BÊN TRONG THƯ MỤC:
 ${fileManifest}${textSection}
@@ -1652,6 +2190,19 @@ Trả về duy nhất 1 đối tượng JSON hợp lệ (không bọc markdown c
             // Tự động lưu tệp prompt_video.txt vào cùng thư mục ngay khi tạo xong
             if (job.path) {
                 await this.savePromptToFolder(job, true);
+            }
+
+            // Nếu thư mục đã có sẵn anh_phac_hoa.* thì nạp lại (tránh tự động vẽ lại tốn thời gian); chỉ tự vẽ khi chưa có
+            if (!this._promptGenAborted && !job.videoPreviewSafeUrl) {
+                if (existingSketch) {
+                    const loaded = await this._loadExistingPreviewImage(job, existingSketch);
+                    this._cdr.markForCheck();
+                    if (!loaded) {
+                        await this._generatePreviewSketchForJob(job, false);
+                    }
+                } else {
+                    await this._generatePreviewSketchForJob(job, false);
+                }
             }
         } catch (err: any) {
             job.status = 'error';
@@ -1822,7 +2373,9 @@ Trả về duy nhất 1 đối tượng JSON hợp lệ (không bọc markdown c
     }
 
     private async _buildReferenceImagesForJob(job: FolderPromptResult): Promise<any[]> {
-        const paths = job.referenceImagePaths || [];
+        const paths = (job.referenceImagePaths && job.referenceImagePaths.length > 0)
+            ? job.referenceImagePaths
+            : (job.previewImagePath ? [job.previewImagePath] : []);
         if (!this._electron?.invoke || paths.length === 0) return [];
 
         const highResRefs: any[] = [];

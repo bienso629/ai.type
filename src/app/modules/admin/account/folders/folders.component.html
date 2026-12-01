@@ -512,7 +512,7 @@
                                                     type="checkbox"
                                                     class="ws-checkbox"
                                                     [checked]="isTableItemSelected(item)"
-                                                    (click)="$event.preventDefault()"
+                                                    (click)="onRowCheckboxClick(item, i, $event)"
                                                     tabindex="-1"
                                                 />
                                             </td>
@@ -1081,7 +1081,7 @@
                     @if (job.status === 'done') {
                         <div
                             class="ws-prompt-card__content"
-                            [class.ws-prompt-card__content--with-media]="job.videoPreviewSafeUrl || job.previewImageDataUrl"
+                            [class.ws-prompt-card__content--with-media]="job.videoPreviewSafeUrl || (job.previewImageIsGenerated && job.previewImageDataUrl) || job.previewImageStatus === 'generating' || job.previewImageStatus === 'error'"
                         >
                             @if (job.videoPreviewSafeUrl) {
                                 <div class="ws-prompt-card__media">
@@ -1095,15 +1095,70 @@
                                         {{ job.videoFileName || 'Video kết quả' }}
                                     </div>
                                 </div>
-                            } @else if (job.previewImageDataUrl) {
+                            } @else if (job.previewImageStatus === 'generating') {
+                                <div class="ws-prompt-card__media">
+                                    <div
+                                        class="ws-prompt-card__media-placeholder"
+                                        [style.aspect-ratio]="getPreviewMediaAspectRatio(job)"
+                                    >
+                                        <span class="ws-prompt-card__spinner"></span>
+                                        <span class="ws-prompt-card__placeholder-text">
+                                            Đang tạo ảnh phác họa theo prompt...
+                                        </span>
+                                    </div>
+                                    <div class="ws-prompt-card__media-caption">
+                                        Ảnh phác họa · Đang vẽ...
+                                    </div>
+                                </div>
+                            } @else if (job.previewImageStatus === 'error') {
+                                <div class="ws-prompt-card__media">
+                                    <div
+                                        class="ws-prompt-card__media-placeholder ws-prompt-card__media-placeholder--error"
+                                        [style.aspect-ratio]="getPreviewMediaAspectRatio(job)"
+                                    >
+                                        <mat-icon class="icon-size-5 text-red-500" [svgIcon]="'feather:alert-circle'"></mat-icon>
+                                        <span class="ws-prompt-card__placeholder-text">
+                                            {{ job.previewImageError || 'Không thể tạo ảnh phác họa' }}
+                                        </span>
+                                    </div>
+                                    <div class="ws-prompt-card__media-bar">
+                                        <div class="ws-prompt-card__media-caption">
+                                            Ảnh phác họa · Lỗi tạo ảnh
+                                        </div>
+                                        <button
+                                            type="button"
+                                            mat-icon-button
+                                            class="ws-prompt-card__media-regen-btn"
+                                            matTooltip="Tạo lại ảnh phác họa"
+                                            [disabled]="isGeneratingPrompts || isGeneratingQuickVideos || !job.prompt?.trim()"
+                                            (click)="regeneratePreviewImageForJob(job)"
+                                        >
+                                            <mat-icon class="icon-size-4" [svgIcon]="'feather:refresh-cw'"></mat-icon>
+                                        </button>
+                                    </div>
+                                </div>
+                            } @else if (job.previewImageIsGenerated && job.previewImageDataUrl) {
                                 <div class="ws-prompt-card__media">
                                     <img
                                         [src]="job.previewImageDataUrl"
                                         [alt]="job.previewImageName || 'Ảnh phác họa'"
+                                        [style.aspect-ratio]="getPreviewMediaAspectRatio(job)"
                                         class="ws-prompt-card__image"
                                     />
-                                    <div class="ws-prompt-card__media-caption" [title]="job.previewImageName || ''">
-                                        Ảnh phác họa · {{ job.previewImageName }}
+                                    <div class="ws-prompt-card__media-bar">
+                                        <div class="ws-prompt-card__media-caption" [title]="job.previewImageName || ''">
+                                            Ảnh phác họa · {{ job.previewImageName }}
+                                        </div>
+                                        <button
+                                            type="button"
+                                            mat-icon-button
+                                            class="ws-prompt-card__media-regen-btn"
+                                            matTooltip="Tạo lại ảnh phác họa"
+                                            [disabled]="isGeneratingPrompts || isGeneratingQuickVideos || job.previewImageStatus === 'generating' || !job.prompt?.trim()"
+                                            (click)="regeneratePreviewImageForJob(job)"
+                                        >
+                                            <mat-icon class="icon-size-4" [svgIcon]="'feather:refresh-cw'"></mat-icon>
+                                        </button>
                                     </div>
                                 </div>
                             }
@@ -1154,7 +1209,7 @@
                                     type="button"
                                     mat-icon-button
                                     matTooltip="Tạo lại prompt"
-                                    [disabled]="isGeneratingPrompts || isGeneratingQuickVideos"
+                                    [disabled]="isGeneratingPrompts || isGeneratingQuickVideos || job.previewImageStatus === 'generating'"
                                     (click)="regenerateSingleFolderPrompt(job)"
                                 >
                                     <mat-icon class="icon-size-4" [svgIcon]="'feather:refresh-cw'"></mat-icon>
@@ -1163,7 +1218,7 @@
                                     type="button"
                                     mat-icon-button
                                     [matTooltip]="job.videoStatus === 'done' ? 'Tạo lại video' : 'Tạo video'"
-                                    [disabled]="isGeneratingPrompts || isGeneratingQuickVideos || !job.prompt?.trim()"
+                                    [disabled]="isGeneratingPrompts || isGeneratingQuickVideos || job.previewImageStatus === 'generating' || !job.prompt?.trim()"
                                     (click)="generateQuickVideoForSingleJob(job)"
                                 >
                                     <mat-icon class="icon-size-4" [svgIcon]="'feather:film'"></mat-icon>
