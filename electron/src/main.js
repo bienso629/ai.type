@@ -253,6 +253,7 @@ const { version } = require("./../package.json"); // Lấy version từ file pac
 // Không set cứng User Agent ở đây nữa, sẽ tự động bóc tách từ Chromium gốc ở bước khi App đã Ready
 
 let serviceProcess = null;
+let isApplyingAppUpdate = false;
 const uploadsDir = path.join(app.getPath('userData'), 'uploads');
 
 // Tạo thư mục nếu nó chưa tồn tại
@@ -5043,7 +5044,7 @@ function createTargetWindow(
     const currentWin = targetWindow;
     
     currentWin.on("close", (event) => {
-        if (url.includes("zalo.me") && isZaloPluginEnabled() && getZaloPluginMode() === 'tool') {
+        if (!isApplyingAppUpdate && url.includes("zalo.me") && isZaloPluginEnabled() && getZaloPluginMode() === 'tool') {
             event.preventDefault();
             currentWin.hide();
             sendToRenderer("tools-log", "[Zalo-Tool] Target window hidden instead of closed to keep running in background.");
@@ -11088,6 +11089,7 @@ app.whenReady().then(async () => {
 
     const gdriveUpdater = createGoogleDriveUpdater({
         app,
+        net,
         getCurrentVersion: () => {
             try {
                 const pkg = require(path.join(__dirname, '..', 'package.json'));
@@ -11106,8 +11108,22 @@ app.whenReady().then(async () => {
             sendToRenderer("tools-log", msg);
         },
         onBeforeQuit: () => {
+            isApplyingAppUpdate = true;
+            try {
+                if (typeof app.releaseSingleInstanceLock === "function") {
+                    app.releaseSingleInstanceLock();
+                }
+            } catch (_) {}
             try {
                 if (serviceProcess) serviceProcess.kill("SIGTERM");
+            } catch (_) {}
+            try {
+                for (const win of BrowserWindow.getAllWindows()) {
+                    if (win && !win.isDestroyed()) {
+                        try { win.removeAllListeners("close"); } catch (_) {}
+                        try { win.destroy(); } catch (_) {}
+                    }
+                }
             } catch (_) {}
         },
     });
