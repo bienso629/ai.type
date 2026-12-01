@@ -1181,11 +1181,13 @@
                                             @if (job.videoStatus === 'error') {
                                                 <button
                                                     type="button"
-                                                    mat-stroked-button
+                                                    mat-flat-button
+                                                    [color]="'warn'"
+                                                    class="ws-prompt-video-box__retry-btn"
                                                     [disabled]="isGeneratingQuickVideos || isGeneratingPrompts"
                                                     (click)="generateQuickVideoForSingleJob(job)"
                                                 >
-                                                    <mat-icon class="icon-size-4" [svgIcon]="'feather:refresh-cw'"></mat-icon>
+                                                    <mat-icon class="icon-size-4 !text-white" [svgIcon]="'feather:refresh-cw'"></mat-icon>
                                                     <mat-label class="ml-2">Thử lại</mat-label>
                                                 </button>
                                             }

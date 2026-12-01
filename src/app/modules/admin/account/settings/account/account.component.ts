@@ -421,6 +421,11 @@ export class SettingsAccountComponent implements OnInit {
                     if (data && data.data) {
                         const allModels = data.data.map((m: any) => m.id).sort();
 
+                        // Bổ sung các model video mới có thể chưa hiện trên danh sách /models công khai (không auth)
+                        for (const knownModel of ['MiniMax-H3-Max', 'MiniMax-H3', 'minimax-h3-lite', 'magi-2', 'doubao-seedance-2-5-260628-global', 'doubao-seedance-2-5-260628']) {
+                            if (!allModels.includes(knownModel)) allModels.unshift(knownModel);
+                        }
+
                         const currentChat = this.accountForm.get('umodelverseChatModel')?.value;
                         const currentImg = this.accountForm.get('umodelverseImageModel')?.value;
                         const currentVid = this.accountForm.get('umodelverseVideoModel')?.value;

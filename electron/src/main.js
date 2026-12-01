@@ -1722,13 +1722,19 @@ ipcMain.handle("share-to-facebook-webview", async (event, payload) => {
         }
     } catch (_) {}
 
+    // Đợi một nhịp ngắn để webview kịp bắt đầu điều hướng nếu vừa thay đổi src từ Web Tools
+    await new Promise((r) => setTimeout(r, 350));
+
     // Đợi trang Facebook tải xong (tối đa 14s)
     for (let i = 0; i < 28; i++) {
         if (fbWc.isDestroyed()) break;
-        if (!fbWc.isLoading()) break;
+        if (!fbWc.isLoading()) {
+            const ready = await fbWc.executeJavaScript(`document.readyState`, true).catch(() => "");
+            if (ready === "complete" || ready === "interactive") break;
+        }
         await new Promise((r) => setTimeout(r, 500));
     }
-    await new Promise((r) => setTimeout(r, 1500));
+    await new Promise((r) => setTimeout(r, 1200));
 
     if (fbWc.isDestroyed()) {
         return { success: false, error: "Cửa sổ Facebook đã bị đóng." };
@@ -1739,8 +1745,8 @@ ipcMain.handle("share-to-facebook-webview", async (event, payload) => {
         (() => {
             const url = location.href.toLowerCase();
             const hasLoginInput = !!document.querySelector('input[name="email"], input[name="pass"]');
-            const hasComposer = Array.from(document.querySelectorAll('[role="button"], span')).some((el) =>
-                /(bạn đang nghĩ gì|what's on your mind|ảnh\\/video|photo\\/video)/i.test((el.textContent || "").trim())
+            const hasComposer = Array.from(document.querySelectorAll('[role="button"], span, textarea')).some((el) =>
+                /(bạn đang nghĩ gì|what's on your mind|ảnh\\/video|photo\\/video)/i.test(((el.textContent || "") + " " + (el.getAttribute("placeholder") || "") + " " + (el.getAttribute("aria-label") || "")).trim())
             );
             return { isLoginPage: (url.includes("/login") || hasLoginInput) && !hasComposer, hasComposer };
         })();
@@ -1752,61 +1758,93 @@ ipcMain.handle("share-to-facebook-webview", async (event, payload) => {
             needLogin: true,
             uploadedCount: 0,
             mediaKind,
-            error: "Bạn chưa đăng nhập Facebook trong Web Tools. Hãy đăng nhập rồi bấm lại nút Viết lại & Share.",
+            error: "Bạn chưa đăng nhập Facebook trong Web Tools. Hãy đăng nhập rồi bấm lại nút Share.",
         };
     }
 
-    // 3. Mở hộp thoại Tạo bài viết (div[role="dialog"]) nếu chưa mở sẵn
-    const openComposerResult = await fbWc.executeJavaScript(`
-        (() => {
-            const findCreateDialog = () => {
-                const dialogs = Array.from(document.querySelectorAll('div[role="dialog"]'));
-                return dialogs.find((d) =>
-                    d.querySelector('div[role="textbox"][contenteditable="true"]') ||
-                    d.querySelector('input[type="file"]') ||
-                    /(tạo bài viết|create post)/i.test((d.textContent || "").slice(0, 120))
-                ) || null;
-            };
-            if (findCreateDialog()) return { opened: true, alreadyOpen: true };
-
-            const candidates = Array.from(document.querySelectorAll('[role="button"]')).filter((el) => {
-                if (el.closest('div[role="dialog"]')) return false;
-                const r = el.getBoundingClientRect();
-                return r.width > 40 && r.height > 18 && r.top >= 0 && r.top < window.innerHeight + 300;
-            });
-
-            const trigger =
-                candidates.find((el) => /(bạn đang nghĩ gì|what's on your mind|viết gì đó|write something)/i.test((el.innerText || el.textContent || "").trim())) ||
-                candidates.find((el) => /(tạo bài viết|create post)/i.test((el.getAttribute("aria-label") || el.innerText || "").trim()));
-
-            if (trigger) {
-                trigger.scrollIntoView({ block: "center" });
-                trigger.click();
-                return { opened: true, clicked: true };
+    // Helper JS dùng chung để nhận diện đúng hộp thoại Tạo bài viết (tránh nhầm Messenger chat, thông báo, bình luận, dialog ẩn)
+    const FB_COMPOSER_DOM_HELPER = `
+        const isVisibleEl = (el) => {
+            if (!el || !el.isConnected) return false;
+            const st = window.getComputedStyle(el);
+            if (!st || st.display === "none" || st.visibility === "hidden" || parseFloat(st.opacity || "1") === 0) return false;
+            const r = el.getBoundingClientRect();
+            return r.width > 20 && r.height > 12;
+        };
+        const isChatOrCommentBox = (box) => {
+            const label = ((box.getAttribute("aria-label") || "") + " " + (box.getAttribute("aria-placeholder") || "") + " " + (box.getAttribute("placeholder") || "")).toLowerCase();
+            if (/(tin nhắn|nhắn tin|message|bình luận|comment|trả lời|reply|tìm kiếm|search)/i.test(label)) return true;
+            const dlg = box.closest('div[role="dialog"]');
+            if (dlg) {
+                const dlgLabel = (dlg.getAttribute("aria-label") || "").toLowerCase();
+                if (/(tin nhắn|chat|messenger|thông báo|notification|menu|tài khoản|account)/i.test(dlgLabel)) return true;
             }
-            return { opened: false };
-        })();
-    `, true).catch(() => ({ opened: false }));
+            return false;
+        };
+        const COMPOSER_BOX_SELECTOR = 'div[role="textbox"][contenteditable="true"], [contenteditable="true"][data-lexical-editor="true"], textarea';
+        const COMPOSER_HINT_RE = /(bạn đang nghĩ gì|what's on your mind|nói gì đó|say something|viết gì đó|write something|mô tả|describe)/i;
+        const isComposerDialog = (d) => {
+            if (!isVisibleEl(d)) return false;
+            const r = d.getBoundingClientRect();
+            if (r.width < 280 || r.height < 160) return false;
+            const aria = (d.getAttribute("aria-label") || "").toLowerCase();
+            if (/(tin nhắn|chat|messenger|thông báo|notification|menu|tài khoản|account|tìm kiếm|search)/i.test(aria)) return false;
+            const headText = (d.innerText || d.textContent || "").slice(0, 260);
+            if (/(tạo bài viết|create post|chỉnh sửa bài viết|edit post|tạo thước phim|create reel)/i.test(headText)) return true;
+            const boxes = Array.from(d.querySelectorAll(COMPOSER_BOX_SELECTOR));
+            return boxes.some((b) => {
+                if (!isVisibleEl(b) || isChatOrCommentBox(b)) return false;
+                const hint = ((b.getAttribute("aria-label") || "") + " " + (b.getAttribute("aria-placeholder") || "") + " " + (b.getAttribute("placeholder") || "") + " " + (d.innerText || "").slice(0, 400));
+                return COMPOSER_HINT_RE.test(hint);
+            });
+        };
+        const findComposerDialog = () => {
+            const dialogs = Array.from(document.querySelectorAll('div[role="dialog"]')).filter(isComposerDialog);
+            return dialogs.length > 0 ? dialogs[dialogs.length - 1] : null;
+        };
+        const findComposerTextbox = () => {
+            const dlg = findComposerDialog();
+            if (dlg) {
+                const inDlg = Array.from(dlg.querySelectorAll(COMPOSER_BOX_SELECTOR))
+                    .filter((b) => isVisibleEl(b) && !isChatOrCommentBox(b));
+                if (inDlg.length > 0) {
+                    const preferred = inDlg.find((b) => {
+                        const label = ((b.getAttribute("aria-label") || "") + " " + (b.getAttribute("aria-placeholder") || "") + " " + (b.getAttribute("placeholder") || "")).toLowerCase();
+                        return COMPOSER_HINT_RE.test(label);
+                    });
+                    return preferred || inDlg[0];
+                }
+            }
+            // Fallback cho giao diện mobile hoặc composer không nằm trong div[role="dialog"]
+            const globalBoxes = Array.from(document.querySelectorAll(COMPOSER_BOX_SELECTOR))
+                .filter((b) => isVisibleEl(b) && !isChatOrCommentBox(b));
+            const matchedGlobal = globalBoxes.find((b) => {
+                const label = ((b.getAttribute("aria-label") || "") + " " + (b.getAttribute("aria-placeholder") || "") + " " + (b.getAttribute("placeholder") || "")).toLowerCase();
+                return COMPOSER_HINT_RE.test(label);
+            });
+            return matchedGlobal || null;
+        };
+        const getComposerClickPoint = (el) => {
+            if (!el) return null;
+            el.scrollIntoView({ block: "center" });
+            const r = el.getBoundingClientRect();
+            if (r.width < 20 || r.height < 12) return null;
+            const rawX = r.left + Math.min(Math.max(r.width * 0.3, 24), 120);
+            const rawY = r.top + Math.min(Math.max(r.height * 0.4, 14), 36);
+            const maxX = Math.max(4, (window.innerWidth || 1000) - 4);
+            const maxY = Math.max(4, (window.innerHeight || 800) - 4);
+            return {
+                x: Math.round(Math.min(Math.max(rawX, 4), maxX)),
+                y: Math.round(Math.min(Math.max(rawY, 4), maxY)),
+            };
+        };
+    `;
 
-    // Đợi hộp thoại Tạo bài viết xuất hiện (tối đa 6s)
-    let dialogReady = false;
-    for (let i = 0; i < 20; i++) {
-        dialogReady = await fbWc.executeJavaScript(`
-            (() => {
-                const dialogs = Array.from(document.querySelectorAll('div[role="dialog"]'));
-                return dialogs.some((d) =>
-                    !!d.querySelector('div[role="textbox"][contenteditable="true"]') ||
-                    !!d.querySelector('input[type="file"]')
-                );
-            })();
-        `, true).catch(() => false);
-        if (dialogReady) break;
-        await new Promise((r) => setTimeout(r, 300));
-    }
-
-    // 4. Upload tệp ảnh / video bằng CDP DOM.setFileInputFiles + chặn hộp thoại chọn file OS
+    // 3 & 4. Gắn CDP sớm để vừa hỗ trợ mở hộp thoại Tạo bài viết tin cậy, vừa upload ảnh/video và điền nội dung
     let uploadedCount = 0;
     let pastedCaption = false;
+    let dialogReady = false;
+    let openComposerResult = { opened: false };
     let attachedHere = false;
     let fileChooserBackendNodeId = null;
     const onDebuggerMessage = (_ev, method, params) => {
@@ -1825,15 +1863,89 @@ ipcMain.handle("share-to-facebook-webview", async (event, payload) => {
         await fbWc.debugger.sendCommand("Page.enable");
         await fbWc.debugger.sendCommand("Page.setInterceptFileChooserDialog", { enabled: true }).catch(() => {});
 
+        // 3. Mở hộp thoại Tạo bài viết (tự động thử lại nếu Facebook đang hydrate React)
+        let lastClickAttemptAt = 0;
+        let clickAttempts = 0;
+        for (let i = 0; i < 28; i++) {
+            const state = await fbWc.executeJavaScript(`
+                (() => {
+                    ${FB_COMPOSER_DOM_HELPER}
+                    const dlg = findComposerDialog();
+                    const box = findComposerTextbox();
+                    if ((dlg && (box || dlg.querySelector('input[type="file"]'))) || box) {
+                        return { ready: true };
+                    }
+                    return { ready: false };
+                })();
+            `, true).catch(() => ({ ready: false }));
+
+            if (state?.ready) {
+                dialogReady = true;
+                openComposerResult = { opened: true };
+                break;
+            }
+
+            const now = Date.now();
+            if (clickAttempts < 4 && now - lastClickAttemptAt >= 1400) {
+                lastClickAttemptAt = now;
+                clickAttempts++;
+                const clickRes = await fbWc.executeJavaScript(`
+                    (() => {
+                        ${FB_COMPOSER_DOM_HELPER}
+                        if (findComposerDialog() || findComposerTextbox()) return { opened: true, alreadyOpen: true };
+
+                        const candidates = Array.from(document.querySelectorAll('[role="button"], button, a')).filter((el) => {
+                            if (el.closest('div[role="dialog"]')) return false;
+                            if (!isVisibleEl(el)) return false;
+                            const r = el.getBoundingClientRect();
+                            return r.width > 40 && r.height > 18 && r.top >= -40 && r.top < window.innerHeight + 300;
+                        });
+
+                        const trigger =
+                            candidates.find((el) => /(bạn đang nghĩ gì|what's on your mind|viết gì đó|write something)/i.test((el.innerText || el.textContent || "").trim())) ||
+                            candidates.find((el) => /(tạo bài viết|create post)/i.test((el.getAttribute("aria-label") || el.innerText || "").trim()));
+
+                        if (trigger) {
+                            const pt = getComposerClickPoint(trigger);
+                            trigger.click();
+                            return { opened: true, clicked: true, pt };
+                        }
+                        return { opened: false };
+                    })();
+                `, true).catch(() => ({ opened: false }));
+
+                if (clickRes?.opened) {
+                    openComposerResult = clickRes;
+                    // Nếu click JS thông thường lần 1 chưa mở được dialog, lần thử kế tiếp gửi thêm click CDP tin cậy
+                    if (clickAttempts >= 2 && clickRes.pt) {
+                        await fbWc.debugger.sendCommand("Input.dispatchMouseEvent", {
+                            type: "mousePressed",
+                            x: clickRes.pt.x,
+                            y: clickRes.pt.y,
+                            button: "left",
+                            clickCount: 1,
+                        }).catch(() => {});
+                        await fbWc.debugger.sendCommand("Input.dispatchMouseEvent", {
+                            type: "mouseReleased",
+                            x: clickRes.pt.x,
+                            y: clickRes.pt.y,
+                            button: "left",
+                            clickCount: 1,
+                        }).catch(() => {});
+                    }
+                }
+            }
+
+            await new Promise((r) => setTimeout(r, 350));
+        }
+
+        // 4. Upload tệp ảnh / video bằng CDP DOM.setFileInputFiles + chặn hộp thoại chọn file OS
         if (uploadFiles.length > 0) {
             const evalFindFileInput = async () => {
                 const evalRes = await fbWc.debugger.sendCommand("Runtime.evaluate", {
                     expression: `(() => {
-                        const dialogs = Array.from(document.querySelectorAll('div[role="dialog"]'));
-                        const composerDialog = dialogs.find((d) =>
-                            d.querySelector('div[role="textbox"][contenteditable="true"]') ||
-                            d.querySelector('input[type="file"]')
-                        ) || dialogs[dialogs.length - 1] || document;
+                        ${FB_COMPOSER_DOM_HELPER}
+                        const composerDialog = findComposerDialog() || document;
                         const inputs = Array.from(composerDialog.querySelectorAll('input[type="file"]'));
                         const mediaInput =
                             inputs.find((inp) => /image|video/i.test(inp.getAttribute("accept") || "") && inp.multiple) ||
@@ -1854,8 +1966,8 @@ ipcMain.handle("share-to-facebook-webview", async (event, payload) => {
             if (!inputObjectId) {
                 await fbWc.executeJavaScript(`
                     (() => {
-                        const dialogs = Array.from(document.querySelectorAll('div[role="dialog"]'));
-                        const scope = dialogs[dialogs.length - 1] || document;
+                        ${FB_COMPOSER_DOM_HELPER}
+                        const scope = findComposerDialog() || document;
                         const btns = Array.from(scope.querySelectorAll('[role="button"], button'));
                         const mediaBtn = btns.find((b) => {
                             const label = ((b.getAttribute("aria-label") || "") + " " + (b.innerText || "")).trim();
@@ -1889,54 +2001,324 @@ ipcMain.handle("share-to-facebook-webview", async (event, payload) => {
                     backendNodeId: targetBackendNodeId,
                 });
                 uploadedCount = uploadFiles.length;
-                await new Promise((r) => setTimeout(r, 1200));
+                await new Promise((r) => setTimeout(r, 1400));
             }
 
             await fbWc.debugger.sendCommand("Runtime.releaseObjectGroup", { objectGroup: "fb-share-upload" }).catch(() => {});
         }
 
-        // 5. Dán nội dung bài viết vào ô soạn thảo Lexical của Facebook
+        // 5. Tự động điền nội dung bài viết vào ô soạn thảo của Facebook (có xác minh nội dung thực tế, an toàn với emoji)
         if (caption) {
-            const focused = await fbWc.executeJavaScript(`
-                (() => {
-                    const dialogs = Array.from(document.querySelectorAll('div[role="dialog"]'));
-                    const scope = dialogs.find((d) => d.querySelector('div[role="textbox"][contenteditable="true"]')) || dialogs[dialogs.length - 1] || document;
-                    const box = scope.querySelector('div[role="textbox"][contenteditable="true"]');
-                    if (!box) return false;
-                    box.scrollIntoView({ block: "center" });
-                    box.click();
-                    box.focus();
-                    return true;
-                })();
-            `, true).catch(() => false);
+            const firstNonEmptyLine = caption
+                .split(/\r?\n/)
+                .map((l) => l.replace(/[\u200B-\u200D\uFEFF]/g, "").trim())
+                .find((l) => l.length > 0) || caption;
+            const probeAlpha = firstNonEmptyLine
+                .replace(/[\u200B-\u200D\uFEFF]/g, "")
+                .normalize("NFC")
+                .toLowerCase()
+                .replace(/[^\p{L}\p{N}]+/gu, " ")
+                .replace(/\s+/g, " ")
+                .trim()
+                .slice(0, 24)
+                .trim() || caption
+                .replace(/[\u200B-\u200D\uFEFF]/g, "")
+                .normalize("NFC")
+                .toLowerCase()
+                .replace(/[^\p{L}\p{N}]+/gu, " ")
+                .replace(/\s+/g, " ")
+                .trim()
+                .slice(0, 24)
+                .trim();
+            const probeRaw = firstNonEmptyLine
+                .replace(/[\u200B-\u200D\uFEFF]/g, "")
+                .normalize("NFC")
+                .toLowerCase()
+                .replace(/\s+/g, " ")
+                .trim()
+                .slice(0, 16);
 
-            if (focused) {
-                await new Promise((r) => setTimeout(r, 250));
-                try {
-                    clipboard.writeText(caption);
-                    fbWc.focus();
-                    fbWc.paste();
-                } catch (_) {}
-                await new Promise((r) => setTimeout(r, 400));
-
-                const hasText = await fbWc.executeJavaScript(`
+            // Đợi ô nhập nội dung trong dialog Tạo bài viết sẵn sàng (đề phòng Facebook re-render sau khi đính kèm ảnh/video)
+            let boxCoords = null;
+            for (let waitIdx = 0; waitIdx < 20; waitIdx++) {
+                boxCoords = await fbWc.executeJavaScript(`
                     (() => {
-                        const dialogs = Array.from(document.querySelectorAll('div[role="dialog"]'));
-                        const scope = dialogs.find((d) => d.querySelector('div[role="textbox"][contenteditable="true"]')) || dialogs[dialogs.length - 1] || document;
-                        const box = scope.querySelector('div[role="textbox"][contenteditable="true"]');
-                        return Boolean(box && (box.innerText || "").trim().length > 0);
+                        ${FB_COMPOSER_DOM_HELPER}
+                        const box = findComposerTextbox();
+                        return getComposerClickPoint(box);
+                    })();
+                `, true).catch(() => null);
+                if (boxCoords) break;
+                await new Promise((r) => setTimeout(r, 300));
+            }
+
+            const verifyCaptionInBox = async () => {
+                return await fbWc.executeJavaScript(`
+                    (() => {
+                        ${FB_COMPOSER_DOM_HELPER}
+                        const box = findComposerTextbox();
+                        if (!box) return false;
+                        const isTextarea = box.tagName === "TEXTAREA" || box.tagName === "INPUT";
+                        const rawText = isTextarea ? (box.value || "") : (box.innerText || box.textContent || "");
+                        const imgAlts = isTextarea
+                            ? ""
+                            : Array.from(box.querySelectorAll("img[alt]"))
+                                  .map((img) => img.getAttribute("alt") || "")
+                                  .join(" ");
+                        const combined = (rawText + " " + imgAlts)
+                            .replace(/[\\u200B-\\u200D\\uFEFF]/g, "")
+                            .normalize("NFC")
+                            .toLowerCase();
+                        const pAlpha = ${JSON.stringify(probeAlpha)};
+                        const pRaw = ${JSON.stringify(probeRaw)};
+                        if (pAlpha) {
+                            const normAlpha = combined
+                                .replace(/[^\\p{L}\\p{N}]+/gu, " ")
+                                .replace(/\\s+/g, " ")
+                                .trim();
+                            return normAlpha.includes(pAlpha);
+                        }
+                        if (pRaw) {
+                            return combined.replace(/\\s+/g, " ").trim().includes(pRaw);
+                        }
+                        return combined.trim().length > 0;
+                    })();
+                `, true).catch(() => false);
+            };
+
+            const focusComposerTrusted = async () => {
+                // Đảm bảo thẻ <webview> Facebook trong cửa sổ chính nhận focus trước
+                if (mainWindow && !mainWindow.isDestroyed()) {
+                    await mainWindow.webContents.executeJavaScript(`
+                        (() => {
+                            const wvs = Array.from(document.querySelectorAll('webview'));
+                            const fbWv = wvs.find((w) => {
+                                try {
+                                    const u = (typeof w.getURL === 'function' ? w.getURL() : '') || w.getAttribute('src') || '';
+                                    return /facebook\\.com|fb\\.com/i.test(u);
+                                } catch (_) { return false; }
+                            });
+                            if (fbWv && typeof fbWv.focus === 'function') {
+                                fbWv.focus();
+                            }
+                        })();
+                    `, true).catch(() => {});
+                }
+                try { fbWc.focus(); } catch (_) {}
+                await fbWc.debugger.sendCommand("Page.bringToFront").catch(() => {});
+
+                const rect = await fbWc.executeJavaScript(`
+                    (() => {
+                        ${FB_COMPOSER_DOM_HELPER}
+                        const box = findComposerTextbox();
+                        return getComposerClickPoint(box);
+                    })();
+                `, true).catch(() => null);
+
+                if (!rect) return false;
+
+                // Click chuột tin cậy (isTrusted=true) bằng CDP để Lexical kích hoạt con trỏ soạn thảo
+                await fbWc.debugger.sendCommand("Input.dispatchMouseEvent", {
+                    type: "mouseMoved",
+                    x: rect.x,
+                    y: rect.y,
+                }).catch(() => {});
+                await fbWc.debugger.sendCommand("Input.dispatchMouseEvent", {
+                    type: "mousePressed",
+                    x: rect.x,
+                    y: rect.y,
+                    button: "left",
+                    clickCount: 1,
+                }).catch(() => {});
+                await fbWc.debugger.sendCommand("Input.dispatchMouseEvent", {
+                    type: "mouseReleased",
+                    x: rect.x,
+                    y: rect.y,
+                    button: "left",
+                    clickCount: 1,
+                }).catch(() => {});
+
+                await fbWc.executeJavaScript(`
+                    (() => {
+                        ${FB_COMPOSER_DOM_HELPER}
+                        const box = findComposerTextbox();
+                        if (!box) return false;
+                        box.focus();
+                        if (box.tagName !== "TEXTAREA" && box.tagName !== "INPUT") {
+                            try {
+                                const sel = window.getSelection();
+                                const range = document.createRange();
+                                const innerP = box.querySelector('p') || box;
+                                range.selectNodeContents(innerP);
+                                range.collapse(false);
+                                sel.removeAllRanges();
+                                sel.addRange(range);
+                            } catch (_) {}
+                        }
+                        return true;
                     })();
                 `, true).catch(() => false);
 
-                if (hasText) {
-                    pastedCaption = true;
-                } else {
-                    try {
-                        await fbWc.debugger.sendCommand("Input.insertText", { text: caption });
-                        pastedCaption = true;
-                    } catch (_) {}
+                await new Promise((r) => setTimeout(r, 180));
+                return true;
+            };
+
+            const fillCaptionOnce = async () => {
+                if (await verifyCaptionInBox()) return true;
+                const focused = await focusComposerTrusted();
+                if (!focused) return false;
+
+                // Nếu là textarea (giao diện mobile m.facebook.com), gán trực tiếp qua React native setter
+                const filledTextarea = await fbWc.executeJavaScript(`
+                    (() => {
+                        ${FB_COMPOSER_DOM_HELPER}
+                        const box = findComposerTextbox();
+                        if (!box || (box.tagName !== "TEXTAREA" && box.tagName !== "INPUT")) return false;
+                        const proto = box.tagName === "TEXTAREA" ? window.HTMLTextAreaElement.prototype : window.HTMLInputElement.prototype;
+                        const setter = Object.getOwnPropertyDescriptor(proto, "value")?.set;
+                        if (setter) setter.call(box, ${JSON.stringify(caption)});
+                        else box.value = ${JSON.stringify(caption)};
+                        box.dispatchEvent(new Event("input", { bubbles: true }));
+                        box.dispatchEvent(new Event("change", { bubbles: true }));
+                        return true;
+                    })();
+                `, true).catch(() => false);
+                if (filledTextarea) {
+                    await new Promise((r) => setTimeout(r, 250));
+                    if (await verifyCaptionInBox()) return true;
+                }
+
+                // Cách 1: Gửi ClipboardEvent('paste') kèm DataTransfer (Lexical đọc trực tiếp clipboardData, giữ nguyên xuống dòng & hoạt động ngay cả khi mất OS focus)
+                await fbWc.executeJavaScript(`
+                    (() => {
+                        ${FB_COMPOSER_DOM_HELPER}
+                        const box = findComposerTextbox();
+                        if (!box) return false;
+                        box.focus();
+                        try {
+                            const dt = new DataTransfer();
+                            dt.setData("text/plain", ${JSON.stringify(caption)});
+                            const evt = new ClipboardEvent("paste", {
+                                clipboardData: dt,
+                                bubbles: true,
+                                cancelable: true,
+                            });
+                            box.dispatchEvent(evt);
+                            return true;
+                        } catch (_) {
+                            return false;
+                        }
+                    })();
+                `, true).catch(() => false);
+                await new Promise((r) => setTimeout(r, 350));
+                if (await verifyCaptionInBox()) return true;
+
+                // Cách 2: Ghi clipboard hệ thống + fbWc.paste() và phím tắt Ctrl/Cmd+V kèm EditingCommand 'paste' qua CDP
+                try {
+                    clipboard.writeText(caption);
+                    await focusComposerTrusted();
+                    fbWc.focus();
+                    fbWc.paste();
+                } catch (_) {}
+                await new Promise((r) => setTimeout(r, 450));
+                if (await verifyCaptionInBox()) return true;
+
+                try {
+                    const pasteMod = process.platform === "darwin" ? 4 : 2; // Meta=4, Ctrl=2
+                    clipboard.writeText(caption);
+                    await focusComposerTrusted();
+                    await fbWc.debugger.sendCommand("Input.dispatchKeyEvent", {
+                        type: "keyDown",
+                        modifiers: pasteMod,
+                        key: "v",
+                        code: "KeyV",
+                        windowsVirtualKeyCode: 86,
+                        nativeVirtualKeyCode: 86,
+                        commands: ["paste"],
+                    });
+                    await fbWc.debugger.sendCommand("Input.dispatchKeyEvent", {
+                        type: "keyUp",
+                        modifiers: pasteMod,
+                        key: "v",
+                        code: "KeyV",
+                        windowsVirtualKeyCode: 86,
+                        nativeVirtualKeyCode: 86,
+                    });
+                } catch (_) {}
+                await new Promise((r) => setTimeout(r, 450));
+                if (await verifyCaptionInBox()) return true;
+
+                // Cách 3: Gõ trực tiếp từng dòng bằng CDP Input.insertText + Enter tin cậy (giữ nguyên xuống dòng & tiếng Việt có dấu)
+                try {
+                    await focusComposerTrusted();
+                    const lines = caption.split(/\r?\n/);
+                    for (let idx = 0; idx < lines.length; idx++) {
+                        const line = lines[idx];
+                        if (line.length > 0) {
+                            await fbWc.debugger.sendCommand("Input.insertText", { text: line });
+                        }
+                        if (idx < lines.length - 1) {
+                            await fbWc.debugger.sendCommand("Input.dispatchKeyEvent", {
+                                type: "keyDown",
+                                key: "Enter",
+                                code: "Enter",
+                                text: "\r",
+                                unmodifiedText: "\r",
+                                windowsVirtualKeyCode: 13,
+                                nativeVirtualKeyCode: 13,
+                            });
+                            await fbWc.debugger.sendCommand("Input.dispatchKeyEvent", {
+                                type: "keyUp",
+                                key: "Enter",
+                                code: "Enter",
+                                windowsVirtualKeyCode: 13,
+                                nativeVirtualKeyCode: 13,
+                            });
+                        }
+                    }
+                } catch (_) {}
+                await new Promise((r) => setTimeout(r, 350));
+                if (await verifyCaptionInBox()) return true;
+
+                // Cách 4 (dự phòng cuối): document.execCommand('insertText') từng dòng với userGesture=true
+                try {
+                    await focusComposerTrusted();
+                    await fbWc.executeJavaScript(`
+                        (() => {
+                            ${FB_COMPOSER_DOM_HELPER}
+                            const box = findComposerTextbox();
+                            if (!box) return false;
+                            box.focus();
+                            const lines = ${JSON.stringify(caption.split(/\r?\n/))};
+                            for (let idx = 0; idx < lines.length; idx++) {
+                                if (lines[idx].length > 0) {
+                                    document.execCommand("insertText", false, lines[idx]);
+                                }
+                                if (idx < lines.length - 1) {
+                                    document.execCommand("insertLineBreak", false);
+                                }
+                            }
+                            return true;
+                        })();
+                    `, true).catch(() => false);
+                } catch (_) {}
+                await new Promise((r) => setTimeout(r, 350));
+                return await verifyCaptionInBox();
+            };
+
+            if (boxCoords) {
+                pastedCaption = await fillCaptionOnce();
+                // Kiểm tra lại sau 700ms phòng trường hợp Facebook re-render khung nhập khi hoàn tất xử lý ảnh/video đính kèm
+                if (pastedCaption) {
+                    await new Promise((r) => setTimeout(r, 700));
+                    const stillPresent = await verifyCaptionInBox();
+                    if (!stillPresent) {
+                        pastedCaption = await fillCaptionOnce();
+                    }
                 }
             }
+
+            try { clipboard.writeText(caption); } catch (_) {}
         }
 
         return {
@@ -5592,6 +5974,231 @@ ipcMain.handle("read-file-base64", async (event, args) => {
         console.error(e);
         return { success: false, error: e.message };
     }
+});
+
+// Tải tệp media/video từ URL HTTP(S) trực tiếp ở tiến trình chính (bỏ qua giới hạn CORS + hỗ trợ tải đa luồng Range tăng tốc CDN Trung Quốc như Aliyun OSS / UFileOS)
+ipcMain.handle("download-url-base64", async (event, payload) => {
+    const rawUrl = typeof payload === "string" ? payload : String(payload?.url || "");
+    const targetUrl = rawUrl.trim();
+    const timeoutMs = Math.max(30000, Math.min(360000, Number(payload?.timeoutMs) || 240000));
+    if (!targetUrl || !/^https?:\/\//i.test(targetUrl)) {
+        return { success: false, error: "URL không hợp lệ (chỉ hỗ trợ HTTP/HTTPS)." };
+    }
+
+    const fetchFn = typeof net !== "undefined" && typeof net.fetch === "function"
+        ? net.fetch.bind(net)
+        : fetch;
+
+    let lastProgressAt = 0;
+    const emitProgress = (downloadedBytes, totalBytes, force = false) => {
+        const now = Date.now();
+        if (!force && now - lastProgressAt < 350) return;
+        lastProgressAt = now;
+        try {
+            if (event?.sender && !event.sender.isDestroyed()) {
+                event.sender.send("video-download-progress", {
+                    url: targetUrl,
+                    downloadedBytes,
+                    totalBytes: totalBytes || 0,
+                });
+            }
+        } catch { /* ignore */ }
+    };
+
+    const readStreamToBuffer = async (res, onChunk) => {
+        if (!res.body || typeof res.body.getReader !== "function") {
+            const arrBuf = await res.arrayBuffer();
+            const buf = Buffer.from(arrBuf);
+            if (onChunk && buf.length) onChunk(buf.length);
+            return buf;
+        }
+        const reader = res.body.getReader();
+        const chunks = [];
+        try {
+            while (true) {
+                const { done, value } = await reader.read();
+                if (done) break;
+                if (value && value.byteLength > 0) {
+                    const chunkBuf = Buffer.from(value.buffer, value.byteOffset, value.byteLength);
+                    chunks.push(chunkBuf);
+                    if (onChunk) onChunk(chunkBuf.length);
+                }
+            }
+        } finally {
+            try { reader.releaseLock(); } catch { /* ignore */ }
+        }
+        return Buffer.concat(chunks);
+    };
+
+    // Thăm dò kích thước & hỗ trợ Range bằng GET Range: bytes=0-0 (tương thích 100% với Aliyun OSS presigned URL, vốn từ chối HEAD)
+    const probeRangeSupport = async () => {
+        const ctrl = new AbortController();
+        const timer = setTimeout(() => ctrl.abort(), 20000);
+        try {
+            const res = await fetchFn(targetUrl, {
+                method: "GET",
+                headers: { Range: "bytes=0-0" },
+                redirect: "follow",
+                signal: ctrl.signal,
+            });
+            const contentType = res.headers?.get?.("content-type") || "application/octet-stream";
+            if (res.status === 206) {
+                const contentRange = res.headers?.get?.("content-range") || "";
+                const m = contentRange.match(/\/(\d+)\s*$/);
+                const totalSize = m ? parseInt(m[1], 10) : 0;
+                try { await res.arrayBuffer(); } catch { /* drain */ }
+                return { supportsRange: totalSize > 0, totalSize, contentType };
+            }
+            if (res.ok) {
+                // Server bỏ qua Range và trả thẳng toàn bộ file -> đọc luôn không gọi lại
+                const totalHeader = parseInt(res.headers?.get?.("content-length") || "0", 10) || 0;
+                let downloaded = 0;
+                const fullBuf = await readStreamToBuffer(res, (n) => {
+                    downloaded += n;
+                    emitProgress(downloaded, totalHeader);
+                });
+                emitProgress(fullBuf.length, totalHeader || fullBuf.length, true);
+                return { supportsRange: false, fullBuf, contentType };
+            }
+            return { supportsRange: false, totalSize: 0, contentType };
+        } catch {
+            return { supportsRange: false, totalSize: 0, contentType: "application/octet-stream" };
+        } finally {
+            clearTimeout(timer);
+        }
+    };
+
+    const downloadRangeChunk = async (start, end, onBytes) => {
+        const expectedLen = end - start + 1;
+        let lastErr = "";
+        for (let attempt = 1; attempt <= 3; attempt++) {
+            const ctrl = new AbortController();
+            const timer = setTimeout(() => ctrl.abort(), Math.min(timeoutMs, 120000));
+            let reported = 0;
+            try {
+                const res = await fetchFn(targetUrl, {
+                    method: "GET",
+                    headers: { Range: `bytes=${start}-${end}` },
+                    redirect: "follow",
+                    signal: ctrl.signal,
+                });
+                if (res.status !== 206 && !res.ok) {
+                    throw new Error(`HTTP ${res.status}`);
+                }
+                const buf = await readStreamToBuffer(res, (n) => {
+                    reported += n;
+                    if (onBytes) onBytes(n);
+                });
+                if (buf.length !== expectedLen) {
+                    throw new Error(`Chunk length mismatch: ${buf.length} != ${expectedLen}`);
+                }
+                return buf;
+            } catch (err) {
+                if (reported > 0 && onBytes) onBytes(-reported);
+                lastErr = err?.message || String(err);
+                if (attempt < 3) {
+                    await new Promise((r) => setTimeout(r, 1200 * attempt));
+                }
+            } finally {
+                clearTimeout(timer);
+            }
+        }
+        throw new Error(`Lỗi tải phân đoạn ${start}-${end}: ${lastErr}`);
+    };
+
+    const doSingleStreamFetch = async () => {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), timeoutMs);
+        try {
+            const res = await fetchFn(targetUrl, {
+                method: "GET",
+                redirect: "follow",
+                signal: controller.signal,
+            });
+            if (!res.ok) {
+                throw new Error(`HTTP ${res.status} ${res.statusText || ""}`.trim());
+            }
+            const totalHeader = parseInt(res.headers?.get?.("content-length") || "0", 10) || 0;
+            let downloaded = 0;
+            const buf = await readStreamToBuffer(res, (n) => {
+                downloaded += n;
+                emitProgress(downloaded, totalHeader);
+            });
+            if (!buf.length) {
+                throw new Error("Tệp tải về rỗng (0 bytes).");
+            }
+            emitProgress(buf.length, totalHeader || buf.length, true);
+            return {
+                success: true,
+                base64: buf.toString("base64"),
+                contentType: res.headers?.get?.("content-type") || "application/octet-stream",
+                size: buf.length,
+            };
+        } finally {
+            clearTimeout(timer);
+        }
+    };
+
+    try {
+        const probe = await probeRangeSupport();
+        if (probe.fullBuf && probe.fullBuf.length > 0) {
+            return {
+                success: true,
+                base64: probe.fullBuf.toString("base64"),
+                contentType: probe.contentType,
+                size: probe.fullBuf.length,
+            };
+        }
+
+        // Tải song song 6 luồng Range cho tệp > 1.5 MB (tăng tốc gấp 4-6 lần trên CDN Trung Quốc)
+        if (probe.supportsRange && probe.totalSize > 1.5 * 1024 * 1024 && probe.totalSize <= 250 * 1024 * 1024) {
+            const totalSize = probe.totalSize;
+            const concurrency = 6;
+            const chunkSize = Math.ceil(totalSize / concurrency);
+            const ranges = [];
+            for (let start = 0; start < totalSize; start += chunkSize) {
+                ranges.push([start, Math.min(totalSize - 1, start + chunkSize - 1)]);
+            }
+            let downloadedBytes = 0;
+            emitProgress(0, totalSize, true);
+            try {
+                const buffers = await Promise.all(
+                    ranges.map(([start, end]) =>
+                        downloadRangeChunk(start, end, (delta) => {
+                            downloadedBytes = Math.max(0, downloadedBytes + delta);
+                            emitProgress(downloadedBytes, totalSize);
+                        })
+                    )
+                );
+                const merged = Buffer.concat(buffers);
+                emitProgress(merged.length, totalSize, true);
+                return {
+                    success: true,
+                    base64: merged.toString("base64"),
+                    contentType: probe.contentType,
+                    size: merged.length,
+                };
+            } catch (rangeErr) {
+                console.warn("[download-url-base64] Tải đa luồng Range thất bại, lùi về tải đơn luồng:", rangeErr?.message || rangeErr);
+            }
+        }
+    } catch { /* fallback single stream */ }
+
+    const maxAttempts = 3;
+    let lastError = "";
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+        try {
+            return await doSingleStreamFetch();
+        } catch (err) {
+            lastError = err?.message || String(err);
+            console.warn(`[download-url-base64] Lần thử ${attempt}/${maxAttempts} thất bại (${targetUrl}):`, lastError);
+            if (attempt < maxAttempts) {
+                await new Promise((r) => setTimeout(r, 1500 * attempt));
+            }
+        }
+    }
+    console.error("[download-url-base64] Tải URL thất bại sau tất cả các lần thử:", targetUrl, lastError);
+    return { success: false, error: lastError || "Không thể tải tệp từ URL." };
 });
 
 ipcMain.handle("read-text-file", async (event, args) => {

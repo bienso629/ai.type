@@ -4,7 +4,14 @@ import {
     type GenerateContentParameters,
     type GenerateContentResponse,
 } from '@google/genai';
-import { getModelverseConfig, getTextModelConfig, TextModelConfig } from './modelverse.config';
+import {
+    getModelverseConfig,
+    getTextModelConfig,
+    isMagi2Model,
+    TextModelConfig
+} from './modelverse.config';
+import { resolveVideoModelHandler } from './video-models/video-model.registry';
+import { VideoGenerationBuildContext } from './video-models/video-model.types';
 import { ToastrService } from 'ngx-toastr';
 import { PdfTextService } from './_services/pdf-text.service';
 import { UserService } from './core/user/user.service';
@@ -46,6 +53,7 @@ export class GenaiService {
     private static _modelsListCache = new Map<string, { ids: string[]; expiresAt: number }>();
     private static _modelsListInFlight = new Map<string, Promise<string[]>>();
     private static _lastVideoTaskSubmitMs = 0;
+    private static _downloadUrlBase64Available = true;
 
     private _activeLocalCliRequestId?: string;
     private _latestUser: any = null;
@@ -1486,8 +1494,9 @@ export class GenaiService {
         //    Seedance 2.0 hỗ trợ tối đa 15s/lượt. Với audio <= 29s (vd: 22.06s), tạo trọn 1 cảnh đơn liền mạch không cắt cảnh,
         //    và tự động nối tiếp phân đoạn nếu audio dài > 29s hoặc nếu máy chủ trả về clip ngắn hơn yêu cầu.
         const isSeedance25 = model.toLowerCase().includes('2-5') || model.toLowerCase().includes('2.5');
-        const MAX_SEG_SPEECH_SEC = isSeedance25 ? 29.0 : 14.2;
-        const MAX_MODEL_DUR_INT = isSeedance25 ? 30 : 15;
+        const isLongClipAudioModel = isSeedance25 || isMagi2Model(model);
+        const MAX_SEG_SPEECH_SEC = isLongClipAudioModel ? 29.0 : 14.2;
+        const MAX_MODEL_DUR_INT = isLongClipAudioModel ? 30 : 15;
         const MAX_SINGLE_AUDIO_FILE_SEC = 14.2; // Giới hạn Volcengine mỗi tệp reference_audio là [2s, 15s]
 
         const totalSamples = mergedSamples.length;
@@ -2038,11 +2047,26 @@ export class GenaiService {
         return hasUmodelverse || hasAiAgent || hasSecretKey;
     }
 
-    public get umodelverseUrl(): string { return this._umodelverseUrl; }
-    public get umodelverseKey(): string { return this._umodelverseKey; }
-    public get umodelverseChatModel(): string { return this._umodelverseChatModel; }
-    public get umodelverseImageModel(): string { return this._umodelverseImageModel; }
-    public get umodelverseVideoModel(): string { return this._umodelverseVideoModel; }
+    public get umodelverseUrl(): string {
+        this.syncConfigFromStorage();
+        return this._umodelverseUrl;
+    }
+    public get umodelverseKey(): string {
+        this.syncConfigFromStorage();
+        return this._umodelverseKey;
+    }
+    public get umodelverseChatModel(): string {
+        this.syncConfigFromStorage();
+        return this._umodelverseChatModel;
+    }
+    public get umodelverseImageModel(): string {
+        this.syncConfigFromStorage();
+        return this._umodelverseImageModel;
+    }
+    public get umodelverseVideoModel(): string {
+        this.syncConfigFromStorage();
+        return this._umodelverseVideoModel;
+    }
 
     /** Base URL đang trỏ thẳng tới API gốc của Anthropic (api.anthropic.com) hay không. */
     public static isAnthropicDirectUrl(url: string): boolean {
@@ -4550,7 +4574,19 @@ export class GenaiService {
             const stripped = stripPrompts(req);
             if (!hasRealImageValue(stripped)) return false;
             const s = JSON.stringify(stripped).toLowerCase();
-            return s.includes('image') || s.includes('img_url') || s.includes('img_') || s.includes('video_url');
+            return (
+                s.includes('image') ||
+                s.includes('img_url') ||
+                s.includes('img_') ||
+                s.includes('first_frame') ||
+                s.includes('last_frame') ||
+                s.includes('reference_urls') ||
+                s.includes('refer_image') ||
+                s.includes('feature_video') ||
+                s.includes('base_video') ||
+                s.includes('reference_video') ||
+                s.includes('video_url')
+            );
         } catch (e) {
             return false;
         }
@@ -4572,6 +4608,7 @@ export class GenaiService {
             _isInternalAvatarSegment?: boolean;
             characterOrientation?: 'video' | 'image';
             _retriedSeedanceVideoEdit?: boolean;
+            onStatus?: (message: string, phase?: 'submitting' | 'polling' | 'downloading') => void;
         }
     ): Promise<string> {
         this.syncConfigFromStorage();
@@ -4647,6 +4684,8 @@ export class GenaiService {
                 if (!isSupported) {
                     const videoModels = modelIds.filter((id: string) =>
                         id.toLowerCase().includes('video') ||
+                        id.toLowerCase().includes('magi-2') ||
+                        id.toLowerCase().includes('magi2') ||
                         id.toLowerCase().includes('seedance') ||
                         id.toLowerCase().includes('veo') ||
                         id.toLowerCase().includes('cog') ||
@@ -4668,8 +4707,18 @@ export class GenaiService {
         const config = getModelverseConfig(model);
         const rawCleanPrompt = prompt;
         const isDoubaoSeedance = config?.payloadFormat === 'doubao_sdk';
+        const isMagi2 = config?.payloadFormat === 'magi_2' || isMagi2Model(model);
         const isSeedance15Model = isDoubaoSeedance && (model.toLowerCase().includes('1-5') || model.toLowerCase().includes('1.5'));
         const isSeedanceV2Plus = isDoubaoSeedance && !isSeedance15Model;
+        const isNativeMultiRefModel =
+            isSeedanceV2Plus ||
+            isMagi2 ||
+            config?.payloadFormat === 'minimax_h3_max' ||
+            config?.payloadFormat === 'minimax_h3' ||
+            config?.payloadFormat === 'wan_sdk' ||
+            config?.payloadFormat === 'happyhorse_sdk' ||
+            config?.payloadFormat === 'vidu_sdk' ||
+            config?.payloadFormat === 'kling_v4';
 
         const hasExplicitStartFrame = Boolean(
             referenceImages?.some(
@@ -4697,7 +4746,7 @@ export class GenaiService {
         );
 
         // Điều phối tự động AI Avatar đa phân đoạn khớp 100% độ dài tệp .wav/.mp3 + khóa cứng Frame 0 + lồng giọng gốc
-        if (isSeedanceV2Plus && refAudioItems.length > 0 && !outMeta?._isInternalAvatarSegment) {
+        if ((isSeedanceV2Plus || isMagi2) && refAudioItems.length > 0 && !outMeta?._isInternalAvatarSegment) {
             return await this._generateSeedanceAvatarMultiSegment({
                 prompt: rawCleanPrompt,
                 aspectRatio,
@@ -4718,7 +4767,7 @@ export class GenaiService {
         let refMimeType = 'image/png';
         if (referenceImages && referenceImages.length > 0) {
             // Lấy START_FRAME, STORYBOARD hoặc image người dùng đính kèm. Nếu không có, lấy CONTROL_IMAGE làm fallback.
-            // Riêng Seedance 2.0/2.5 hỗ trợ native role: "reference_image", nên không gộp CHARACTER_REFERENCE vào first_frame.
+            // Các model hỗ trợ native role: "reference_image" (Seedance 2.0/2.5, Magi-2) giữ riêng CHARACTER_REFERENCE.
             const startImg = referenceImages.find(
                 img =>
                     img.referenceType === 'START_FRAME' ||
@@ -4727,7 +4776,7 @@ export class GenaiService {
                     img.referenceType === 'IMAGE'
             )
                 || referenceImages.find(img => img.referenceType === 'CONTROL_IMAGE')
-                || (!isSeedanceV2Plus
+                || (!isNativeMultiRefModel
                     ? referenceImages.find(img => img.referenceType === 'CHARACTER_REFERENCE' || img.referenceType === 'ASSET' || img.referenceType === 'STYLE_REFERENCE')
                     : undefined);
             if (startImg) {
@@ -4862,9 +4911,9 @@ export class GenaiService {
 
         // [MULTI-CHARACTER] Tạo ảnh Character Sheet tổng hợp (ghép tất cả nhân vật vào 1 ảnh
         // có tên ký tên) - dùng làm ảnh chính khi model chỉ hỗ trợ 1 ảnh tham chiếu.
-        // Bỏ qua với Seedance 2.0/2.5 vì API hỗ trợ native tới 4 ảnh role: "reference_image".
+        // Bỏ qua với các model hỗ trợ native multi-image reference (Seedance 2.0/2.5, Magi-2).
         let characterSheetDataUri = '';
-        if (characterRefUrls.length > 0 && !isSeedanceV2Plus) {
+        if (characterRefUrls.length > 0 && !isNativeMultiRefModel) {
             characterSheetDataUri = await this.composeCharacterSheet(characterRefUrls, characterRefNames);
             if (characterSheetDataUri) {
                 console.log(`[UModelverse] Đã tạo Character Sheet tổng hợp ${characterRefUrls.length} nhân vật.`);
@@ -4873,7 +4922,7 @@ export class GenaiService {
 
         // [MULTI-CHARACTER] Nếu KHÔNG có ảnh storyboard/start frame, dùng Character Sheet
         // làm ảnh chính cho các format payload đơn ảnh.
-        if (!isSeedanceV2Plus && !refBase64Raw && !refBase64DataUri && characterSheetDataUri) {
+        if (!isNativeMultiRefModel && !refBase64Raw && !refBase64DataUri && characterSheetDataUri) {
             try {
                 const sheetCdn = await this.uploadBase64ToCdn(characterSheetDataUri, `char_sheet_main_${Date.now()}.jpg`);
                 const sheetUrl = sheetCdn || characterSheetDataUri;
@@ -4891,7 +4940,7 @@ export class GenaiService {
 
         // [MULTI-CHARACTER-FIX] Neu Character Sheet tao that bai nhung van co anh nhan vat,
         // dung anh nhan vat dau tien lam anh chinh de moi payload deu co anh.
-        if (!isSeedanceV2Plus && !refBase64Raw && !refBase64DataUri && !characterSheetDataUri && characterRefUrls.length > 0) {
+        if (!isNativeMultiRefModel && !refBase64Raw && !refBase64DataUri && !characterSheetDataUri && characterRefUrls.length > 0) {
             const firstCharUrl = characterRefUrls[0];
             refBase64DataUri = firstCharUrl;
             refBase64Raw = firstCharUrl.startsWith('data:') ? firstCharUrl.split(',')[1] : firstCharUrl;
@@ -4902,709 +4951,98 @@ export class GenaiService {
             console.log('[UModelverse] Character Sheet that bai -> dung anh nhan vat dau tien lam anh chinh.');
         }
 
-        // --- XÂY DỰNG PAYLOAD DỰA TRÊN CONFIG ---
-        let candidateTaskRequests: any[] = [];
+        // --- ĐIỀU PHỐI TÁCH RIÊNG TỪNG HỌ MODEL VIDEO (video-models/handlers/*) ---
+        let actualModel = model;
+        if (actualModel.toLowerCase() === 'veo-3.1' || actualModel === 'Veo-3.1') {
+            actualModel = 'veo-3.1-generate-001';
+        } else if (actualModel.toLowerCase().includes('pixverse')) {
+            actualModel = actualModel.toLowerCase();
+        } else if (actualModel.toLowerCase() === 'magi2') {
+            actualModel = 'magi-2';
+        }
+
         const seedanceOriginalMediaMap = new Map<string, string>();
-
-        if (config) {
-            console.log(`[UModelverse Async Video] Tìm thấy config cho model ${model}:`, config);
-            const inputPayload: any = {
-                [config.promptKey]: prompt
-            };
-
-            // Gắn ảnh bắt đầu
-            if (refBase64DataUri || refBase64Raw) {
-                if (config.imageKey) {
-                    inputPayload[config.imageKey] = config.useDataUri ? refBase64DataUri : refBase64Raw;
-                }
+        const keyFpForVolce = GenaiService.computeKeyFingerprint(key);
+        const volceUrlCache = GenaiService.getVolceAssetUrlCache();
+        const resolveVolceMediaUrl = (rawUrl: string, region: 'cn' | 'overseas'): string => {
+            if (!rawUrl || rawUrl.startsWith('asset://')) {
+                return rawUrl;
             }
-
-            // Gắn ảnh kết thúc (nếu có)
-            if (endRefBase64DataUri || endRefBase64Raw) {
-                if (config.endImageKey) {
-                    inputPayload[config.endImageKey] = config.useDataUri ? endRefBase64DataUri : endRefBase64Raw;
-                }
+            const h = GenaiService.computeVolceSourceHash(rawUrl);
+            const ck = `${videoApiBase.versioned}|${keyFpForVolce}|${region}|${h}`;
+            const liveUri = volceUrlCache[`${ck}|LivenessFace`];
+            if (liveUri && liveUri.startsWith('asset://')) {
+                GenaiService._volceLivenessAssetUris.add(liveUri);
+                seedanceOriginalMediaMap.set(liveUri, rawUrl);
+                return liveUri;
             }
-
-            // Thêm các tham số extra nếu có
-            if (config.extraParams) {
-                Object.assign(inputPayload, config.extraParams);
+            const cachedUri = volceUrlCache[ck];
+            if (cachedUri && cachedUri.startsWith('asset://')) {
+                seedanceOriginalMediaMap.set(cachedUri, rawUrl);
+                return cachedUri;
             }
+            seedanceOriginalMediaMap.set(rawUrl, rawUrl);
+            return rawUrl;
+        };
 
-            let actualModel = model;
-            if (actualModel.toLowerCase() === 'veo-3.1' || actualModel === 'Veo-3.1') {
-                actualModel = 'veo-3.1-generate-001';
-            } else if (actualModel.toLowerCase().includes('pixverse')) {
-                actualModel = actualModel.toLowerCase();
-            }
+        const videoHandler = resolveVideoModelHandler(model, config);
+        console.log(`[UModelverse Async Video] Sử dụng handler [${videoHandler.id}] cho model ${model}`);
 
-            let payload: any;
-            if (config.payloadFormat === 'kling_v3_omni') {
-                let klingImageList: any[] = [];
-                let modifiedPrompt = prompt;
+        const buildCtx: VideoGenerationBuildContext = {
+            model,
+            actualModel,
+            config,
+            prompt,
+            rawCleanPrompt,
+            aspectRatio,
+            duration,
+            seed,
+            normalizedResolution,
+            referenceImages,
+            refAudioItems,
+            hasExplicitStartFrame,
+            hasExplicitEndFrame,
+            hasExplicitRefVideo,
+            refBase64Raw,
+            refBase64RawOriginal,
+            refBase64DataUri,
+            refBase64CdnUrl,
+            refMimeType,
+            endRefBase64Raw,
+            endRefBase64RawOriginal,
+            endRefBase64DataUri,
+            endRefMimeType,
+            characterRefUrls,
+            outMeta,
+            apiUrl: url,
+            apiKey: key,
+            videoApiBase,
+            seedanceOriginalMediaMap,
+            uploadBase64ToCdn: (b64, fname, folder) => this.uploadBase64ToCdn(b64, fname, folder),
+            prepareReferenceAudioUrls: (audioItems, maxDur) => this.prepareSeedanceReferenceAudioUrls(audioItems, maxDur),
+            resolveVolceMediaUrl
+        };
 
-                if (referenceImages && referenceImages.length > 0) {
-                    for (const ref of referenceImages) {
-                        let imgRaw = ref.image?.imageBytes || (typeof ref === 'string' ? ref : '');
-                        let imgForUpload = imgRaw;
-                        if (imgRaw.startsWith('data:')) {
-                            imgRaw = imgRaw.split(',')[1];
-                        }
-
-                        const sizeKB = Math.round(imgRaw.length / 1024);
-                        if (sizeKB / 1024 > 10) continue;
-
-                        let imageUrl: string = imgRaw;
-                        try {
-                            const cdnUrl = await this.uploadBase64ToCdn(imgForUpload, `kling_${ref.referenceType || 'ref'}_${Date.now()}.jpg`);
-                            if (cdnUrl) imageUrl = cdnUrl;
-                        } catch (uploadErr) { }
-
-                        if (ref.referenceType === 'START_FRAME' || ref.referenceType === 'STORYBOARD') {
-                            klingImageList.push({ image_url: imageUrl, type: "first_frame" });
-                        } else if (ref.referenceType === 'END_FRAME') {
-                            klingImageList.push({ image_url: imageUrl, type: "end_frame" });
-                        } else if (ref.referenceType === 'CONTROL_IMAGE') {
-                            const hasStartFrame = referenceImages.some((r: any) => r.referenceType === 'START_FRAME' || r.referenceType === 'STORYBOARD');
-                            if (!hasStartFrame) {
-                                klingImageList.push({ image_url: imageUrl });
-                                modifiedPrompt = `<<<image_${klingImageList.length}>>> [CRITICAL: The reference image is a pose/skeleton/sketch control image. DO NOT draw a skeleton or sketch. ONLY use it as a strict reference for the character's body pose, camera angle, and scene composition. Render the final output in the requested visual style.] ${modifiedPrompt}`;
-                            }
-                        } else {
-                            klingImageList.push({ image_url: imageUrl });
-                            modifiedPrompt = `<<<image_${klingImageList.length}>>> ${modifiedPrompt}`;
-                        }
-                    }
-                }
-
-                // [MULTI-CHARACTER] Đảm bảo mỗi nhân vật trong prompt đều có ảnh trong image_list
-                // (mỗi nhân vật một ảnh tham chiếu riêng).
-                if (characterRefUrls.length > 0) {
-                    const existingUrls = klingImageList.map((k: any) => k.image_url);
-                    for (const charUrl of characterRefUrls) {
-                        if (!existingUrls.includes(charUrl)) {
-                            klingImageList.push({ image_url: charUrl });
-                            modifiedPrompt = `<<<image_${klingImageList.length}>>> ${modifiedPrompt}`;
-                        }
-                    }
-                }
-
-                payload = {
-                    model: model,
-                    input: { prompt: modifiedPrompt },
-                    parameters: {
-                        aspect_ratio: aspectRatio || '16:9',
-                        duration: 5,
-                        ...(seed !== undefined && seed !== null ? { seed: seed } : {})
-                    }
-                };
-
-                if (klingImageList.length > 0) {
-                    payload.parameters.image_list = klingImageList;
-                }
-            } else if (config.payloadFormat === 'kling_v3') {
-                payload = {
-                    model: model,
-                    input: { prompt: prompt },
-                    parameters: {
-                        aspect_ratio: aspectRatio || '16:9',
-                        duration: 5,
-                        ...(seed !== undefined && seed !== null ? { seed: seed } : {})
-                    }
-                };
-                if (refBase64Raw) {
-                    payload.parameters.image = refBase64Raw;
-                }
-                if (endRefBase64Raw) {
-                    payload.parameters.image_tail = endRefBase64Raw;
-                }
-            } else if (config.payloadFormat === 'kling_v3_motion' || model === 'kling-v3-motion-control') {
-                // Đổi format chuẩn xác theo như generate_kling.py
-                const motionControlPayload: any = {
-                    model: 'kling-v3',
-                    input: {
-                        prompt: prompt
-                    },
-                    parameters: {
-                        kling_v3_type: 'motion_control',
-                        character_orientation: outMeta?.characterOrientation || 'image',
-                        mode: normalizedResolution === '1080p' || normalizedResolution === '4k' ? 'pro' : 'std',
-                        duration: Math.ceil(duration || 10),
-                        aspect_ratio: aspectRatio || '16:9'
-                    }
-                };
-                // img_url: ảnh nhân vật tham chiếu (bắt buộc theo doc)
-                if (refBase64CdnUrl || refBase64Raw) {
-                    motionControlPayload.input.img_url = refBase64CdnUrl || refBase64Raw;
-                }
-                // video_url: video tham chiếu chuyển động (bắt buộc theo doc)
-                if (endRefBase64Raw) {
-                    motionControlPayload.input.video_url = endRefBase64Raw;
-                }
-                candidateTaskRequests.push(motionControlPayload);
-            } else if (config.payloadFormat === 'nested_input') {
-                payload = {
-                    model: actualModel,
-                    input: inputPayload,
-                    parameters: {
-                        aspect_ratio: aspectRatio || '16:9',
-                        duration: Math.ceil(duration || config.defaultDuration || 5),
-                        ...(seed !== undefined && seed !== null ? { seed: seed } : {})
-                    }
-                };
-            } else if (config.payloadFormat === 'flat') {
-                payload = {
-                    model: actualModel,
-                    ...inputPayload,
-                    aspect_ratio: aspectRatio || '16:9',
-                    duration: Math.ceil(duration || config.defaultDuration || 5),
-                    ...(seed !== undefined && seed !== null ? { seed: seed } : {})
-                };
-            } else if (config.payloadFormat === 'google_sdk') {
-                // Xử lý riêng cho Veo / Google SDK format
-                let veoDuration = Math.ceil(duration || config.defaultDuration || 6);
-                if (actualModel.toLowerCase().includes('veo')) {
-                    if (![4, 6, 8].includes(veoDuration)) {
-                        veoDuration = veoDuration >= 8 ? 8 : (veoDuration >= 6 ? 6 : 4);
-                    }
-                }
-
-                const veoResolution =
-                    normalizedResolution === '1080p' || normalizedResolution === '4k'
-                        ? '1080p'
-                        : '720p';
-
-                payload = {
-                    model: actualModel,
-                    input: {
-                        prompt: prompt,
-                        ...(refBase64RawOriginal ? {
-                            image: {
-                                bytesBase64Encoded: refBase64RawOriginal,
-                                mimeType: refMimeType
-                            }
-                        } : {}),
-                        ...(endRefBase64RawOriginal ? {
-                            last_frame: {
-                                bytesBase64Encoded: endRefBase64RawOriginal,
-                                mimeType: endRefMimeType
-                            }
-                        } : {})
-                    },
-                    parameters: {
-                        aspect_ratio: aspectRatio || '16:9',
-                        resolution: veoResolution,
-                        generate_audio: Boolean(outMeta?.generateAudio),
-                        duration: veoDuration
-                    }
-                };
-            } else if (config.payloadFormat === 'doubao_sdk') {
-                const lowerSeedanceModel = actualModel.toLowerCase();
-                const isSeedance25Model = lowerSeedanceModel.includes('2-5') || lowerSeedanceModel.includes('2.5');
-                const seedanceAssetRegion: 'cn' | 'overseas' = lowerSeedanceModel.includes('global') ? 'overseas' : 'cn';
-                const seedanceKeyFp = GenaiService.computeKeyFingerprint(key);
-                const volceUrlCache = GenaiService.getVolceAssetUrlCache();
-
-                const resolveSeedanceMediaUrl = (rawUrl: string): string => {
-                    if (!rawUrl || rawUrl.startsWith('asset://')) {
-                        return rawUrl;
-                    }
-                    const h = GenaiService.computeVolceSourceHash(rawUrl);
-                    const ck = `${videoApiBase.versioned}|${seedanceKeyFp}|${seedanceAssetRegion}|${h}`;
-                    // Ưu tiên asset đã đăng ký trong nhóm LivenessFace (ảnh người thật đã xác thực)
-                    const liveUri = volceUrlCache[`${ck}|LivenessFace`];
-                    if (liveUri && liveUri.startsWith('asset://')) {
-                        GenaiService._volceLivenessAssetUris.add(liveUri);
-                        seedanceOriginalMediaMap.set(liveUri, rawUrl);
-                        return liveUri;
-                    }
-                    const cachedUri = volceUrlCache[ck];
-                    if (cachedUri && cachedUri.startsWith('asset://')) {
-                        seedanceOriginalMediaMap.set(cachedUri, rawUrl);
-                        return cachedUri;
-                    }
-                    seedanceOriginalMediaMap.set(rawUrl, rawUrl);
-                    return rawUrl;
-                };
-
-                let seedancePrompt = (isSeedanceV2Plus ? rawCleanPrompt : prompt) || '';
-                if (seedancePrompt.length > 2480) {
-                    seedancePrompt = seedancePrompt.substring(0, 2480);
-                }
-
-                const contentArr: any[] = [];
-                if (seedancePrompt) {
-                    contentArr.push({ type: 'text', text: seedancePrompt });
-                }
-
-                const validSeedanceRatios = ['16:9', '4:3', '1:1', '3:4', '9:16', '21:9', 'adaptive'];
-                const normalizedRequestedRatio =
-                    aspectRatio && validSeedanceRatios.includes(aspectRatio)
-                        ? aspectRatio
-                        : '16:9';
-                let effectiveRatio = normalizedRequestedRatio;
-
-                const maxSeedanceDuration = isSeedance25Model ? 30 : (isSeedance15Model ? 12 : 15);
-                const requestedDur = duration !== undefined && duration !== null ? Number(duration) : (config.defaultDuration || 5);
-                const clampedDuration = requestedDur === -1 || (requestedDur === 0 && isSeedanceV2Plus)
-                    ? -1
-                    : Math.max(4, Math.min(maxSeedanceDuration, Math.round(requestedDur || config.defaultDuration || 5)));
-                const seedanceResolution =
-                    normalizedResolution === '4k' ? '1080p' : normalizedResolution;
-
-                let parsedSeed: number | undefined = undefined;
-                if (seed !== undefined && seed !== null && String(seed).trim() !== '') {
-                    const num = Number(seed);
-                    if (!isNaN(num)) {
-                        parsedSeed = Math.round(num);
-                    }
-                }
-
-                // [AI AVATAR / REFERENCE AUDIO] Đồng bộ khẩu hình nhân vật theo giọng đọc (.mp3 / .wav) trên Seedance 2.0 / 2.5
-                let resolvedAudioUrls: string[] = [];
-                let detectedAudioDurationSec = 0;
-                if (isSeedanceV2Plus && refAudioItems.length > 0) {
-                    const maxAudioSlots = isSeedance25Model ? 10 : 3;
-                    const prepAudio = await this.prepareSeedanceReferenceAudioUrls(
-                        refAudioItems,
-                        maxSeedanceDuration
-                    );
-                    resolvedAudioUrls = prepAudio.urls.slice(0, maxAudioSlots);
-                    detectedAudioDurationSec = prepAudio.durationSec;
-                }
-
-                if (isSeedanceV2Plus && resolvedAudioUrls.length > 0) {
-                    let avatarPrompt = (rawCleanPrompt || prompt || '').trim();
-                    const avatarLipSyncHint =
-                        '[AI Avatar Lip-Sync: The character in the reference image speaks naturally to the camera with accurate mouth/lip-sync, facial expressions, head nods, and gestures strictly synchronized to the speech rhythm and dialogue in the reference audio.]';
-                    if (!avatarPrompt.includes('AI Avatar Lip-Sync')) {
-                        const maxBaseLen = Math.max(200, 2480 - avatarLipSyncHint.length - 2);
-                        if (avatarPrompt.length > maxBaseLen) {
-                            avatarPrompt = avatarPrompt.substring(0, maxBaseLen);
-                        }
-                        avatarPrompt = avatarPrompt
-                            ? `${avatarPrompt}\n${avatarLipSyncHint}`
-                            : avatarLipSyncHint;
-                    } else if (avatarPrompt.length > 2480) {
-                        avatarPrompt = avatarPrompt.substring(0, 2480);
-                    }
-
-                    const avatarDuration =
-                        detectedAudioDurationSec > 0
-                            ? Math.max(4, Math.min(maxSeedanceDuration, Math.ceil(detectedAudioDurationSec)))
-                            : (clampedDuration === -1 ? 5 : clampedDuration);
-
-                    // Quy tắc bắt buộc của Volcengine Seedance 2.0 / 2.5:
-                    // Khi có reference_audio trong content, TUYỆT ĐỐI KHÔNG trộn role: "first_frame" / "last_frame"
-                    // (API sẽ từ chối HTTP 400: "first/last frame content cannot be mixed with reference media content").
-                    // Thay vào đó, gửi ảnh qua role: "reference_image". Nếu người dùng đã chỉ định ảnh cảnh đầu (START_FRAME / Hình ảnh),
-                    // chỉ gửi duy nhất bức ảnh cảnh đó (@Image 1) để mô hình bám sát 100% bố cục, trang phục và đạo cụ trên tay.
-                    const avatarRefImgs: string[] = [];
-                    const primaryFrameImg = refBase64CdnUrl || refBase64Raw;
-                    if (hasExplicitStartFrame && primaryFrameImg) {
-                        avatarRefImgs.push(primaryFrameImg);
-                    } else {
-                        if (primaryFrameImg && !avatarRefImgs.includes(primaryFrameImg)) {
-                            avatarRefImgs.push(primaryFrameImg);
-                        }
-                        for (const cUrl of characterRefUrls) {
-                            if (cUrl && !avatarRefImgs.includes(cUrl) && avatarRefImgs.length < 4) {
-                                avatarRefImgs.push(cUrl);
-                            }
-                        }
-                    }
-
-                    const buildOmniRefAvatarTask = (resOverride?: string) => {
-                        const omniContent: any[] = [{ type: 'text', text: avatarPrompt }];
-                        for (const imgUrl of avatarRefImgs) {
-                            omniContent.push({
-                                type: 'image_url',
-                                image_url: { url: resolveSeedanceMediaUrl(imgUrl) },
-                                role: 'reference_image'
-                            });
-                        }
-                        if (hasExplicitRefVideo && endRefBase64Raw) {
-                            omniContent.push({
-                                type: 'video_url',
-                                video_url: { url: resolveSeedanceMediaUrl(endRefBase64Raw) },
-                                role: 'reference_video'
-                            });
-                        }
-                        for (const aUrl of resolvedAudioUrls) {
-                            omniContent.push({
-                                type: 'audio_url',
-                                audio_url: { url: resolveSeedanceMediaUrl(aUrl) },
-                                role: 'reference_audio'
-                            });
-                        }
-                        return {
-                            model: actualModel,
-                            input: { content: omniContent },
-                            parameters: {
-                                ratio: normalizedRequestedRatio,
-                                resolution: resOverride || seedanceResolution,
-                                duration: avatarDuration,
-                                generate_audio: true,
-                                ...(parsedSeed !== undefined ? { seed: parsedSeed } : {})
-                            }
-                        };
-                    };
-
-                    candidateTaskRequests.push(buildOmniRefAvatarTask(seedanceResolution));
-                    if (seedanceResolution === '1080p') {
-                        candidateTaskRequests.push(buildOmniRefAvatarTask('720p'));
-                    }
-                } else {
-                    if (hasExplicitStartFrame || hasExplicitEndFrame) {
-                        // Quy tắc Volcengine Seedance: first_frame / last_frame KHÔNG được trộn với reference_image / reference_video,
-                        // và parameters.ratio bắt buộc phải là "adaptive" (tỷ lệ khung hình tự theo ảnh đầu).
-                        if (hasExplicitStartFrame && (refBase64CdnUrl || refBase64Raw)) {
-                            const firstUrl = refBase64CdnUrl || refBase64Raw;
-                            contentArr.push({
-                                type: 'image_url',
-                                image_url: { url: resolveSeedanceMediaUrl(firstUrl) },
-                                role: 'first_frame'
-                            });
-                        }
-                        if (hasExplicitEndFrame && endRefBase64Raw) {
-                            contentArr.push({
-                                type: 'image_url',
-                                image_url: { url: resolveSeedanceMediaUrl(endRefBase64Raw) },
-                                role: 'last_frame'
-                            });
-                        }
-                        effectiveRatio = 'adaptive';
-                    } else if (isSeedanceV2Plus) {
-                        // Chế độ Reference Media (Seedance 2.0 / 2.5): gửi tối đa 4 ảnh role: "reference_image" + tùy chọn role: "reference_video",
-                        // đồng thời giữ nguyên tỷ lệ khung hình người dùng chọn (9:16, 16:9, 1:1...).
-                        const refImgs = characterRefUrls.length > 0
-                            ? characterRefUrls.slice(0, 4)
-                            : ((refBase64CdnUrl || refBase64Raw) ? [refBase64CdnUrl || refBase64Raw] : []);
-                        for (const imgUrl of refImgs) {
-                            contentArr.push({
-                                type: 'image_url',
-                                image_url: { url: resolveSeedanceMediaUrl(imgUrl) },
-                                role: 'reference_image'
-                            });
-                        }
-                        if (hasExplicitRefVideo && endRefBase64Raw) {
-                            contentArr.push({
-                                type: 'video_url',
-                                video_url: { url: resolveSeedanceMediaUrl(endRefBase64Raw) },
-                                role: 'reference_video'
-                            });
-                        }
-                        effectiveRatio = normalizedRequestedRatio;
-                    } else {
-                        // Seedance 1.5 Pro chỉ hỗ trợ role: "first_frame" | "last_frame"
-                        const fallbackFrameUrl = refBase64CdnUrl || refBase64Raw || characterRefUrls[0] || '';
-                        if (fallbackFrameUrl) {
-                            contentArr.push({
-                                type: 'image_url',
-                                image_url: { url: resolveSeedanceMediaUrl(fallbackFrameUrl) },
-                                role: 'first_frame'
-                            });
-                            effectiveRatio = 'adaptive';
-                        } else {
-                            effectiveRatio = normalizedRequestedRatio;
-                        }
-                    }
-
-                    const seedanceParams: any = {
-                        ratio: effectiveRatio,
-                        resolution: seedanceResolution,
-                        duration: clampedDuration,
-                        ...(outMeta?.generateAudio ? { generate_audio: true } : {}),
-                        ...(parsedSeed !== undefined ? { seed: parsedSeed } : {})
-                    };
-
-                    // Chuẩn OpenAPI 3.1.0 của ByteDance Seedance (additionalProperties: false trên root, input và parameters)
-                    candidateTaskRequests.push({
-                        model: actualModel,
-                        input: {
-                            content: contentArr
-                        },
-                        parameters: seedanceParams
-                    });
-                }
-
-                payload = null;
-            } else if (config.payloadFormat === 'pixverse_sdk') {
-                let firstFrameBase64Raw = '';
-                let lastFrameBase64Raw = '';
-                let imgUrlBase64Raw = '';
-
-                // Extract all specific images
-                if (referenceImages && referenceImages.length > 0) {
-                    const startImgObj = referenceImages.find((img: any) => img.referenceType === 'START_FRAME' || img.referenceType === 'STORYBOARD');
-                    if (startImgObj) {
-                        firstFrameBase64Raw = startImgObj.image?.imageBytes || (typeof startImgObj === 'string' ? startImgObj : '');
-                        if (firstFrameBase64Raw && !firstFrameBase64Raw.startsWith('data:') && !firstFrameBase64Raw.startsWith('http')) {
-                            firstFrameBase64Raw = `data:image/png;base64,${firstFrameBase64Raw}`;
-                        }
-                    }
-
-                    const endImgObj = referenceImages.find((img: any) => img.referenceType === 'END_FRAME');
-                    if (endImgObj) {
-                        lastFrameBase64Raw = endImgObj.image?.imageBytes || (typeof endImgObj === 'string' ? endImgObj : '');
-                        if (lastFrameBase64Raw && !lastFrameBase64Raw.startsWith('data:') && !lastFrameBase64Raw.startsWith('http')) {
-                            lastFrameBase64Raw = `data:image/png;base64,${lastFrameBase64Raw}`;
-                        }
-                    }
-
-                    const controlImgObj = referenceImages.find((img: any) => img.referenceType === 'CONTROL_IMAGE');
-                    if (controlImgObj) {
-                        imgUrlBase64Raw = controlImgObj.image?.imageBytes || (typeof controlImgObj === 'string' ? controlImgObj : '');
-                        if (imgUrlBase64Raw && !imgUrlBase64Raw.startsWith('data:') && !imgUrlBase64Raw.startsWith('http')) {
-                            imgUrlBase64Raw = `data:image/png;base64,${imgUrlBase64Raw}`;
-                        }
-                    }
-                } else {
-                    // Fallback to globally processed ones if `referenceImages` is empty
-                    if (refBase64DataUri || refBase64Raw) {
-                        // Assuming it is a reference image if referenceImages is not provided
-                        imgUrlBase64Raw = refBase64DataUri || refBase64Raw;
-                    }
-                    if (endRefBase64DataUri || endRefBase64Raw) {
-                        lastFrameBase64Raw = endRefBase64DataUri || endRefBase64Raw;
-                    }
-                }
-
-                let sanitizedPrompt = prompt.replace(/\n/g, ' ').trim();
-                if (sanitizedPrompt.length > 800) sanitizedPrompt = sanitizedPrompt.substring(0, 800);
-                const inputPayload: any = {
-                    prompt: sanitizedPrompt
-                };
-                if (firstFrameBase64Raw) inputPayload.first_frame_url = firstFrameBase64Raw;
-                if (lastFrameBase64Raw) inputPayload.last_frame_url = lastFrameBase64Raw;
-                if (imgUrlBase64Raw) inputPayload.img_url = imgUrlBase64Raw;
-
-                payload = {
-                    model: model.toLowerCase(),
-                    input: inputPayload,
-                    parameters: {
-                        resolution:
-                            normalizedResolution === '480p'
-                                ? '540p'
-                                : normalizedResolution === '4k'
-                                  ? '1080p'
-                                  : normalizedResolution,
-                        ...( (!firstFrameBase64Raw && !lastFrameBase64Raw && !imgUrlBase64Raw) ? { aspect_ratio: aspectRatio || '16:9' } : {} ),
-                        duration: Math.ceil(duration || config.defaultDuration || 5),
-                        ...(seed !== undefined && seed !== null ? { seed: seed } : {})
-                    }
-                };
-            }
-
-            if (payload) {
-                candidateTaskRequests.push(payload);
-            }
-
-            // [MINIMAX-FIX] Adapter MiniMax (Hailuo) của proxy KHÔNG hỗ trợ convert
-            // format nested_input (input.image_url) -> lỗi
-            // "ConvertImageRequest not implemented for minimax adapter".
-            // Format chuẩn của MiniMax video API là FLAT: first_frame_image ở root
-            // (xem payload user bắt được khi model chạy đúng). Bổ sung các candidate
-            // flat để cơ chế thử lần lượt tự tìm được format tương thích.
-            if (model.toLowerCase().includes('minimax') || model.toLowerCase().includes('hailuo')) {
-                const primaryMiniMaxImg = refBase64CdnUrl || refBase64DataUri || (characterRefUrls.length > 0 ? characterRefUrls[0] : '');
-                if (primaryMiniMaxImg) {
-                    // Option M1: Flat chuẩn MiniMax Hailuo (first_frame_image ở root)
-                    candidateTaskRequests.push({
-                        model: model,
-                        prompt: prompt,
-                        first_frame_image: primaryMiniMaxImg,
-                        ...(characterRefUrls.length > 1 ? { reference_images: characterRefUrls } : {}),
-                        prompt_optimizer: false,
-                        aspect_ratio: aspectRatio || '16:9',
-                        duration: Math.ceil(duration || config.defaultDuration || 5)
-                    });
-                    // Option M2: Flat với image_url (một số adapter map theo key này)
-                    candidateTaskRequests.push({
-                        model: model,
-                        prompt: prompt,
-                        image_url: primaryMiniMaxImg,
-                        ...(characterRefUrls.length > 1 ? { reference_images: characterRefUrls } : {}),
-                        aspect_ratio: aspectRatio || '16:9',
-                        duration: Math.ceil(duration || config.defaultDuration || 5)
-                    });
-                    // Option M3: Nested nhưng dùng first_frame_image trong input
-                    candidateTaskRequests.push({
-                        model: model,
-                        input: {
-                            prompt: prompt,
-                            first_frame_image: primaryMiniMaxImg,
-                            ...(characterRefUrls.length > 1 ? { reference_images: characterRefUrls } : {})
-                        },
-                        parameters: {
-                            aspect_ratio: aspectRatio || '16:9',
-                            duration: Math.ceil(duration || config.defaultDuration || 5)
-                        }
-                    });
-                    // Option M4: Sora-style qua endpoint /v1/videos (da xac minh endpoint
-                    // ton tai tren proxy - tra 401 thay vi 404). Day la chuan OpenAI Videos
-                    // ma adapter cua proxy co the implement thay cho /v1/tasks/submit.
-                    candidateTaskRequests.push({
-                        model: model,
-                        input: {
-                            prompt: prompt,
-                            reference_image_urls: characterRefUrls.length > 0 ? characterRefUrls : [primaryMiniMaxImg]
-                        },
-                        aspect_ratio: aspectRatio || '16:9',
-                        duration: Math.ceil(duration || config.defaultDuration || 5)
-                    });
-                    console.log(`[UModelverse MiniMax] Đã bổ sung 3 candidate flat/nested first_frame_image cho ${model}.`);
-                }
-            }
-        }
-
-        // --- FALLBACK NẾU KHÔNG CÓ CONFIG HOẶC ĐỂ DỰ PHÒNG ---
-        if (candidateTaskRequests.length === 0) {
-            console.log(`[UModelverse Async Video] KHÔNG tìm thấy config cụ thể cho ${model}, dùng fallback options...`);
-            candidateTaskRequests = [
-                // Option 0: Format chuẩn cho Veo-3.1 (Astraflow/Google)
-                {
-                    model: model,
-                    input: {
-                        prompt: prompt,
-                        ...(refBase64Raw ? {
-                            image: {
-                                bytesBase64Encoded: refBase64Raw,
-                                mimeType: refMimeType
-                            }
-                        } : {})
-                    },
-                    parameters: {
-                        aspect_ratio: aspectRatio || '16:9',
-                        resolution: '720p',
-                        generate_audio: false,
-                        duration: Math.ceil((duration === 4 || duration === 6 || duration === 8) ? duration : 6)
-                    }
-                },
-                // Option 1: Nested standard with Data URI (phổ biến nhất cho Wan/Kling/Vidu trên proxy)
-                {
-                    model: model,
-                    input: {
-                        prompt: prompt,
-                        ...(refBase64DataUri ? {
-                            image: refBase64DataUri,
-                            image_url: refBase64DataUri,
-                            ref_image: refBase64DataUri
-                        } : {}),
-                        ...(endRefBase64DataUri ? {
-                            image_end: endRefBase64DataUri,
-                            last_frame_image: endRefBase64DataUri,
-                            end_image_url: endRefBase64DataUri
-                        } : {})
-                    },
-                    parameters: {
-                        aspect_ratio: aspectRatio || '16:9',
-                        duration: Math.ceil(duration || 5)
-                    }
-                },
-                // Option 1: Nested standard with raw base64
-                {
-                    model: model,
-                    input: {
-                        prompt: prompt,
-                        ...(refBase64Raw ? {
-                            image: refBase64Raw,
-                            image_url: refBase64Raw
-                        } : {}),
-                        ...(endRefBase64Raw ? {
-                            image_end: endRefBase64Raw,
-                            last_frame_image: endRefBase64Raw,
-                            end_image_url: endRefBase64Raw
-                        } : {})
-                    },
-                    parameters: {
-                        aspect_ratio: aspectRatio || '16:9',
-                        duration: Math.round(duration || 5)
-                    }
-                },
-                // Option 2: Flat payload standard with Data URI
-                {
-                    model: model,
-                    prompt: prompt,
-                    aspect_ratio: aspectRatio || '16:9',
-                    duration: Math.ceil(duration || 5),
-                    ...(refBase64DataUri ? {
-                        image: refBase64DataUri,
-                        image_url: refBase64DataUri,
-                        first_frame_image: refBase64DataUri
-                    } : {}),
-                    ...(endRefBase64DataUri ? {
-                        image_end: endRefBase64DataUri,
-                        last_frame_image: endRefBase64DataUri,
-                        end_image_url: endRefBase64DataUri
-                    } : {})
-                },
-                // Option 3: Flat payload with raw base64
-                {
-                    model: model,
-                    prompt: prompt,
-                    aspect_ratio: aspectRatio || '16:9',
-                    duration: Math.round(duration || 5),
-                    ...(refBase64Raw ? {
-                        image: refBase64Raw,
-                        image_url: refBase64Raw
-                    } : {}),
-                    ...(endRefBase64Raw ? {
-                        image_end: endRefBase64Raw,
-                        last_frame_image: endRefBase64Raw,
-                        end_image_url: endRefBase64Raw
-                    } : {})
-                },
-                // Option 4: Nested with full referenceImages array (kiểu Google SDK)
-                // [MULTI-CHARACTER-FIX] Chi gui URL anh nhan vat (loai bo base64 video mp4
-                // REFERENCE_VIDEO lam bay payload hoac bi proxy tu choi).
-                {
-                    model: model,
-                    input: {
-                        prompt: prompt,
-                        reference_images: characterRefUrls.length > 0
-                            ? characterRefUrls
-                            : (referenceImages || []).filter(
-                                  (img: any) => img.referenceType !== 'REFERENCE_VIDEO',
-                              )
-                    },
-                    parameters: {
-                        aspect_ratio: aspectRatio || '16:9'
-                    }
-                },
-                // Option 5: Minimal nested only prompt
-                {
-                    model: model,
-                    input: {
-                        prompt: prompt
-                    }
-                },
-                // Option 6: Minimal flat only prompt
-                {
-                    model: model,
-                    prompt: prompt
-                }
-            ];
-        }
+        const buildResult = await videoHandler.buildRequests(buildCtx);
+        let candidateTaskRequests: any[] = [...(buildResult.requests || [])];
 
         // [MULTI-CHARACTER] Nếu prompt có từ 2 nhân vật trở lên, bổ sung option gửi kèm
-        // đầy đủ danh sách ảnh nhân vật (mỗi nhân vật một ảnh) để giữ nhất quán nhân vật.
-        // Bỏ qua với doubao_sdk và kling_v3_omni vì hai chuẩn này đã đóng gói danh sách ảnh theo schema riêng.
+        // đầy đủ danh sách ảnh nhân vật cho các model cũ không hỗ trợ native multi-ref.
         if (
             characterRefUrls.length > 1 &&
-            config?.payloadFormat !== 'doubao_sdk' &&
-            config?.payloadFormat !== 'kling_v3_omni'
+            !buildResult.skipMultiCharAppend
         ) {
             const primaryImg = refBase64CdnUrl || refBase64DataUri || characterRefUrls[0];
             candidateTaskRequests.push({
                 model: model,
                 input: {
                     prompt: prompt,
-                    image: primaryImg,
                     image_url: primaryImg,
+                    first_frame_url: primaryImg,
                     reference_images: characterRefUrls
                 },
                 parameters: {
+                    resolution: normalizedResolution === '4k' ? '1080p' : normalizedResolution,
                     aspect_ratio: aspectRatio || '16:9',
                     duration: Math.ceil(duration || 5)
                 }
@@ -5613,10 +5051,7 @@ export class GenaiService {
         }
 
         // [CRITICAL-FIX] Nếu CÓ ảnh tham chiếu (storyboard hoặc nhân vật), TUYỆT ĐỐI
-        // loại bỏ mọi payload chỉ có prompt (text-only). Nguyên nhân gốc làm video
-        // "không dùng ảnh nhân vật": các payload có ảnh bị từ chối (base64 quá lớn,
-        // sai format...) thì cơ chế thử lần lượt sẽ rơi xuống payload text-only ở cuối
-        // danh sách và tạo video thuần văn bản một cách ÂM THẦM.
+        // loại bỏ mọi payload chỉ có prompt (text-only).
         if (refBase64Raw || refBase64DataUri || characterRefUrls.length > 0 || hasExplicitRefVideo) {
             const beforeCount = candidateTaskRequests.length;
             candidateTaskRequests = candidateTaskRequests.filter((req: any) => {
@@ -5639,22 +5074,20 @@ export class GenaiService {
         const baseNoV1 = videoApiBase.root;
         const baseWithV1 = videoApiBase.versioned;
 
+        const defaultTaskEndpoints = [
+            `${baseWithV1}/tasks/submit`,
+            `${url}/tasks/submit`,
+            `${baseWithV1}/tasks`,
+            `${url}/tasks`,
+            `${baseWithV1}/videos/generations`,
+            `${url}/videos/generations`,
+            `${baseNoV1}/tasks/submit`,
+            `${baseNoV1}/tasks`
+        ];
         const taskEndpoints = (
-            config?.payloadFormat === 'doubao_sdk'
-                ? [
-                    `${baseWithV1}/tasks/submit`,
-                    `${url}/tasks/submit`
-                ]
-                : [
-                    `${baseWithV1}/tasks/submit`,
-                    `${url}/tasks/submit`,
-                    `${baseWithV1}/tasks`,
-                    `${url}/tasks`,
-                    `${baseWithV1}/videos/generations`,
-                    `${url}/videos/generations`,
-                    `${baseNoV1}/tasks/submit`,
-                    `${baseNoV1}/tasks`
-                ]
+            buildResult.endpoints && buildResult.endpoints.length > 0
+                ? buildResult.endpoints
+                : defaultTaskEndpoints
         ).filter((ep, idx, arr) => Boolean(ep) && arr.indexOf(ep) === idx);
 
         console.log(`[UModelverse Async Video] Trực tiếp thử gửi yêu cầu dạng Asynchronous Task...`);
@@ -5897,6 +5330,23 @@ export class GenaiService {
                             }
                             throw new Error("Hình ảnh hoặc nội dung vi phạm tiêu chuẩn an toàn của AI (có thể AI nhận diện nhầm là ảnh người thật, bạo lực, nhạy cảm...). Vui lòng thử hình/từ khoá khác.");
                         }
+                        // Lỗi hết hạn mức (quota exceeded) hoặc bị từ chối quyền API Key (HTTP 401/403) -> dừng ngay, không retry vô ích
+                        if (
+                            response.status === 401 ||
+                            response.status === 403 ||
+                            errStr.includes('quota exceeded') ||
+                            errStr.includes('insufficient_quota') ||
+                            errStr.includes('permission_error')
+                        ) {
+                            let parsedQuotaMsg = responseText;
+                            try {
+                                const errJson = JSON.parse(responseText);
+                                parsedQuotaMsg = errJson?.error?.message || errJson?.message || responseText;
+                            } catch { /* keep raw */ }
+                            throw new Error(
+                                `API Key đã hết hạn mức hoặc bị từ chối quyền (${model} · ${videoHandler.id}): ${parsedQuotaMsg}. Vui lòng nạp thêm hạn mức hoặc đổi API Key trong Cài đặt.`
+                            );
+                        }
                         // [MINIMAX-ADAPTER] Adapter cua proxy khong ho tro chuyen doi anh
                         // cho model nay -> moi payload co anh deu se bi tu choi giong het.
                         // Dung som voi thong bao ro rang thay vi thu 30+ request that bai.
@@ -5906,10 +5356,12 @@ export class GenaiService {
                     }
                 } catch (e: any) {
                     console.warn(`[Task Exception] Ngoại lệ tại ${endpoint}:`, e);
-                    // Bắt luôn lỗi safety hoặc lỗi VolceAsset được ném ra từ bên trong để dừng sớm rõ ràng
+                    // Bắt luôn lỗi safety, lỗi quota/quyền API key hoặc lỗi VolceAsset được ném ra từ bên trong để dừng sớm rõ ràng
                     if (
                         e.message &&
                         (e.message.includes('tiêu chuẩn an toàn của AI') ||
+                            e.message.includes('API Key đã hết hạn mức') ||
+                            e.message.includes('ConvertImageRequest not implemented') ||
                             e.message.includes('Volcengine Asset') ||
                             e.message.includes('Volcengine AIGC Asset') ||
                             e.message.includes('Volcengine kích hoạt Asset') ||
@@ -5923,35 +5375,65 @@ export class GenaiService {
 
         if (taskId) {
             // Polling check trạng thái của task
+            const pollStartMs = Date.now();
             console.log(`[UModelverse Poll] Bắt đầu kiểm tra trạng thái video sinh từ Task ID: ${taskId}...`);
+            try {
+                outMeta?.onStatus?.(`Đã gửi lệnh tạo video (${model}), AI đang xử lý...`, 'polling');
+            } catch { /* ignore */ }
             const maxPolls = 180; // Chờ tối đa 15 phút (180 * 5s) cho các clip Seedance 2.5 dài
             let pollCount = 0;
 
-            // Xây dựng các format URL check status
-            // Gốc dùng để hỏi trạng thái = đúng gốc đã gửi task thành công (có thể là url, baseNoV1 hoặc baseWithV1)
+            // Xây dựng các format URL check status theo handler của từng model
             const taskBase = taskEndpointUsed.replace(/\/tasks(\/submit)?$/i, '').replace(/\/videos\/generations$/i, '') || url;
-            let checkUrl = taskEndpointUsed.includes('/tasks/submit') || taskEndpointUsed.includes('/tasks')
-                ? `${taskBase}/tasks/status?task_id=${taskId}`
-                : `${taskEndpointUsed}/${taskId}`;
+            let checkUrl = videoHandler.resolvePollUrl
+                ? videoHandler.resolvePollUrl(taskEndpointUsed, taskId, url)
+                : (taskEndpointUsed.includes('/tasks/submit') || taskEndpointUsed.includes('/tasks')
+                    ? `${taskBase}/tasks/status?task_id=${taskId}`
+                    : `${taskEndpointUsed}/${taskId}`);
+
+            let completedVideoUrl = '';
 
             while (pollCount < maxPolls) {
                 pollCount++;
                 console.log(`[Poll Attempt ${pollCount}/${maxPolls}] Querying: ${checkUrl}`);
                 try {
-                    let response = await fetch(checkUrl, { method: 'GET', headers });
+                    const fetchStatusWithTimeout = async (targetUrl: string): Promise<Response> => {
+                        const ctrl = new AbortController();
+                        const timer = setTimeout(() => ctrl.abort(), 30000);
+                        try {
+                            return await fetch(targetUrl, { method: 'GET', headers, signal: ctrl.signal });
+                        } finally {
+                            clearTimeout(timer);
+                        }
+                    };
+
+                    let response = await fetchStatusWithTimeout(checkUrl);
 
                     // Fallback thử cả dạng path param /tasks/:id nếu bị 404
                     if (!response.ok) {
                         const fallbackUrl = `${taskBase}/tasks/${taskId}`;
                         console.log(`[Poll Status Failed] Thử URL fallback: ${fallbackUrl}`);
-                        response = await fetch(fallbackUrl, { method: 'GET', headers });
+                        response = await fetchStatusWithTimeout(fallbackUrl);
                     }
 
                     if (response.ok) {
                         const data = await response.json();
-                        const statusVal = (data.task_status || data.status || data.state || data.data?.status || data.data?.task_status || data.output?.status || data.output?.task_status || '').toLowerCase();
+                        const parsedByHandler = videoHandler.parseStatusResponse
+                            ? videoHandler.parseStatusResponse(data)
+                            : null;
+                        const statusVal = (
+                            parsedByHandler?.rawStatus ||
+                            data.task_status ||
+                            data.status ||
+                            data.state ||
+                            data.data?.status ||
+                            data.data?.task_status ||
+                            data.output?.status ||
+                            data.output?.task_status ||
+                            ''
+                        ).toLowerCase();
 
-                        console.log(`[Poll Response] Task status: ${statusVal}`);
+                        console.log(`[Poll Response] Task status (${videoHandler.id}): ${statusVal}`);
 
                         // Debug log mỗi 6 poll (30s) để không spam
                         if (pollCount % 6 === 1) {
@@ -5972,8 +5454,21 @@ export class GenaiService {
                             } catch (debugErr) { /* ignore */ }
                         }
 
-                        if (statusVal === 'success' || statusVal === 'succeeded' || statusVal === 'completed' || statusVal === 'done') {
+                        const isSuccess = parsedByHandler
+                            ? parsedByHandler.state === 'success'
+                            : (statusVal === 'success' || statusVal === 'succeeded' || statusVal === 'completed' || statusVal === 'done');
+                        const isFailed = parsedByHandler
+                            ? parsedByHandler.state === 'failed'
+                            : (statusVal === 'failed' ||
+                                statusVal === 'failure' ||
+                                statusVal === 'error' ||
+                                statusVal === 'expired' ||
+                                statusVal === 'cancelled' ||
+                                statusVal === 'canceled');
+
+                        if (isSuccess) {
                             const videoUrl =
+                                parsedByHandler?.videoUrl ||
                                 data.video_url ||
                                 data.url ||
                                 (Array.isArray(data.urls) && data.urls[0]) ||
@@ -5992,20 +5487,18 @@ export class GenaiService {
                                     outMeta.url = videoUrl;
                                 }
                                 this._lastUmodelverseVideoUrl = videoUrl;
-                                console.log(`[Poll Success] Video đã tạo xong! Tiến hành download: ${videoUrl}`);
-                                return await this.downloadVideoAsBase64(videoUrl);
+                                completedVideoUrl = String(videoUrl).trim();
+                                console.log(`[Poll Success] Video đã tạo xong! Thoát vòng polling để tải về: ${completedVideoUrl}`);
+                                try {
+                                    outMeta?.onStatus?.('AI đã tạo xong! Đang tải tệp video về máy...', 'downloading');
+                                } catch { /* ignore */ }
+                                break;
                             } else {
                                 throw new Error("Task báo Success nhưng không tìm thấy URL video trong JSON.");
                             }
-                        } else if (
-                            statusVal === 'failed' ||
-                            statusVal === 'failure' ||
-                            statusVal === 'error' ||
-                            statusVal === 'expired' ||
-                            statusVal === 'cancelled' ||
-                            statusVal === 'canceled'
-                        ) {
+                        } else if (isFailed) {
                             const rawErr =
+                                parsedByHandler?.errorMessage ||
                                 data.error_message ||
                                 data.output?.error_message ||
                                 data.output?.data?.error?.message ||
@@ -6051,6 +5544,12 @@ export class GenaiService {
                             }
 
                             throw new Error(`Video task failed: ${errMessage}`);
+                        } else {
+                            const elapsedSec = Math.max(1, Math.round((Date.now() - pollStartMs) / 1000));
+                            const statusLabel = statusVal ? statusVal.toUpperCase() : 'RUNNING';
+                            try {
+                                outMeta?.onStatus?.(`AI đang render (${model} · ${statusLabel}) · ${elapsedSec}s...`, 'polling');
+                            } catch { /* ignore */ }
                         }
                     } else {
                         console.warn(`[Poll HTTP Error] Kiểm tra trạng thái trả về: ${response.status}`);
@@ -6064,6 +5563,23 @@ export class GenaiService {
 
                 await new Promise(resolve => setTimeout(resolve, 5000));
             }
+
+            if (completedVideoUrl) {
+                return await this.downloadVideoAsBase64(completedVideoUrl, (downloadedBytes, totalBytes) => {
+                    const mbDone = (downloadedBytes / (1024 * 1024)).toFixed(1);
+                    if (totalBytes > 0) {
+                        const mbTotal = (totalBytes / (1024 * 1024)).toFixed(1);
+                        const pct = Math.min(100, Math.round((downloadedBytes / totalBytes) * 100));
+                        try {
+                            outMeta?.onStatus?.(`AI đã tạo xong! Đang tải video (${mbDone} / ${mbTotal} MB · ${pct}%)...`, 'downloading');
+                        } catch { /* ignore */ }
+                    } else {
+                        try {
+                            outMeta?.onStatus?.(`AI đã tạo xong! Đang tải video (${mbDone} MB)...`, 'downloading');
+                        } catch { /* ignore */ }
+                    }
+                });
+            }
             throw new Error(`Quá thời gian chờ tạo video qua proxy (15 phút). Task ID: ${taskId}`);
         }
 
@@ -6074,14 +5590,14 @@ export class GenaiService {
             }
         }
 
-        // Nếu là motion-control hoặc ByteDance Seedance (doubao_sdk), không fallback sang /images/generations
-        if (!taskId && config && (config.payloadFormat === 'kling_v3_motion' || config.payloadFormat === 'doubao_sdk')) {
+        // Các họ model Async chuyên biệt (Magi-2, ByteDance Seedance, Kling Motion-Control...) không fallback sang /images/generations
+        if (!taskId && !buildResult.allowSyncFallback) {
             let parsedReason = lastErrorMsg || 'Proxy không phản hồi. Kiểm tra API key và quyền truy cập model.';
             try {
                 const errObj = JSON.parse(lastErrorMsg);
                 parsedReason = errObj?.error?.message || errObj?.message || parsedReason;
             } catch { /* keep raw text */ }
-            throw new Error(`Lỗi tạo video (${model}): ${parsedReason}`);
+            throw new Error(`Lỗi tạo video (${model} · ${videoHandler.id}): ${parsedReason}`);
         }
 
         // --- BƯỚC 2: FALLBACK SANG CƠ CHẾ SYNCHRONOUS TRUYỀN THỐNG (IMAGES/GENERATIONS) ---
@@ -6212,23 +5728,153 @@ export class GenaiService {
         throw new Error(lastErrorMsg || `HTTP Error: ${lastResponseStatus}`);
     }
 
-    private async downloadVideoAsBase64(videoUrl: string): Promise<string> {
-        const imgRes = await fetch(videoUrl);
-        if (imgRes.ok) {
-            const blob = await imgRes.blob();
-            const base64Str = await new Promise<string>((resolve, reject) => {
-                const reader = new FileReader();
-                reader.onloadend = () => {
-                    const result = reader.result as string;
-                    resolve(result.split(',')[1]);
-                };
-                reader.onerror = reject;
-                reader.readAsDataURL(blob);
-            });
-            return base64Str;
-        } else {
-            throw new Error(`Không thể tải file video từ URL của proxy: ${imgRes.statusText}`);
+    public async downloadVideoAsBase64(
+        videoUrl: string,
+        onProgress?: (downloadedBytes: number, totalBytes: number) => void
+    ): Promise<string> {
+        const cleanUrl = String(videoUrl || '').trim();
+        if (!cleanUrl) {
+            throw new Error('URL video trống, không thể tải về.');
         }
+
+        const electronApi = typeof window !== 'undefined' ? (window as any)?.electron : null;
+        const errors: string[] = [];
+
+        // 1. Khi chạy trong Electron: ưu tiên tải qua tiến trình chính (đa luồng Range + bỏ qua hoàn toàn CORS)
+        if (electronApi && typeof electronApi.invoke === 'function') {
+            if (GenaiService._downloadUrlBase64Available) {
+                let unsubscribeProgress: (() => void) | null = null;
+                if (onProgress && typeof electronApi.on === 'function') {
+                    try {
+                        unsubscribeProgress = electronApi.on('video-download-progress', (ev: any) => {
+                            if (ev && ev.url === cleanUrl) {
+                                onProgress(Number(ev.downloadedBytes) || 0, Number(ev.totalBytes) || 0);
+                            }
+                        });
+                    } catch { /* ignore if old preload doesn't whitelist channel yet */ }
+                }
+                try {
+                    const ipcRes = await electronApi.invoke('download-url-base64', {
+                        url: cleanUrl,
+                        timeoutMs: 240000
+                    });
+                    if (ipcRes?.success && typeof ipcRes.base64 === 'string' && ipcRes.base64.length > 0) {
+                        return ipcRes.base64;
+                    }
+                    if (ipcRes?.error) {
+                        errors.push(`Electron IPC: ${ipcRes.error}`);
+                    }
+                } catch (ipcErr: any) {
+                    const msg = ipcErr?.message || String(ipcErr);
+                    if (msg.includes('No handler registered') || msg.includes('Blocked unauthorized IPC')) {
+                        GenaiService._downloadUrlBase64Available = false;
+                    }
+                    console.warn('[downloadVideoAsBase64] IPC download-url-base64 chưa khả dụng hoặc lỗi, chuyển sang IPC dự phòng ngay:', msg);
+                    errors.push(`Electron IPC: ${msg}`);
+                } finally {
+                    if (unsubscribeProgress) {
+                        try { unsubscribeProgress(); } catch { /* ignore */ }
+                    }
+                }
+            }
+
+            // 2. Fallback NGAY LẬP TỨC bằng bộ kênh IPC sẵn có khi tiến trình Electron chưa khởi động lại
+            // (tránh chờ 120s vô ích trên browser fetch bị CORS/chậm ở CDN Trung Quốc)
+            for (let attempt = 1; attempt <= 2; attempt++) {
+                let tempFilePath = '';
+                try {
+                    const downloadedPath = await electronApi.invoke('download-temp-pdf', cleanUrl);
+                    if (typeof downloadedPath === 'string' && downloadedPath.trim()) {
+                        tempFilePath = downloadedPath.trim();
+                        const readRes = await electronApi.invoke('read-file-base64', { filePath: tempFilePath });
+                        if (readRes?.success && typeof readRes.base64 === 'string' && readRes.base64.length > 0) {
+                            return readRes.base64;
+                        }
+                        errors.push(`Electron temp fallback #${attempt}: ${readRes?.error || 'không đọc được dữ liệu base64'}`);
+                    } else {
+                        errors.push(`Electron temp fallback #${attempt}: không tạo được tệp tạm`);
+                    }
+                } catch (legacyErr: any) {
+                    errors.push(`Electron temp fallback #${attempt}: ${legacyErr?.message || String(legacyErr)}`);
+                } finally {
+                    if (tempFilePath) {
+                        try {
+                            await electronApi.invoke('delete-local-file', tempFilePath);
+                        } catch { /* ignore cleanup error */ }
+                    }
+                }
+                if (attempt < 2) {
+                    await new Promise((r) => setTimeout(r, 1500));
+                }
+            }
+        }
+
+        // 3. Tải trực tiếp qua fetch (bản web hoặc khi Electron IPC thất bại), có timeout kết nối 25s và cập nhật tiến độ theo luồng
+        try {
+            const ctrl = new AbortController();
+            let timer = setTimeout(() => ctrl.abort(), 25000);
+            const bumpStallTimer = () => {
+                clearTimeout(timer);
+                timer = setTimeout(() => ctrl.abort(), 30000);
+            };
+            try {
+                const imgRes = await fetch(cleanUrl, { signal: ctrl.signal });
+                if (imgRes.ok) {
+                    const totalBytes = parseInt(imgRes.headers.get('content-length') || '0', 10) || 0;
+                    let blob: Blob;
+                    if (imgRes.body && typeof imgRes.body.getReader === 'function') {
+                        const reader = imgRes.body.getReader();
+                        const parts: BlobPart[] = [];
+                        let downloaded = 0;
+                        let lastEmit = 0;
+                        while (true) {
+                            bumpStallTimer();
+                            const { done, value } = await reader.read();
+                            if (done) break;
+                            if (value && value.byteLength > 0) {
+                                parts.push(value as unknown as BlobPart);
+                                downloaded += value.byteLength;
+                                const now = Date.now();
+                                if (onProgress && now - lastEmit >= 350) {
+                                    lastEmit = now;
+                                    onProgress(downloaded, totalBytes);
+                                }
+                            }
+                        }
+                        if (onProgress) onProgress(downloaded, totalBytes || downloaded);
+                        blob = new Blob(parts, { type: imgRes.headers.get('content-type') || 'video/mp4' });
+                    } else {
+                        bumpStallTimer();
+                        blob = await imgRes.blob();
+                    }
+                    const base64Str = await new Promise<string>((resolve, reject) => {
+                        const reader = new FileReader();
+                        reader.onloadend = () => {
+                            const result = reader.result as string;
+                            resolve(result.split(',')[1] || '');
+                        };
+                        reader.onerror = reject;
+                        reader.readAsDataURL(blob);
+                    });
+                    if (base64Str) {
+                        return base64Str;
+                    }
+                    errors.push('Browser fetch: dữ liệu video rỗng');
+                } else {
+                    errors.push(`Browser fetch: HTTP ${imgRes.status} ${imgRes.statusText || ''}`.trim());
+                }
+            } finally {
+                clearTimeout(timer);
+            }
+        } catch (fetchErr: any) {
+            const msg = fetchErr?.message || String(fetchErr);
+            console.warn('[downloadVideoAsBase64] Browser fetch bị chặn (thường do CORS hoặc timeout):', msg);
+            errors.push(`Browser fetch: ${msg}`);
+        }
+
+        throw new Error(
+            `Video đã tạo thành công trên máy chủ AI nhưng không thể tải tệp video về máy (${errors.join(' | ') || 'Lỗi mạng/CORS'}).`
+        );
     }
 
     async wrap<T>(p: Promise<T>, scope?: Scope): Promise<T> {
@@ -6390,7 +6036,7 @@ Trả về JSON duy nhất (không bọc code block markdown):
                 return null;
             }
             const currentLower = String(currentModel || '').toLowerCase();
-            const nonChatRegex = /(embedding|rerank|tts|whisper|asr|audio|dall-e|imagen|flux|midjourney|kling|sora|veo|vidu|wan|luma|hailuo|seedance|seedream|pixverse|cogvideo|moderation)/i;
+            const nonChatRegex = /(embedding|rerank|tts|whisper|asr|audio|dall-e|imagen|flux|midjourney|magi-2|magi2|kling|sora|veo|vidu|wan|luma|hailuo|seedance|seedream|pixverse|cogvideo|moderation)/i;
             const preferredPatterns: RegExp[] = [
                 /^gemini-3\.8-flash$/i,
                 /^gemini-3\.7-flash$/i,

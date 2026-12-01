@@ -1377,10 +1377,12 @@ Instructions:
                 let modelName =
                     this._genaiService.umodelverseVideoModel || 'cogvideox-5b';
 
-                // Bắt buộc chuyển sang Kling-v3 nếu có đính kèm video mẫu (trừ các model hỗ trợ native reference_video như Seedance 2.0/2.5 hoặc R2V)
+                // Bắt buộc chuyển sang Kling-v3 nếu có đính kèm video mẫu (trừ các model hỗ trợ native reference_video như Seedance 2.0/2.5, Magi-2 hoặc R2V)
                 if (
                     this.aiReferenceVideoBase64 &&
                     !modelName.toLowerCase().includes('seedance-2') &&
+                    !modelName.toLowerCase().includes('magi-2') &&
+                    !modelName.toLowerCase().includes('magi2') &&
                     !modelName.toLowerCase().includes('r2v')
                 ) {
                     modelName = 'kling-v3-motion-control';

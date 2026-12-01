@@ -449,5 +449,29 @@ export const MODEL_HINTS: Record<string, {text: boolean, max_images: number, max
     "max_images": 4,
     "max_videos": 1,
     "max_audios": 10
+  },
+  "magi-2": {
+    "text": true,
+    "max_images": 10,
+    "max_videos": 5,
+    "max_audios": 5
+  },
+  "MiniMax-H3-Max": {
+    "text": true,
+    "max_images": 9,
+    "max_videos": 0,
+    "max_audios": 0
+  },
+  "MiniMax-H3": {
+    "text": true,
+    "max_images": 9,
+    "max_videos": 3,
+    "max_audios": 3
+  },
+  "minimax-h3-lite": {
+    "text": true,
+    "max_images": 9,
+    "max_videos": 3,
+    "max_audios": 3
   }
 };

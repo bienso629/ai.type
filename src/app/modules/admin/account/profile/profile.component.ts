@@ -1944,6 +1944,8 @@ export class ProfileComponent implements AfterViewInit, OnDestroy {
     return (
       m.includes('seedance-2') ||
       m.includes('seedance2') ||
+      m.includes('magi-2') ||
+      m.includes('magi2') ||
       m.includes('motion-control') ||
       m.includes('kling-v3') ||
       m.includes('r2v') ||

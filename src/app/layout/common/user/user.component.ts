@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, ChangeDetectorRef, Component, Input, OnDestroy, OnInit, ViewEncapsulation } from '@angular/core';
+import { ChangeDetectionStrategy, ChangeDetectorRef, Component, Input, NgZone, OnDestroy, OnInit, ViewEncapsulation } from '@angular/core';
 import { Router, RouterStateSnapshot } from '@angular/router';
 import { BooleanInput } from '@angular/cdk/coercion';
 import { Subject, takeUntil } from 'rxjs';
@@ -7,7 +7,7 @@ import { UserService } from 'app/core/user/user.service';
 import { MultiAccountService } from 'app/_services/multi-account.service';
 import { LicenseStateService } from 'app/core/auth/license-state.service';
 
-import { getSettings } from 'app/_services/user-settings.service';
+import { UserSettingsService, getSettings } from 'app/_services/user-settings.service';
 
 @Component({
     selector: 'user',
@@ -29,6 +29,7 @@ export class UserComponent implements OnInit, OnDestroy {
     isAiAgentEnabled: boolean = false;
     isLicenseLocked: boolean = false;
 
+    private _aiAgentRefreshSeq: number = 0;
     private _unsubscribeAll: Subject<any> = new Subject<any>();
 
     goto(page: string = 'settings') {
@@ -61,10 +62,12 @@ export class UserComponent implements OnInit, OnDestroy {
      */
     constructor(
         private _changeDetectorRef: ChangeDetectorRef,
+        private _ngZone: NgZone,
         private _router: Router,
         private _userService: UserService,
         private multiAccountService: MultiAccountService,
-        private _licenseStateService: LicenseStateService
+        private _licenseStateService: LicenseStateService,
+        private _userSettingsService: UserSettingsService
     ) {
         this.isLicenseLocked = this._licenseStateService.isLicenseLocked();
     }
@@ -106,6 +109,12 @@ export class UserComponent implements OnInit, OnDestroy {
                 }
             });
 
+        this._userSettingsService.settings$
+            .pipe(takeUntil(this._unsubscribeAll))
+            .subscribe((settings) => {
+                this._refreshAiAgentStatus(this.user || this._userService.user, settings);
+            });
+
         this.multiAccountService.activeAccount$
             .pipe(takeUntil(this._unsubscribeAll))
             .subscribe(() => {
@@ -120,28 +129,42 @@ export class UserComponent implements OnInit, OnDestroy {
             });
     }
 
-    private async _refreshAiAgentStatus(user: User | null | undefined): Promise<void> {
-        if (!this._userService.canAccessPlugins(user)) {
-            this.isAiAgentEnabled = false;
+    private _applyAiAgentStatus(enabled: boolean): void {
+        this._ngZone.run(() => {
+            if (this.isAiAgentEnabled !== enabled) {
+                this.isAiAgentEnabled = enabled;
+            }
             this._changeDetectorRef.markForCheck();
+        });
+    }
+
+    private async _refreshAiAgentStatus(user: User | null | undefined, incomingSettings?: any): Promise<void> {
+        const seq = ++this._aiAgentRefreshSeq;
+        if (!this._userService.canAccessPlugins(user)) {
+            this._applyAiAgentStatus(false);
             return;
         }
-        let isAiAgentActive = false;
-        const srvSettings = getSettings();
-        if (srvSettings && srvSettings.enableAiAgent !== undefined) {
-            isAiAgentActive = srvSettings.enableAiAgent === true;
+
+        const srvSettings = incomingSettings ?? getSettings();
+        // Ưu tiên trạng thái enableAiAgent mới nhất từ UserSettingsService (đồng bộ tức thì khi bật/tắt trong Plugins)
+        if (srvSettings && typeof srvSettings.enableAiAgent === 'boolean') {
+            this._applyAiAgentStatus(srvSettings.enableAiAgent);
+            return;
         }
+
+        let isAiAgentActive = false;
         if ((window as any).electronAPI && (window as any).electronAPI.getPluginsStatus) {
             try {
                 const list = await (window as any).electronAPI.getPluginsStatus();
+                if (seq !== this._aiAgentRefreshSeq) return;
                 const aiAgent = list?.find((p: any) => p.id === 'ai_agent');
                 if (aiAgent && aiAgent.enabled !== undefined) {
-                    isAiAgentActive = aiAgent.enabled;
+                    isAiAgentActive = Boolean(aiAgent.enabled);
                 }
             } catch (e) {}
         }
-        this.isAiAgentEnabled = isAiAgentActive;
-        this._changeDetectorRef.markForCheck();
+        if (seq !== this._aiAgentRefreshSeq) return;
+        this._applyAiAgentStatus(isAiAgentActive);
     }
 
     /**

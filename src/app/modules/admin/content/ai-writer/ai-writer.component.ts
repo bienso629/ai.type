@@ -8799,9 +8799,13 @@ ${rawCombined.slice(0, 6000)}`;
                 this._genaiService.umodelverseVideoModel || 'doubao-seedance-2-5-260628-global';
             const lowerModel = modelName.toLowerCase();
 
-            if (media.hasRefAudio && !lowerModel.includes('seedance-2')) {
+            const supportsAudioRef =
+                lowerModel.includes('seedance-2') ||
+                lowerModel.includes('magi-2') ||
+                lowerModel.includes('magi2');
+            if (media.hasRefAudio && !supportsAudioRef) {
                 modelName = 'doubao-seedance-2-5-260628-global';
-            } else if (media.hasRefVideo && !lowerModel.includes('seedance-2') && !lowerModel.includes('r2v')) {
+            } else if (media.hasRefVideo && !supportsAudioRef && !lowerModel.includes('r2v')) {
                 modelName = 'kling-v3-motion-control';
             }
 

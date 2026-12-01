@@ -1,5 +1,6 @@
 import { Injectable } from '@angular/core';
 import { GenaiService } from 'app/genai.service';
+import { getMaxVideoClipDurationSec, supportsMultimodalAudioVideo } from 'app/modelverse.config';
 import { MultiAccountService } from 'app/_services/multi-account.service';
 import { ShopeeOfferItem } from 'app/_services/shopee-offers.service';
 
@@ -1656,20 +1657,7 @@ ${selfCheckRule}`;
     }
 
     private getMaxSingleClipSecForModel(modelName: string): number {
-        const lower = String(modelName || '').toLowerCase();
-        if (lower.includes('seedance-2-5') || lower.includes('seedance-2.5') || lower.includes('seedance2.5')) {
-            return 30;
-        }
-        if (lower.includes('seedance-2') || lower.includes('seedance2')) {
-            return 15;
-        }
-        if (lower.includes('seedance-1-5') || lower.includes('seedance-1.5')) {
-            return 12;
-        }
-        if (lower.includes('veo')) {
-            return 8;
-        }
-        return 10;
+        return getMaxVideoClipDurationSec(modelName);
     }
 
     private extractCleanFileName(rawUrlOrPath: string, fallbackName: string): string {
@@ -1835,7 +1823,7 @@ ${selfCheckRule}`;
 
         const electronApi = (window as any).electron;
         const configuredModel = (this._genaiService.umodelverseVideoModel || '').trim();
-        const isConfiguredSeedance2 = configuredModel.toLowerCase().includes('seedance-2');
+        const isConfiguredSeedance2 = supportsMultimodalAudioVideo(configuredModel);
         const fullDialogue = activeSubs
             .map((s) => String(s.text || '').trim())
             .filter(Boolean)

@@ -1011,6 +1011,54 @@
                                             <div
                                                 class="relative flex-auto px-6 mt-6"
                                             >
+                                                <div class="trend-img-toolbar flex flex-wrap items-center justify-between gap-2 mb-3">
+                                                    <div class="flex flex-wrap items-center gap-2">
+                                                        @if (selectedPreviewImages.length > 0) {
+                                                            <span class="trend-select-count-chip">
+                                                                Đã chọn {{ selectedPreviewImages.length }}/{{ preview.images.length }} ảnh
+                                                            </span>
+                                                        } @else {
+                                                            <span class="trend-select-hint">
+                                                                Chọn nhiều ảnh để tạo ảnh AI mới
+                                                            </span>
+                                                        }
+
+                                                        @if (selectedPreviewImages.length < preview.images.length) {
+                                                            <button
+                                                                type="button"
+                                                                mat-button
+                                                                class="trend-select-util-btn"
+                                                                (click)="selectAllPreviewImages()"
+                                                            >
+                                                                Chọn tất cả
+                                                            </button>
+                                                        }
+                                                        @if (selectedPreviewImages.length > 0) {
+                                                            <button
+                                                                type="button"
+                                                                mat-button
+                                                                class="trend-select-util-btn"
+                                                                (click)="clearSelectedPreviewImages()"
+                                                            >
+                                                                Bỏ chọn
+                                                            </button>
+                                                        }
+                                                    </div>
+
+                                                    @if (selectedPreviewImages.length > 0) {
+                                                        <button
+                                                            type="button"
+                                                            mat-flat-button
+                                                            class="trend-btn-create-image"
+                                                            [disabled]="isGeneratingAiImage"
+                                                            (click)="openGenerateImageDialog()"
+                                                        >
+                                                            <mat-icon class="icon-size-4" [svgIcon]="'feather:image'"></mat-icon>
+                                                            <span class="ml-2">Tạo ảnh AI ({{ selectedPreviewImages.length }})</span>
+                                                        </button>
+                                                    }
+                                                </div>
+
                                                 <mat-grid-list
                                                     cols="3"
                                                     rowHeight="1:1"
@@ -1018,10 +1066,12 @@
                                                 >
                                                     @for (
                                                         img of preview.images;
-                                                        track img
+                                                        track $index + '_' + img
                                                     ) {
                                                         <mat-grid-tile
-                                                            class="rounded-2xl"
+                                                            class="rounded-2xl trend-img-tile"
+                                                            [class.trend-img-tile--selected]="isPreviewImageSelected(img)"
+                                                            (click)="toggleSelectPreviewImage(img)"
                                                             [ngStyle]="{
                                                                 'background-image':
                                                                     'url(\'' +
@@ -1035,29 +1085,69 @@
                                                                     'center',
                                                             }"
                                                         >
-                                                            @if (isStoredOnLocalDisk(img)) {
+                                                            <button
+                                                                type="button"
+                                                                class="trend-img-select-badge"
+                                                                [class.trend-img-select-badge--selected]="isPreviewImageSelected(img)"
+                                                                (click)="toggleSelectPreviewImage(img, $event)"
+                                                                [attr.aria-label]="isPreviewImageSelected(img) ? 'Bỏ chọn ảnh' : 'Chọn ảnh'"
+                                                                matTooltipPosition="above"
+                                                                [matTooltip]="isPreviewImageSelected(img) ? 'Bỏ chọn ảnh này' : 'Chọn ảnh làm tham chiếu'"
+                                                            >
+                                                                @if (getPreviewImageSelectOrder(img); as selectOrder) {
+                                                                    <span>{{ selectOrder }}</span>
+                                                                } @else {
+                                                                    <mat-icon class="icon-size-3.5" [svgIcon]="'feather:check'"></mat-icon>
+                                                                }
+                                                            </button>
+
+                                                            @if (isGeneratedPreviewImage(img)) {
+                                                                <span class="trend-ai-badge">
+                                                                    Ảnh AI
+                                                                </span>
+                                                            } @else if (isStoredOnLocalDisk(img)) {
                                                                 <span class="trend-local-badge">
                                                                     Đã lưu cục bộ
                                                                 </span>
+                                                            }
+
+                                                            @if (isStoredOnLocalDisk(img) || isGeneratedPreviewImage(img)) {
                                                                 <div class="trend-img-actions">
+                                                                    @if (isGeneratedPreviewImage(img)) {
+                                                                        <button
+                                                                            type="button"
+                                                                            mat-icon-button
+                                                                            class="trend-img-action-btn trend-img-action-btn--danger"
+                                                                            (click)="removeGeneratedPreviewImage(img, $event)"
+                                                                            matTooltipPosition="above"
+                                                                            matTooltip="Xóa ảnh AI này khỏi bài viết"
+                                                                        >
+                                                                            <mat-icon
+                                                                                class="icon-size-4 text-white"
+                                                                                [svgIcon]="'feather:trash-2'"
+                                                                            ></mat-icon>
+                                                                        </button>
+                                                                    }
+                                                                    @if (isStoredOnLocalDisk(img)) {
+                                                                        <button
+                                                                            type="button"
+                                                                            mat-icon-button
+                                                                            class="trend-img-action-btn"
+                                                                            (click)="revealLocalMedia(img, $event)"
+                                                                            matTooltipPosition="above"
+                                                                            matTooltip="Mở thư mục chứa ảnh trên máy"
+                                                                        >
+                                                                            <mat-icon
+                                                                                class="icon-size-4 text-white"
+                                                                                [svgIcon]="'feather:folder'"
+                                                                            ></mat-icon>
+                                                                        </button>
+                                                                    }
                                                                     <button
                                                                         type="button"
                                                                         mat-icon-button
                                                                         class="trend-img-action-btn"
-                                                                        (click)="revealLocalMedia(img, $event)"
-                                                                        matTooltipPosition="above"
-                                                                        matTooltip="Mở thư mục chứa ảnh trên máy"
-                                                                    >
-                                                                        <mat-icon
-                                                                            class="icon-size-4 text-white"
-                                                                            [svgIcon]="'feather:folder'"
-                                                                        ></mat-icon>
-                                                                    </button>
-                                                                    <button
-                                                                        type="button"
-                                                                        mat-icon-button
-                                                                        class="trend-img-action-btn"
-                                                                        (click)="downloadImage(img)"
+                                                                        (click)="downloadImage(img, $event)"
                                                                         matTooltipPosition="above"
                                                                         matTooltip="Lưu bản sao ra thư mục khác"
                                                                     >
@@ -1068,25 +1158,24 @@
                                                                     </button>
                                                                 </div>
                                                             } @else {
-                                                                <a
-                                                                    mat-icon-button
-                                                                    (click)="
-                                                                        downloadImage(
-                                                                            img
-                                                                        )
-                                                                    "
-                                                                    class="text-white bg-green-500 bg-opacity-30 absolute"
-                                                                    matTooltipPosition="above"
-                                                                    [matTooltip]="
-                                                                        'app.download_image_to_device'
-                                                                            | transloco
-                                                                    "
-                                                                >
-                                                                    <mat-icon
-                                                                        class="icon-size-4 text-white"
-                                                                        [svgIcon]="'feather:download'"
-                                                                    ></mat-icon>
-                                                                </a>
+                                                                <div class="trend-img-actions">
+                                                                    <button
+                                                                        type="button"
+                                                                        mat-icon-button
+                                                                        class="trend-img-action-btn"
+                                                                        (click)="downloadImage(img, $event)"
+                                                                        matTooltipPosition="above"
+                                                                        [matTooltip]="
+                                                                            'app.download_image_to_device'
+                                                                                | transloco
+                                                                        "
+                                                                    >
+                                                                        <mat-icon
+                                                                            class="icon-size-4 text-white"
+                                                                            [svgIcon]="'feather:download'"
+                                                                        ></mat-icon>
+                                                                    </button>
+                                                                </div>
                                                             }
                                                         </mat-grid-tile>
                                                     }
@@ -1109,6 +1198,11 @@
                                             <span class="trend-footer-chip">
                                                 {{ getPreviewMediaSummary() }}
                                             </span>
+                                            @if (selectedPreviewImages.length > 0) {
+                                                <span class="trend-footer-chip trend-footer-chip-selected">
+                                                    Đã chọn {{ selectedPreviewImages.length }} ảnh
+                                                </span>
+                                            }
                                             @if (isPreviewRewritten) {
                                                 <span class="trend-footer-chip trend-footer-chip-ai">
                                                     Đã viết lại AI
@@ -1126,6 +1220,19 @@
                                         </div>
 
                                         <div class="trend-footer-actions flex flex-wrap items-center gap-2.5">
+                                            @if (selectedPreviewImages.length > 0) {
+                                                <button
+                                                    type="button"
+                                                    mat-flat-button
+                                                    class="trend-btn-create-image"
+                                                    [disabled]="isGeneratingAiImage || isSharingFacebook"
+                                                    (click)="openGenerateImageDialog()"
+                                                >
+                                                    <mat-icon class="icon-size-4" [svgIcon]="'feather:image'"></mat-icon>
+                                                    <span class="ml-2">Tạo ảnh AI ({{ selectedPreviewImages.length }})</span>
+                                                </button>
+                                            }
+
                                             <button
                                                 type="button"
                                                 mat-flat-button
@@ -1178,3 +1285,183 @@
         </mat-drawer-container>
     </div>
 </div>
+
+<ng-template #generateImageDialog>
+    <div class="trend-ai-dialog">
+        <div class="trend-ai-dialog-header">
+            <div>
+                <h2 class="trend-ai-dialog-title">Tạo ảnh AI từ các ảnh đã chọn</h2>
+                <p class="trend-ai-dialog-subtitle">
+                    Đang dùng {{ selectedPreviewImages.length }} ảnh tham chiếu{{ selectedPreviewImages.length > 8 ? ' (AI dùng tối đa 8 ảnh đầu tiên)' : '' }}
+                </p>
+            </div>
+            <button
+                type="button"
+                mat-icon-button
+                mat-dialog-close
+                [disabled]="isGeneratingAiImage"
+                aria-label="Đóng"
+            >
+                <mat-icon class="icon-size-5" [svgIcon]="'feather:x'"></mat-icon>
+            </button>
+        </div>
+
+        <mat-dialog-content class="trend-ai-dialog-body">
+            <div class="trend-ai-section">
+                <div class="trend-ai-section-head">
+                    <span class="trend-ai-section-label">Ảnh tham chiếu đã chọn ({{ selectedPreviewImages.length }})</span>
+                    @if (selectedPreviewImages.length > 0) {
+                        <button
+                            type="button"
+                            mat-button
+                            class="trend-select-util-btn"
+                            [disabled]="isGeneratingAiImage"
+                            (click)="clearSelectedPreviewImages()"
+                        >
+                            Xóa chọn
+                        </button>
+                    }
+                </div>
+
+                @if (selectedPreviewImages.length > 0) {
+                    <div class="trend-ai-ref-strip">
+                        @for (selImg of selectedPreviewImages; track $index + '_' + selImg; let idx = $index) {
+                            <div class="trend-ai-ref-item">
+                                <img [src]="selImg" [alt]="'Ảnh tham chiếu ' + (idx + 1)" />
+                                <span class="trend-ai-ref-order">{{ idx + 1 }}</span>
+                                <button
+                                    type="button"
+                                    class="trend-ai-ref-remove"
+                                    [disabled]="isGeneratingAiImage"
+                                    (click)="toggleSelectPreviewImage(selImg, $event)"
+                                    matTooltip="Bỏ ảnh này"
+                                >
+                                    <mat-icon class="icon-size-3" [svgIcon]="'feather:x'"></mat-icon>
+                                </button>
+                            </div>
+                        }
+                    </div>
+                } @else {
+                    <div class="trend-ai-empty-ref">
+                        Chưa có ảnh nào được chọn. Hãy đóng hộp thoại và chọn ít nhất 1 ảnh.
+                    </div>
+                }
+            </div>
+
+            <div class="trend-ai-section">
+                <div class="trend-ai-section-head">
+                    <label class="trend-ai-section-label" for="trendCustomImagePrompt">
+                        Custom Prompt (mô tả ảnh muốn tạo)
+                    </label>
+                    <button
+                        type="button"
+                        mat-button
+                        class="trend-select-util-btn"
+                        [disabled]="isGeneratingAiImage"
+                        (click)="fillPromptSuggestionFromPost()"
+                    >
+                        Gợi ý từ bài viết
+                    </button>
+                </div>
+
+                <textarea
+                    id="trendCustomImagePrompt"
+                    class="trend-ai-prompt-textarea"
+                    rows="4"
+                    [(ngModel)]="customImagePrompt"
+                    [disabled]="isGeneratingAiImage"
+                    placeholder="Nhập prompt tùy chỉnh của bạn... Ví dụ: Ghép chủ thể từ ảnh 1 và ảnh 2 vào bối cảnh bàn gỗ tối giản, ánh sáng tự nhiên buổi sáng, phong cách ảnh quảng cáo cao cấp, sắc nét."
+                ></textarea>
+            </div>
+
+            <div class="trend-ai-section">
+                <div class="trend-ai-section-head">
+                    <span class="trend-ai-section-label">Tỉ lệ khung hình</span>
+                </div>
+                <div class="trend-ai-ratio-list">
+                    @for (ratio of imageAspectRatios; track ratio) {
+                        <button
+                            type="button"
+                            class="trend-ai-ratio-pill"
+                            [class.trend-ai-ratio-pill--active]="customImageAspectRatio === ratio"
+                            [disabled]="isGeneratingAiImage"
+                            (click)="customImageAspectRatio = ratio"
+                        >
+                            {{ ratio }}
+                        </button>
+                    }
+                </div>
+            </div>
+
+            @if (aiImageGenError) {
+                <div class="trend-ai-error-box">
+                    {{ aiImageGenError }}
+                </div>
+            }
+
+            @if (lastGeneratedAiImageUrl) {
+                <div class="trend-ai-result-box">
+                    <div class="trend-ai-result-head">
+                        <span class="trend-ai-result-title">Ảnh vừa tạo (đã thêm vào bài viết)</span>
+                        <div class="flex items-center gap-1">
+                            @if (isStoredOnLocalDisk(lastGeneratedAiImageUrl)) {
+                                <button
+                                    type="button"
+                                    mat-button
+                                    class="trend-select-util-btn"
+                                    (click)="revealLocalMedia(lastGeneratedAiImageUrl, $event)"
+                                >
+                                    Mở thư mục
+                                </button>
+                            }
+                            <button
+                                type="button"
+                                mat-button
+                                class="trend-select-util-btn"
+                                (click)="downloadImage(lastGeneratedAiImageUrl, $event)"
+                            >
+                                Tải xuống
+                            </button>
+                        </div>
+                    </div>
+                    <img
+                        class="trend-ai-result-img"
+                        [src]="lastGeneratedAiImageUrl"
+                        alt="Ảnh AI vừa tạo"
+                    />
+                </div>
+            }
+        </mat-dialog-content>
+
+        <mat-dialog-actions align="end" class="trend-ai-dialog-actions">
+            <button
+                type="button"
+                mat-stroked-button
+                mat-dialog-close
+                [disabled]="isGeneratingAiImage"
+            >
+                Đóng
+            </button>
+            <button
+                type="button"
+                mat-flat-button
+                class="trend-btn-create-image"
+                [disabled]="isGeneratingAiImage || selectedPreviewImages.length === 0 || !customImagePrompt.trim()"
+                (click)="generateImageFromSelected()"
+            >
+                @if (isGeneratingAiImage) {
+                    <mat-progress-spinner
+                        class="trend-btn-spinner"
+                        [diameter]="16"
+                        [strokeWidth]="2.5"
+                        [mode]="'indeterminate'"
+                    ></mat-progress-spinner>
+                    <span class="ml-2">Đang tạo ảnh AI...</span>
+                } @else {
+                    <mat-icon class="icon-size-4" [svgIcon]="'feather:image'"></mat-icon>
+                    <span class="ml-2">{{ lastGeneratedAiImageUrl ? 'Tạo thêm ảnh khác' : 'Tạo ảnh' }}</span>
+                }
+            </button>
+        </mat-dialog-actions>
+    </div>
+</ng-template>
