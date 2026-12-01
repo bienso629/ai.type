@@ -859,6 +859,29 @@
         color: #b91c1c;
     }
 
+    &__retry-btn {
+        flex-shrink: 0;
+        background-color: #dc2626 !important;
+        color: #ffffff !important;
+        --mdc-filled-button-container-color: #dc2626;
+        --mdc-filled-button-label-text-color: #ffffff;
+
+        &:hover:not(:disabled) {
+            background-color: #b91c1c !important;
+            --mdc-filled-button-container-color: #b91c1c;
+        }
+
+        &:disabled {
+            background-color: #fca5a5 !important;
+            color: #ffffff !important;
+            opacity: 0.7;
+        }
+
+        mat-icon {
+            color: #ffffff !important;
+        }
+    }
+
     &__player {
         width: 100%;
         max-height: 260px;

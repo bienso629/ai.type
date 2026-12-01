@@ -5,9 +5,11 @@ import {
     Component,
     OnDestroy,
     OnInit,
+    TemplateRef,
     ViewChild,
     ViewEncapsulation,
 } from '@angular/core';
+import { MatDialog, MatDialogRef } from '@angular/material/dialog';
 import {
     UntypedFormBuilder,
     UntypedFormGroup,
@@ -96,6 +98,7 @@ export class AIFacePostComponent
     queryParams: Params;
 
     @ViewChild(DatatableComponent) table: DatatableComponent;
+    @ViewChild('generateImageDialog') generateImageDialogTemplate: TemplateRef<any>;
 
     preview: any = {};
     localMediaPort: number = typeof window !== 'undefined' && window.location?.port === '4200' ? 15454 : 5454;
@@ -106,6 +109,15 @@ export class AIFacePostComponent
     shareStatusText: string = '';
     originalPreviewText: string = '';
     isPreviewRewritten: boolean = false;
+    selectedPreviewImages: string[] = [];
+    generatedPreviewImages: Set<string> = new Set();
+    customImagePrompt: string = '';
+    customImageAspectRatio: string = '1:1';
+    readonly imageAspectRatios: string[] = ['1:1', '4:5', '3:4', '16:9', '9:16'];
+    isGeneratingAiImage: boolean = false;
+    aiImageGenError: string = '';
+    lastGeneratedAiImageUrl: string = '';
+    private generateImageDialogRef: MatDialogRef<any> | null = null;
     private previewVideoReqSeq: number = 0;
     private failedVideoDownloads: Set<string> = new Set();
     private currentPreviewSourceRow: any = null;
@@ -826,6 +838,9 @@ export class AIFacePostComponent
         this.isSharingFacebook = false;
         this.shareStatusText = '';
         this.isPreviewRewritten = false;
+        this.selectedPreviewImages = [];
+        this.aiImageGenError = '';
+        this.lastGeneratedAiImageUrl = '';
 
         const images = Array.isArray(post['images'])
             ? post['images']
@@ -1205,7 +1220,436 @@ export class AIFacePostComponent
             .replace(/&amp;/gi, '&')
             .replace(/&lt;/gi, '<')
             .replace(/&gt;/gi, '>')
+            .replace(/&quot;/gi, '"')
+            .replace(/&#39;|&#x27;/gi, "'")
             .trim();
+    }
+
+    isPreviewImageSelected(img: string): boolean {
+        return this.selectedPreviewImages.includes(img);
+    }
+
+    getPreviewImageSelectOrder(img: string): number {
+        const idx = this.selectedPreviewImages.indexOf(img);
+        return idx >= 0 ? idx + 1 : 0;
+    }
+
+    toggleSelectPreviewImage(img: string, event?: Event): void {
+        if (event) {
+            event.preventDefault();
+            event.stopPropagation();
+        }
+        if (!img) return;
+        const idx = this.selectedPreviewImages.indexOf(img);
+        if (idx >= 0) {
+            this.selectedPreviewImages = this.selectedPreviewImages.filter((u) => u !== img);
+        } else {
+            this.selectedPreviewImages = [...this.selectedPreviewImages, img];
+        }
+        this.cd.markForCheck();
+    }
+
+    selectAllPreviewImages(): void {
+        const imgs: string[] = Array.isArray(this.preview?.images) ? this.preview.images : [];
+        this.selectedPreviewImages = Array.from(new Set(imgs.filter(Boolean)));
+        this.cd.markForCheck();
+    }
+
+    clearSelectedPreviewImages(): void {
+        this.selectedPreviewImages = [];
+        this.cd.markForCheck();
+    }
+
+    isGeneratedPreviewImage(img: string): boolean {
+        return this.generatedPreviewImages.has(img);
+    }
+
+    removeGeneratedPreviewImage(img: string, event?: Event): void {
+        if (event) {
+            event.preventDefault();
+            event.stopPropagation();
+        }
+        if (!img) return;
+        this.generatedPreviewImages.delete(img);
+        this.selectedPreviewImages = this.selectedPreviewImages.filter((u) => u !== img);
+        if (Array.isArray(this.preview?.images)) {
+            this.preview = {
+                ...this.preview,
+                images: this.preview.images.filter((u: string) => u !== img),
+            };
+        }
+        if (Array.isArray(this.currentPreviewSourceRow?.images)) {
+            this.currentPreviewSourceRow.images = this.currentPreviewSourceRow.images.filter((u: string) => u !== img);
+        }
+        if (this.lastGeneratedAiImageUrl === img) {
+            this.lastGeneratedAiImageUrl = '';
+        }
+        this.cd.markForCheck();
+    }
+
+    openGenerateImageDialog(): void {
+        if (this.selectedPreviewImages.length === 0) {
+            this.toastr.info('Hãy chọn ít nhất 1 hình ảnh làm ảnh tham chiếu.');
+            return;
+        }
+        this.aiImageGenError = '';
+        this.lastGeneratedAiImageUrl = '';
+        if (this.generateImageDialogRef) {
+            this.generateImageDialogRef.close();
+        }
+        this.generateImageDialogRef = this._matDialog.open(this.generateImageDialogTemplate, {
+            width: '660px',
+            maxWidth: '94vw',
+            maxHeight: '90vh',
+            autoFocus: false,
+            panelClass: 'trend-ai-image-dialog-panel',
+        });
+        this.generateImageDialogRef.afterClosed().subscribe(() => {
+            this.generateImageDialogRef = null;
+            this.cd.markForCheck();
+        });
+        this.cd.markForCheck();
+    }
+
+    fillPromptSuggestionFromPost(): void {
+        const plain = this.getPlainPreviewText();
+        const snippet = plain ? plain.replace(/\s+/g, ' ').slice(0, 220) : '';
+        const count = this.selectedPreviewImages.length;
+        this.customImagePrompt = snippet
+            ? `Tạo một hình ảnh quảng cáo chất lượng cao dựa trên ${count} ảnh tham chiếu đã chọn, giữ đúng sản phẩm/chủ thể chính, bố cục thu hút phù hợp với nội dung: "${snippet}"`
+            : `Tạo một hình ảnh mới chuyên nghiệp, sắc nét, ánh sáng đẹp và bố cục thu hút dựa trên ${count} ảnh tham chiếu đã chọn, giữ đúng chủ thể chính.`;
+        this.cd.markForCheck();
+    }
+
+    private async _loadImageUrlAsInlineData(url: string): Promise<{ mimeType: string; data: string } | null> {
+        if (!url || typeof url !== 'string') return null;
+        const trimmed = url.trim();
+
+        const dataUriMatch = trimmed.match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,([\s\S]+)$/i);
+        if (dataUriMatch) {
+            return {
+                mimeType: dataUriMatch[1].toLowerCase(),
+                data: dataUriMatch[2].replace(/\s+/g, ''),
+            };
+        }
+
+        // Nếu là đường dẫn tệp cục bộ file:// hoặc đường dẫn tuyệt đối trên máy
+        const electronApi = (window as any)?.electron;
+        if (
+            (trimmed.startsWith('file://') || trimmed.startsWith('/') || /^[a-zA-Z]:[\\/]/.test(trimmed)) &&
+            electronApi?.invoke
+        ) {
+            try {
+                const res = await electronApi.invoke('read-file-base64', { filePath: trimmed });
+                const rawB64 = typeof res === 'string' ? res : (res?.data || res?.base64 || '');
+                if (rawB64) {
+                    const m = String(rawB64).match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,([\s\S]+)$/i);
+                    if (m) return { mimeType: m[1].toLowerCase(), data: m[2].replace(/\s+/g, '') };
+                    return { mimeType: res?.mimeType || 'image/jpeg', data: String(rawB64).replace(/\s+/g, '') };
+                }
+            } catch (_) {}
+        }
+
+        try {
+            const resp = await fetch(trimmed);
+            if (!resp.ok) return null;
+            const blob = await resp.blob();
+            const rawDataUrl = await new Promise<string>((resolve, reject) => {
+                const reader = new FileReader();
+                reader.onloadend = () => resolve(String(reader.result || ''));
+                reader.onerror = () => reject(new Error('FileReader error'));
+                reader.readAsDataURL(blob);
+            });
+
+            // Thu gọn ảnh nếu quá lớn (> 1280px) để truyền nhiều ảnh tham chiếu ổn định, không quá tải payload
+            const resized = await this._resizeDataUrlIfNeeded(rawDataUrl, 1280);
+            const match = resized.match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,([\s\S]+)$/i);
+            if (match) {
+                return { mimeType: match[1].toLowerCase(), data: match[2].replace(/\s+/g, '') };
+            }
+        } catch (err) {
+            console.warn('[Trend AI Image] Không thể đọc ảnh tham chiếu:', trimmed, err);
+        }
+        return null;
+    }
+
+    private _resizeDataUrlIfNeeded(dataUrl: string, maxDim: number): Promise<string> {
+        return new Promise((resolve) => {
+            try {
+                const img = new Image();
+                img.onload = () => {
+                    const w = img.naturalWidth || img.width;
+                    const h = img.naturalHeight || img.height;
+                    if (!w || !h || (w <= maxDim && h <= maxDim)) {
+                        resolve(dataUrl);
+                        return;
+                    }
+                    const scale = Math.min(maxDim / w, maxDim / h);
+                    const canvas = document.createElement('canvas');
+                    canvas.width = Math.max(1, Math.round(w * scale));
+                    canvas.height = Math.max(1, Math.round(h * scale));
+                    const ctx = canvas.getContext('2d');
+                    if (!ctx) {
+                        resolve(dataUrl);
+                        return;
+                    }
+                    ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+                    resolve(canvas.toDataURL('image/jpeg', 0.9));
+                };
+                img.onerror = () => resolve(dataUrl);
+                img.src = dataUrl;
+            } catch (_) {
+                resolve(dataUrl);
+            }
+        });
+    }
+
+    private async _extractGeneratedImageFromResponse(response: any): Promise<{ base64: string; mimeType: string } | null> {
+        if (!response) return null;
+
+        const parseDataUrl = (str: string): { base64: string; mimeType: string } | null => {
+            const m = String(str || '').trim().match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,([\s\S]+)$/i);
+            if (!m) return null;
+            return { mimeType: m[1].toLowerCase(), base64: m[2].replace(/\s+/g, '') };
+        };
+
+        const fetchUrlToBase64 = async (url: string): Promise<{ base64: string; mimeType: string } | null> => {
+            try {
+                const res = await fetch(url);
+                if (!res.ok) return null;
+                const blob = await res.blob();
+                const dataUrl = await new Promise<string>((resolve, reject) => {
+                    const reader = new FileReader();
+                    reader.onloadend = () => resolve(String(reader.result || ''));
+                    reader.onerror = () => reject(new Error('FileReader error'));
+                    reader.readAsDataURL(blob);
+                });
+                return parseDataUrl(dataUrl);
+            } catch (_) {
+                return null;
+            }
+        };
+
+        const readLocalFile = async (rawPath: string): Promise<{ base64: string; mimeType: string } | null> => {
+            const electronApi = (window as any)?.electron;
+            if (!electronApi?.invoke) return null;
+            let filePath = String(rawPath || '').trim().replace(/^['"]|['"]$/g, '');
+            if (filePath.startsWith('file://')) {
+                try { filePath = decodeURIComponent(filePath.replace(/^file:\/\//i, '')); } catch (_) { filePath = filePath.replace(/^file:\/\//i, ''); }
+                if (/^\/[a-zA-Z]:[\\/]/.test(filePath)) filePath = filePath.slice(1);
+            }
+            if (!filePath) return null;
+            try {
+                const res = await electronApi.invoke('read-file-base64', { filePath });
+                const rawB64 = typeof res === 'string' ? res : (res?.data || res?.base64 || '');
+                if (!rawB64) return null;
+                const parsed = parseDataUrl(rawB64);
+                if (parsed) return parsed;
+                const ext = filePath.split('.').pop()?.toLowerCase() || 'png';
+                const mimeType = ext === 'jpg' || ext === 'jpeg' ? 'image/jpeg' : (ext === 'webp' ? 'image/webp' : 'image/png');
+                return { base64: String(rawB64).replace(/\s+/g, ''), mimeType };
+            } catch (_) {
+                return null;
+            }
+        };
+
+        if (response.image?.base64) {
+            const parsed = parseDataUrl(response.image.base64);
+            return parsed || { base64: String(response.image.base64), mimeType: response.image.mimeType || 'image/png' };
+        }
+        if (typeof response.image === 'string' && response.image.length > 50) {
+            const parsed = parseDataUrl(response.image);
+            return parsed || { base64: response.image, mimeType: 'image/png' };
+        }
+        if (response.data?.[0]?.b64_json) {
+            return { base64: String(response.data[0].b64_json), mimeType: 'image/png' };
+        }
+        if (response.data?.[0]?.url && /^https?:\/\//i.test(response.data[0].url)) {
+            const fetched = await fetchUrlToBase64(response.data[0].url);
+            if (fetched) return fetched;
+        }
+
+        const parts = response.candidates?.[0]?.content?.parts || response.parts || [];
+        if (Array.isArray(parts)) {
+            for (const part of parts) {
+                if (!part) continue;
+                if (part.inlineData?.data) {
+                    const parsed = parseDataUrl(part.inlineData.data);
+                    if (parsed) return parsed;
+                    return {
+                        base64: String(part.inlineData.data).replace(/\s+/g, ''),
+                        mimeType: part.inlineData.mimeType || 'image/png',
+                    };
+                }
+                if (typeof part.imageUrl === 'string' && part.imageUrl) {
+                    const parsed = parseDataUrl(part.imageUrl);
+                    if (parsed) return parsed;
+                    if (/^https?:\/\//i.test(part.imageUrl)) {
+                        const fetched = await fetchUrlToBase64(part.imageUrl);
+                        if (fetched) return fetched;
+                    } else if (part.imageUrl.startsWith('file://') || part.imageUrl.startsWith('/') || /^[a-zA-Z]:[\\/]/.test(part.imageUrl)) {
+                        const localImg = await readLocalFile(part.imageUrl);
+                        if (localImg) return localImg;
+                    }
+                }
+                if (typeof part.image === 'string' && part.image.length > 50) {
+                    const parsed = parseDataUrl(part.image);
+                    return parsed || { base64: part.image, mimeType: 'image/png' };
+                }
+                if (typeof part.text === 'string' && part.text) {
+                    const dataUrlMatch = part.text.match(/data:(image\/(?:png|jpe?g|webp));base64,([A-Za-z0-9+/=]+)/i);
+                    if (dataUrlMatch && dataUrlMatch[2]) {
+                        return { mimeType: dataUrlMatch[1].toLowerCase(), base64: dataUrlMatch[2] };
+                    }
+                    const localMatch =
+                        part.text.match(/\[LOCAL_IMAGE:\s*(.+?)\]/) ||
+                        part.text.match(/!\[[^\]]*\]\((file:\/\/\/?[^)]+|\/[^)]+|[a-zA-Z]:[\\/][^)]+)\)/);
+                    if (localMatch && localMatch[1]) {
+                        const localImg = await readLocalFile(localMatch[1]);
+                        if (localImg) return localImg;
+                    }
+                }
+            }
+        }
+
+        if (typeof response.text === 'string' && response.text) {
+            const dataUrlMatch = response.text.match(/data:(image\/(?:png|jpe?g|webp));base64,([A-Za-z0-9+/=]+)/i);
+            if (dataUrlMatch && dataUrlMatch[2]) {
+                return { mimeType: dataUrlMatch[1].toLowerCase(), base64: dataUrlMatch[2] };
+            }
+            const localMatch =
+                response.text.match(/\[LOCAL_IMAGE:\s*(.+?)\]/) ||
+                response.text.match(/!\[[^\]]*\]\((file:\/\/\/?[^)]+|\/[^)]+|[a-zA-Z]:[\\/][^)]+)\)/);
+            if (localMatch && localMatch[1]) {
+                const localImg = await readLocalFile(localMatch[1]);
+                if (localImg) return localImg;
+            }
+        }
+
+        return null;
+    }
+
+    async generateImageFromSelected(): Promise<void> {
+        if (this.isGeneratingAiImage) return;
+        if (this.selectedPreviewImages.length === 0) {
+            this.toastr.warning('Vui lòng chọn ít nhất 1 hình ảnh tham chiếu.');
+            return;
+        }
+        const promptInput = (this.customImagePrompt || '').trim();
+        if (!promptInput) {
+            this.toastr.warning('Vui lòng nhập prompt mô tả hình ảnh bạn muốn tạo.');
+            return;
+        }
+
+        const hasAi = this._genaiService.isAiAvailable() || !!this.secretKey;
+        if (!hasAi) {
+            this.toastr.warning('Dịch vụ AI chưa sẵn sàng. Vui lòng bật AI Agent hoặc cấu hình API Key trong Cài đặt.');
+            return;
+        }
+
+        this.isGeneratingAiImage = true;
+        this.aiImageGenError = '';
+        this.cd.markForCheck();
+
+        try {
+            const refParts: any[] = [];
+            const refLabels: string[] = [];
+            const selectedList = this.selectedPreviewImages.slice(0, 8);
+
+            for (let i = 0; i < selectedList.length; i++) {
+                const inline = await this._loadImageUrlAsInlineData(selectedList[i]);
+                if (inline) {
+                    refParts.push({ inlineData: inline });
+                    refLabels.push(`- Ảnh tham chiếu ${refParts.length}`);
+                }
+            }
+
+            if (refParts.length === 0) {
+                throw new Error('Không thể đọc dữ liệu từ các hình ảnh đã chọn. Hãy thử tải ảnh về máy hoặc chọn ảnh khác.');
+            }
+
+            const aspectRatio = this.customImageAspectRatio || '1:1';
+            const instruction = [
+                `Tạo ĐÚNG 1 hình ảnh chất lượng cao dựa trên ${refParts.length} ảnh tham chiếu đính kèm theo yêu cầu tùy chỉnh của người dùng dưới đây.`,
+                '',
+                'YÊU CẦU TÙY CHỈNH (CUSTOM PROMPT):',
+                promptInput,
+                '',
+                'ẢNH THAM CHIẾU ĐÍNH KÈM:',
+                ...refLabels,
+                '',
+                'QUY TẮC BẮT BUỘC:',
+                `- Tỉ lệ khung hình bắt buộc: ${aspectRatio}.`,
+                '- Tận dụng chính xác đặc điểm chủ thể, sản phẩm, màu sắc hoặc phong cách từ các ảnh tham chiếu phù hợp với yêu cầu của người dùng.',
+                '- Xuất hình ảnh sắc nét, tự nhiên, không chèn watermark hoặc chữ vô nghĩa.',
+            ].join('\n');
+
+            const imgRes = await this._genaiService.generateContent({
+                model: 'gemini-3.1-flash-image-preview',
+                contents: [
+                    {
+                        role: 'user',
+                        parts: [{ text: instruction }, ...refParts],
+                    },
+                ],
+                config: {
+                    aspectRatio,
+                    responseModalities: ['IMAGE'],
+                    imageConfig: {
+                        aspectRatio,
+                        imageSize: '1K',
+                    },
+                } as any,
+            });
+
+            const extracted = await this._extractGeneratedImageFromResponse(imgRes);
+            if (!extracted || !extracted.base64) {
+                throw new Error('AI không trả về dữ liệu hình ảnh hợp lệ. Hãy kiểm tra lại cấu hình Model tạo ảnh trong Cài đặt.');
+            }
+
+            const ext =
+                extracted.mimeType.includes('jpeg') || extracted.mimeType.includes('jpg')
+                    ? 'jpg'
+                    : (extracted.mimeType.includes('webp') ? 'webp' : 'png');
+            const fileName = `fb_ai_${Date.now()}_${Math.random().toString(36).slice(2, 6)}.${ext}`;
+            let finalUrl = `data:${extracted.mimeType};base64,${extracted.base64}`;
+
+            const electronApi = (window as any)?.electron;
+            if (electronApi?.invoke) {
+                try {
+                    const saveRes = await electronApi.invoke('save-base64', {
+                        base64: extracted.base64,
+                        fileName,
+                        customDataSubDir: 'facebook',
+                    });
+                    if (saveRes?.success && saveRes?.fileName) {
+                        finalUrl = `http://localhost:${this.localMediaPort}/data/facebook/${saveRes.fileName}`;
+                    }
+                } catch (saveErr) {
+                    console.warn('[Trend AI Image] Không thể lưu ảnh AI xuống đĩa cục bộ:', saveErr);
+                }
+            }
+
+            const currentImages: string[] = Array.isArray(this.preview?.images) ? this.preview.images : [];
+            const nextImages = [finalUrl, ...currentImages];
+            this.preview = {
+                ...this.preview,
+                images: nextImages,
+            };
+            if (this.currentPreviewSourceRow) {
+                this.currentPreviewSourceRow.images = nextImages;
+            }
+            this.generatedPreviewImages.add(finalUrl);
+            this.lastGeneratedAiImageUrl = finalUrl;
+            this.toastr.success(`Đã tạo ảnh AI mới từ ${refParts.length} ảnh đã chọn và thêm vào bài viết.`);
+        } catch (err: any) {
+            console.error('[Trend AI Image] Lỗi tạo ảnh từ các ảnh đã chọn:', err);
+            this.aiImageGenError = err?.message || String(err || 'Không thể tạo hình ảnh bằng AI.');
+            this.toastr.error('Lỗi tạo ảnh AI: ' + this.aiImageGenError);
+        } finally {
+            this.isGeneratingAiImage = false;
+            this.cd.markForCheck();
+        }
     }
 
     restoreOriginalPreviewText(): void {
@@ -1346,7 +1790,9 @@ export class AIFacePostComponent
                     res.uploadedCount > 0
                         ? (res.mediaKind === 'video' ? 'đã tải lên 1 video MP4' : `đã tải lên ${res.uploadedCount} hình ảnh`)
                         : 'không có tệp media đính kèm';
-                const captionNote = res.pastedCaption ? ' và điền sẵn nội dung' : '';
+                const captionNote = caption
+                    ? (res.pastedCaption ? ' và đã điền sẵn nội dung' : ' (đã copy sẵn nội dung vào clipboard)')
+                    : '';
                 this.toastr.success(`Đã mở Facebook, ${mediaNote}${captionNote}. Hãy kiểm tra rồi bấm Đăng!`);
             } else if (res && res.needLogin) {
                 this.toastr.warning(res.error);
@@ -1419,7 +1865,11 @@ export class AIFacePostComponent
             });
     }
 
-    downloadImage(url: string) {
+    downloadImage(url: string, event?: Event) {
+        if (event) {
+            event.preventDefault();
+            event.stopPropagation();
+        }
         this.http.get(url, { responseType: 'blob' }).subscribe(
             (blob) => {
                 // Create a link element
@@ -1476,7 +1926,8 @@ export class AIFacePostComponent
         private _fuseConfirmationService: FuseConfirmationService,
         private _router: Router,
         private titleService: Title,
-        private _genaiService: GenaiService
+        private _genaiService: GenaiService,
+        private _matDialog: MatDialog
     ) {
         this.titleService.setTitle(
             `lấy post từ nhóm facebook | ai.type - công cụ tạo content`,
@@ -1635,6 +2086,10 @@ export class AIFacePostComponent
      * On destroy
      */
     ngOnDestroy(): void {
+        if (this.generateImageDialogRef) {
+            this.generateImageDialogRef.close();
+            this.generateImageDialogRef = null;
+        }
         if (this.unsubscribeLog) this.unsubscribeLog();
         if (this.unsubscribeRes) this.unsubscribeRes();
 

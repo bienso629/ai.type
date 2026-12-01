@@ -365,6 +365,8 @@ export class NodeEditorComponent
                 'Mô tả chi tiết bằng tiếng Anh (ánh sáng, phong cách, camera...).';
         } else if (
             m.includes('video') ||
+            m.includes('magi-2') ||
+            m.includes('magi2') ||
             m.includes('seedance') ||
             m.includes('sora') ||
             m.includes('runway') ||
@@ -474,6 +476,8 @@ export class NodeEditorComponent
                                 lower.includes('hailuo') ||
                                 lower.includes('happyhorse') ||
                                 lower.includes('seedance') ||
+                                lower.includes('magi-2') ||
+                                lower.includes('magi2') ||
                                 lower.includes('wan2') ||
                                 lower.includes('wan3');
 
@@ -515,6 +519,8 @@ export class NodeEditorComponent
                             lower.includes('sora') ||
                             lower.includes('pika') ||
                             lower.includes('seedance') ||
+                            lower.includes('magi-2') ||
+                            lower.includes('magi2') ||
                             lower.includes('luma')
                         ) {
                             videoList.push(m);
@@ -2428,7 +2434,9 @@ export class NodeEditorComponent
                     lowerModel.includes('veo') ||
                     lowerModel.includes('hunyuan') ||
                     lowerModel.includes('doubao') ||
-                    lowerModel.includes('seedance')
+                    lowerModel.includes('seedance') ||
+                    lowerModel.includes('magi-2') ||
+                    lowerModel.includes('magi2')
                 ) {
                     targetModality = 'VIDEO';
                 } else if (
@@ -2994,9 +3002,9 @@ export class NodeEditorComponent
                             }
                             const effectiveSceneModel =
                                 isSceneAvatarActive &&
-                                !currentModel
-                                    .toLowerCase()
-                                    .includes('seedance-2')
+                                !currentModel.toLowerCase().includes('seedance-2') &&
+                                !currentModel.toLowerCase().includes('magi-2') &&
+                                !currentModel.toLowerCase().includes('magi2')
                                     ? 'doubao-seedance-2-5-260628-global'
                                     : currentModel;
                             const nodeRatio =
@@ -4098,7 +4106,10 @@ export class NodeEditorComponent
                 lower.includes('wan3') ||
                 lower.includes('vidu') ||
                 lower.includes('happyhorse') ||
-                lower.includes('hailuo')
+                lower.includes('hailuo') ||
+                lower.includes('seedance') ||
+                lower.includes('magi-2') ||
+                lower.includes('magi2')
             ) {
                 videoModels.push(m);
             } else if (
@@ -4622,7 +4633,7 @@ export class NodeEditorComponent
 
     private ensureSeedanceAvatarModelSelected() {
         const cur = String(this.selectedVideoModel || '').toLowerCase();
-        if (!cur.includes('seedance-2')) {
+        if (!cur.includes('seedance-2') && !cur.includes('magi-2') && !cur.includes('magi2')) {
             const preferred =
                 this.availableModels.find(
                     (m) => m.toLowerCase() === 'doubao-seedance-2-5-260628-global',

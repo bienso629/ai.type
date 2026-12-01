@@ -7863,9 +7863,9 @@ export class VideoTimelineDialogComponent
                     }
                     if (
                         avatarAudios.length > 0 &&
-                        !String(modelName || '')
-                            .toLowerCase()
-                            .includes('seedance-2')
+                        !String(modelName || '').toLowerCase().includes('seedance-2') &&
+                        !String(modelName || '').toLowerCase().includes('magi-2') &&
+                        !String(modelName || '').toLowerCase().includes('magi2')
                     ) {
                         modelName = 'doubao-seedance-2-5-260628-global';
                     }

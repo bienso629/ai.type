@@ -1,9 +1,29 @@
 // Dùng chung cho cả cấu hình Video và Image
+export type VideoModelPayloadFormat =
+    | 'magi_2'
+    | 'doubao_sdk'
+    | 'wan_sdk'
+    | 'minimax_h3_max'
+    | 'minimax_h3'
+    | 'happyhorse_sdk'
+    | 'vidu_sdk'
+    | 'kling_v4'
+    | 'kling_v3_omni'
+    | 'kling_v3'
+    | 'kling_v3_motion'
+    | 'google_sdk'
+    | 'pixverse_sdk'
+    | 'grok_video'
+    | 'nested_input'
+    | 'flat'
+    | 'minimal_nested'
+    | 'minimal_flat';
+
 export interface VideoModelConfig {
-    payloadFormat: 'nested_input' | 'flat' | 'google_sdk' | 'minimal_nested' | 'minimal_flat' | 'kling_v3' | 'kling_v3_omni' | 'kling_v3_motion' | 'doubao_sdk' | 'pixverse_sdk';
+    payloadFormat: VideoModelPayloadFormat;
     promptKey: string;
-    imageKey?: string;         // e.g., 'image_url', 'first_frame_image', 'image'
-    endImageKey?: string;      // e.g., 'last_frame_image', 'image_end', 'end_image_url'
+    imageKey?: string;         // e.g., 'image_url', 'first_frame_image', 'first_frame_url', 'image'
+    endImageKey?: string;      // e.g., 'last_frame_image', 'last_frame_url', 'image_end', 'end_image_url'
     useDataUri: boolean;       // true if 'data:image/png;base64,...' is required
     defaultDuration?: number;  // Only applicable for video models
     // Có thể cấu hình thêm các tham số tĩnh khác
@@ -14,6 +34,23 @@ export const MODELVERSE_CONFIGS: Record<string, VideoModelConfig> = {
     // ----------------------
     // VIDEO MODELS
     // ----------------------
+    // Magi-2 (AstraFlow / ModelVerse OpenAPI 3.1.0)
+    'magi-2': {
+        payloadFormat: 'magi_2',
+        promptKey: 'prompt',
+        imageKey: 'first_frame_url',
+        endImageKey: 'last_frame_url',
+        useDataUri: false,
+        defaultDuration: 5
+    },
+    'magi2': {
+        payloadFormat: 'magi_2',
+        promptKey: 'prompt',
+        imageKey: 'first_frame_url',
+        endImageKey: 'last_frame_url',
+        useDataUri: false,
+        defaultDuration: 5
+    },
     'pixverse': {
         payloadFormat: 'pixverse_sdk',
         promptKey: 'prompt',
@@ -28,7 +65,15 @@ export const MODELVERSE_CONFIGS: Record<string, VideoModelConfig> = {
         useDataUri: false,
         defaultDuration: 5
     },
-    // Kling Series (Kling-v3, Kling-O3, Kling-v3-Motion-Control)
+    // Kling Series (Kling-v4, Kling-v3, Kling-O3, Kling-v3-Motion-Control)
+    'kling-v4': {
+        payloadFormat: 'kling_v4',
+        promptKey: 'prompt',
+        imageKey: 'first_frame_url',
+        endImageKey: 'last_frame_url',
+        useDataUri: false,
+        defaultDuration: 5
+    },
     'kling-v3-motion-control': {
         payloadFormat: 'kling_v3_motion',
         promptKey: 'prompt',
@@ -59,22 +104,39 @@ export const MODELVERSE_CONFIGS: Record<string, VideoModelConfig> = {
         useDataUri: false,           
         defaultDuration: 5
     },
-    // Vidu Series
+    // Vidu Series (ViduQ3 / ViduQ2)
     'vidu': {
-        payloadFormat: 'nested_input',
+        payloadFormat: 'vidu_sdk',
         promptKey: 'prompt',
-        imageKey: 'image_url',
-        useDataUri: true,
+        imageKey: 'first_frame_url',
+        endImageKey: 'last_frame_url',
+        useDataUri: false,
         defaultDuration: 5
     },
-    // Wan Series (Wan2.1, Wan2.5, Wan2.6, Wan2.7)
+    // Wan Series (Wan3.0, Wan2.7, Wan2.6, Wan2.5, Wan2.2)
     'wan': {
-        payloadFormat: 'nested_input',
+        payloadFormat: 'wan_sdk',
         promptKey: 'prompt',
-        imageKey: 'image',
-        endImageKey: 'image_end',
-        useDataUri: true,
+        imageKey: 'img_url',
+        endImageKey: 'last_frame_url',
+        useDataUri: false,
         defaultDuration: 5
+    },
+    // HappyHorse Series (1.0 / 1.1 I2V, T2V, R2V)
+    'happyhorse': {
+        payloadFormat: 'happyhorse_sdk',
+        promptKey: 'prompt',
+        imageKey: 'img_url',
+        useDataUri: false,
+        defaultDuration: 5
+    },
+    // X.AI Grok Imagine Video
+    'grok-imagine-video': {
+        payloadFormat: 'grok_video',
+        promptKey: 'prompt',
+        imageKey: 'img_url',
+        useDataUri: false,
+        defaultDuration: 8
     },
     // Veo Series (Google Veo)
     'veo': {
@@ -92,7 +154,37 @@ export const MODELVERSE_CONFIGS: Record<string, VideoModelConfig> = {
         useDataUri: true,
         defaultDuration: 5
     },
-    // MiniMax Series (Hailuo)
+    // MiniMax-H3-Max (tách riêng: chỉ hỗ trợ text + image_url, resolution 480P/768P, duration 4..15s)
+    'minimax-h3-max': {
+        payloadFormat: 'minimax_h3_max',
+        promptKey: 'prompt',
+        imageKey: 'image_url',
+        useDataUri: false,
+        defaultDuration: 5
+    },
+    'mixmax-h3-max': {
+        payloadFormat: 'minimax_h3_max',
+        promptKey: 'prompt',
+        imageKey: 'image_url',
+        useDataUri: false,
+        defaultDuration: 5
+    },
+    // MiniMax-H3 Multimodal Video Series (MiniMax-H3, minimax-h3-lite)
+    'minimax-h3': {
+        payloadFormat: 'minimax_h3',
+        promptKey: 'prompt',
+        imageKey: 'image_url',
+        useDataUri: false,
+        defaultDuration: 5
+    },
+    'mixmax-h3': {
+        payloadFormat: 'minimax_h3',
+        promptKey: 'prompt',
+        imageKey: 'image_url',
+        useDataUri: false,
+        defaultDuration: 5
+    },
+    // MiniMax Legacy Series (Hailuo)
     'minimax': {
         payloadFormat: 'nested_input',
         promptKey: 'prompt',
@@ -169,7 +261,10 @@ export const MODELVERSE_CONFIGS: Record<string, VideoModelConfig> = {
  */
 export function getModelverseConfig(modelName: string): VideoModelConfig | undefined {
     if (!modelName) return undefined;
-    const lowerName = modelName.toLowerCase();
+    if (isMagi2Model(modelName)) {
+        return MODELVERSE_CONFIGS['magi-2'];
+    }
+    const lowerName = modelName.trim().toLowerCase();
     
     // Tìm prefix trùng khớp trong danh sách config
     for (const prefix of Object.keys(MODELVERSE_CONFIGS)) {
@@ -179,6 +274,65 @@ export function getModelverseConfig(modelName: string): VideoModelConfig | undef
     }
     
     return undefined;
+}
+
+export function isMagi2Model(modelName?: string | null): boolean {
+    const lower = String(modelName || '').trim().toLowerCase();
+    if (!lower || lower.includes('magistral') || lower.includes('imagine')) {
+        return false;
+    }
+    return lower === 'magi' || /(?:^|[\/_-])magi[\s_-]*2(?:$|[\/._-])/i.test(lower) || /magi[\s_-]*2/i.test(lower);
+}
+
+export function isSeedanceV2PlusModel(modelName?: string | null): boolean {
+    const lower = String(modelName || '').trim().toLowerCase();
+    return lower.includes('seedance-2') || lower.includes('seedance2');
+}
+
+export function supportsMultimodalAudioVideo(modelName?: string | null): boolean {
+    const lower = String(modelName || '').trim().toLowerCase();
+    const isMiniMaxH3Audio =
+        (lower.includes('minimax-h3') || lower.includes('mixmax-h3')) && !lower.includes('h3-max');
+    return isSeedanceV2PlusModel(lower) || isMagi2Model(lower) || isMiniMaxH3Audio;
+}
+
+export function supportsMultimodalRefVideo(modelName?: string | null): boolean {
+    const lower = String(modelName || '').trim().toLowerCase();
+    const isMiniMaxH3RefVid =
+        (lower.includes('minimax-h3') || lower.includes('mixmax-h3')) && !lower.includes('h3-max');
+    return (
+        isSeedanceV2PlusModel(lower) ||
+        isMagi2Model(lower) ||
+        isMiniMaxH3RefVid ||
+        lower.includes('r2v') ||
+        lower.includes('v2v')
+    );
+}
+
+export function getMaxVideoClipDurationSec(modelName?: string | null): number {
+    const lower = String(modelName || '').trim().toLowerCase();
+    if (isMagi2Model(lower)) {
+        return 30;
+    }
+    if (lower.includes('minimax-h3-lite') || lower.includes('mixmax-h3-lite')) {
+        return 30;
+    }
+    if (lower.includes('minimax-h3') || lower.includes('mixmax-h3')) {
+        return 15;
+    }
+    if (lower.includes('seedance-2-5') || lower.includes('seedance-2.5') || lower.includes('seedance2.5')) {
+        return 30;
+    }
+    if (isSeedanceV2PlusModel(lower)) {
+        return 15;
+    }
+    if (lower.includes('seedance-1-5') || lower.includes('seedance-1.5')) {
+        return 12;
+    }
+    if (lower.includes('veo')) {
+        return 8;
+    }
+    return 10;
 }
 
 // ==========================================

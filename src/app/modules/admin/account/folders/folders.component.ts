@@ -2446,7 +2446,24 @@ Trả về duy nhất 1 đối tượng JSON hợp lệ (không bọc markdown c
                 finalPrompt = `Sử dụng chính xác sản phẩm/chủ thể từ ảnh tham chiếu (${refTags}) làm trung tâm video.\n${finalPrompt}`;
             }
 
-            const outMeta: { url?: string | null; duration?: number } = {};
+            const refreshUiNow = () => {
+                this._cdr.markForCheck();
+                try {
+                    this._cdr.detectChanges();
+                } catch { /* ignore if view detached */ }
+            };
+
+            const outMeta: {
+                url?: string | null;
+                duration?: number;
+                onStatus?: (message: string, phase?: 'submitting' | 'polling' | 'downloading') => void;
+            } = {
+                onStatus: (message: string) => {
+                    if (this._videoGenAborted) return;
+                    job.videoStatusText = message;
+                    refreshUiNow();
+                }
+            };
             const rawResult = await this._genaiService.generateVideoUModelverse(
                 finalPrompt,
                 aspectRatio,
@@ -2465,28 +2482,16 @@ Trả về duy nhất 1 đối tượng JSON hợp lệ (không bọc markdown c
                 if (rawResult.startsWith('data:')) {
                     pureBase64 = rawResult.split(',')[1] || '';
                 } else if (/^https?:\/\//i.test(rawResult.trim())) {
-                    const resp = await fetch(rawResult.trim());
-                    if (!resp.ok) throw new Error(`Không tải được video kết quả (HTTP ${resp.status}).`);
-                    const buf = await resp.arrayBuffer();
-                    const bytes = new Uint8Array(buf);
-                    let bin = '';
-                    for (let i = 0; i < bytes.length; i += 8192) {
-                        bin += String.fromCharCode(...bytes.subarray(i, i + 8192));
-                    }
-                    pureBase64 = btoa(bin);
+                    job.videoStatusText = 'AI đã tạo xong! Đang tải tệp video về máy...';
+                    refreshUiNow();
+                    pureBase64 = await this._genaiService.downloadVideoAsBase64(rawResult.trim());
                 } else {
                     pureBase64 = rawResult.trim();
                 }
             } else if (outMeta.url && /^https?:\/\//i.test(outMeta.url)) {
-                const resp = await fetch(outMeta.url);
-                if (!resp.ok) throw new Error(`Không tải được video kết quả (HTTP ${resp.status}).`);
-                const buf = await resp.arrayBuffer();
-                const bytes = new Uint8Array(buf);
-                let bin = '';
-                for (let i = 0; i < bytes.length; i += 8192) {
-                    bin += String.fromCharCode(...bytes.subarray(i, i + 8192));
-                }
-                pureBase64 = btoa(bin);
+                job.videoStatusText = 'AI đã tạo xong! Đang tải tệp video về máy...';
+                refreshUiNow();
+                pureBase64 = await this._genaiService.downloadVideoAsBase64(outMeta.url);
             }
 
             if (!pureBase64) {
@@ -2494,6 +2499,8 @@ Trả về duy nhất 1 đối tượng JSON hợp lệ (không bọc markdown c
             }
 
             // Lưu video .mp4 vào cùng thư mục
+            job.videoStatusText = 'Đang lưu tệp video vào thư mục...';
+            refreshUiNow();
             const sep = (job.path || '').includes('\\') ? '\\' : '/';
             const cleanBase = (job.path || '').replace(/[/\\]+$/, '');
             const fileName = `video_${this._slugifyFilePart(job.name)}_${Date.now()}.mp4`;
@@ -2514,7 +2521,7 @@ Trả về duy nhất 1 đối tượng JSON hợp lệ (không bọc markdown c
             job.videoPreviewSafeUrl = this._sanitizer.bypassSecurityTrustUrl(mediaUrl);
             job.videoStatus = 'done';
             job.videoStatusText = `Đã tạo xong: ${fileName}`;
-            this._cdr.markForCheck();
+            refreshUiNow();
 
             // Làm mới cây thư mục & bảng danh sách để thấy ngay video vừa tạo
             const matchedNode = this._findNodeByPath(this.treeRoots, job.path);
@@ -2526,12 +2533,13 @@ Trả về duy nhất 1 đối tượng JSON hợp lệ (không bọc markdown c
                 this.currentDirItems = this.selectedNode.children || [];
                 void this._hydrateChildDirectoryVideoStats(this.selectedNode, true);
             }
-            this._cdr.markForCheck();
+            refreshUiNow();
         } catch (err: any) {
             job.videoStatus = 'error';
             job.videoError = err?.message || String(err || 'Lỗi tạo video');
             job.videoStatusText = 'Tạo video thất bại';
             this._cdr.markForCheck();
+            try { this._cdr.detectChanges(); } catch { /* ignore */ }
         }
     }
 

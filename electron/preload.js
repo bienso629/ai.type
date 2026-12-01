@@ -31,7 +31,7 @@ const ALLOWED_INVOKE_CHANNELS = new Set([
     'delete-local-shopee-offer', 'delete-local-task', 'delete-local-tiktok-offer', 'delete-project', 'designs:delete', 'designs:duplicate', 'designs:get',
     'designs:list', 'designs:patch-video', 'designs:rename', 'designs:save', 'designs:save-thumbnail',
     'desktop-capturer-get-sources', 'detect-video-scenes-and-frames', 'download-facebook-video-local', 'download-image',
-    'download-rvc-models', 'download-single-video-temp', 'download-temp-pdf', 'download-video',
+    'download-rvc-models', 'download-single-video-temp', 'download-temp-pdf', 'download-url-base64', 'download-video',
     'ensure-playable-video', 'exchange-colab-code', 'export-gsc-image', 'export-gsc-pdf',
     'export-local-article-dialog', 'export-project', 'export-subtitles', 'exports:convert-webm-to-mp4',
     'exports:open-folder', 'exports:save-ai-video', 'exports:save-frame', 'exports:save-video', 'exports:trim-mp4',
@@ -94,7 +94,7 @@ const ALLOWED_ON_CHANNELS = new Set([
     'dreamina:start', 'dreamina:stop', 'faiss-sync-progress', 'force-renewal', 'google-auth-synced',
     'livestream:closed', 'livestream:command', 'livestream:state',
     'mocap:progress', 'pdf-analysis-progress', 'secondary-data', 'send-email-progress',
-    'stt-caption', 'stt-message', 'tools-log', 'tools-response', 'wan-animate:progress', 'webview-audio-chunk',
+    'stt-caption', 'stt-message', 'tools-log', 'tools-response', 'video-download-progress', 'wan-animate:progress', 'webview-audio-chunk',
     'webview-download-complete', 'zalo-plugin:notify'
 ]);
 
