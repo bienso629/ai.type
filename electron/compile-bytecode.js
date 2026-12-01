@@ -46,7 +46,8 @@ const MAIN_MODULES = [
     'database.js',
     'opera-codec.js',
     'edge-tts-v2.js',
-    'extract_frame.js'
+    'extract_frame.js',
+    'gdrive-updater.js'
 ];
 
 const MIME_MAP = {

@@ -231,6 +231,15 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
+      - name: Sync Windows Store AppX to Google Drive
+        env:
+          GDRIVE_FOLDER_ID: ${{ secrets.GDRIVE_FOLDER_ID || '1p228LR7CLBpATu2ZuaG4_qHxQpmP_vvr' }}
+          GDRIVE_CLIENT_ID: ${{ secrets.GDRIVE_CLIENT_ID }}
+          GDRIVE_CLIENT_SECRET: ${{ secrets.GDRIVE_CLIENT_SECRET }}
+          GDRIVE_REFRESH_TOKEN: ${{ secrets.GDRIVE_REFRESH_TOKEN }}
+          GDRIVE_SERVICE_ACCOUNT_JSON: ${{ secrets.GDRIVE_SERVICE_ACCOUNT_JSON }}
+        run: node .github/scripts/upload-to-gdrive.mjs --platform win-store --dir electron/dist-store --files .appx
+
       - name: Upload npm debug logs on failure
         if: failure()
         uses: actions/upload-artifact@v4
