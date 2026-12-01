@@ -653,6 +653,37 @@ function findMacAppBundlePath(execPath) {
     return null;
 }
 
+function resolveMacTargetAppPath(runningAppBundlePath, extractedAppBundlePath) {
+    const bundleName = path.basename(extractedAppBundlePath || runningAppBundlePath || 'AI.Type.app');
+    const normRunning = String(runningAppBundlePath || '');
+    // Nếu người dùng chạy trực tiếp từ DMG (/Volumes/...) hoặc bị macOS Gatekeeper App Translocation
+    // (đường dẫn chỉ đọc /private/var/folders/.../AppTranslocation/...), bắt buộc cài vào /Applications/<App>.app
+    if (/\/AppTranslocation\//i.test(normRunning) || /^\/Volumes\//i.test(normRunning)) {
+        return path.join('/Applications', bundleName);
+    }
+    return normRunning;
+}
+
+function readMacBundleShortVersion(appBundlePath) {
+    try {
+        const plistPath = path.join(appBundlePath, 'Contents', 'Info.plist');
+        if (!fs.existsSync(plistPath)) return null;
+        const content = fs.readFileSync(plistPath, 'utf8');
+        const m = content.match(/<key>CFBundleShortVersionString<\/key>\s*<string>([^<]+)<\/string>/i);
+        if (m && m[1]) return m[1].trim();
+    } catch (_) {}
+    if (process.platform === 'darwin') {
+        try {
+            const plistPath = path.join(appBundlePath, 'Contents', 'Info.plist');
+            const res = spawnSync('/usr/bin/plutil', ['-extract', 'CFBundleShortVersionString', 'raw', plistPath], {
+                encoding: 'utf8',
+            });
+            if (res.status === 0 && res.stdout) return res.stdout.trim();
+        } catch (_) {}
+    }
+    return null;
+}
+
 function createGoogleDriveUpdater({
     app,
     getCurrentVersion,
@@ -990,7 +1021,8 @@ function createGoogleDriveUpdater({
                 throw new Error(`Không xác định được gói .app hiện tại từ ${execPath}.`);
             }
             const ext = path.extname(downloadedPath).toLowerCase();
-            const stageDir = path.join(tempDir, `stage-mac-${Date.now()}`);
+            const ts = Date.now();
+            const stageDir = path.join(tempDir, `stage-mac-${ts}`);
             fs.mkdirSync(stageDir, { recursive: true });
 
             if (ext === '.zip') {
@@ -999,7 +1031,7 @@ function createGoogleDriveUpdater({
                     throw new Error(`Không thể giải nén bộ cài macOS: ${unzipRes.stderr || unzipRes.status}`);
                 }
             } else if (ext === '.dmg') {
-                const mountDir = path.join(tempDir, `dmg-mnt-${Date.now()}`);
+                const mountDir = path.join(tempDir, `dmg-mnt-${ts}`);
                 fs.mkdirSync(mountDir, { recursive: true });
                 const attachRes = spawnSync(
                     'hdiutil',
@@ -1048,35 +1080,206 @@ function createGoogleDriveUpdater({
                 throw new Error('Không tìm thấy tệp ứng dụng .app hợp lệ sau khi giải nén.');
             }
 
-            const shPath = path.join(tempDir, `apply-update-${Date.now()}.sh`);
+            const extractedVersion = readMacBundleShortVersion(extractedAppPath) || '';
+            const expectedVersion =
+                extractedVersion ||
+                currentState.remoteVersion ||
+                extractVersionFromName(path.basename(downloadedPath)) ||
+                '';
+            const targetAppPath = resolveMacTargetAppPath(appBundlePath, extractedAppPath);
+
+            // Gỡ sẵn quarantine trên gói vừa giải nén
+            try {
+                spawnSync('xattr', ['-dr', 'com.apple.quarantine', extractedAppPath], { encoding: 'utf8' });
+            } catch (_) {}
+
+            let logFilePath = path.join(tempDir, 'auto-update-mac.log');
+            try {
+                const logsDir = app.getPath('logs');
+                if (logsDir) {
+                    fs.mkdirSync(logsDir, { recursive: true });
+                    logFilePath = path.join(logsDir, 'auto-update.log');
+                }
+            } catch (_) {}
+
+            writeLog(
+                `[AutoUpdate][macOS] running=${appBundlePath} target=${targetAppPath} extracted=${extractedAppPath} expectedVer=${expectedVersion} log=${logFilePath}`
+            );
+
+            const rootShPath = path.join(tempDir, `apply-update-root-${ts}.sh`);
+            const rootShContent = `#!/bin/bash
+set -u
+TARGET_APP=${shSingleQuote(targetAppPath)}
+NEW_APP=${shSingleQuote(extractedAppPath)}
+EXPECTED_VER=${shSingleQuote(expectedVersion)}
+ORIG_OWNER="\${1:-}"
+TARGET_PARENT="$(dirname "$TARGET_APP")"
+STAGE_SIBLING="\${TARGET_APP}.new_update"
+BAK_APP="\${TARGET_APP}.old_update"
+
+mkdir -p "$TARGET_PARENT" || exit 1
+rm -rf "$STAGE_SIBLING" "$BAK_APP" 2>/dev/null || true
+ditto "$NEW_APP" "$STAGE_SIBLING" || { rm -rf "$STAGE_SIBLING" 2>/dev/null || true; exit 2; }
+
+if [ -e "$TARGET_APP" ]; then
+  mv "$TARGET_APP" "$BAK_APP" || { rm -rf "$STAGE_SIBLING" 2>/dev/null || true; exit 3; }
+fi
+
+if ! mv "$STAGE_SIBLING" "$TARGET_APP"; then
+  if [ ! -e "$TARGET_APP" ] && [ -e "$BAK_APP" ]; then
+    mv "$BAK_APP" "$TARGET_APP" 2>/dev/null || true
+  fi
+  rm -rf "$STAGE_SIBLING" 2>/dev/null || true
+  exit 4
+fi
+
+if [ -n "$ORIG_OWNER" ]; then
+  chown -R "$ORIG_OWNER" "$TARGET_APP" 2>/dev/null || true
+fi
+xattr -dr com.apple.quarantine "$TARGET_APP" 2>/dev/null || true
+xattr -dr com.apple.provenance "$TARGET_APP" 2>/dev/null || true
+rm -rf "$BAK_APP" 2>/dev/null || true
+
+if [ -n "$EXPECTED_VER" ]; then
+  ACTUAL_VER="$(/usr/bin/plutil -extract CFBundleShortVersionString raw "$TARGET_APP/Contents/Info.plist" 2>/dev/null || true)"
+  if [ "$ACTUAL_VER" != "$EXPECTED_VER" ]; then
+    echo "[AutoUpdate][root] Version mismatch after replace: actual='$ACTUAL_VER' expected='$EXPECTED_VER'" >&2
+    exit 5
+  fi
+fi
+exit 0
+`;
+            fs.writeFileSync(rootShPath, rootShContent, { mode: 0o755 });
+
+            const shPath = path.join(tempDir, `apply-update-${ts}.sh`);
             const shContent = `#!/bin/bash
 set -u
 PID=${pid}
-OLD_APP=${shSingleQuote(appBundlePath)}
+RUNNING_APP=${shSingleQuote(appBundlePath)}
+TARGET_APP=${shSingleQuote(targetAppPath)}
 NEW_APP=${shSingleQuote(extractedAppPath)}
 STAGE_DIR=${shSingleQuote(stageDir)}
 ARCHIVE=${shSingleQuote(downloadedPath)}
-BAK_APP="\${OLD_APP}.old_update"
+ROOT_SH=${shSingleQuote(rootShPath)}
+EXPECTED_VER=${shSingleQuote(expectedVersion)}
+LOG_FILE=${shSingleQuote(logFilePath)}
+TARGET_PARENT="$(dirname "$TARGET_APP")"
+STAGE_SIBLING="\${TARGET_APP}.new_update"
+BAK_APP="\${TARGET_APP}.old_update"
 
-for i in $(seq 1 60); do
+exec >>"$LOG_FILE" 2>&1
+echo "========================================"
+echo "[AutoUpdate] $(date -u '+%Y-%m-%dT%H:%M:%SZ') Start macOS update"
+echo "[AutoUpdate] PID=$PID RUNNING_APP=$RUNNING_APP TARGET_APP=$TARGET_APP EXPECTED_VER=$EXPECTED_VER"
+
+# 1. Đợi tiến trình chính và các Helper của bản cũ thoát hoàn toàn
+for i in $(seq 1 40); do
   if ! kill -0 "$PID" 2>/dev/null; then break; fi
   sleep 0.5
 done
-
-replace_app() {
-  rm -rf "$BAK_APP"
-  mv "$OLD_APP" "$BAK_APP" && mv "$NEW_APP" "$OLD_APP" && rm -rf "$BAK_APP"
-}
-
-if ! replace_app 2>/dev/null; then
-  # Khôi phục nếu dở dang rồi yêu cầu quyền quản trị macOS khi ghi đè trong /Applications
-  if [ ! -e "$OLD_APP" ] && [ -e "$BAK_APP" ]; then mv "$BAK_APP" "$OLD_APP"; fi
-  /usr/bin/osascript -e "do shell script \\"rm -rf '$BAK_APP' && mv '$OLD_APP' '$BAK_APP' && mv '$NEW_APP' '$OLD_APP' && rm -rf '$BAK_APP' && xattr -dr com.apple.quarantine '$OLD_APP' 2>/dev/null || true\\" with administrator privileges"
+if kill -0 "$PID" 2>/dev/null; then
+  echo "[AutoUpdate] Main PID $PID still alive after 20s -> sending SIGTERM"
+  kill -TERM "$PID" 2>/dev/null || true
+  sleep 2
 fi
 
-xattr -dr com.apple.quarantine "$OLD_APP" 2>/dev/null || true
-rm -rf "$STAGE_DIR" "$ARCHIVE" "$0" 2>/dev/null || true
-open -n "$OLD_APP"
+# Đợi thêm ngắn cho các Electron Helper đóng hết file handle bên trong .app
+for i in $(seq 1 12); do
+  if ! pgrep -f "$RUNNING_APP/Contents/" >/dev/null 2>&1; then break; fi
+  if [ "$i" -eq 6 ]; then
+    pkill -TERM -f "$RUNNING_APP/Contents/" 2>/dev/null || true
+  fi
+  sleep 0.5
+done
+
+ORIG_OWNER="$(id -un):$(id -gn)"
+if [ -e "$TARGET_APP" ]; then
+  FOUND_OWNER="$(stat -f '%Su:%Sg' "$TARGET_APP" 2>/dev/null || true)"
+  if [ -n "$FOUND_OWNER" ] && [ "$FOUND_OWNER" != "root:wheel" ]; then
+    ORIG_OWNER="$FOUND_OWNER"
+  fi
+fi
+
+verify_installed_version() {
+  [ -f "$TARGET_APP/Contents/Info.plist" ] || return 1
+  local cur_ver
+  cur_ver="$(/usr/bin/plutil -extract CFBundleShortVersionString raw "$TARGET_APP/Contents/Info.plist" 2>/dev/null || true)"
+  echo "[AutoUpdate] Verify Info.plist: actual='$cur_ver' expected='$EXPECTED_VER'"
+  if [ -n "$EXPECTED_VER" ]; then
+    [ "$cur_ver" = "$EXPECTED_VER" ]
+    return $?
+  fi
+  return 0
+}
+
+do_atomic_replace() {
+  mkdir -p "$TARGET_PARENT" || return 1
+  rm -rf "$STAGE_SIBLING" "$BAK_APP" 2>/dev/null || true
+  ditto "$NEW_APP" "$STAGE_SIBLING" || { rm -rf "$STAGE_SIBLING" 2>/dev/null || true; return 1; }
+  if [ -e "$TARGET_APP" ]; then
+    mv "$TARGET_APP" "$BAK_APP" || { rm -rf "$STAGE_SIBLING" 2>/dev/null || true; return 1; }
+  fi
+  if ! mv "$STAGE_SIBLING" "$TARGET_APP"; then
+    if [ ! -e "$TARGET_APP" ] && [ -e "$BAK_APP" ]; then
+      mv "$BAK_APP" "$TARGET_APP" 2>/dev/null || true
+    fi
+    rm -rf "$STAGE_SIBLING" 2>/dev/null || true
+    return 1
+  fi
+  xattr -dr com.apple.quarantine "$TARGET_APP" 2>/dev/null || true
+  xattr -dr com.apple.provenance "$TARGET_APP" 2>/dev/null || true
+  rm -rf "$BAK_APP" 2>/dev/null || true
+  return 0
+}
+
+REPLACED=0
+if do_atomic_replace && verify_installed_version; then
+  echo "[AutoUpdate] Non-privileged atomic replace succeeded."
+  REPLACED=1
+else
+  echo "[AutoUpdate] Non-privileged replace failed (likely /Applications permission or macOS App Management TCC). Escalating via osascript..."
+  if [ ! -e "$TARGET_APP" ] && [ -e "$BAK_APP" ]; then
+    mv "$BAK_APP" "$TARGET_APP" 2>/dev/null || true
+  fi
+  rm -rf "$STAGE_SIBLING" 2>/dev/null || true
+
+  if /usr/bin/osascript - "$ROOT_SH" "$ORIG_OWNER" <<'APPLESCRIPT'
+on run argv
+  set scriptPath to item 1 of argv
+  set ownerArg to item 2 of argv
+  do shell script "/bin/bash " & quoted form of scriptPath & " " & quoted form of ownerArg with administrator privileges
+end run
+APPLESCRIPT
+  then
+    if verify_installed_version; then
+      echo "[AutoUpdate] Privileged atomic replace succeeded."
+      REPLACED=1
+    fi
+  else
+    echo "[AutoUpdate] osascript admin escalation failed or was cancelled."
+  fi
+fi
+
+if [ "$REPLACED" -eq 1 ]; then
+  /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$TARGET_APP" 2>/dev/null || true
+  touch "$TARGET_APP" 2>/dev/null || true
+  rm -rf "$STAGE_DIR" "$ARCHIVE" "$ROOT_SH" "$0" 2>/dev/null || true
+  echo "[AutoUpdate] Launching updated app: $TARGET_APP"
+  open -n "$TARGET_APP"
+else
+  echo "[AutoUpdate] FAILED to replace $TARGET_APP -> keeping extracted app at $NEW_APP for manual drag-and-drop."
+  rm -f "$ROOT_SH" "$0" 2>/dev/null || true
+  open -R "$NEW_APP" 2>/dev/null || true
+  open "/Applications" 2>/dev/null || true
+  /usr/bin/osascript - "$EXPECTED_VER" "$TARGET_APP" "$LOG_FILE" <<'APPLESCRIPT' >/dev/null 2>&1 || true
+on run argv
+  set verStr to item 1 of argv
+  set targetPath to item 2 of argv
+  set logPath to item 3 of argv
+  display dialog "macOS không cho phép tự động ghi đè ứng dụng tại " & targetPath & " (do quyền quản trị hoặc quyền Quản lý Ứng dụng của macOS)." & return & return & "Bản mới AI.Type " & verStr & " đã được giải nén sẵn trong Finder. Hãy kéo thả AI.Type.app vào thư mục Applications để hoàn tất cập nhật." & return & return & "Nhật ký lỗi: " & logPath buttons {"OK"} default button "OK" with title "Cập nhật AI.Type"
+end run
+APPLESCRIPT
+fi
 `;
             fs.writeFileSync(shPath, shContent, { mode: 0o755 });
             const child = spawn('/bin/bash', [shPath], { detached: true, stdio: 'ignore' });
@@ -1286,5 +1489,8 @@ module.exports = {
     scoreAssetForPlatform,
     listGoogleDriveFolder,
     resolveUpdateFromDrive,
+    findMacAppBundlePath,
+    resolveMacTargetAppPath,
+    readMacBundleShortVersion,
     createGoogleDriveUpdater,
 };
