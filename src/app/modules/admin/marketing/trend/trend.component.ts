@@ -1301,13 +1301,8 @@ export class AIFacePostComponent
         this.cd.markForCheck();
 
         try {
-            // 1. Tự động viết lại nội dung bằng AI nếu có văn bản và chưa viết lại trước đó
-            let caption = this.getPlainPreviewText();
-            if (caption && !this.isPreviewRewritten) {
-                this.shareStatusText = 'Đang viết lại AI...';
-                this.cd.markForCheck();
-                caption = await this.rewritePreviewWithAI(true);
-            }
+            // 1. Lấy nguyên nội dung hiện có trên preview để share thẳng lên Facebook
+            const caption = this.getPlainPreviewText();
 
             if (caption) {
                 try {
