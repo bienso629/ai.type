@@ -37,6 +37,7 @@ import { ToastrService } from 'ngx-toastr';
 import { DomSanitizer, SafeResourceUrl } from '@angular/platform-browser';
 import { ChangeDetectorRef } from '@angular/core';
 import { MultiAccountService } from 'app/_services/multi-account.service';
+import { AppUpdateService, AppUpdateState } from 'app/_services/app-update.service';
 import { AuthUtils } from 'app/core/auth/auth.utils';
 import { LicenseStateService } from 'app/core/auth/license-state.service';
 
@@ -229,6 +230,8 @@ export class ThinLayoutComponent
     fileName: string;
     isRecording: boolean = false;
     appVersion: string = '1.0.0';
+    appUpdateState: AppUpdateState | null = null;
+    isElectronEnv: boolean = false;
     activeInfo: any = {};
     isLicenseLocked: boolean = false;
     private _recordingStateListener: any;
@@ -368,6 +371,7 @@ export class ThinLayoutComponent
         private _userService: UserService,
         private _userClientService: UserClientService,
         private _licenseStateService: LicenseStateService,
+        public appUpdateService: AppUpdateService,
     ) {
         const activeInfo = this.multiAccountService.getItem('active_info');
         if (activeInfo && activeInfo != 'null' && activeInfo != 'undefined') {
@@ -388,9 +392,17 @@ export class ThinLayoutComponent
      */
     ngOnInit(): void {
         if ((window as any).electron) {
+            this.isElectronEnv = true;
             (window as any).electron.getAppVersion().then((v: string) => {
                 this.appVersion = v;
+                this._changeDetectorRef.markForCheck();
             });
+            this.appUpdateService.state$
+                .pipe(takeUntil(this._unsubscribeAll))
+                .subscribe((st) => {
+                    this.appUpdateState = st;
+                    this._changeDetectorRef.markForCheck();
+                });
         }
 
         // Subscribe to user changes

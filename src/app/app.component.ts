@@ -33,6 +33,10 @@ import {
     ShopeeOffersService,
     ShopeeOfferSyncState,
 } from './_services/shopee-offers.service';
+import {
+    AppUpdateService,
+    AppUpdateState,
+} from './_services/app-update.service';
 
 @Component({
     selector: 'app-root',
@@ -102,6 +106,8 @@ export class AppComponent implements OnInit, OnDestroy, AfterViewInit {
         lastFinishedMessage: '',
         error: '',
     };
+    appUpdateState: AppUpdateState | null = null;
+    isUpdateModalVisible = false;
     private readonly _onWebviewUrlChanged = (e: any) => {
         const nextUrl = e?.detail?.url;
         if (typeof nextUrl === 'string' && nextUrl) {
@@ -728,6 +734,7 @@ export class AppComponent implements OnInit, OnDestroy, AfterViewInit {
         private _userSettingsService: UserSettingsService,
         private _shopeeOffersService: ShopeeOffersService,
         private _licenseStateService: LicenseStateService,
+        public appUpdateService: AppUpdateService,
     ) {
         // Khôi phục tài khoản đang Active và chờ DB nạp xong trước khi đọc settings
         // [Fix 2026-11-10] loadActiveAccount là async (nạp IndexedDB mất vài trăm ms).
@@ -778,6 +785,20 @@ export class AppComponent implements OnInit, OnDestroy, AfterViewInit {
 
         // Khởi tạo font hệ thống
         this._fontService.initFontSystem();
+
+        // Lắng nghe trạng thái tự động cập nhật từ Google Drive
+        this.appUpdateService.state$
+            .pipe(takeUntil(this._unsubscribeAll))
+            .subscribe((state) => {
+                this.appUpdateState = state;
+                this.cdr.detectChanges();
+            });
+        this.appUpdateService.modalVisible$
+            .pipe(takeUntil(this._unsubscribeAll))
+            .subscribe((visible) => {
+                this.isUpdateModalVisible = visible;
+                this.cdr.detectChanges();
+            });
 
         // Xoá CSS variable gây lỗi co rút các Dialog của Angular Material (luôn set 100vw)
         document.documentElement.style.setProperty(

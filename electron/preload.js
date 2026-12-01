@@ -19,7 +19,7 @@ const ALLOWED_INVOKE_CHANNELS = new Set([
     'add-local-gologin-token', 'add-local-link', 'ads:keywordIdeas',
     'ai-agent:cancel-cli', 'ai-agent:clear-sessions', 'ai-agent:detect-clis', 'ai-agent:run-cli',
     'ai:fetch-html', 'analyze-video-local', 'animations:delete', 'animations:list', 'animations:update',
-    'animations:upload', 'app:check-for-updates', 'app:open-download-drive', 'apply-rvc',
+    'animations:upload', 'app:cancel-update', 'app:check-for-updates', 'app:get-update-state', 'app:install-update', 'app:open-download-drive', 'app:start-update', 'apply-rvc',
     'asset:read-glb', 'avatar:get', 'avatar:save', 'build-local-vector-index', 'cancel-pdf-analysis',
     'cancel-tts', 'capture-app', 'character:save', 'character:upload-glb', 'check-colab-gpu-status',
     'check-file-exists', 'check-local-file-exists', 'check-local-together', 'check-mineru-model',
@@ -90,7 +90,7 @@ const ALLOWED_INVOKE_CHANNELS = new Set([
 ]);
 
 const ALLOWED_ON_CHANNELS = new Set([
-    'ai-agent:cli-stream', 'download-single-video-progress', 'download-video-progress',
+    'ai-agent:cli-stream', 'app:update-status', 'download-single-video-progress', 'download-video-progress',
     'dreamina:start', 'dreamina:stop', 'faiss-sync-progress', 'force-renewal', 'google-auth-synced',
     'livestream:closed', 'livestream:command', 'livestream:state',
     'mocap:progress', 'pdf-analysis-progress', 'secondary-data', 'send-email-progress',
@@ -181,8 +181,18 @@ if (isInternalAppOrigin) contextBridge.exposeInMainWorld('electron', {
     overwriteFileBase64: (data) => ipcRenderer.invoke('overwrite-file-base64', data),
     getAppVersion: () => ipcRenderer.invoke('get-app-version'),
     checkForUpdates: (manual = true) => ipcRenderer.invoke('app:check-for-updates', { manual }),
+    startUpdate: (payload = { autoInstall: true }) => ipcRenderer.invoke('app:start-update', payload),
+    cancelUpdate: () => ipcRenderer.invoke('app:cancel-update'),
+    installUpdate: () => ipcRenderer.invoke('app:install-update'),
+    getUpdateState: () => ipcRenderer.invoke('app:get-update-state'),
+    onUpdateStatus: (callback) => {
+        if (typeof callback !== 'function') return () => {};
+        const listener = (_event, data) => callback(data);
+        ipcRenderer.on('app:update-status', listener);
+        return () => ipcRenderer.removeListener('app:update-status', listener);
+    },
     openDownloadDrive: () => ipcRenderer.invoke('app:open-download-drive'),
-    getDownloadDriveUrl: () => 'https://drive.google.com/drive/folders/1rPJM3BvKHfZNghi8me7zTNADs8vOJCk7?usp=drive_link',
+    getDownloadDriveUrl: () => 'https://drive.google.com/drive/folders/1p228LR7CLBpATu2ZuaG4_qHxQpmP_vvr?usp=sharing',
     relaunchApp: () => ipcRenderer.send('app:relaunch'),
     clearGoogleCookies: () => ipcRenderer.invoke('clear-google-cookies'),
     clearAllCookies: () => ipcRenderer.invoke('clear-all-cookies'),

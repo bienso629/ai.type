@@ -130,6 +130,52 @@
                 {{ currentYear }}, {{ "app.footer_version" | transloco }}
                 {{ appVersion }}.
             </span>
+            @if (isElectronEnv) {
+                <span class="text-secondary opacity-60 hidden sm:inline">•</span>
+                @if (appUpdateState?.hasUpdate && appUpdateState?.remoteVersion) {
+                    <button
+                        type="button"
+                        (click)="appUpdateService.openModal()"
+                        style="
+                            padding: 2px 10px;
+                            border-radius: 999px;
+                            border: 1px solid #86efac;
+                            background: #dcfce7;
+                            color: #15803d;
+                            font-size: 12px;
+                            font-weight: 600;
+                            cursor: pointer;
+                            line-height: 1.4;
+                        "
+                    >
+                        @if (appUpdateState?.stage === 'downloading') {
+                            Đang tải v{{ appUpdateState?.remoteVersion }} ({{ appUpdateState?.percent }}%)
+                        } @else {
+                            Cập nhật v{{ appUpdateState?.remoteVersion }}
+                        }
+                    </button>
+                } @else {
+                    <button
+                        type="button"
+                        (click)="appUpdateService.checkForUpdates(true)"
+                        [disabled]="appUpdateState?.stage === 'checking'"
+                        class="underline cursor-pointer hover:text-primary"
+                        style="
+                            background: none;
+                            border: none;
+                            padding: 0;
+                            font: inherit;
+                            color: inherit;
+                        "
+                    >
+                        @if (appUpdateState?.stage === 'checking') {
+                            Đang kiểm tra cập nhật...
+                        } @else {
+                            Kiểm tra cập nhật
+                        }
+                    </button>
+                }
+            }
             @if (!isLicenseLocked) {
                 <span class="text-secondary opacity-60 hidden sm:inline">•</span>
                 <a

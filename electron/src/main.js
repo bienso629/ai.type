@@ -10472,127 +10472,74 @@ app.whenReady().then(async () => {
     });
 
     // ==========================================
-    // Cấu hình kiểm tra cập nhật từ Google Drive
+    // Cấu hình kiểm tra, tải và tự động ghi đè cập nhật từ Google Drive
     // ==========================================
-    const GOOGLE_DRIVE_DOWNLOAD_URL = "https://drive.google.com/drive/folders/1rPJM3BvKHfZNghi8me7zTNADs8vOJCk7?usp=drive_link";
+    const {
+        GOOGLE_DRIVE_FOLDER_URL,
+        createGoogleDriveUpdater,
+    } = require("./gdrive-updater");
 
-    async function checkGoogleDriveUpdates(manual = false) {
-        try {
-            let currentVersion = app.getVersion();
+    const gdriveUpdater = createGoogleDriveUpdater({
+        app,
+        getCurrentVersion: () => {
             try {
                 const pkg = require(path.join(__dirname, '..', 'package.json'));
-                if (pkg && pkg.version) currentVersion = pkg.version;
-            } catch (e) {}
-
-            sendToRenderer("tools-log", `[AutoUpdate] Đang kiểm tra phiên bản mới từ Google Drive (Hiện tại: v${currentVersion})...`);
-
-            const fetchFolderContent = () => {
-                return new Promise((resolve, reject) => {
-                    const req = https.get(GOOGLE_DRIVE_DOWNLOAD_URL, {
-                        headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)' },
-                        timeout: 10000
-                    }, (res) => {
-                        if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
-                            https.get(res.headers.location, { headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)' } }, (res2) => {
-                                let data = '';
-                                res2.on('data', chunk => data += chunk);
-                                res2.on('end', () => resolve(data));
-                            }).on('error', reject);
-                            return;
-                        }
-                        let data = '';
-                        res.on('data', chunk => data += chunk);
-                        res.on('end', () => resolve(data));
-                    });
-                    req.on('error', reject);
-                    req.on('timeout', () => { req.destroy(); reject(new Error('Timeout kết nối Google Drive')); });
-                });
-            };
-
-            const html = await fetchFolderContent();
-            const titleMatch = html.match(/<title>AI Type\s+([0-9]+\.[0-9]+\.[0-9]+)/i);
-            const exeMatch = html.match(/AI\.Type(?: Setup)?[- ]([0-9]+\.[0-9]+\.[0-9]+)/i);
-            const ymlMatch = html.match(/version:\s*([0-9]+\.[0-9]+\.[0-9]+)/i);
-            const remoteVersion = (titleMatch && titleMatch[1]) || (exeMatch && exeMatch[1]) || (ymlMatch && ymlMatch[1]);
-
-            if (!remoteVersion) {
-                sendToRenderer("tools-log", `[AutoUpdate] Không thể xác định phiên bản trên Google Drive.`);
-                if (manual) {
-                    dialog.showMessageBox(mainWindow || null, {
-                        type: 'info',
-                        title: 'Kiểm tra cập nhật',
-                        message: `Không lấy được thông tin phiên bản tự động từ Google Drive. Bạn có thể mở trực tiếp thư mục Google Drive để tải bản mới nhất.`,
-                        buttons: ['Mở Google Drive', 'Đóng'],
-                        defaultId: 0
-                    }).then(res => {
-                        if (res.response === 0) shell.openExternal(GOOGLE_DRIVE_DOWNLOAD_URL);
-                    });
-                }
-                return { hasUpdate: false, currentVersion, remoteVersion: null };
+                if (pkg && pkg.version) return pkg.version;
+            } catch (_) {}
+            return app.getVersion();
+        },
+        emitStatus: (state) => {
+            if (mainWindow && !mainWindow.isDestroyed()) {
+                try {
+                    mainWindow.webContents.send("app:update-status", state);
+                } catch (_) {}
             }
+        },
+        log: (msg) => {
+            sendToRenderer("tools-log", msg);
+        },
+        onBeforeQuit: () => {
+            try {
+                if (serviceProcess) serviceProcess.kill("SIGTERM");
+            } catch (_) {}
+        },
+    });
 
-            const hasUpdate = semver.gt(remoteVersion, currentVersion);
-
-            if (hasUpdate) {
-                sendToRenderer("tools-log", `[AutoUpdate] Phát hiện phiên bản mới: v${remoteVersion} (Hiện tại: v${currentVersion}).`);
-                dialog.showMessageBox(mainWindow || null, {
-                    type: 'info',
-                    title: 'Cập nhật phần mềm AI.Type',
-                    message: `Đã có phiên bản mới AI.Type v${remoteVersion} trên Google Drive!\n(Phiên bản bạn đang dùng: v${currentVersion})`,
-                    detail: 'Bạn có muốn mở thư mục Google Drive để tải về bản cài đặt mới nhất không?',
-                    buttons: ['Tải về ngay', 'Để sau'],
-                    defaultId: 0,
-                    cancelId: 1
-                }).then((result) => {
-                    if (result.response === 0) {
-                        shell.openExternal(GOOGLE_DRIVE_DOWNLOAD_URL);
-                    }
-                });
-                return { hasUpdate: true, currentVersion, remoteVersion, downloadUrl: GOOGLE_DRIVE_DOWNLOAD_URL };
-            } else {
-                sendToRenderer("tools-log", `[AutoUpdate] Bạn đang sử dụng phiên bản mới nhất (v${currentVersion}).`);
-                if (manual) {
-                    dialog.showMessageBox(mainWindow || null, {
-                        type: 'info',
-                        title: 'Kiểm tra cập nhật',
-                        message: `Bạn đang sử dụng phiên bản mới nhất AI.Type (v${currentVersion}).`,
-                        buttons: ['OK']
-                    });
-                }
-                return { hasUpdate: false, currentVersion, remoteVersion };
-            }
-        } catch (err) {
-            sendToRenderer("tools-log", `[AutoUpdate] Lỗi khi kiểm tra cập nhật: ${err.message}`);
-            if (manual) {
-                dialog.showMessageBox(mainWindow || null, {
-                    type: 'error',
-                    title: 'Lỗi kiểm tra cập nhật',
-                    message: `Không thể kết nối đến Google Drive để kiểm tra phiên bản: ${err.message}`,
-                    buttons: ['Mở Google Drive', 'Đóng'],
-                    defaultId: 0
-                }).then(res => {
-                    if (res.response === 0) shell.openExternal(GOOGLE_DRIVE_DOWNLOAD_URL);
-                });
-            }
-            return { hasUpdate: false, error: err.message };
-        }
-    }
-
-    // IPC Handlers cho việc kiểm tra cập nhật và mở Google Drive
+    // IPC Handlers cho tự động cập nhật từ Google Drive
     ipcMain.handle("app:check-for-updates", async (_e, args) => {
         const manual = args && args.manual !== undefined ? args.manual : true;
-        return await checkGoogleDriveUpdates(manual);
+        return await gdriveUpdater.checkForUpdates(manual);
+    });
+
+    ipcMain.handle("app:start-update", async (_e, args) => {
+        const autoInstall = args && args.autoInstall !== undefined ? Boolean(args.autoInstall) : true;
+        return await gdriveUpdater.startUpdate({ autoInstall });
+    });
+
+    ipcMain.handle("app:cancel-update", async () => {
+        return gdriveUpdater.cancelUpdate();
+    });
+
+    ipcMain.handle("app:install-update", async () => {
+        return gdriveUpdater.installDownloadedUpdate();
+    });
+
+    ipcMain.handle("app:get-update-state", async () => {
+        return gdriveUpdater.getState();
     });
 
     ipcMain.handle("app:open-download-drive", async () => {
-        await shell.openExternal(GOOGLE_DRIVE_DOWNLOAD_URL);
+        await shell.openExternal(GOOGLE_DRIVE_FOLDER_URL);
         return { success: true };
     });
 
-    // Tự động kiểm tra phiên bản sau khi khởi động app 3 giây
+    // Tự động kiểm tra phiên bản mới sau khi khởi động app 4 giây và định kỳ mỗi 6 giờ
     setTimeout(() => {
-        checkGoogleDriveUpdates(false).catch(() => {});
-    }, 3000);
+        gdriveUpdater.checkForUpdates(false).catch(() => {});
+    }, 4000);
+    setInterval(() => {
+        gdriveUpdater.checkForUpdates(false).catch(() => {});
+    }, 6 * 60 * 60 * 1000);
 
     globalShortcut.register("CommandOrControl+Shift+L", () => {
         if (mainWindow) {
