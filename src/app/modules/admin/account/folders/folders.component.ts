@@ -95,6 +95,10 @@ export interface FolderPromptResult {
     loadedFromCache?: boolean;
     isSaving?: boolean;
     referenceImagePaths?: string[];
+    productImagePath?: string;
+    productImageName?: string;
+    productImagePaths?: string[];
+    productTextPath?: string;
     backdropImagePath?: string;
     backdropImageName?: string;
     backdropTextPath?: string;
@@ -1333,19 +1337,26 @@ export class WorkspaceFoldersComponent implements OnInit {
         return /^nguoi[_ -]?mau(?:[_ -].+)?$/.test(stem);
     }
 
-    private _pickBestRoleFile(
+    private _isProductAssetFile(file: { name: string }): boolean {
+        const stem = this._normalizeRoleStem(file?.name || '');
+        return /^san[_ -]?pham(?:[_ -].+)?$/.test(stem);
+    }
+
+    private _pickRoleFiles(
         files: Array<{ name: string; relPath: string; path: string; ext: string; category: string; size: number; mtimeMs: number }>,
-        role: 'boi_canh' | 'nguoi_mau',
+        role: 'boi_canh' | 'nguoi_mau' | 'san_pham',
         kind: 'image' | 'text'
-    ): { name: string; relPath: string; path: string; ext: string; category: string; size: number; mtimeMs: number } | null {
+    ): Array<{ name: string; relPath: string; path: string; ext: string; category: string; size: number; mtimeMs: number }> {
         const exactStem = role;
         const matched = files.filter(f => {
-            const isRole = role === 'boi_canh' ? this._isBackdropAssetFile(f) : this._isModelAssetFile(f);
+            const isRole = role === 'boi_canh'
+                ? this._isBackdropAssetFile(f)
+                : (role === 'nguoi_mau' ? this._isModelAssetFile(f) : this._isProductAssetFile(f));
             if (!isRole) return false;
             if (kind === 'image') return f.category === 'image';
             return ['.txt', '.md'].includes((f.ext || '').toLowerCase());
         });
-        if (matched.length === 0) return null;
+        if (matched.length === 0) return [];
 
         matched.sort((a, b) => {
             const aRoot = a.relPath.includes('/') ? 1 : 0;
@@ -1356,7 +1367,15 @@ export class WorkspaceFoldersComponent implements OnInit {
             if (aExact !== bExact) return aExact - bExact;
             return (b.mtimeMs || 0) - (a.mtimeMs || 0) || (b.size || 0) - (a.size || 0);
         });
-        return matched[0] || null;
+        return matched;
+    }
+
+    private _pickBestRoleFile(
+        files: Array<{ name: string; relPath: string; path: string; ext: string; category: string; size: number; mtimeMs: number }>,
+        role: 'boi_canh' | 'nguoi_mau' | 'san_pham',
+        kind: 'image' | 'text'
+    ): { name: string; relPath: string; path: string; ext: string; category: string; size: number; mtimeMs: number } | null {
+        return this._pickRoleFiles(files, role, kind)[0] || null;
     }
 
     private _assignRoleAssetsToJob(
@@ -1367,6 +1386,8 @@ export class WorkspaceFoldersComponent implements OnInit {
         sourceImgFiles: Array<{ name: string; relPath: string; path: string; ext: string; category: string; size: number; mtimeMs: number }>;
         backdropImg: { name: string; relPath: string; path: string; ext: string; category: string; size: number; mtimeMs: number } | null;
         modelImg: { name: string; relPath: string; path: string; ext: string; category: string; size: number; mtimeMs: number } | null;
+        productImg: { name: string; relPath: string; path: string; ext: string; category: string; size: number; mtimeMs: number } | null;
+        namedProductImgs: Array<{ name: string; relPath: string; path: string; ext: string; category: string; size: number; mtimeMs: number }>;
         productImgFiles: Array<{ name: string; relPath: string; path: string; ext: string; category: string; size: number; mtimeMs: number }>;
     } {
         const imgFiles = files.filter(f => f.category === 'image');
@@ -1374,9 +1395,16 @@ export class WorkspaceFoldersComponent implements OnInit {
 
         const backdropImg = this._pickBestRoleFile(sourceImgFiles, 'boi_canh', 'image');
         const modelImg = this._pickBestRoleFile(sourceImgFiles, 'nguoi_mau', 'image');
+        const namedProductImgs = this._pickRoleFiles(sourceImgFiles, 'san_pham', 'image');
+        const productImg = namedProductImgs[0] || null;
         const backdropTxt = this._pickBestRoleFile(files, 'boi_canh', 'text');
         const modelTxt = this._pickBestRoleFile(files, 'nguoi_mau', 'text');
+        const productTxt = this._pickBestRoleFile(files, 'san_pham', 'text');
 
+        job.productImagePath = productImg?.path;
+        job.productImageName = productImg?.name;
+        job.productImagePaths = namedProductImgs.map(f => f.path);
+        job.productTextPath = productTxt?.path;
         job.backdropImagePath = backdropImg?.path;
         job.backdropImageName = backdropImg?.name;
         job.backdropTextPath = backdropTxt?.path;
@@ -1384,11 +1412,13 @@ export class WorkspaceFoldersComponent implements OnInit {
         job.modelImageName = modelImg?.name;
         job.modelTextPath = modelTxt?.path;
 
-        const productImgFiles = sourceImgFiles
-            .filter(f => f.path !== backdropImg?.path && f.path !== modelImg?.path)
+        const namedProductPathSet = new Set(namedProductImgs.map(f => f.path));
+        const otherProductImgFiles = sourceImgFiles
+            .filter(f => f.path !== backdropImg?.path && f.path !== modelImg?.path && !namedProductPathSet.has(f.path))
             .sort((a, b) => (b.size || 0) - (a.size || 0));
+        const productImgFiles = [...namedProductImgs, ...otherProductImgFiles];
 
-        // Giữ ảnh sản phẩm + người mẫu + bối cảnh để dùng chung cho ảnh phác họa và video nhanh
+        // Giữ ảnh san_pham.* ưu tiên hàng đầu + ảnh tư liệu khác + người mẫu + bối cảnh để dùng chung cho ảnh phác họa và video nhanh
         const prioritizedPaths: string[] = [];
         for (const p of [
             ...productImgFiles.map(im => im.path),
@@ -1401,7 +1431,7 @@ export class WorkspaceFoldersComponent implements OnInit {
         }
         job.referenceImagePaths = prioritizedPaths;
 
-        return { imgFiles, sourceImgFiles, backdropImg, modelImg, productImgFiles };
+        return { imgFiles, sourceImgFiles, backdropImg, modelImg, productImg, namedProductImgs, productImgFiles };
     }
 
     private _findExistingGeneratedSketch(
@@ -1457,12 +1487,14 @@ export class WorkspaceFoldersComponent implements OnInit {
         guideLines: string[];
         backdropText: string;
         modelText: string;
+        productText: string;
+        hasNamedProductImage: boolean;
     }> {
         if (!this._electron?.invoke) {
-            return { parts: [], guideLines: [], backdropText: '', modelText: '' };
+            return { parts: [], guideLines: [], backdropText: '', modelText: '', productText: '', hasNamedProductImage: false };
         }
 
-        // Quét lại thư mục để luôn nhận đủ boi_canh.*, nguoi_mau.* và ảnh sản phẩm mới nhất trước khi vẽ
+        // Quét lại thư mục để luôn nhận đủ san_pham.*, nguoi_mau.*, boi_canh.* và ảnh sản phẩm mới nhất trước khi vẽ
         if (job.isDirectory && job.path) {
             const latestFiles = await this._collectFilesInDirectory(job.path);
             if (latestFiles.length > 0) {
@@ -1470,10 +1502,28 @@ export class WorkspaceFoldersComponent implements OnInit {
             }
         }
 
-        const orderedCandidates: Array<{ path: string; name: string; role: 'model' | 'backdrop' | 'product' }> = [];
+        const orderedCandidates: Array<{ path: string; name: string; role: 'named_product' | 'model' | 'backdrop' | 'product' }> = [];
         const seenPaths = new Set<string>();
+        let addedProducts = 0;
 
-        if (job.modelImagePath) {
+        // 1. Luôn ưu tiên tối đa các tệp ảnh sản phẩm được đặt tên rõ san_pham.* (tránh bị đẩy ra khỏi giới hạn bởi ảnh khác)
+        const explicitProductPaths = (job.productImagePaths && job.productImagePaths.length > 0)
+            ? job.productImagePaths
+            : (job.productImagePath ? [job.productImagePath] : []);
+        for (const prodPath of explicitProductPaths) {
+            if (addedProducts >= maxProductImages) break;
+            if (!prodPath || seenPaths.has(prodPath)) continue;
+            seenPaths.add(prodPath);
+            orderedCandidates.push({
+                path: prodPath,
+                name: prodPath.split(/[/\\]/).pop() || job.productImageName || 'san_pham',
+                role: 'named_product'
+            });
+            addedProducts++;
+        }
+
+        // 2. Ảnh người mẫu (nguoi_mau.*)
+        if (job.modelImagePath && !seenPaths.has(job.modelImagePath)) {
             seenPaths.add(job.modelImagePath);
             orderedCandidates.push({
                 path: job.modelImagePath,
@@ -1481,6 +1531,8 @@ export class WorkspaceFoldersComponent implements OnInit {
                 role: 'model'
             });
         }
+
+        // 3. Ảnh bối cảnh (boi_canh.*)
         if (job.backdropImagePath && !seenPaths.has(job.backdropImagePath)) {
             seenPaths.add(job.backdropImagePath);
             orderedCandidates.push({
@@ -1490,7 +1542,7 @@ export class WorkspaceFoldersComponent implements OnInit {
             });
         }
 
-        let addedProducts = 0;
+        // 4. Các ảnh sản phẩm / tư liệu bổ sung khác trong thư mục (nếu còn slot)
         for (const imgPath of (job.referenceImagePaths || [])) {
             if (addedProducts >= maxProductImages) break;
             if (!imgPath || seenPaths.has(imgPath)) continue;
@@ -1503,8 +1555,10 @@ export class WorkspaceFoldersComponent implements OnInit {
             addedProducts++;
         }
 
+        const hasExplicitProductCandidate = orderedCandidates.some(c => c.role === 'named_product');
         const parts: Array<{ inlineData: { mimeType: string; data: string } }> = [];
         const guideLines: string[] = [];
+        let hasNamedProductImage = false;
 
         for (const cand of orderedCandidates) {
             try {
@@ -1527,9 +1581,16 @@ export class WorkspaceFoldersComponent implements OnInit {
                             data: finalMatch[2]
                         }
                     });
-                    if (cand.role === 'model') {
+                    if (cand.role === 'named_product') {
+                        hasNamedProductImage = true;
                         guideLines.push(
-                            `- Ảnh tham chiếu #${idx} (${cand.name}): ẢNH NGƯỜI MẪU (nguoi_mau) — BẮT BUỘC dùng đúng khuôn mặt, kiểu tóc, vóc dáng, trang phục/phong thái của người mẫu trong ảnh này làm nhân vật chính.`
+                            `- Ảnh tham chiếu #${idx} (${cand.name}): ẢNH SẢN PHẨM CHÍNH (san_pham) — BẮT BUỘC tái hiện chính xác 100% sản phẩm trong ảnh này (đúng kiểu dáng, phom dáng, màu sắc, họa tiết, chất liệu, chi tiết nhận diện và tỉ lệ thật), làm nổi bật sản phẩm theo đúng PROMPT VIDEO.`
+                        );
+                    } else if (cand.role === 'model') {
+                        guideLines.push(
+                            hasExplicitProductCandidate
+                                ? `- Ảnh tham chiếu #${idx} (${cand.name}): ẢNH NGƯỜI MẪU (nguoi_mau) — BẮT BUỘC giữ đúng khuôn mặt, kiểu tóc, vóc dáng và thần thái của người mẫu trong ảnh này làm nhân vật chính (ưu tiên để người mẫu mặc/đeo/cầm đúng sản phẩm san_pham.* theo PROMPT VIDEO, không để trang phục cũ trên ảnh người mẫu ghi đè lên sản phẩm).`
+                                : `- Ảnh tham chiếu #${idx} (${cand.name}): ẢNH NGƯỜI MẪU (nguoi_mau) — BẮT BUỘC dùng đúng khuôn mặt, kiểu tóc, vóc dáng, trang phục/phong thái của người mẫu trong ảnh này làm nhân vật chính.`
                         );
                     } else if (cand.role === 'backdrop') {
                         guideLines.push(
@@ -1546,12 +1607,13 @@ export class WorkspaceFoldersComponent implements OnInit {
             }
         }
 
-        const [backdropText, modelText] = await Promise.all([
+        const [backdropText, modelText, productText] = await Promise.all([
             this._readSmallTextAsset(job.backdropTextPath),
-            this._readSmallTextAsset(job.modelTextPath)
+            this._readSmallTextAsset(job.modelTextPath),
+            this._readSmallTextAsset(job.productTextPath)
         ]);
 
-        return { parts, guideLines, backdropText, modelText };
+        return { parts, guideLines, backdropText, modelText, productText, hasNamedProductImage };
     }
 
     private async _extractGeneratedImageFromResponse(response: any): Promise<{ base64: string; mimeType: string } | null> {
@@ -1676,13 +1738,16 @@ export class WorkspaceFoldersComponent implements OnInit {
 
         try {
             const aspectRatio = this._detectAspectRatioFromPrompt(job.prompt);
-            const { parts: refParts, guideLines, backdropText, modelText } = await this._prepareSketchReferenceContext(job, 3);
+            const { parts: refParts, guideLines, backdropText, modelText, productText, hasNamedProductImage } = await this._prepareSketchReferenceContext(job, 3);
             if (this._promptGenAborted) return;
 
             const refGuideBlock = guideLines.length > 0
                 ? `\n\nDANH SÁCH ẢNH THAM CHIẾU ĐÍNH KÈM (BẮT BUỘC TẬN DỤNG ĐẦY ĐỦ):\n${guideLines.join('\n')}`
                 : '';
             const extraTextNotes: string[] = [];
+            if (productText) {
+                extraTextNotes.push(`MÔ TẢ SẢN PHẨM (từ tệp san_pham.*):\n${productText}`);
+            }
             if (modelText) {
                 extraTextNotes.push(`MÔ TẢ NGƯỜI MẪU (từ tệp nguoi_mau.*):\n${modelText}`);
             }
@@ -1693,18 +1758,22 @@ export class WorkspaceFoldersComponent implements OnInit {
                 ? `\n\n${extraTextNotes.join('\n\n')}`
                 : '';
 
+            const hasProductRef = Boolean(hasNamedProductImage || job.productImagePath || productText);
             const hasModelRef = Boolean(job.modelImagePath || modelText);
             const hasBackdropRef = Boolean(job.backdropImagePath || backdropText);
             const roleRules: string[] = [
                 `- Tỉ lệ khung hình bắt buộc: ${aspectRatio}.`
             ];
+            if (hasProductRef) {
+                roleRules.push('- Tận dụng triệt để tệp SẢN PHẨM (san_pham.*): giữ nguyên CHÍNH XÁC 100% kiểu dáng, phom dáng, màu sắc, họa tiết, chất liệu và chi tiết nhận diện của sản phẩm (không biến tấu thành sản phẩm khác); kết hợp tự nhiên sản phẩm vào nhân vật/bối cảnh khớp hoàn toàn với PROMPT VIDEO.');
+            }
             if (hasModelRef) {
                 roleRules.push('- Tận dụng triệt để tệp NGƯỜI MẪU (nguoi_mau.*): giữ đúng khuôn mặt, kiểu tóc, vóc dáng và thần thái của người mẫu trong khung hình.');
             }
             if (hasBackdropRef) {
                 roleRules.push('- Tận dụng triệt để tệp BỐI CẢNH (boi_canh.*): dựng cảnh quay trong đúng không gian, phông nền, nội thất và ánh sáng của bối cảnh đã cung cấp.');
             }
-            if (refParts.length > 0) {
+            if (!hasProductRef && refParts.length > 0) {
                 roleRules.push('- Giữ nguyên CHÍNH XÁC sản phẩm / chủ thể từ ảnh sản phẩm tham chiếu đính kèm (đúng phom dáng, màu sắc, chất liệu, chi tiết nhận diện; không biến đổi thành sản phẩm khác).');
             }
             roleRules.push(
@@ -1906,7 +1975,7 @@ ${roleRules.join('\n')}`;
             }
 
             job.totalFilesScanned = files.length;
-            const { imgFiles, sourceImgFiles, backdropImg, modelImg, productImgFiles } = this._assignRoleAssetsToJob(job, files);
+            const { imgFiles, sourceImgFiles, backdropImg, modelImg, namedProductImgs, productImgFiles } = this._assignRoleAssetsToJob(job, files);
             const vidFiles = files.filter(f => f.category === 'video');
             const sourceVidFiles = vidFiles.filter(f => !this._isGeneratedResultVideoFile(f, job.name));
             const audFiles = files.filter(f => f.category === 'audio');
@@ -1927,11 +1996,13 @@ ${roleRules.join('\n')}`;
                 ? `${files.length} tệp (${statParts.join(', ')})`
                 : 'Thư mục trống';
 
-            // Ưu tiên đưa nguoi_mau.* và boi_canh.* lên đầu cùng các ảnh sản phẩm để AI không bỏ sót khi viết prompt
+            // Ưu tiên đưa san_pham.*, nguoi_mau.* và boi_canh.* lên đầu cùng các ảnh sản phẩm khác để AI không bỏ sót khi viết prompt
+            const namedProductPathSet = new Set(namedProductImgs.map(f => f.path));
             const promptImgFiles = [
+                ...namedProductImgs,
                 ...(modelImg ? [modelImg] : []),
                 ...(backdropImg ? [backdropImg] : []),
-                ...productImgFiles
+                ...productImgFiles.filter(f => !namedProductPathSet.has(f.path))
             ];
             this._cdr.markForCheck();
 
@@ -2126,6 +2197,12 @@ ${roleRules.join('\n')}`;
             const aspectOpt = this.promptAspectRatioOptions.find(o => o.value === this.promptAspectRatio) || this.promptAspectRatioOptions[0];
 
             const roleHintLines: string[] = [];
+            if (namedProductImgs.length > 0 || job.productTextPath) {
+                const productNames = namedProductImgs.length > 0
+                    ? namedProductImgs.map(f => f.name).join(', ')
+                    : 'san_pham.*';
+                roleHintLines.push(`- Tệp SẢN PHẨM có sẵn: ${productNames} (hãy bám sát sản phẩm này làm chủ thể/trang phục/vật thể trọng tâm trong prompt video).`);
+            }
             if (modelImg || job.modelTextPath) {
                 roleHintLines.push(`- Tệp NGƯỜI MẪU có sẵn: ${modelImg?.name || 'nguoi_mau.*'} (hãy bám sát người mẫu này làm nhân vật trong prompt video).`);
             }

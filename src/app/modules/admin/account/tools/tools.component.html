@@ -208,11 +208,7 @@
                                         gutterSize="10px"
                                         [rowHeight]="rowHeight"
                                     >
-                                        @if (
-                                            user.groups?.includes(
-                                                "nhóm-đã-mua-ai-type"
-                                            )
-                                        ) {
+                                        @if (canUseChatbot) {
                                             <mat-grid-tile
                                                 class="rounded-lg hover:bg-gray-50 border border-opacity-100 hover:border hover:border-opacity-90 cursor-pointer bg-card"
                                                 [routerLink]="['/chatbot']"
@@ -284,156 +280,66 @@
                                                 </div>
                                             </mat-grid-tile>
                                         }
-                                        <mat-grid-tile
-                                            class="rounded-lg border border-opacity-100 hover:border hover:border-opacity-90 bg-card"
-                                            [class.cursor-pointer]="
-                                                user.groups?.includes(
-                                                    'nhóm-thu-thập-dữ-liệu'
-                                                )
-                                            "
-                                            [class.cursor-not-allowed]="
-                                                !user.groups?.includes(
-                                                    'nhóm-thu-thập-dữ-liệu'
-                                                )
-                                            "
-                                            [class.hover:bg-gray-50]="
-                                                user.groups?.includes(
-                                                    'nhóm-thu-thập-dữ-liệu'
-                                                )
-                                            "
-                                            [routerLink]="
-                                                user.groups?.includes(
-                                                    'nhóm-thu-thập-dữ-liệu'
-                                                )
-                                                    ? ['/face2node']
-                                                    : null
-                                            "
-                                        >
-                                            <div
-                                                class="flex flex-col items-center text-center p-1 sm:p-4 w-full h-full justify-center"
-                                                [class.opacity-50]="
-                                                    !user.groups?.includes(
-                                                        'nhóm-thu-thập-dữ-liệu'
-                                                    )
-                                                "
+                                        @if (canUseTrend) {
+                                            <mat-grid-tile
+                                                class="rounded-lg hover:bg-gray-50 border border-opacity-100 hover:border hover:border-opacity-90 cursor-pointer bg-card"
+                                                [routerLink]="['/face2node']"
                                             >
-                                                <mat-icon
-                                                    class="icon-size-4 sm:icon-size-5 shrink-0"
-                                                    [svgIcon]="'feather:radio'"
-                                                ></mat-icon>
-                                                <mat-label class="mt-2 text-xs sm:text-md text-center leading-tight">{{
+                                                <div
+                                                    class="flex flex-col items-center text-center p-1 sm:p-4 w-full h-full justify-center"
+                                                >
+                                                    <mat-icon
+                                                        class="icon-size-4 sm:icon-size-5 shrink-0"
+                                                        [svgIcon]="'feather:radio'"
+                                                    ></mat-icon>
+                                                    <mat-label class="mt-2 text-xs sm:text-md text-center leading-tight">{{
                                                         "app.trending"
                                                             | transloco
-                                                    }}</mat-label
+                                                    }}</mat-label>
+                                                    <p class="mt-1 text-[11px] sm:text-sm px-2 sm:px-4 line-clamp-2 sm:line-clamp-3 text-center text-secondary leading-snug">
+                                                        {{
+                                                            "app.auto_scan_search_trends_from_facebo"
+                                                                | transloco
+                                                        }}
+                                                    </p>
+                                                </div>
+                                                <div
+                                                    class="border-t border-l text-[10px] sm:text-xs rounded-tl-lg px-1.5 py-0.5 absolute bottom-0 right-0 flex items-center gap-1 text-green-600"
                                                 >
-                                                <p class="mt-1 text-[11px] sm:text-sm px-2 sm:px-4 line-clamp-2 sm:line-clamp-3 text-center text-secondary leading-snug">
-                                                    {{
-                                                        "app.auto_scan_search_trends_from_facebo"
-                                                            | transloco
-                                                    }}
-                                                </p>
-                                            </div>
-                                            <div
-                                                class="border-t border-l text-[10px] sm:text-xs rounded-tl-lg px-1.5 py-0.5 absolute bottom-0 right-0 flex items-center gap-1"
-                                                [class.text-green-600]="
-                                                    user.groups?.includes(
-                                                        'nhóm-thu-thập-dữ-liệu'
-                                                    )
-                                                "
-                                                [class.text-gray-400]="
-                                                    !user.groups?.includes(
-                                                        'nhóm-thu-thập-dữ-liệu'
-                                                    )
-                                                "
+                                                    {{ "app.activate" | transloco }}
+                                                </div>
+                                            </mat-grid-tile>
+                                        }
+                                        @if (canUseCollect) {
+                                            <mat-grid-tile
+                                                class="rounded-lg hover:bg-gray-50 border border-opacity-100 hover:border hover:border-opacity-90 cursor-pointer bg-card"
+                                                [routerLink]="['/ai-crawl']"
                                             >
-                                                @if (
-                                                    !user.groups?.includes(
-                                                        "nhóm-thu-thập-dữ-liệu"
-                                                    )
-                                                ) {
+                                                <div
+                                                    class="flex flex-col items-center text-center p-1 sm:p-4 w-full h-full justify-center"
+                                                >
                                                     <mat-icon
-                                                        class="icon-size-3 text-gray-400"
-                                                        [svgIcon]="'feather:lock'"
+                                                        class="icon-size-4 sm:icon-size-5 shrink-0"
+                                                        [svgIcon]="'feather:package'"
                                                     ></mat-icon>
-                                                }
-                                                {{ "app.activate" | transloco }}
-                                            </div>
-                                        </mat-grid-tile>
-                                        <mat-grid-tile
-                                            class="rounded-lg border border-opacity-100 hover:border hover:border-opacity-90 bg-card"
-                                            [class.cursor-pointer]="
-                                                user.groups?.includes(
-                                                    'nhóm-thu-thập-dữ-liệu'
-                                                )
-                                            "
-                                            [class.cursor-not-allowed]="
-                                                !user.groups?.includes(
-                                                    'nhóm-thu-thập-dữ-liệu'
-                                                )
-                                            "
-                                            [class.hover:bg-gray-50]="
-                                                user.groups?.includes(
-                                                    'nhóm-thu-thập-dữ-liệu'
-                                                )
-                                            "
-                                            [routerLink]="
-                                                user.groups?.includes(
-                                                    'nhóm-thu-thập-dữ-liệu'
-                                                )
-                                                    ? ['/ai-crawl']
-                                                    : null
-                                            "
-                                        >
-                                            <div
-                                                class="flex flex-col items-center text-center p-1 sm:p-4 w-full h-full justify-center"
-                                                [class.opacity-50]="
-                                                    !user.groups?.includes(
-                                                        'nhóm-thu-thập-dữ-liệu'
-                                                    )
-                                                "
-                                            >
-                                                <mat-icon
-                                                    class="icon-size-4 sm:icon-size-5 shrink-0"
-                                                    [svgIcon]="'feather:package'"
-                                                ></mat-icon>
-                                                <mat-label class="mt-2 text-xs sm:text-md text-center leading-tight">{{
+                                                    <mat-label class="mt-2 text-xs sm:text-md text-center leading-tight">{{
                                                         "app.collect"
                                                             | transloco
-                                                    }}</mat-label
+                                                    }}</mat-label>
+                                                    <p class="mt-1 text-[11px] sm:text-sm px-2 sm:px-4 line-clamp-2 sm:line-clamp-3 text-center text-secondary leading-snug">
+                                                        {{
+                                                            "app.collect_phone_number_email"
+                                                                | transloco
+                                                        }}
+                                                    </p>
+                                                </div>
+                                                <div
+                                                    class="border-t border-l text-[10px] sm:text-xs rounded-tl-lg px-1.5 py-0.5 absolute bottom-0 right-0 flex items-center gap-1 text-green-600"
                                                 >
-                                                <p class="mt-1 text-[11px] sm:text-sm px-2 sm:px-4 line-clamp-2 sm:line-clamp-3 text-center text-secondary leading-snug">
-                                                    {{
-                                                        "app.collect_phone_number_email"
-                                                            | transloco
-                                                    }}
-                                                </p>
-                                            </div>
-                                            <div
-                                                class="border-t border-l text-[10px] sm:text-xs rounded-tl-lg px-1.5 py-0.5 absolute bottom-0 right-0 flex items-center gap-1"
-                                                [class.text-green-600]="
-                                                    user.groups?.includes(
-                                                        'nhóm-thu-thập-dữ-liệu'
-                                                    )
-                                                "
-                                                [class.text-gray-400]="
-                                                    !user.groups?.includes(
-                                                        'nhóm-thu-thập-dữ-liệu'
-                                                    )
-                                                "
-                                            >
-                                                @if (
-                                                    !user.groups?.includes(
-                                                        "nhóm-thu-thập-dữ-liệu"
-                                                    )
-                                                ) {
-                                                    <mat-icon
-                                                        class="icon-size-3 text-gray-400"
-                                                        [svgIcon]="'feather:lock'"
-                                                    ></mat-icon>
-                                                }
-                                                {{ "app.activate" | transloco }}
-                                            </div>
-                                        </mat-grid-tile>
+                                                    {{ "app.activate" | transloco }}
+                                                </div>
+                                            </mat-grid-tile>
+                                        }
 
                                         <mat-grid-tile
                                             class="rounded-lg hover:bg-gray-50 border border-opacity-100 hover:border hover:border-opacity-90 cursor-pointer bg-card"
@@ -602,39 +508,13 @@
                                                 </p>
                                             </div>
                                         </mat-grid-tile>
-                                        @if (isTiktokPluginActive) {
+                                        @if (isTiktokPluginActive && canUseAutomation) {
                                             <mat-grid-tile
-                                                class="rounded-lg border border-opacity-100 hover:border hover:border-opacity-90 bg-card"
-                                                [class.cursor-pointer]="
-                                                    user.groups?.includes(
-                                                        'nhóm-tự-động-hóa'
-                                                    )
-                                                "
-                                                [class.cursor-not-allowed]="
-                                                    !user.groups?.includes(
-                                                        'nhóm-tự-động-hóa'
-                                                    )
-                                                "
-                                                [class.hover:bg-gray-50]="
-                                                    user.groups?.includes(
-                                                        'nhóm-tự-động-hóa'
-                                                    )
-                                                "
-                                                [routerLink]="
-                                                    user.groups?.includes(
-                                                        'nhóm-tự-động-hóa'
-                                                    )
-                                                        ? ['/amxh']
-                                                        : null
-                                                "
+                                                class="rounded-lg hover:bg-gray-50 border border-opacity-100 hover:border hover:border-opacity-90 cursor-pointer bg-card"
+                                                [routerLink]="['/amxh']"
                                             >
                                                 <div
                                                     class="flex flex-col items-center text-center p-1 sm:p-4 w-full h-full justify-center"
-                                                    [class.opacity-50]="
-                                                        !user.groups?.includes(
-                                                            'nhóm-tự-động-hóa'
-                                                        )
-                                                    "
                                                 >
                                                     <mat-icon
                                                         class="icon-size-4 sm:icon-size-5 shrink-0"
@@ -653,67 +533,37 @@
                                                     </p>
                                                 </div>
                                                 <div
-                                                    class="border-t border-l text-[10px] sm:text-xs rounded-tl-lg px-1.5 py-0.5 absolute bottom-0 right-0 flex items-center gap-1"
-                                                    [class.text-green-600]="
-                                                        user.groups?.includes(
-                                                            'nhóm-tự-động-hóa'
-                                                        )
-                                                    "
-                                                    [class.text-gray-400]="
-                                                        !user.groups?.includes(
-                                                            'nhóm-tự-động-hóa'
-                                                        )
-                                                    "
+                                                    class="border-t border-l text-[10px] sm:text-xs rounded-tl-lg px-1.5 py-0.5 absolute bottom-0 right-0 flex items-center gap-1 text-green-600"
                                                 >
-                                                    @if (
-                                                        !user.groups?.includes(
-                                                            "nhóm-tự-động-hóa"
-                                                        )
-                                                    ) {
-                                                        <mat-icon
-                                                            class="icon-size-3 text-gray-400"
-                                                            [svgIcon]="'feather:lock'"
-                                                        ></mat-icon>
-                                                    }
                                                     {{ "app.activate" | transloco }}
                                                 </div>
                                             </mat-grid-tile>
                                         }
-                                        <mat-grid-tile
-                                            class="rounded-lg border border-opacity-100 hover:border hover:border-opacity-90 bg-card"
-                                            [class.cursor-pointer]="canUseAffiliate"
-                                            [class.cursor-not-allowed]="!canUseAffiliate"
-                                            [class.hover:bg-gray-50]="canUseAffiliate"
-                                            [routerLink]="canUseAffiliate ? ['/settings'] : null"
-                                            [queryParams]="canUseAffiliate ? { tab: 'affiliate' } : null"
-                                        >
-                                            <div
-                                                class="flex flex-col items-center text-center p-1 sm:p-4 w-full h-full justify-center"
-                                                [class.opacity-50]="!canUseAffiliate"
+                                        @if (canUseAffiliate) {
+                                            <mat-grid-tile
+                                                class="rounded-lg hover:bg-gray-50 border border-opacity-100 hover:border hover:border-opacity-90 cursor-pointer bg-card"
+                                                [routerLink]="['/settings']"
+                                                [queryParams]="{ tab: 'affiliate' }"
                                             >
-                                                <mat-icon
-                                                    class="icon-size-4 sm:icon-size-5 shrink-0"
-                                                    [svgIcon]="'feather:shopping-bag'"
-                                                ></mat-icon>
-                                                <mat-label class="mt-2 text-xs sm:text-md text-center leading-tight">Affiliate</mat-label>
-                                                <p class="mt-1 text-[11px] sm:text-sm px-2 sm:px-4 line-clamp-2 sm:line-clamp-3 text-center text-secondary leading-snug">
-                                                    Quản lý sản phẩm, tạo link và chiến dịch tiếp thị liên kết
-                                                </p>
-                                            </div>
-                                            <div
-                                                class="border-t border-l text-[10px] sm:text-xs rounded-tl-lg px-1.5 py-0.5 absolute bottom-0 right-0 flex items-center gap-1"
-                                                [class.text-green-600]="canUseAffiliate"
-                                                [class.text-gray-400]="!canUseAffiliate"
-                                            >
-                                                @if (!canUseAffiliate) {
+                                                <div
+                                                    class="flex flex-col items-center text-center p-1 sm:p-4 w-full h-full justify-center"
+                                                >
                                                     <mat-icon
-                                                        class="icon-size-3 text-gray-400"
-                                                        [svgIcon]="'feather:lock'"
+                                                        class="icon-size-4 sm:icon-size-5 shrink-0"
+                                                        [svgIcon]="'feather:shopping-bag'"
                                                     ></mat-icon>
-                                                }
-                                                {{ "app.activate" | transloco }}
-                                            </div>
-                                        </mat-grid-tile>
+                                                    <mat-label class="mt-2 text-xs sm:text-md text-center leading-tight">Affiliate</mat-label>
+                                                    <p class="mt-1 text-[11px] sm:text-sm px-2 sm:px-4 line-clamp-2 sm:line-clamp-3 text-center text-secondary leading-snug">
+                                                        Quản lý sản phẩm, tạo link và chiến dịch tiếp thị liên kết
+                                                    </p>
+                                                </div>
+                                                <div
+                                                    class="border-t border-l text-[10px] sm:text-xs rounded-tl-lg px-1.5 py-0.5 absolute bottom-0 right-0 flex items-center gap-1 text-green-600"
+                                                >
+                                                    {{ "app.activate" | transloco }}
+                                                </div>
+                                            </mat-grid-tile>
+                                        }
                                         <!-- <mat-grid-tile *ngIf="user.reputation >= 5000000 && user.groups?.includes('nhóm-đã-mua-ai-type')"
                 class="rounded-lg hover:bg-gray-50 border border-opacity-100 hover:border hover:border-opacity-90 cursor-pointer bg-card"
                 [routerLink]="['/customers']">

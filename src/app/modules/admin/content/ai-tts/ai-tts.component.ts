@@ -180,7 +180,16 @@ export class Voice2videoComponent implements OnInit, OnDestroy, AfterViewInit {
     private _unsubscribeAll: Subject<any> = new Subject<any>();
     private saveSubject = new Subject<string | undefined>();
 
+    get canUseColabGpu(): boolean {
+        return this._userService.canAccessPlugins(this.user || this._userService.user);
+    }
+
     async checkColabStatus() {
+        if (!this.canUseColabGpu) {
+            this.isColabPluginActive = false;
+            await this.updateColabVoices(false);
+            return;
+        }
         try {
             let connected = false;
             let pluginActive = false;
@@ -229,9 +238,10 @@ export class Voice2videoComponent implements OnInit, OnDestroy, AfterViewInit {
     }
 
     async updateColabVoices(connected: boolean) {
-        this.isColabConnected = connected;
+        const effectiveConnected = this.canUseColabGpu && connected;
+        this.isColabConnected = effectiveConnected;
 
-        if (connected) {
+        if (effectiveConnected) {
             let omniVoices: any[] = [];
             if ((window as any).electron && (window as any).electron.invoke) {
                 try {
@@ -578,9 +588,9 @@ export class Voice2videoComponent implements OnInit, OnDestroy, AfterViewInit {
                 .padStart(3, '0');
             const slug = this.toSlug(clip.description.substring(0, 50));
 
-            // Lấy thông tin voice của clip (nếu chưa bật/kết nối Colab GPU mà clip mang giọng omnivoice thì tự động fallback về giọng mặc định)
+            // Lấy thông tin voice của clip (nếu chưa bật/kết nối Colab GPU hoặc không thuộc nhóm-sử-dụng-plugins thì tự động fallback về giọng mặc định)
             let clipVoice = clip.voice || this.selectedVoice;
-            if (clipVoice.startsWith('omnivoice-') && !this.isColabConnected) {
+            if ((clipVoice.startsWith('omnivoice-') || clipVoice === 'omnivoice') && (!this.canUseColabGpu || !this.isColabConnected)) {
                 clipVoice = 'vi-VN-HoaiMyNeural';
                 clip.voice = clipVoice;
             }
@@ -792,6 +802,12 @@ export class Voice2videoComponent implements OnInit, OnDestroy, AfterViewInit {
     }
 
     async toggleColabGpu(enable: boolean) {
+        if (!this.canUseColabGpu) {
+            this.isColabPluginActive = false;
+            await this.updateColabVoices(false);
+            this.toastr.error('Chỉ tài khoản thuộc nhóm "nhóm-sử-dụng-plugins" mới được phép sử dụng Colab GPU.', 'Colab GPU');
+            return;
+        }
         if (this.isColabConnecting) return;
 
         if (enable) {
@@ -802,6 +818,11 @@ export class Voice2videoComponent implements OnInit, OnDestroy, AfterViewInit {
     }
 
     async stopColabBridge() {
+        if (!this.canUseColabGpu) {
+            this.isColabPluginActive = false;
+            await this.updateColabVoices(false);
+            return;
+        }
         if (this.isColabConnecting) return;
 
         this.isColabConnecting = true;
@@ -830,6 +851,12 @@ export class Voice2videoComponent implements OnInit, OnDestroy, AfterViewInit {
     }
 
     async openColabBridge() {
+        if (!this.canUseColabGpu) {
+            this.isColabPluginActive = false;
+            await this.updateColabVoices(false);
+            this.toastr.error('Chỉ tài khoản thuộc nhóm "nhóm-sử-dụng-plugins" mới được phép sử dụng Colab GPU.', 'Colab GPU');
+            return;
+        }
         if (this.isColabConnecting) return;
 
         if (!(window as any).electronAPI || !(window as any).electronAPI.startColabGpu) {
@@ -1382,7 +1409,7 @@ export class Voice2videoComponent implements OnInit, OnDestroy, AfterViewInit {
 
             // Khởi tạo đối tượng mới trước để có thể truyền vào loadLocalAudioContent
             let voiceToUse = item.voice;
-            if (!voiceToUse || voiceToUse === 'vi-VN-Standard-A' || (voiceToUse.startsWith('omnivoice-') && !this.isColabConnected)) {
+            if (!voiceToUse || voiceToUse === 'vi-VN-Standard-A' || ((voiceToUse.startsWith('omnivoice-') || voiceToUse === 'omnivoice') && (!this.canUseColabGpu || !this.isColabConnected))) {
                 voiceToUse = 'vi-VN-HoaiMyNeural';
             }
 
@@ -4396,6 +4423,15 @@ export class Voice2videoComponent implements OnInit, OnDestroy, AfterViewInit {
             .pipe(takeUntil(this._unsubscribeAll))
             .subscribe((user: User) => {
                 this.user = user;
+                if (!this.canUseColabGpu) {
+                    this.isColabPluginActive = false;
+                    this.isColabConnected = false;
+                }
+                setTimeout(() => {
+                    if (!this._unsubscribeAll.isStopped) {
+                        this.checkColabStatus();
+                    }
+                }, 0);
             });
     }
 

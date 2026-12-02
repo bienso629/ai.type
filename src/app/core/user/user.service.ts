@@ -9,6 +9,10 @@ import { User } from 'app/core/user/user.types';
 export class UserService {
     public static readonly PURCHASED_GROUP_SLUG = 'nhóm-đã-mua-ai-type';
     public static readonly PLUGINS_GROUP_SLUG = 'nhóm-sử-dụng-plugins';
+    public static readonly DATA_COLLECTION_GROUP_SLUG = 'nhóm-thu-thập-dữ-liệu';
+    public static readonly CHATBOT_GROUP_SLUG = 'nhóm-đã-mua-chatbot';
+    public static readonly AFFILIATE_GROUP_SLUG = 'nhóm-làm-affiliate';
+    public static readonly AUTOMATION_GROUP_SLUG = 'nhóm-tự-động-hóa';
 
     private _user: ReplaySubject<User> = new ReplaySubject<User>(1);
     private _purchasedGroupRevoked: Subject<{ user: User | null; reason?: string }> = new Subject();
@@ -274,6 +278,18 @@ export class UserService {
     }
 
     public canAccessAffiliate(user: User | null | undefined): boolean {
-        return this.hasGroup(user, 'nhóm-làm-affiliate');
+        return this.hasGroup(user, UserService.AFFILIATE_GROUP_SLUG);
+    }
+
+    public canAccessDataCollection(user: User | null | undefined): boolean {
+        return this.hasGroup(user, UserService.DATA_COLLECTION_GROUP_SLUG);
+    }
+
+    public canAccessChatbot(user: User | null | undefined): boolean {
+        return this.hasGroup(user, UserService.CHATBOT_GROUP_SLUG);
+    }
+
+    public canAccessAutomation(user: User | null | undefined): boolean {
+        return this.hasGroup(user, UserService.AUTOMATION_GROUP_SLUG);
     }
 }

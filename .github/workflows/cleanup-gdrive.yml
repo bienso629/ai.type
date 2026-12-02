@@ -1,0 +1,43 @@
+name: Cleanup Old Releases on Google Drive
+
+on:
+  workflow_dispatch:
+    inputs:
+      keep_versions:
+        description: 'Số phiên bản mới nhất giữ lại cho mỗi nền tảng/định dạng (mặc định: 1)'
+        required: false
+        type: string
+        default: '1'
+      dry_run:
+        description: 'Chạy thử (chỉ xem danh sách tệp sẽ xóa, không xóa thật)'
+        required: false
+        type: boolean
+        default: false
+
+jobs:
+  cleanup-gdrive:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Prune old installer versions on Google Drive
+        env:
+          GDRIVE_FOLDER_ID: ${{ secrets.GDRIVE_FOLDER_ID || '1p228LR7CLBpATu2ZuaG4_qHxQpmP_vvr' }}
+          GDRIVE_CLIENT_ID: ${{ secrets.GDRIVE_CLIENT_ID }}
+          GDRIVE_CLIENT_SECRET: ${{ secrets.GDRIVE_CLIENT_SECRET }}
+          GDRIVE_REFRESH_TOKEN: ${{ secrets.GDRIVE_REFRESH_TOKEN }}
+          GDRIVE_SERVICE_ACCOUNT_JSON: ${{ secrets.GDRIVE_SERVICE_ACCOUNT_JSON }}
+          KEEP_VERSIONS: ${{ github.event.inputs.keep_versions || '1' }}
+          DRY_RUN: ${{ github.event.inputs.dry_run }}
+        run: |
+          ARGS="--prune-only --keep ${KEEP_VERSIONS}"
+          if [ "${DRY_RUN}" = "true" ]; then
+            ARGS="${ARGS} --dry-run"
+          fi
+          node .github/scripts/upload-to-gdrive.mjs ${ARGS}

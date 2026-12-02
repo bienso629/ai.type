@@ -66,7 +66,17 @@ export class ChatBotComponent implements OnInit, OnDestroy {
     isColabPluginActive: boolean = false;
     isColabConnecting: boolean = false;
 
+    get canUseColabGpu(): boolean {
+        return this._userService.canAccessPlugins(this.user || this._userService.user);
+    }
+
     async checkColabStatus(): Promise<void> {
+        if (!this.canUseColabGpu) {
+            this.isColabPluginActive = false;
+            this.isColabConnected = false;
+            this.cd.markForCheck();
+            return;
+        }
         try {
             let connected = false;
             let pluginActive = false;
@@ -97,6 +107,13 @@ export class ChatBotComponent implements OnInit, OnDestroy {
     }
 
     async toggleColabGpu(enable: boolean): Promise<void> {
+        if (!this.canUseColabGpu) {
+            this.isColabPluginActive = false;
+            this.isColabConnected = false;
+            this.toastr.error('Chỉ tài khoản thuộc nhóm "nhóm-sử-dụng-plugins" mới được phép sử dụng Colab GPU.', 'Colab GPU');
+            this.cd.markForCheck();
+            return;
+        }
         if (this.isColabConnecting) return;
         this.isColabConnecting = true;
         this.cd.markForCheck();
@@ -2135,36 +2152,39 @@ export class ChatBotComponent implements OnInit, OnDestroy {
     }
 
     async reIndexPdf(doc_type: string, filename: string, rowIndex: number = -1): Promise<void> {
+        const allowColabGpu = this.canUseColabGpu;
         let isMinerUEnabled = localStorage.getItem('isMinerUEnabled') === 'true';
-        let isColabMcpEnabled = localStorage.getItem('isColabMcpEnabled') === 'true';
-        let colabMcpUrl = (localStorage.getItem('colabMcpUrl') || '').trim();
+        let isColabMcpEnabled = allowColabGpu && localStorage.getItem('isColabMcpEnabled') === 'true';
+        let colabMcpUrl = allowColabGpu ? (localStorage.getItem('colabMcpUrl') || '').trim() : '';
 
-        // 0. Tự động kiểm tra và đồng bộ Colab GPU URL mới nhất từ Agent daemon nền và settings
-        try {
-            if ((window as any).electronAPI && (window as any).electronAPI.checkColabGpuStatus) {
-                const statusRes = await (window as any).electronAPI.checkColabGpuStatus();
-                if (statusRes && statusRes.colab_url && statusRes.is_connected) {
-                    colabMcpUrl = statusRes.colab_url;
-                    isColabMcpEnabled = true;
-                    localStorage.setItem('colabMcpUrl', colabMcpUrl);
-                    localStorage.setItem('isColabMcpEnabled', 'true');
-                }
-            }
-        } catch(e) {}
-
-        if (!colabMcpUrl) {
+        // 0. Tự động kiểm tra và đồng bộ Colab GPU URL mới nhất từ Agent daemon nền và settings (chỉ áp dụng cho nhóm-sử-dụng-plugins)
+        if (allowColabGpu) {
             try {
-                const colabStatusResp = await fetch('http://127.0.0.1:7868/status', { signal: AbortSignal.timeout(1500) });
-                if (colabStatusResp.ok) {
-                    const cData = await colabStatusResp.json();
-                    if (cData && cData.colab_url && cData.is_connected) {
-                        colabMcpUrl = cData.colab_url;
+                if ((window as any).electronAPI && (window as any).electronAPI.checkColabGpuStatus) {
+                    const statusRes = await (window as any).electronAPI.checkColabGpuStatus();
+                    if (statusRes && statusRes.colab_url && statusRes.is_connected) {
+                        colabMcpUrl = statusRes.colab_url;
                         isColabMcpEnabled = true;
                         localStorage.setItem('colabMcpUrl', colabMcpUrl);
                         localStorage.setItem('isColabMcpEnabled', 'true');
                     }
                 }
             } catch(e) {}
+
+            if (!colabMcpUrl) {
+                try {
+                    const colabStatusResp = await fetch('http://127.0.0.1:7868/status', { signal: AbortSignal.timeout(1500) });
+                    if (colabStatusResp.ok) {
+                        const cData = await colabStatusResp.json();
+                        if (cData && cData.colab_url && cData.is_connected) {
+                            colabMcpUrl = cData.colab_url;
+                            isColabMcpEnabled = true;
+                            localStorage.setItem('colabMcpUrl', colabMcpUrl);
+                            localStorage.setItem('isColabMcpEnabled', 'true');
+                        }
+                    }
+                } catch(e) {}
+            }
         }
 
         const settings = this.settings || getSettings() || {};
@@ -2338,7 +2358,11 @@ export class ChatBotComponent implements OnInit, OnDestroy {
             this.isIndexing = false;
             this.indexingFilename = '';
             this.cd.markForCheck();
-            this.toastr.warning('Chưa có Google API Key hoặc Colab GPU để học tài liệu.');
+            this.toastr.warning(
+                allowColabGpu
+                    ? 'Chưa có Google API Key hoặc Colab GPU để học tài liệu.'
+                    : 'Chưa có Google API Key để học tài liệu.',
+            );
             return;
         }
 
@@ -3116,7 +3140,11 @@ export class ChatBotComponent implements OnInit, OnDestroy {
             .subscribe((user: User) => {
                 this.user = user;
 
-
+                if (user && !this._userService.canAccessChatbot(user)) {
+                    this.toastr.error('Chỉ tài khoản thuộc nhóm "nhóm-đã-mua-chatbot" mới được phép sử dụng tính năng Chatbot.');
+                    this.router.navigate(['/tools']);
+                    return;
+                }
 
                 this.initDB();
                 this.alldomains();

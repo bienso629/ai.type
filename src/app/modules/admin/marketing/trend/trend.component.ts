@@ -47,6 +47,7 @@ import { HelperService } from 'app/helper.service';
 import { GenaiService } from 'app/genai.service';
 
 import { getSettings } from 'app/_services/user-settings.service';
+import { MultiAccountService } from 'app/_services/multi-account.service';
 
 @Component({
     selector: 'trend',
@@ -99,6 +100,7 @@ export class AIFacePostComponent
 
     @ViewChild(DatatableComponent) table: DatatableComponent;
     @ViewChild('generateImageDialog') generateImageDialogTemplate: TemplateRef<any>;
+    @ViewChild('rewriteAiDialog') rewriteAiDialogTemplate: TemplateRef<any>;
 
     preview: any = {};
     localMediaPort: number = typeof window !== 'undefined' && window.location?.port === '4200' ? 15454 : 5454;
@@ -109,6 +111,7 @@ export class AIFacePostComponent
     shareStatusText: string = '';
     originalPreviewText: string = '';
     isPreviewRewritten: boolean = false;
+    rewrittenPostsMap: Record<string, string> = {};
     selectedPreviewImages: string[] = [];
     generatedPreviewImages: Set<string> = new Set();
     customImagePrompt: string = '';
@@ -117,7 +120,31 @@ export class AIFacePostComponent
     isGeneratingAiImage: boolean = false;
     aiImageGenError: string = '';
     lastGeneratedAiImageUrl: string = '';
+    customRewritePrompt: string = '';
+    aiRewriteError: string = '';
+    includeMediaInRewrite: boolean = true;
+    writingStyles: any[] = [];
+    selectedRewriteStyle: any = null;
+    readonly rewritePromptPresets: { label: string; prompt: string }[] = [
+        {
+            label: 'Bán hàng / CTA',
+            prompt: 'Viết lại theo phong cách bán hàng tự nhiên, nhấn mạnh lợi ích nổi bật, kết bài có lời kêu gọi hành động (CTA) rõ ràng và 3-4 hashtag phù hợp.',
+        },
+        {
+            label: 'Hài hước / Bắt trend',
+            prompt: 'Viết lại theo giọng văn dí dỏm, trẻ trung, bắt trend mạng xã hội nhưng vẫn giữ đúng ý chính của bài gốc.',
+        },
+        {
+            label: 'Ngắn gọn / Súc tích',
+            prompt: 'Viết lại thật ngắn gọn, súc tích dưới 100 từ, đi thẳng vào điểm nhấn chính, dễ đọc trên điện thoại.',
+        },
+        {
+            label: 'Chuyên gia / Chia sẻ',
+            prompt: 'Viết lại theo phong cách chuyên gia chia sẻ kiến thức, mạch lạc, đáng tin cậy, có câu hỏi gợi mở tương tác ở cuối bài.',
+        },
+    ];
     private generateImageDialogRef: MatDialogRef<any> | null = null;
+    private rewriteDialogRef: MatDialogRef<any> | null = null;
     private previewVideoReqSeq: number = 0;
     private failedVideoDownloads: Set<string> = new Set();
     private currentPreviewSourceRow: any = null;
@@ -189,6 +216,44 @@ export class AIFacePostComponent
         if (event.type === 'click') {
             this.activeRow = event.row;
         }
+    }
+
+    getPostRowKey(row: any): string {
+        if (!row || row.isHeader) return '';
+        const directId = row.uuid || row._id || row.id;
+        if (directId) return String(directId).trim();
+        const firstHref = Array.isArray(row.href) ? row.href[0] : row.href;
+        if (firstHref && typeof firstHref === 'string') return firstHref.trim();
+        const textPrefix = String(row.text || '').trim().slice(0, 120);
+        return textPrefix ? `txt:${textPrefix}` : '';
+    }
+
+    isRowRewritten(row: any): boolean {
+        if (!row || row.isHeader) return false;
+        if (row.isAiRewritten || row._aiRewritten) return true;
+        const key = this.getPostRowKey(row);
+        return !!(key && this.rewrittenPostsMap[key]);
+    }
+
+    private loadRewrittenPostsMap(): void {
+        const stored = this._multiAccountService.getItem('trend_rewritten_posts');
+        if (stored && typeof stored === 'object' && !Array.isArray(stored)) {
+            this.rewrittenPostsMap = { ...stored };
+        } else {
+            this.rewrittenPostsMap = {};
+        }
+    }
+
+    private saveRewrittenPostsMap(): void {
+        const keys = Object.keys(this.rewrittenPostsMap);
+        if (keys.length > 500) {
+            const trimmed: Record<string, string> = {};
+            for (const k of keys.slice(keys.length - 500)) {
+                trimmed[k] = this.rewrittenPostsMap[k];
+            }
+            this.rewrittenPostsMap = trimmed;
+        }
+        this._multiAccountService.setItem('trend_rewritten_posts', this.rewrittenPostsMap);
     }
 
     isActive(row: any): boolean {
@@ -824,7 +889,116 @@ export class AIFacePostComponent
                 `http://localhost:${this.localMediaPort}/data/`
             );
         }
+        // Chuyển đường dẫn đĩa cục bộ trong thư mục Documents/ai.type/data/... sang URL local server để hiển thị
+        const unixPath = trimmed.replace(/^file:\/\//i, '').replace(/\\/g, '/');
+        const dataMarker = '/ai.type/data/';
+        const markerIdx = unixPath.toLowerCase().indexOf(dataMarker);
+        if (markerIdx >= 0) {
+            const rel = unixPath.slice(markerIdx + dataMarker.length).replace(/^\/+/, '');
+            if (rel) {
+                return `http://localhost:${this.localMediaPort}/data/${rel}`;
+            }
+        }
         return trimmed;
+    }
+
+    /**
+     * Chuẩn hóa đường dẫn ảnh cục bộ để lưu vào database:
+     * - Tuyệt đối không lưu data:image/...;base64,... vào DB.
+     * - Ảnh lưu cục bộ giữ dạng đường dẫn local (cổng chuẩn 5454) giống toàn bộ ảnh đã tải cục bộ khác.
+     */
+    private toPersistedMediaUrl(url: any): string {
+        if (!url || typeof url !== 'string') return '';
+        const trimmed = url.trim();
+        if (!trimmed || trimmed.toLowerCase().startsWith('data:')) return '';
+        if (/^https?:\/\/(localhost|127\.0\.0\.1):(5454|15454)\/data\//i.test(trimmed)) {
+            return trimmed.replace(
+                /^https?:\/\/(localhost|127\.0\.0\.1):(5454|15454)\/data\//i,
+                'http://localhost:5454/data/'
+            );
+        }
+        return trimmed;
+    }
+
+    private persistPreviewPostToDatabase(
+        overrides: {
+            text?: string;
+            originalText?: string | null;
+            isAiRewritten?: boolean;
+            images?: string[];
+            generatedImages?: string[];
+        } = {},
+    ): void {
+        const targetRow = this.currentPreviewSourceRow || this.preview;
+        if (!targetRow) return;
+
+        const nextText = overrides.text !== undefined ? overrides.text : (this.preview?.text || targetRow.text || '');
+        const nextOriginalText =
+            overrides.originalText !== undefined
+                ? overrides.originalText
+                : (targetRow.originalText ?? (this.isPreviewRewritten ? this.originalPreviewText : null));
+        const nextIsAiRewritten =
+            overrides.isAiRewritten !== undefined ? overrides.isAiRewritten : this.isPreviewRewritten;
+        const rawImages =
+            overrides.images !== undefined
+                ? overrides.images
+                : (Array.isArray(this.preview?.images) ? this.preview.images : (Array.isArray(targetRow.images) ? targetRow.images : []));
+        const rawGenerated =
+            overrides.generatedImages !== undefined
+                ? overrides.generatedImages
+                : Array.from(this.generatedPreviewImages).filter((u) => rawImages.includes(u));
+
+        const persistedImages = Array.from(
+            new Set(rawImages.map((u) => this.toPersistedMediaUrl(u)).filter(Boolean)),
+        );
+        const persistedGenerated = Array.from(
+            new Set(rawGenerated.map((u) => this.toPersistedMediaUrl(u)).filter(Boolean)),
+        );
+
+        // Đồng bộ trạng thái trên row đang chọn trong bảng danh sách
+        targetRow.text = nextText;
+        targetRow.originalText = nextOriginalText;
+        targetRow.isAiRewritten = nextIsAiRewritten;
+        targetRow._aiRewritten = nextIsAiRewritten;
+        if (nextIsAiRewritten) {
+            targetRow._aiRewrittenText = nextText;
+        } else {
+            delete targetRow._aiRewrittenText;
+        }
+        targetRow.images = rawImages;
+        targetRow.generatedImages = rawGenerated;
+
+        const payload = {
+            ...targetRow,
+            text: nextText,
+            originalText: nextOriginalText,
+            isAiRewritten: nextIsAiRewritten,
+            images: persistedImages,
+            generatedImages: persistedGenerated,
+        };
+        delete payload._aiRewritten;
+        delete payload._aiRewrittenText;
+        delete payload.isHeader;
+        delete payload.selectable;
+
+        this._crawlService
+            .saveFacePostChanges({
+                data: payload,
+                username: this.user?.name || 'admin',
+            })
+            .pipe(takeUntil(this._unsubscribeAll))
+            .subscribe({
+                next: (res: any) => {
+                    if (res?.success && res?.data) {
+                        if (res.data._id && !targetRow._id) targetRow._id = res.data._id;
+                        if (res.data.id && !targetRow.id) targetRow.id = res.data.id;
+                        if (res.data._id && this.preview && !this.preview._id) this.preview._id = res.data._id;
+                    }
+                },
+                error: (err) => {
+                    console.warn('[Trend] Không thể lưu thay đổi bài viết vào database:', err);
+                },
+            });
     }
 
     previewNow(post: any) {
@@ -853,12 +1027,53 @@ export class AIFacePostComponent
                 .map((i: string) => this.normalizeLocalMediaUrl(i))
             : [];
 
-        const rawText = String(post['text'] || '');
-        const formattedText = rawText
-            .replace(/\.(?=\S)/g, '. ')
-            .replace(/,(?=\S)/g, ', ');
+        // Khôi phục danh sách ảnh do AI tạo từ DB (và nhận diện theo tiền tố fb_ai_)
+        this.generatedPreviewImages = new Set<string>();
+        if (Array.isArray(post['generatedImages'])) {
+            for (const g of post['generatedImages']) {
+                const norm = this.normalizeLocalMediaUrl(g);
+                if (norm && images.includes(norm)) {
+                    this.generatedPreviewImages.add(norm);
+                }
+            }
+        }
+        for (const imgUrl of images) {
+            if (/\/data\/facebook\/fb_ai_/i.test(imgUrl)) {
+                this.generatedPreviewImages.add(imgUrl);
+            }
+        }
 
-        this.originalPreviewText = formattedText;
+        const formatRaw = (s: any) =>
+            String(s || '')
+                .trim()
+                .replace(/\.(?=\S)/g, '. ')
+                .replace(/,(?=\S)/g, ', ')
+                .trim();
+
+        const rawPostText = String(post['text'] || '').trim();
+        const formattedText = formatRaw(rawPostText);
+        const rowKey = this.getPostRowKey(post);
+
+        let displayText = formattedText;
+        if (post['isAiRewritten'] && post['originalText']) {
+            this.originalPreviewText = formatRaw(post['originalText']);
+            displayText = rawPostText;
+            this.isPreviewRewritten = true;
+        } else if (post['isAiRewritten']) {
+            this.originalPreviewText = formattedText;
+            displayText = rawPostText;
+            this.isPreviewRewritten = true;
+        } else {
+            this.originalPreviewText = formattedText;
+            const savedRewrittenText =
+                post['_aiRewrittenText'] ||
+                (rowKey ? this.rewrittenPostsMap[rowKey] : '') ||
+                '';
+            if (savedRewrittenText) {
+                displayText = savedRewrittenText;
+                this.isPreviewRewritten = true;
+            }
+        }
 
         // KHÔNG ghi đè trực tiếp post.href để tránh làm mất nút Link trên bảng danh sách
         this.preview = {
@@ -868,7 +1083,7 @@ export class AIFacePostComponent
             videoLocal: post['videoLocal'] ? this.normalizeLocalMediaUrl(post['videoLocal']) : post['videoLocal'],
             video: post['video'] ? this.normalizeLocalMediaUrl(post['video']) : post['video'],
             videoPoster: post['videoPoster'] ? this.normalizeLocalMediaUrl(post['videoPoster']) : post['videoPoster'],
-            text: formattedText,
+            text: displayText,
         };
         this.cd.markForCheck();
 
@@ -1210,7 +1425,7 @@ export class AIFacePostComponent
         return 'Nội dung văn bản';
     }
 
-    private getPlainPreviewText(raw?: string): string {
+    getPlainPreviewText(raw?: string): string {
         const src = String(raw !== undefined ? raw : (this.preview?.text || ''));
         return src
             .replace(/<br\s*\/?>/gi, '\n')
@@ -1272,10 +1487,13 @@ export class AIFacePostComponent
         if (!img) return;
         this.generatedPreviewImages.delete(img);
         this.selectedPreviewImages = this.selectedPreviewImages.filter((u) => u !== img);
+        const nextImages = Array.isArray(this.preview?.images)
+            ? this.preview.images.filter((u: string) => u !== img)
+            : [];
         if (Array.isArray(this.preview?.images)) {
             this.preview = {
                 ...this.preview,
-                images: this.preview.images.filter((u: string) => u !== img),
+                images: nextImages,
             };
         }
         if (Array.isArray(this.currentPreviewSourceRow?.images)) {
@@ -1284,6 +1502,10 @@ export class AIFacePostComponent
         if (this.lastGeneratedAiImageUrl === img) {
             this.lastGeneratedAiImageUrl = '';
         }
+        this.persistPreviewPostToDatabase({
+            images: nextImages,
+            generatedImages: Array.from(this.generatedPreviewImages).filter((u) => nextImages.includes(u)),
+        });
         this.cd.markForCheck();
     }
 
@@ -1614,6 +1836,7 @@ export class AIFacePostComponent
             const fileName = `fb_ai_${Date.now()}_${Math.random().toString(36).slice(2, 6)}.${ext}`;
             let finalUrl = `data:${extracted.mimeType};base64,${extracted.base64}`;
 
+            let savedToLocalDisk = false;
             const electronApi = (window as any)?.electron;
             if (electronApi?.invoke) {
                 try {
@@ -1624,6 +1847,7 @@ export class AIFacePostComponent
                     });
                     if (saveRes?.success && saveRes?.fileName) {
                         finalUrl = `http://localhost:${this.localMediaPort}/data/facebook/${saveRes.fileName}`;
+                        savedToLocalDisk = true;
                     }
                 } catch (saveErr) {
                     console.warn('[Trend AI Image] Không thể lưu ảnh AI xuống đĩa cục bộ:', saveErr);
@@ -1641,7 +1865,20 @@ export class AIFacePostComponent
             }
             this.generatedPreviewImages.add(finalUrl);
             this.lastGeneratedAiImageUrl = finalUrl;
-            this.toastr.success(`Đã tạo ảnh AI mới từ ${refParts.length} ảnh đã chọn và thêm vào bài viết.`);
+
+            // Chỉ lưu đường dẫn ảnh cục bộ vào database (tuyệt đối không lưu dữ liệu base64)
+            if (savedToLocalDisk) {
+                this.persistPreviewPostToDatabase({
+                    images: nextImages,
+                    generatedImages: Array.from(this.generatedPreviewImages).filter((u) => nextImages.includes(u)),
+                });
+            }
+
+            this.toastr.success(
+                savedToLocalDisk
+                    ? `Đã tạo ảnh AI mới từ ${refParts.length} ảnh đã chọn, lưu cục bộ và cập nhật vào bài viết.`
+                    : `Đã tạo ảnh AI mới từ ${refParts.length} ảnh đã chọn (hiển thị tạm trên trình duyệt).`,
+            );
         } catch (err: any) {
             console.error('[Trend AI Image] Lỗi tạo ảnh từ các ảnh đã chọn:', err);
             this.aiImageGenError = err?.message || String(err || 'Không thể tạo hình ảnh bằng AI.');
@@ -1653,54 +1890,437 @@ export class AIFacePostComponent
     }
 
     restoreOriginalPreviewText(): void {
-        if (!this.originalPreviewText) return;
+        if (!this.isPreviewRewritten && !this.originalPreviewText) return;
+        const restoredText = this.originalPreviewText || '';
         this.preview = {
             ...this.preview,
-            text: this.originalPreviewText,
+            text: restoredText,
         };
         this.isPreviewRewritten = false;
+        const targetRow = this.currentPreviewSourceRow || this.preview;
+        if (targetRow) {
+            const key = this.getPostRowKey(targetRow);
+            if (key && this.rewrittenPostsMap[key]) {
+                delete this.rewrittenPostsMap[key];
+                this.saveRewrittenPostsMap();
+            }
+        }
+        this.persistPreviewPostToDatabase({
+            text: restoredText,
+            originalText: null,
+            isAiRewritten: false,
+        });
         this.cd.markForCheck();
     }
 
-    async rewritePreviewWithAI(silent: boolean = false): Promise<string> {
+    loadWritingStyles(): void {
+        const cached = this._multiAccountService.getItem('styles');
+        this.writingStyles = Array.isArray(cached) ? cached.filter((s: any) => s && s.name) : [];
+
+        const savedStyleName = this._multiAccountService.getItem('trend_rewrite_selected_style');
+        if (typeof savedStyleName === 'string' && savedStyleName.trim()) {
+            const matched = this.writingStyles.find((s: any) => s.name === savedStyleName);
+            this.selectedRewriteStyle = matched || null;
+        } else if (this.selectedRewriteStyle?.name) {
+            const matched = this.writingStyles.find((s: any) => s.name === this.selectedRewriteStyle.name);
+            this.selectedRewriteStyle = matched || null;
+        } else {
+            this.selectedRewriteStyle = null;
+        }
+    }
+
+    onRewriteStyleChange(style: any): void {
+        this.selectedRewriteStyle = style || null;
+        this._multiAccountService.setItem('trend_rewrite_selected_style', style?.name || '');
+        this.aiRewriteError = '';
+        this.cd.markForCheck();
+    }
+
+    openWritingStyleSettings(): void {
+        if (this.rewriteDialogRef) {
+            this.rewriteDialogRef.close();
+        }
+        this._router.navigate(['/settings'], { queryParams: { tab: 'style' } });
+    }
+
+    private async _loadVideoAsInlineData(
+        url: string,
+        maxBytes: number = 12 * 1024 * 1024,
+    ): Promise<{ mimeType: string; data: string } | null> {
+        if (!url || typeof url !== 'string') return null;
+        const trimmed = url.trim();
+        try {
+            const resp = await fetch(trimmed);
+            if (!resp.ok) return null;
+            const blob = await resp.blob();
+            if (!blob || blob.size === 0 || blob.size > maxBytes) {
+                return null;
+            }
+            const dataUrl = await new Promise<string>((resolve, reject) => {
+                const reader = new FileReader();
+                reader.onloadend = () => resolve(String(reader.result || ''));
+                reader.onerror = () => reject(new Error('FileReader error'));
+                reader.readAsDataURL(blob);
+            });
+            const m = dataUrl.match(/^data:([^;]+);base64,([\s\S]+)$/i);
+            if (!m) return null;
+            const mime = (m[1] || 'video/mp4').toLowerCase();
+            return {
+                mimeType: mime.startsWith('video/') ? mime : 'video/mp4',
+                data: m[2].replace(/\s+/g, ''),
+            };
+        } catch (err) {
+            console.warn('[Trend Rewrite] Không thể đọc video trực tiếp:', trimmed, err);
+            return null;
+        }
+    }
+
+    private _extractVideoKeyframes(
+        videoUrl: string,
+        maxFrames: number = 4,
+    ): Promise<Array<{ mimeType: string; data: string }>> {
+        return new Promise((resolve) => {
+            if (!videoUrl || typeof document === 'undefined') {
+                resolve([]);
+                return;
+            }
+            const video = document.createElement('video');
+            video.muted = true;
+            video.playsInline = true;
+            video.crossOrigin = 'anonymous';
+            video.preload = 'auto';
+
+            let settled = false;
+            const finish = (frames: Array<{ mimeType: string; data: string }>) => {
+                if (settled) return;
+                settled = true;
+                clearTimeout(timeoutId);
+                try {
+                    video.pause();
+                    video.removeAttribute('src');
+                    video.load();
+                } catch (_) {}
+                resolve(frames);
+            };
+
+            const timeoutId = setTimeout(() => finish([]), 12000);
+
+            video.onerror = () => finish([]);
+            video.onloadedmetadata = async () => {
+                try {
+                    const duration = Number.isFinite(video.duration) && video.duration > 0 ? video.duration : 0;
+                    const vw = video.videoWidth || 640;
+                    const vh = video.videoHeight || 640;
+                    const maxDim = 960;
+                    const scale = Math.min(1, maxDim / Math.max(vw, vh));
+                    const cw = Math.max(1, Math.round(vw * scale));
+                    const ch = Math.max(1, Math.round(vh * scale));
+
+                    const ratios =
+                        duration > 1.5
+                            ? [0.06, 0.32, 0.62, 0.88].slice(0, maxFrames)
+                            : [0];
+
+                    const canvas = document.createElement('canvas');
+                    canvas.width = cw;
+                    canvas.height = ch;
+                    const ctx = canvas.getContext('2d');
+                    if (!ctx) {
+                        finish([]);
+                        return;
+                    }
+
+                    const frames: Array<{ mimeType: string; data: string }> = [];
+                    for (const ratio of ratios) {
+                        const targetTime = duration > 0 ? Math.min(Math.max(0, duration * ratio), Math.max(0, duration - 0.1)) : 0;
+                        await new Promise<void>((resSeek) => {
+                            let seekDone = false;
+                            const seekTimer = setTimeout(() => {
+                                if (!seekDone) {
+                                    seekDone = true;
+                                    resSeek();
+                                }
+                            }, 2500);
+                            video.onseeked = () => {
+                                if (!seekDone) {
+                                    seekDone = true;
+                                    clearTimeout(seekTimer);
+                                    resSeek();
+                                }
+                            };
+                            try {
+                                video.currentTime = targetTime;
+                            } catch (_) {
+                                clearTimeout(seekTimer);
+                                resSeek();
+                            }
+                        });
+                        try {
+                            ctx.drawImage(video, 0, 0, cw, ch);
+                            const dataUrl = canvas.toDataURL('image/jpeg', 0.82);
+                            const m = dataUrl.match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,([\s\S]+)$/i);
+                            if (m && m[2]) {
+                                frames.push({
+                                    mimeType: m[1].toLowerCase(),
+                                    data: m[2].replace(/\s+/g, ''),
+                                });
+                            }
+                        } catch (_) {}
+                    }
+                    finish(frames);
+                } catch (_) {
+                    finish([]);
+                }
+            };
+
+            video.src = videoUrl;
+            try {
+                video.load();
+            } catch (_) {
+                finish([]);
+            }
+        });
+    }
+
+    getRewritePreviewImages(): string[] {
+        const allImgs: string[] = Array.isArray(this.preview?.images)
+            ? this.preview.images.filter((u: any) => typeof u === 'string' && u.trim() !== '')
+            : [];
+        if (this.selectedPreviewImages.length === 0) {
+            return Array.from(new Set(allImgs));
+        }
+        const selectedSet = new Set(this.selectedPreviewImages);
+        const prioritized = [
+            ...this.selectedPreviewImages.filter((u) => allImgs.includes(u)),
+            ...allImgs.filter((u) => !selectedSet.has(u)),
+        ];
+        return Array.from(new Set(prioritized));
+    }
+
+    hasRewriteAttachableMedia(): boolean {
+        return (
+            this.getRewritePreviewImages().length > 0 ||
+            !!this.getPreviewLocalVideo() ||
+            !!this.getPreviewVideoLink() ||
+            !!this.preview?.videoPoster
+        );
+    }
+
+    getRewriteAttachmentSummary(): string {
+        const parts: string[] = [];
+        const imgCount = Math.min(this.getRewritePreviewImages().length, 6);
+        const hasLocalVideo = !!this.getPreviewLocalVideo();
+        const hasVideoLink = !hasLocalVideo && (!!this.getPreviewVideoLink() || !!this.preview?.videoPoster);
+        if (imgCount > 0) parts.push(`${imgCount} ảnh`);
+        if (hasLocalVideo) parts.push('1 video');
+        else if (hasVideoLink) parts.push('1 ảnh bìa video');
+        return parts.join(' · ') || 'Không có tệp';
+    }
+
+    private async _buildRewriteMediaAttachments(): Promise<{
+        parts: any[];
+        imageCount: number;
+        videoAttached: boolean;
+        videoFrameCount: number;
+    }> {
+        if (!this.includeMediaInRewrite) {
+            return { parts: [], imageCount: 0, videoAttached: false, videoFrameCount: 0 };
+        }
+
+        const parts: any[] = [];
+        let imageCount = 0;
+        let videoAttached = false;
+        let videoFrameCount = 0;
+
+        // 1. Đính kèm tối đa 6 hình ảnh của bài viết
+        const imgUrls = this.getRewritePreviewImages().slice(0, 6);
+        for (let i = 0; i < imgUrls.length; i++) {
+            const inline = await this._loadImageUrlAsInlineData(imgUrls[i]);
+            if (inline) {
+                const ext = inline.mimeType.includes('png') ? 'png' : (inline.mimeType.includes('webp') ? 'webp' : 'jpg');
+                parts.push({
+                    inlineData: inline,
+                    fileName: `post_image_${i + 1}.${ext}`,
+                });
+                imageCount++;
+            }
+        }
+
+        // 2. Đính kèm video (nếu có video cục bộ):
+        // - AI Agent cục bộ / Google Gemini API: đính kèm thẳng tệp video MP4 (nếu <= 12MB); nếu lớn hơn thì trích 4 khung hình.
+        // - Mì Tôm AI (OpenAI/Anthropic proxy không nhận raw video/mp4): tự trích 4 khung hình đại diện từ video làm ảnh tham chiếu.
+        const localVideo = this.getPreviewLocalVideo();
+        if (localVideo) {
+            const supportsDirectVideo =
+                this._genaiService.isAiAgentEnabled() || !this._genaiService.isUModelverseEnabled();
+            if (supportsDirectVideo) {
+                const vidInline = await this._loadVideoAsInlineData(localVideo, 12 * 1024 * 1024);
+                if (vidInline) {
+                    parts.push({
+                        inlineData: vidInline,
+                        fileName: 'post_video.mp4',
+                    });
+                    videoAttached = true;
+                }
+            }
+            if (!videoAttached) {
+                const frames = await this._extractVideoKeyframes(localVideo, 4);
+                for (let fIdx = 0; fIdx < frames.length; fIdx++) {
+                    parts.push({
+                        inlineData: frames[fIdx],
+                        fileName: `video_frame_${fIdx + 1}.jpg`,
+                    });
+                    videoFrameCount++;
+                }
+            }
+        }
+
+        // 3. Nếu chưa có ảnh/khung hình từ video nhưng có ảnh bìa video (videoPoster) -> đính kèm ảnh bìa
+        if (!videoAttached && videoFrameCount === 0 && this.preview?.videoPoster) {
+            const posterUrl = this.normalizeLocalMediaUrl(this.preview.videoPoster);
+            if (posterUrl && !imgUrls.includes(posterUrl)) {
+                const posterInline = await this._loadImageUrlAsInlineData(posterUrl);
+                if (posterInline) {
+                    parts.push({
+                        inlineData: posterInline,
+                        fileName: 'video_poster.jpg',
+                    });
+                    videoFrameCount++;
+                }
+            }
+        }
+
+        return { parts, imageCount, videoAttached, videoFrameCount };
+    }
+
+    openRewriteDialog(): void {
         const sourceText = this.getPlainPreviewText(this.originalPreviewText || this.preview?.text || '');
-        if (!sourceText) {
+        if (!sourceText && !this.hasRewriteAttachableMedia()) {
+            this.toastr.info('Bài viết không có nội dung văn bản, hình ảnh hay video để viết lại.');
+            return;
+        }
+        this.loadWritingStyles();
+        this.aiRewriteError = '';
+        if (this.rewriteDialogRef) {
+            this.rewriteDialogRef.close();
+        }
+        this.rewriteDialogRef = this._matDialog.open(this.rewriteAiDialogTemplate, {
+            width: '620px',
+            maxWidth: '94vw',
+            maxHeight: '90vh',
+            autoFocus: false,
+            panelClass: 'trend-ai-image-dialog-panel',
+        });
+        this.rewriteDialogRef.afterClosed().subscribe(() => {
+            this.rewriteDialogRef = null;
+            this.cd.markForCheck();
+        });
+        this.cd.markForCheck();
+    }
+
+    applyRewritePreset(presetPrompt: string): void {
+        this.customRewritePrompt = presetPrompt;
+        this.aiRewriteError = '';
+        this.cd.markForCheck();
+    }
+
+    async rewritePreviewWithAI(silent: boolean = false, customPrompt?: string): Promise<string> {
+        const sourceText = this.getPlainPreviewText(this.originalPreviewText || this.preview?.text || '');
+        const hasMedia = this.hasRewriteAttachableMedia();
+        if (!sourceText && !hasMedia) {
             if (!silent) {
-                this.toastr.info('Bài viết không có nội dung văn bản để viết lại.');
+                this.toastr.info('Bài viết không có nội dung văn bản, hình ảnh hay video để viết lại.');
             }
             return '';
         }
 
         const hasAi = this._genaiService.isAiAvailable() || !!this.secretKey;
         if (!hasAi) {
+            const msg = 'Dịch vụ AI chưa sẵn sàng. Vui lòng bật AI Agent hoặc cấu hình API Key trong Cài đặt.';
+            this.aiRewriteError = msg;
             if (!silent) {
-                this.toastr.warning('Dịch vụ AI chưa sẵn sàng. Vui lòng bật AI Agent hoặc cấu hình API Key trong Cài đặt.');
+                this.toastr.warning(msg);
             } else {
                 this.toastr.info('AI chưa được cấu hình, giữ nguyên nội dung gốc để chia sẻ.');
             }
+            this.cd.markForCheck();
             return sourceText;
         }
 
+        const effectiveCustomPrompt = (
+            customPrompt !== undefined ? customPrompt : this.customRewritePrompt || ''
+        ).trim();
+        const activeStyle = this.selectedRewriteStyle && this.selectedRewriteStyle.name
+            ? this.selectedRewriteStyle
+            : null;
+        const hasGuidance = !!effectiveCustomPrompt || !!activeStyle;
+
         this.isRewritingPreview = true;
+        this.aiRewriteError = '';
         this.cd.markForCheck();
 
         try {
-            const prompt = [
+            const mediaBundle = await this._buildRewriteMediaAttachments();
+            const hasAttachedMedia = mediaBundle.parts.length > 0;
+            const mediaNotes: string[] = [];
+            if (mediaBundle.imageCount > 0) {
+                mediaNotes.push(`${mediaBundle.imageCount} hình ảnh gốc của bài viết`);
+            }
+            if (mediaBundle.videoAttached) {
+                mediaNotes.push('1 tệp video gốc của bài viết');
+            } else if (mediaBundle.videoFrameCount > 0) {
+                mediaNotes.push(`${mediaBundle.videoFrameCount} khung hình trích xuất từ video của bài viết`);
+            }
+
+            const promptLines = [
                 'Bạn là chuyên gia viết nội dung mạng xã hội Facebook.',
-                'Hãy viết lại bài đăng dưới đây theo văn phong tự nhiên, thu hút, giữ đúng ý chính nhưng diễn đạt mới mẻ (không sao chép nguyên văn).',
+                hasGuidance
+                    ? 'Hãy viết lại bài đăng dưới đây theo đúng phong cách viết và yêu cầu tùy chỉnh của người dùng, giữ đúng ý chính cần thiết nhưng diễn đạt mới mẻ (không sao chép nguyên văn).'
+                    : 'Hãy viết lại bài đăng dưới đây theo văn phong tự nhiên, thu hút, giữ đúng ý chính nhưng diễn đạt mới mẻ (không sao chép nguyên văn).',
+            ];
+
+            if (hasAttachedMedia) {
+                promptLines.push(
+                    '',
+                    `Tệp tham chiếu đính kèm (${mediaNotes.join(' và ')}):`,
+                    '- Hãy quan sát thật kỹ toàn bộ hình ảnh và/hoặc video/khung hình đính kèm (bao gồm cả văn bản, ảnh chụp màn hình, hội thoại, nhân vật, sản phẩm, biểu cảm và bối cảnh trong media).',
+                    '- Kết hợp thông tin nhìn thấy trong hình ảnh/video với nội dung gốc để hiểu đúng câu chuyện thực tế và viết bài chính xác, sát ngữ cảnh, không bịa sai chi tiết.',
+                );
+            }
+
+            if (activeStyle) {
+                const styleDesc = String(activeStyle.desc || '').trim();
+                promptLines.push(
+                    '',
+                    `Phong cách viết cá nhân bắt buộc phải tuân thủ (${activeStyle.name}):`,
+                    styleDesc || activeStyle.name,
+                );
+            }
+
+            if (effectiveCustomPrompt) {
+                promptLines.push('', 'Yêu cầu tùy chỉnh bổ sung bắt buộc phải tuân theo:', effectiveCustomPrompt);
+            }
+
+            promptLines.push(
+                '',
                 'Quy tắc bắt buộc:',
-                '- Dùng đúng ngôn ngữ của bài gốc (tiếng Việt có dấu chuẩn nếu bài gốc là tiếng Việt).',
+                '- Dùng đúng ngôn ngữ phù hợp với yêu cầu (mặc định giữ ngôn ngữ của bài gốc, tiếng Việt có dấu chuẩn nếu viết tiếng Việt).',
                 '- Không dùng ký tự Markdown như **, ##, ``` và không thêm lời mở đầu kiểu "Dưới đây là...".',
-                '- Trình bày ngắn gọn, rõ đoạn, có thể kèm 2-4 hashtag phù hợp ở cuối.',
+                hasGuidance
+                    ? '- Ưu tiên tuân thủ đúng giọng văn, phong cách cá nhân, độ dài, bố cục và hashtag theo chỉ dẫn ở trên.'
+                    : '- Trình bày ngắn gọn, rõ đoạn, có thể kèm 2-4 hashtag phù hợp ở cuối.',
                 '- Chỉ trả về duy nhất nội dung bài viết sẵn sàng đăng Facebook.',
                 '',
                 'Nội dung gốc:',
-                sourceText,
-            ].join('\n');
+                sourceText || '(Bài viết gốc không có chữ — hãy viết nội dung hoàn chỉnh dựa trên hình ảnh/video đính kèm.)',
+            );
+
+            const prompt = promptLines.join('\n');
+            const contentParts: any[] = [{ text: prompt }, ...mediaBundle.parts];
 
             const response = await this._genaiService.generateContent({
                 model: 'gemini-3.8-flash',
-                contents: [{ role: 'user', parts: [{ text: prompt }] }],
+                contents: [{ role: 'user', parts: contentParts }],
             });
 
             const rawOut = String(response?.text || '').trim();
@@ -1716,19 +2336,38 @@ export class AIFacePostComponent
                     text: cleaned,
                 };
                 this.isPreviewRewritten = true;
+                this.aiRewriteError = '';
+                const targetRow = this.currentPreviewSourceRow || this.preview;
+                if (targetRow) {
+                    const key = this.getPostRowKey(targetRow);
+                    if (key) {
+                        this.rewrittenPostsMap[key] = cleaned;
+                        this.saveRewrittenPostsMap();
+                    }
+                }
+                this.persistPreviewPostToDatabase({
+                    text: cleaned,
+                    originalText: this.originalPreviewText || sourceText,
+                    isAiRewritten: true,
+                });
+                if (this.rewriteDialogRef) {
+                    this.rewriteDialogRef.close();
+                }
                 if (!silent) {
                     this.toastr.success('Đã viết lại nội dung bài đăng bằng AI.');
                 }
                 return cleaned;
             }
+            this.aiRewriteError = 'AI chưa trả về nội dung viết lại. Vui lòng thử lại.';
             if (!silent) {
                 this.toastr.warning('AI chưa trả về nội dung viết lại, giữ nguyên bản gốc.');
             }
             return sourceText;
         } catch (err: any) {
             console.error('[Trend] Lỗi viết lại bằng AI:', err);
+            this.aiRewriteError = err?.message || String(err || 'Không thể viết lại bằng AI.');
             if (!silent) {
-                this.toastr.warning('Không thể viết lại bằng AI: ' + (err?.message || err));
+                this.toastr.warning('Không thể viết lại bằng AI: ' + this.aiRewriteError);
             }
             return sourceText;
         } finally {
@@ -1927,7 +2566,8 @@ export class AIFacePostComponent
         private _router: Router,
         private titleService: Title,
         private _genaiService: GenaiService,
-        private _matDialog: MatDialog
+        private _matDialog: MatDialog,
+        private _multiAccountService: MultiAccountService
     ) {
         this.titleService.setTitle(
             `lấy post từ nhóm facebook | ai.type - công cụ tạo content`,
@@ -1972,6 +2612,15 @@ export class AIFacePostComponent
             .pipe(takeUntil(this._unsubscribeAll))
             .subscribe((user: User) => {
                 this.user = user;
+
+                if (user && !this._userService.canAccessDataCollection(user)) {
+                    this.toastr.error('Chỉ tài khoản thuộc nhóm "nhóm-thu-thập-dữ-liệu" mới được phép sử dụng tính năng Xu hướng.');
+                    this._router.navigate(['/tools']);
+                    return;
+                }
+
+                // nạp danh sách bài viết đã được AI viết lại để highlight
+                this.loadRewrittenPostsMap();
 
                 // lấy domain
                 this.getDomains();
@@ -2089,6 +2738,10 @@ export class AIFacePostComponent
         if (this.generateImageDialogRef) {
             this.generateImageDialogRef.close();
             this.generateImageDialogRef = null;
+        }
+        if (this.rewriteDialogRef) {
+            this.rewriteDialogRef.close();
+            this.rewriteDialogRef = null;
         }
         if (this.unsubscribeLog) this.unsubscribeLog();
         if (this.unsubscribeRes) this.unsubscribeRes();

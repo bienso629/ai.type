@@ -176,6 +176,22 @@ export class AIToolsComponent implements OnInit, OnDestroy {
         return this._userService.canAccessAffiliate(this.user);
     }
 
+    get canUseTrend(): boolean {
+        return this._userService.canAccessDataCollection(this.user);
+    }
+
+    get canUseCollect(): boolean {
+        return this._userService.canAccessDataCollection(this.user);
+    }
+
+    get canUseChatbot(): boolean {
+        return this._userService.canAccessChatbot(this.user);
+    }
+
+    get canUseAutomation(): boolean {
+        return this._userService.canAccessAutomation(this.user);
+    }
+
     ngOnInit(): void {
         this.checkPlugins();
     }

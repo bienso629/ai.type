@@ -260,7 +260,10 @@ function getArticlesDatabase(username) {
                 used INTEGER DEFAULT 0,
                 facegroup TEXT,
                 text TEXT,
+                original_text TEXT,
+                is_ai_rewritten INTEGER DEFAULT 0,
                 images_json TEXT,
+                generated_images_json TEXT,
                 href_json TEXT,
                 video TEXT,
                 video_local TEXT,
@@ -279,6 +282,9 @@ function getArticlesDatabase(username) {
         dbInstance.run(`ALTER TABLE local_facebook_posts ADD COLUMN video_poster TEXT`, () => {});
         dbInstance.run(`ALTER TABLE local_facebook_posts ADD COLUMN has_video INTEGER DEFAULT 0`, () => {});
         dbInstance.run(`ALTER TABLE local_facebook_posts ADD COLUMN author_json TEXT`, () => {});
+        dbInstance.run(`ALTER TABLE local_facebook_posts ADD COLUMN original_text TEXT`, () => {});
+        dbInstance.run(`ALTER TABLE local_facebook_posts ADD COLUMN is_ai_rewritten INTEGER DEFAULT 0`, () => {});
+        dbInstance.run(`ALTER TABLE local_facebook_posts ADD COLUMN generated_images_json TEXT`, () => {});
         dbInstance.run(`CREATE INDEX IF NOT EXISTS idx_local_fb_posts_facegroup ON local_facebook_posts(facegroup)`);
         dbInstance.run(`CREATE INDEX IF NOT EXISTS idx_local_fb_posts_created_at ON local_facebook_posts(created_at)`);
 
@@ -4089,10 +4095,14 @@ function registerLocalArticlesHandlers() {
 
             const docs = rows.map(r => {
                 let parsedImages = [];
+                let parsedGeneratedImages = [];
                 let parsedHref = [];
                 let parsedAuthor = null;
                 try {
                     if (r.images_json) parsedImages = JSON.parse(r.images_json);
+                } catch (e) {}
+                try {
+                    if (r.generated_images_json) parsedGeneratedImages = JSON.parse(r.generated_images_json);
                 } catch (e) {}
                 try {
                     if (r.href_json) parsedHref = JSON.parse(r.href_json);
@@ -4108,7 +4118,10 @@ function registerLocalArticlesHandlers() {
                     used: r.used,
                     facegroup: r.facegroup,
                     text: r.text,
+                    originalText: r.original_text || null,
+                    isAiRewritten: Boolean(r.is_ai_rewritten),
                     images: parsedImages,
+                    generatedImages: parsedGeneratedImages,
                     href: parsedHref,
                     video: r.video || r.video_local || r.video_url || null,
                     videoLocal: r.video_local || null,
@@ -4157,7 +4170,17 @@ function registerLocalArticlesHandlers() {
             const used = item.used ? Number(item.used) : 0;
             const facegroup = item.facegroup ? String(item.facegroup) : '';
             const text = item.text ? String(item.text) : '';
-            const imagesJson = JSON.stringify(Array.isArray(item.images) ? item.images : []);
+            const originalText = item.originalText ? String(item.originalText) : null;
+            const isAiRewritten = item.isAiRewritten ? 1 : 0;
+            // Chỉ lưu đường dẫn/URL ảnh (tuyệt đối không lưu dữ liệu base64 data: vào DB)
+            const sanitizeImageList = (arr) =>
+                Array.isArray(arr)
+                    ? arr.filter((u) => typeof u === 'string' && u.trim() !== '' && !u.trim().toLowerCase().startsWith('data:'))
+                    : [];
+            const cleanImages = sanitizeImageList(item.images);
+            const cleanGeneratedImages = sanitizeImageList(item.generatedImages);
+            const imagesJson = JSON.stringify(cleanImages);
+            const generatedImagesJson = JSON.stringify(cleanGeneratedImages);
             const hrefJson = JSON.stringify(Array.isArray(item.href) ? item.href : []);
             const video = item.video ? String(item.video) : null;
             const videoLocal = item.videoLocal ? String(item.videoLocal) : null;
@@ -4171,12 +4194,14 @@ function registerLocalArticlesHandlers() {
             await new Promise((resolve, reject) => {
                 db.run(
                     `INSERT OR REPLACE INTO local_facebook_posts (
-                        id, uuid, used, facegroup, text, images_json, href_json,
+                        id, uuid, used, facegroup, text, original_text, is_ai_rewritten,
+                        images_json, generated_images_json, href_json,
                         video, video_local, video_url, video_poster, has_video, author_json,
                         username, created_at, updated_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
                     [
-                        id, uuidVal, used, facegroup, text, imagesJson, hrefJson,
+                        id, uuidVal, used, facegroup, text, originalText, isAiRewritten,
+                        imagesJson, generatedImagesJson, hrefJson,
                         video, videoLocal, videoUrl, videoPoster, hasVideo, authorJson,
                         targetUser, createdAt, updatedAt
                     ],
@@ -4194,6 +4219,11 @@ function registerLocalArticlesHandlers() {
                     _id: id,
                     id,
                     uuid: uuidVal,
+                    text,
+                    originalText,
+                    isAiRewritten: Boolean(isAiRewritten),
+                    images: cleanImages,
+                    generatedImages: cleanGeneratedImages,
                     createdAt,
                     updatedAt,
                 }

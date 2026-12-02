@@ -66,35 +66,38 @@ export class FileListDialogComponent implements AfterViewInit {
             return;
         }
 
-        let isColabMcpEnabled = localStorage.getItem('isColabMcpEnabled') === 'true';
-        let colabMcpUrl = (localStorage.getItem('colabMcpUrl') || '').trim();
+        const allowColabGpu = this._userService.canAccessPlugins(this.user || this._userService.user);
+        let isColabMcpEnabled = allowColabGpu && localStorage.getItem('isColabMcpEnabled') === 'true';
+        let colabMcpUrl = allowColabGpu ? (localStorage.getItem('colabMcpUrl') || '').trim() : '';
 
-        // Tự động kiểm tra Colab GPU URL
-        try {
-            if ((window as any).electronAPI && (window as any).electronAPI.checkColabGpuStatus) {
-                const statusRes = await (window as any).electronAPI.checkColabGpuStatus();
-                if (statusRes && statusRes.colab_url && statusRes.is_connected) {
-                    colabMcpUrl = statusRes.colab_url;
-                    isColabMcpEnabled = true;
-                    localStorage.setItem('colabMcpUrl', colabMcpUrl);
-                    localStorage.setItem('isColabMcpEnabled', 'true');
-                }
-            }
-        } catch(e) {}
-
-        if (!colabMcpUrl) {
+        // Tự động kiểm tra Colab GPU URL (chỉ áp dụng cho nhóm-sử-dụng-plugins)
+        if (allowColabGpu) {
             try {
-                const colabStatusResp = await fetch('http://127.0.0.1:7868/status', { signal: AbortSignal.timeout(1500) });
-                if (colabStatusResp.ok) {
-                    const cData = await colabStatusResp.json();
-                    if (cData && cData.colab_url && cData.is_connected) {
-                        colabMcpUrl = cData.colab_url;
+                if ((window as any).electronAPI && (window as any).electronAPI.checkColabGpuStatus) {
+                    const statusRes = await (window as any).electronAPI.checkColabGpuStatus();
+                    if (statusRes && statusRes.colab_url && statusRes.is_connected) {
+                        colabMcpUrl = statusRes.colab_url;
                         isColabMcpEnabled = true;
                         localStorage.setItem('colabMcpUrl', colabMcpUrl);
                         localStorage.setItem('isColabMcpEnabled', 'true');
                     }
                 }
             } catch(e) {}
+
+            if (!colabMcpUrl) {
+                try {
+                    const colabStatusResp = await fetch('http://127.0.0.1:7868/status', { signal: AbortSignal.timeout(1500) });
+                    if (colabStatusResp.ok) {
+                        const cData = await colabStatusResp.json();
+                        if (cData && cData.colab_url && cData.is_connected) {
+                            colabMcpUrl = cData.colab_url;
+                            isColabMcpEnabled = true;
+                            localStorage.setItem('colabMcpUrl', colabMcpUrl);
+                            localStorage.setItem('isColabMcpEnabled', 'true');
+                        }
+                    }
+                } catch(e) {}
+            }
         }
 
         const isMinerUEnabled = localStorage.getItem('isMinerUEnabled') === 'true';

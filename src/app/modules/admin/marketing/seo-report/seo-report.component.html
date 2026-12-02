@@ -125,7 +125,7 @@
             mat-align-tabs="start"
             class="w-full mt-2 custom-tabs-no-padding"
         >
-            <mat-tab [label]="'app.google_search_console_keyword' | transloco">
+            <mat-tab [label]="('app.seo_tab_gsc' | transloco) || 'Search Console'">
                 <div class="flex flex-col gap-2 mt-8">
                     <h3 class="text-xl sm:text-2xl text-primary mb-2 hidden">
                         {{ "app.google_search_console_keyword" | transloco }}
@@ -823,7 +823,7 @@
             </mat-tab>
 
             <mat-tab
-                [label]="'app.auto_google_analytics_4_users_engag' | transloco"
+                [label]="('app.seo_tab_ga4' | transloco) || 'Analytics 4'"
             >
                 <div class="flex flex-col gap-2 mt-8">
                     <div
@@ -1500,7 +1500,7 @@
                 </div>
             </mat-tab>
 
-            <mat-tab [label]="'PageSpeed Insights - Tối ưu tốc độ'">
+            <mat-tab [label]="('app.seo_tab_pagespeed' | transloco) || 'PageSpeed'">
                 <div class="flex flex-col gap-2 mt-8 pagespeed-tab">
                     <div
                         class="flex flex-col items-start justify-start h-full w-full"
@@ -2118,7 +2118,7 @@
                 </div>
             </mat-tab>
 
-            <mat-tab [label]="'AI hướng dẫn tăng tốc'">
+            <mat-tab [label]="('app.seo_tab_ai_speed' | transloco) || 'AI Tăng tốc'">
                 <div class="flex flex-col gap-2 mt-6">
                     <div
                         class="flex flex-col items-start justify-start h-full w-full"
@@ -2246,7 +2246,7 @@
             </mat-tab>
 
             <mat-tab
-                [label]="('app.auto_things_to_do' | transloco) || 'AI Gợi ý'"
+                [label]="('app.seo_tab_ai_seo' | transloco) || 'AI Làm SEO'"
             >
                 <div class="flex flex-col gap-2 mt-8">
                     <div

@@ -818,7 +818,11 @@ Trả về CHÍNH XÁC một đối tượng JSON (không bọc trong markdown h
             .subscribe((user: User) => {
                 this.user = user;
 
-
+                if (user && !this._userService.canAccessDataCollection(user)) {
+                    this.toastr.error('Chỉ tài khoản thuộc nhóm "nhóm-thu-thập-dữ-liệu" mới được phép sử dụng tính năng Thu thập.');
+                    this._router.navigate(['/tools']);
+                    return;
+                }
             });
     }
 
