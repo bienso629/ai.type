@@ -747,13 +747,256 @@ function readMacBundleExecutableName(appBundlePath) {
     return readMacBundlePlistValue(appBundlePath, 'CFBundleExecutable') || 'AI.Type';
 }
 
+function cmdSetEscape(str) {
+    return String(str || '')
+        .replace(/[\r\n]+/g, ' ')
+        .replace(/%/g, '%%');
+}
+
 /**
- * Tạo kịch bản PowerShell cập nhật Windows:
- * - Lưu UTF-8 có BOM (\uFEFF) để PowerShell 5.1 không lỗi đường dẫn tiếng Việt có dấu.
- * - Đợi tiến trình chính thoát và dọn toàn bộ tiến trình con (Renderer/GPU/Helper/ffmpeg/edge-tts) đang khóa tệp trong $installDir.
- * - Dùng đúng cờ chuẩn electron-builder NSIS: `--updated /S --force-run /currentuser|/allusers /D=<installDir>`.
- * - Tự nâng quyền UAC (-Verb RunAs) nếu thư mục cài đặt không ghi trực tiếp được (Program Files) hoặc NSIS báo lỗi quyền.
- * - Nếu NSIS --force-run chưa tự mở lại app, chủ động tìm và mở lại AI.Type.exe. Nếu cài im lặng vẫn lỗi, mở bộ cài giao diện để người dùng không bị kẹt.
+ * Tạo kịch bản Windows CMD (.cmd, UTF-8 không BOM + chcp 65001) để cập nhật NSIS an toàn:
+ * - Không phụ thuộc PowerShell ẩn (`powershell -ExecutionPolicy Bypass -WindowStyle Hidden`) vốn rất hay bị
+ *   Windows Defender / AV âm thầm chặn khiến app tắt xong mà không bao giờ cài hoặc mở lại.
+ * - Dùng `ping -n N 127.0.0.1 >nul` thay cho `timeout` (vì `timeout` thoát ngay khi stdin trỏ về NUL).
+ * - Đợi tiến trình chính thoát và dọn toàn bộ tiến trình con khóa tệp trong thư mục cài đặt.
+ * - Tự phát hiện cài per-machine (Program Files / HKLM) vs per-user (HKCU) và tự chuyển TEMP sang cùng ổ đĩa
+ *   khi app cài trên ổ D:/E: để tránh lỗi cross-volume Rename của NSIS `un.atomicRMDir`.
+ * - Dùng `start "" /wait` để chờ trọn vẹn tiến trình GUI NSIS và đối chiếu thực tế phiên bản / `app.asar` sau cài
+ *   (tránh bẫy NSIS early-Quit trả ExitCode 0 hoặc PowerShell `[int]$null === 0`).
+ * - Nếu cài im lặng không xác minh được bản mới: KHÔNG xóa bộ cài, mở thẳng giao diện cài đặt NSIS để người dùng
+ *   không bao giờ bị kẹt. Nếu cài thành công: tự mở lại AI.Type.exe (kèm dự phòng explorer.exe).
+ */
+function buildWindowsUpdateCmdScript({
+    pid,
+    downloadedPath,
+    installDir,
+    execPath,
+    expectedVersion = '',
+    currentVersion = '',
+    logFilePath,
+}) {
+    const cleanInstallDir = String(installDir || '').replace(/[\\/]+$/, '');
+    const exeName = path.win32.basename(execPath || 'AI.Type.exe') || 'AI.Type.exe';
+    const psInstallerLiteral = cmdSetEscape(psSingleQuote(downloadedPath));
+    const psArgForAllUsers = cmdSetEscape(psSingleQuote(`--updated /S --force-run /allusers /D=${cleanInstallDir}`));
+    const psArgForCurrentUser = cmdSetEscape(psSingleQuote(`--updated /S --force-run /currentuser /D=${cleanInstallDir}`));
+
+    return [
+        `@echo off`,
+        `chcp 65001 >nul 2>&1`,
+        `setlocal EnableExtensions DisableDelayedExpansion`,
+        ``,
+        `set "TARGET_PID=${Number(pid) || 0}"`,
+        `set "INSTALLER=${cmdSetEscape(downloadedPath)}"`,
+        `set "INSTALL_DIR=${cmdSetEscape(cleanInstallDir)}"`,
+        `set "EXE_PATH=${cmdSetEscape(execPath)}"`,
+        `set "EXE_NAME=${cmdSetEscape(exeName)}"`,
+        `set "EXPECTED_VER=${cmdSetEscape(expectedVersion)}"`,
+        `set "CURRENT_VER=${cmdSetEscape(currentVersion)}"`,
+        `set "LOG_FILE=${cmdSetEscape(logFilePath)}"`,
+        ``,
+        `for %%I in ("%LOG_FILE%") do if not exist "%%~dpI" mkdir "%%~dpI" >nul 2>&1`,
+        ``,
+        `call :LOG "========================================"`,
+        `call :LOG "Start Windows auto-update (CMD): PID=%TARGET_PID% current=%CURRENT_VER% expected=%EXPECTED_VER%"`,
+        `call :LOG "installer=%INSTALLER% installDir=%INSTALL_DIR% exePath=%EXE_PATH%"`,
+        ``,
+        `if not exist "%INSTALLER%" (`,
+        `  call :LOG "ERROR: Installer file not found: %INSTALLER%"`,
+        `  goto END_CLEANUP_SCRIPT`,
+        `)`,
+        ``,
+        `rem Ghi nhận chữ ký tệp trước khi cập nhật để xác minh sau khi NSIS chạy xong`,
+        `set "BEFORE_EXE_SIG="`,
+        `if exist "%EXE_PATH%" for %%F in ("%EXE_PATH%") do set "BEFORE_EXE_SIG=%%~tF|%%~zF"`,
+        `set "BEFORE_ASAR_SIG="`,
+        `if exist "%INSTALL_DIR%\\resources\\app.asar" for %%F in ("%INSTALL_DIR%\\resources\\app.asar") do set "BEFORE_ASAR_SIG=%%~tF|%%~zF"`,
+        `call :LOG "Before signatures: exe=[%BEFORE_EXE_SIG%] asar=[%BEFORE_ASAR_SIG%]"`,
+        ``,
+        `rem 1. Đợi tiến trình chính thoát (tối đa 12 giây, ép đóng ở giây thứ 6)`,
+        `set /a WAIT_COUNT=0`,
+        `:WAIT_MAIN`,
+        `if "%TARGET_PID%"=="0" goto CLEAN_CHILDREN`,
+        `tasklist /FI "PID eq %TARGET_PID%" /NH 2>nul | find /I "%TARGET_PID%" >nul`,
+        `if errorlevel 1 goto CLEAN_CHILDREN`,
+        `set /a WAIT_COUNT+=1`,
+        `if %WAIT_COUNT% EQU 6 call :FORCE_KILL_MAIN`,
+        `if %WAIT_COUNT% GEQ 12 goto CLEAN_CHILDREN`,
+        `ping -n 2 127.0.0.1 >nul`,
+        `goto WAIT_MAIN`,
+        ``,
+        `:CLEAN_CHILDREN`,
+        `call :LOG "Terminating lingering app/helper processes..."`,
+        `taskkill /F /T /IM "%EXE_NAME%" >nul 2>&1`,
+        `taskkill /F /T /IM "100tiktok-win.exe" >nul 2>&1`,
+        `taskkill /F /T /IM "colab-agent-win.exe" >nul 2>&1`,
+        `taskkill /F /T /IM "edge-tts-win.exe" >nul 2>&1`,
+        `taskkill /F /T /IM "ffmpeg-win.exe" >nul 2>&1`,
+        `taskkill /F /T /IM "yt-dlp-win.exe" >nul 2>&1`,
+        `taskkill /F /T /IM "mariadbd.exe" >nul 2>&1`,
+        `taskkill /F /T /IM "php.exe" >nul 2>&1`,
+        `ping -n 3 127.0.0.1 >nul`,
+        ``,
+        `rem 2. Xác định phạm vi cài đặt (per-machine vs per-user) và quyền ghi`,
+        `set "IS_PER_MACHINE=0"`,
+        `if defined ProgramFiles echo "%INSTALL_DIR%" | find /I "%ProgramFiles%" >nul && set "IS_PER_MACHINE=1"`,
+        `if defined ProgramFiles(x86) echo "%INSTALL_DIR%" | find /I "%ProgramFiles(x86)%" >nul && set "IS_PER_MACHINE=1"`,
+        `reg query "HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall" /s /f "%INSTALL_DIR%" >nul 2>&1 && set "IS_PER_MACHINE=1"`,
+        ``,
+        `set "CAN_WRITE=0"`,
+        `set "PROBE_FILE=%INSTALL_DIR%\\.aitype_write_probe_%RANDOM%.tmp"`,
+        `(echo ok) > "%PROBE_FILE%" 2>nul && (`,
+        `  del /f /q "%PROBE_FILE%" >nul 2>&1`,
+        `  set "CAN_WRITE=1"`,
+        `)`,
+        ``,
+        `set "SCOPE_FLAG=/currentuser"`,
+        `set "NEED_ADMIN=0"`,
+        `if "%IS_PER_MACHINE%"=="1" set "SCOPE_FLAG=/allusers"`,
+        `if "%IS_PER_MACHINE%"=="1" set "NEED_ADMIN=1"`,
+        `if "%CAN_WRITE%"=="0" set "NEED_ADMIN=1"`,
+        `call :LOG "Scope check: IS_PER_MACHINE=%IS_PER_MACHINE% CAN_WRITE=%CAN_WRITE% SCOPE_FLAG=%SCOPE_FLAG% NEED_ADMIN=%NEED_ADMIN%"`,
+        ``,
+        `rem 3. Nếu thư mục cài đặt khác ổ đĩa với TEMP (VD: D:\\ vs C:\\), đặt TEMP cùng ổ đĩa để tránh lỗi NSIS Rename cross-volume`,
+        `set "ALT_TMP="`,
+        `set "INST_DRV=%INSTALL_DIR:~0,2%"`,
+        `set "TEMP_DRV=%TEMP:~0,2%"`,
+        `if /I not "%INST_DRV%"=="%TEMP_DRV%" call :SETUP_SAME_DRIVE_TEMP`,
+        ``,
+        `rem 4. Chạy bộ cài NSIS im lặng và xác minh kết quả thực tế (KHÔNG dùng khối ngoặc kép để tránh lỗi biến/ngoặc đơn)`,
+        `set "INSTALLED_OK=0"`,
+        `set "NSIS_EXIT=-1"`,
+        `if "%NEED_ADMIN%"=="0" call :RUN_NSIS_NORMAL`,
+        `if "%INSTALLED_OK%"=="0" call :RUN_NSIS_ELEVATED`,
+        ``,
+        `if defined ALT_TMP rmdir /s /q "%ALT_TMP%" >nul 2>&1`,
+        ``,
+        `if "%INSTALLED_OK%"=="0" goto FALLBACK_INTERACTIVE`,
+        ``,
+        `rem 5. Đã xác minh cài xong bản mới -> đợi 3 giây xem --force-run đã mở lại app chưa; nếu chưa thì mở lại`,
+        `call :LOG "Verified updated installation -> checking if app relaunched..."`,
+        `ping -n 4 127.0.0.1 >nul`,
+        `tasklist /FI "IMAGENAME eq %EXE_NAME%" /NH 2>nul | find /I "%EXE_NAME%" >nul`,
+        `if errorlevel 1 call :RELAUNCH_APP`,
+        `tasklist /FI "IMAGENAME eq %EXE_NAME%" /NH 2>nul | find /I "%EXE_NAME%" >nul && call :LOG "Updated app is running."`,
+        ``,
+        `ping -n 2 127.0.0.1 >nul`,
+        `del /f /q "%INSTALLER%" >nul 2>&1`,
+        `goto END_CLEANUP_SCRIPT`,
+        ``,
+        `:FALLBACK_INTERACTIVE`,
+        `call :LOG "Silent install did not verify (exit=%NSIS_EXIT%, expected=%EXPECTED_VER%) -> launching interactive installer UI and preserving installer file"`,
+        `start "" "%INSTALLER%"`,
+        `if errorlevel 1 explorer.exe "%INSTALLER%"`,
+        ``,
+        `:END_CLEANUP_SCRIPT`,
+        `del /f /q "%~f0" >nul 2>&1`,
+        `exit /b 0`,
+        ``,
+        `:FORCE_KILL_MAIN`,
+        `call :LOG "Main PID %TARGET_PID% still alive after 6s -> taskkill /F /T"`,
+        `taskkill /F /T /PID %TARGET_PID% >nul 2>&1`,
+        `goto :eof`,
+        ``,
+        `:SETUP_SAME_DRIVE_TEMP`,
+        `for %%D in ("%INSTALL_DIR%\\..") do set "PARENT_DIR=%%~fD"`,
+        `set "CAND_TMP=%PARENT_DIR%\\.aitype-upd-tmp-%RANDOM%"`,
+        `mkdir "%CAND_TMP%" >nul 2>&1`,
+        `if errorlevel 1 goto :eof`,
+        `set "ALT_TMP=%CAND_TMP%"`,
+        `set "TEMP=%CAND_TMP%"`,
+        `set "TMP=%CAND_TMP%"`,
+        `call :LOG "Cross-drive install (%INST_DRV% vs %TEMP_DRV%) -> redirected TEMP to %CAND_TMP%"`,
+        `goto :eof`,
+        ``,
+        `:RUN_NSIS_NORMAL`,
+        `call :LOG "Running NSIS non-elevated: %INSTALLER% --updated /S --force-run %SCOPE_FLAG% /D=%INSTALL_DIR%"`,
+        `start "" /wait "%INSTALLER%" --updated /S --force-run %SCOPE_FLAG% /D=%INSTALL_DIR%`,
+        `set "NSIS_EXIT=%ERRORLEVEL%"`,
+        `call :LOG "Non-elevated NSIS exit code: %NSIS_EXIT%"`,
+        `call :VERIFY_INSTALLED`,
+        `goto :eof`,
+        ``,
+        `:RUN_NSIS_ELEVATED`,
+        `call :LOG "Attempting elevated NSIS silent install (scope=%SCOPE_FLAG%)..."`,
+        `set "PS_BIN=%SystemRoot%\\System32\\WindowsPowerShell\\v1.0\\powershell.exe"`,
+        `if not exist "%PS_BIN%" set "PS_BIN=powershell.exe"`,
+        `if /I "%SCOPE_FLAG%"=="/allusers" goto RUN_NSIS_ELEV_ALL`,
+        `"%PS_BIN%" -NoProfile -Command "$p = Start-Process -FilePath ${psInstallerLiteral} -ArgumentList ${psArgForCurrentUser} -Verb RunAs -PassThru; if ($null -eq $p) { exit 1 }; $null = $p.Handle; $p.WaitForExit(); exit $p.ExitCode" >nul 2>&1`,
+        `goto RUN_NSIS_ELEV_DONE`,
+        `:RUN_NSIS_ELEV_ALL`,
+        `"%PS_BIN%" -NoProfile -Command "$p = Start-Process -FilePath ${psInstallerLiteral} -ArgumentList ${psArgForAllUsers} -Verb RunAs -PassThru; if ($null -eq $p) { exit 1 }; $null = $p.Handle; $p.WaitForExit(); exit $p.ExitCode" >nul 2>&1`,
+        `:RUN_NSIS_ELEV_DONE`,
+        `set "NSIS_EXIT=%ERRORLEVEL%"`,
+        `call :LOG "Elevated NSIS exit code: %NSIS_EXIT%"`,
+        `call :VERIFY_INSTALLED`,
+        `goto :eof`,
+        ``,
+        `:VERIFY_INSTALLED`,
+        `set "INSTALLED_OK=0"`,
+        `set "CHECK_EXE="`,
+        `if exist "%EXE_PATH%" set "CHECK_EXE=%EXE_PATH%"`,
+        `if not defined CHECK_EXE if exist "%INSTALL_DIR%\\%EXE_NAME%" set "CHECK_EXE=%INSTALL_DIR%\\%EXE_NAME%"`,
+        `if not defined CHECK_EXE if exist "%LOCALAPPDATA%\\Programs\\AI.Type\\%EXE_NAME%" set "CHECK_EXE=%LOCALAPPDATA%\\Programs\\AI.Type\\%EXE_NAME%"`,
+        `if not defined CHECK_EXE if exist "%ProgramFiles%\\AI.Type\\%EXE_NAME%" set "CHECK_EXE=%ProgramFiles%\\AI.Type\\%EXE_NAME%"`,
+        `if not defined CHECK_EXE (`,
+        `  call :LOG "Verify: executable not found after NSIS!"`,
+        `  goto :eof`,
+        `)`,
+        `if "%EXPECTED_VER%"=="" goto VERIFY_BY_SIG`,
+        `for /f "tokens=*" %%K in ('reg query "HKCU\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall" /s /f "Uninstall AI.Type.exe" 2^>nul ^| findstr /I /B "HKEY_"') do reg query "%%K" /v DisplayVersion 2>nul | find /I "%EXPECTED_VER%" >nul && set "INSTALLED_OK=1"`,
+        `for /f "tokens=*" %%K in ('reg query "HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall" /s /f "Uninstall AI.Type.exe" 2^>nul ^| findstr /I /B "HKEY_"') do reg query "%%K" /v DisplayVersion 2>nul | find /I "%EXPECTED_VER%" >nul && set "INSTALLED_OK=1"`,
+        `if "%INSTALLED_OK%"=="1" (`,
+        `  call :LOG "Verify: AI.Type DisplayVersion %EXPECTED_VER% confirmed in Registry."`,
+        `  goto :eof`,
+        `)`,
+        `:VERIFY_BY_SIG`,
+        `set "AFTER_ASAR_SIG="`,
+        `if exist "%INSTALL_DIR%\\resources\\app.asar" for %%F in ("%INSTALL_DIR%\\resources\\app.asar") do set "AFTER_ASAR_SIG=%%~tF|%%~zF"`,
+        `set "AFTER_EXE_SIG="`,
+        `if exist "%CHECK_EXE%" for %%F in ("%CHECK_EXE%") do set "AFTER_EXE_SIG=%%~tF|%%~zF"`,
+        `call :LOG "Verify signatures: exe=[%AFTER_EXE_SIG%] asar=[%AFTER_ASAR_SIG%] nsisExit=%NSIS_EXIT%"`,
+        `if not "%NSIS_EXIT%"=="0" goto :eof`,
+        `if not "%AFTER_ASAR_SIG%"=="" if not "%AFTER_ASAR_SIG%"=="%BEFORE_ASAR_SIG%" set "INSTALLED_OK=1"`,
+        `if not "%AFTER_EXE_SIG%"=="" if not "%AFTER_EXE_SIG%"=="%BEFORE_EXE_SIG%" set "INSTALLED_OK=1"`,
+        `goto :eof`,
+        ``,
+        `:RELAUNCH_APP`,
+        `set "LAUNCH_EXE="`,
+        `if exist "%EXE_PATH%" set "LAUNCH_EXE=%EXE_PATH%"`,
+        `if not defined LAUNCH_EXE if exist "%INSTALL_DIR%\\%EXE_NAME%" set "LAUNCH_EXE=%INSTALL_DIR%\\%EXE_NAME%"`,
+        `if not defined LAUNCH_EXE if exist "%LOCALAPPDATA%\\Programs\\AI.Type\\%EXE_NAME%" set "LAUNCH_EXE=%LOCALAPPDATA%\\Programs\\AI.Type\\%EXE_NAME%"`,
+        `if not defined LAUNCH_EXE if exist "%LOCALAPPDATA%\\Programs\\typing\\%EXE_NAME%" set "LAUNCH_EXE=%LOCALAPPDATA%\\Programs\\typing\\%EXE_NAME%"`,
+        `if not defined LAUNCH_EXE if exist "%ProgramFiles%\\AI.Type\\%EXE_NAME%" set "LAUNCH_EXE=%ProgramFiles%\\AI.Type\\%EXE_NAME%"`,
+        `if not defined LAUNCH_EXE if exist "%ProgramFiles%\\typing\\%EXE_NAME%" set "LAUNCH_EXE=%ProgramFiles%\\typing\\%EXE_NAME%"`,
+        `if not defined LAUNCH_EXE (`,
+        `  call :LOG "WARNING: Could not find updated executable to relaunch!"`,
+        `  goto :eof`,
+        `)`,
+        `for %%F in ("%LAUNCH_EXE%") do set "LAUNCH_DIR=%%~dpF"`,
+        `call :LOG "Relaunching updated app via start: %LAUNCH_EXE%"`,
+        `start "" /D "%LAUNCH_DIR%" "%LAUNCH_EXE%"`,
+        `ping -n 3 127.0.0.1 >nul`,
+        `tasklist /FI "IMAGENAME eq %EXE_NAME%" /NH 2>nul | find /I "%EXE_NAME%" >nul`,
+        `if errorlevel 1 call :RELAUNCH_VIA_EXPLORER`,
+        `goto :eof`,
+        ``,
+        `:RELAUNCH_VIA_EXPLORER`,
+        `call :LOG "App not visible yet after start -> retrying via explorer.exe: %LAUNCH_EXE%"`,
+        `explorer.exe "%LAUNCH_EXE%"`,
+        `goto :eof`,
+        ``,
+        `:LOG`,
+        `setlocal EnableDelayedExpansion`,
+        `set "LOG_MSG=%~1"`,
+        `>> "!LOG_FILE!" echo [!DATE! !TIME!] !LOG_MSG!`,
+        `endlocal`,
+        `goto :eof`,
+    ].join('\r\n');
+}
+
+/**
+ * Tạo kịch bản PowerShell cập nhật Windows (giữ export tương thích ngược).
  */
 function buildWindowsUpdatePsScript({
     pid,
@@ -764,7 +1007,7 @@ function buildWindowsUpdatePsScript({
     logFilePath,
 }) {
     const cleanInstallDir = String(installDir || '').replace(/[\\/]+$/, '');
-    const exeName = path.basename(execPath || 'AI.Type.exe');
+    const exeName = path.win32.basename(execPath || 'AI.Type.exe') || 'AI.Type.exe';
 
     return [
         `$ErrorActionPreference = 'Continue'`,
@@ -837,11 +1080,14 @@ function buildWindowsUpdatePsScript({
         `  Write-UpdateLog "Running NSIS (elevated=$elevated): $installer $argStr"`,
         `  try {`,
         `    if ($elevated) {`,
-        `      $p = Start-Process -FilePath $installer -ArgumentList $argStr -Verb RunAs -Wait -PassThru`,
+        `      $p = Start-Process -FilePath $installer -ArgumentList $argStr -Verb RunAs -PassThru`,
         `    } else {`,
-        `      $p = Start-Process -FilePath $installer -ArgumentList $argStr -Wait -PassThru`,
+        `      $p = Start-Process -FilePath $installer -ArgumentList $argStr -PassThru`,
         `    }`,
         `    if ($null -eq $p) { return -1 }`,
+        `    $null = $p.Handle`,
+        `    $p.WaitForExit()`,
+        `    if ($null -eq $p.ExitCode) { return -1 }`,
         `    Write-UpdateLog "NSIS exit code (elevated=$elevated): $($p.ExitCode)"`,
         `    return [int]$p.ExitCode`,
         `  } catch {`,
@@ -1151,6 +1397,7 @@ fi
 function createGoogleDriveUpdater({
     app,
     net = null,
+    shell = null,
     getCurrentVersion,
     emitStatus,
     log,
@@ -1695,31 +1942,78 @@ function createGoogleDriveUpdater({
             const installDir = path.dirname(execPath);
             const expectedVersion =
                 currentState.remoteVersion || extractVersionFromName(path.basename(downloadedPath)) || '';
-            const psScriptPath = path.join(tempDir, `apply-update-${Date.now()}.ps1`);
-            const psContent = buildWindowsUpdatePsScript({
+            const currentVer = typeof getCurrentVersion === 'function' ? String(getCurrentVersion() || '') : '';
+            const cmdScriptPath = path.join(tempDir, `apply-update-${Date.now()}.cmd`);
+            const cmdContent = buildWindowsUpdateCmdScript({
                 pid,
                 downloadedPath,
                 installDir,
                 execPath,
                 expectedVersion,
+                currentVersion: currentVer,
                 logFilePath,
             });
-            // Bắt buộc ghi UTF-8 có BOM (\uFEFF) cho Windows PowerShell 5.1 khi đường dẫn có dấu tiếng Việt
-            fs.writeFileSync(psScriptPath, '\uFEFF' + psContent, 'utf8');
+            // Bắt buộc ghi UTF-8 KHÔNG BOM vì dòng đầu tiên của .cmd là `@echo off` + `chcp 65001`
+            fs.writeFileSync(cmdScriptPath, cmdContent, 'utf8');
 
             const sysRoot = process.env.SystemRoot || 'C:\\Windows';
-            const fullPsExe = path.join(sysRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
-            const psBin = fs.existsSync(fullPsExe) ? fullPsExe : 'powershell.exe';
+            const fullCmdExe = path.join(sysRoot, 'System32', 'cmd.exe');
+            const cmdBin = process.env.ComSpec && fs.existsSync(process.env.ComSpec)
+                ? process.env.ComSpec
+                : (fs.existsSync(fullCmdExe) ? fullCmdExe : 'cmd.exe');
 
-            const child = spawn(
-                psBin,
-                ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', psScriptPath],
-                { detached: true, stdio: 'ignore', windowsHide: true }
-            );
-            if (!child || !child.pid) {
-                throw new Error('Không thể khởi chạy tiến trình PowerShell để cài đặt bản cập nhật trên Windows.');
+            let helperLaunched = false;
+            try {
+                const child = spawn(
+                    cmdBin,
+                    ['/d', '/c', 'call', cmdScriptPath],
+                    { detached: true, stdio: 'ignore', windowsHide: true }
+                );
+                if (child && child.pid) {
+                    const earlyFailure = await new Promise((resolve) => {
+                        let settled = false;
+                        const done = (errMsg) => {
+                            if (settled) return;
+                            settled = true;
+                            clearTimeout(timer);
+                            resolve(errMsg);
+                        };
+                        const timer = setTimeout(() => done(null), 220);
+                        child.once('error', (err) => done(err?.message || String(err)));
+                        child.once('exit', (code) => {
+                            if (code && code !== 0) done(`cmd.exe exited early with code ${code}`);
+                            else done(null);
+                        });
+                    });
+                    if (!earlyFailure) {
+                        child.unref();
+                        helperLaunched = true;
+                    } else {
+                        writeLog(`[AutoUpdate][Windows] cmd.exe gặp lỗi khởi chạy (${earlyFailure}) -> chuyển sang mở trực tiếp bộ cài.`);
+                    }
+                }
+            } catch (spawnErr) {
+                writeLog(`[AutoUpdate][Windows] Lỗi spawn cmd.exe: ${spawnErr?.message || spawnErr}`);
             }
-            child.unref();
+
+            if (!helperLaunched) {
+                // Dự phòng tối hậu: mở trực tiếp tệp cài đặt NSIS qua Explorer/ShellExecute để người dùng không bao giờ bị kẹt
+                if (shell && typeof shell.openPath === 'function') {
+                    const openErr = await shell.openPath(downloadedPath);
+                    if (openErr) {
+                        throw new Error(`Không thể tự mở bộ cài đặt Windows (${openErr}). Tệp đã tải sẵn tại: ${downloadedPath}`);
+                    }
+                } else {
+                    const directChild = spawn(downloadedPath, ['--updated', '--force-run'], {
+                        detached: true,
+                        stdio: 'ignore',
+                    });
+                    if (!directChild || !directChild.pid) {
+                        throw new Error(`Không thể khởi chạy bộ cài đặt Windows. Tệp đã tải sẵn tại: ${downloadedPath}`);
+                    }
+                    directChild.unref();
+                }
+            }
         } else if (platform === 'darwin') {
             const appBundlePath = findMacAppBundlePath(execPath);
             if (!appBundlePath) {
@@ -1906,7 +2200,7 @@ nohup "$EXEC_BIN" --no-sandbox >/dev/null 2>&1 &
                 try {
                     app.exit(0);
                 } catch (_) {}
-            }, 1500);
+            }, 800);
         }, 250);
 
         return { success: true, installing: true };
@@ -2043,6 +2337,7 @@ module.exports = {
     resolveMacTargetAppPath,
     readMacBundleShortVersion,
     readMacBundleExecutableName,
+    buildWindowsUpdateCmdScript,
     buildWindowsUpdatePsScript,
     buildMacUpdateScripts,
     createGoogleDriveUpdater,
