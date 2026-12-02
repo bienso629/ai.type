@@ -5931,6 +5931,19 @@ ipcMain.handle("system:get-specs", async () => {
 });
 
 ipcMain.on("app:relaunch", () => {
+    // Dọn biến môi trường Electron tự tiêm trên Linux (đặc biệt CHROME_DESKTOP) trước khi relaunch
+    // để tránh zygote bị crash trap int3 khiến WebTool (<webview>) treo xám sau khi khởi động lại.
+    if (process.platform === "linux") {
+        if (process.env.ORIGINAL_XDG_CURRENT_DESKTOP) {
+            process.env.XDG_CURRENT_DESKTOP = process.env.ORIGINAL_XDG_CURRENT_DESKTOP;
+            delete process.env.ORIGINAL_XDG_CURRENT_DESKTOP;
+        }
+        delete process.env.CHROME_DESKTOP;
+        delete process.env.GDK_BACKEND;
+        delete process.env.NO_AT_BRIDGE;
+        delete process.env.GIO_LAUNCHED_DESKTOP_FILE_PID;
+        delete process.env.ELECTRON_RUN_AS_NODE;
+    }
     // Thiết lập ứng dụng sẽ mở lại sau khi đóng
     app.relaunch();
     // Thoát ứng dụng hiện tại ngay lập tức
@@ -11169,7 +11182,8 @@ app.whenReady().then(async () => {
 
     ipcMain.handle("app:start-update", async (_e, args) => {
         const autoInstall = args && args.autoInstall !== undefined ? Boolean(args.autoInstall) : true;
-        return await gdriveUpdater.startUpdate({ autoInstall });
+        const forceRefresh = Boolean(args && args.forceRefresh);
+        return await gdriveUpdater.startUpdate({ autoInstall, forceRefresh });
     });
 
     ipcMain.handle("app:cancel-update", async () => {

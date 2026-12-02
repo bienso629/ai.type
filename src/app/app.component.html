@@ -640,7 +640,9 @@
                         </div>
                         <div>
                             <div style="font-size: 16px; font-weight: 700; line-height: 1.25">
-                                @if (appUpdateState.stage === 'error') {
+                                @if (appUpdateState.stage === 'checking') {
+                                    Đang kiểm tra cập nhật
+                                } @else if (appUpdateState.stage === 'error') {
                                     Cập nhật không thành công
                                 } @else if (appUpdateState.stage === 'installing') {
                                     Đang cài đặt phiên bản mới
@@ -725,6 +727,12 @@
                                 </span>
                             }
                         </div>
+                    }
+
+                    @if (appUpdateState.stage === 'checking') {
+                        <p style="margin: 0; font-size: 13.5px; line-height: 1.55; color: #334155">
+                            {{ appUpdateState.message || 'Đang kiểm tra phiên bản mới nhất trên Google Drive...' }}
+                        </p>
                     }
 
                     @if (appUpdateState.stage === 'available') {
@@ -951,6 +959,23 @@
                             >
                                 Ghi đè & khởi động lại
                             </button>
+                        } @else if (appUpdateState.stage === 'checking') {
+                            <button
+                                type="button"
+                                (click)="appUpdateService.dismissModal()"
+                                style="
+                                    padding: 8px 14px;
+                                    border-radius: 8px;
+                                    border: 1px solid #cbd5e1;
+                                    background: #ffffff;
+                                    color: #334155;
+                                    font-size: 13px;
+                                    font-weight: 600;
+                                    cursor: pointer;
+                                "
+                            >
+                                Đóng
+                            </button>
                         } @else if (appUpdateState.stage === 'error') {
                             <button
                                 type="button"
@@ -970,7 +995,7 @@
                             </button>
                             <button
                                 type="button"
-                                (click)="appUpdateService.startUpdate()"
+                                (click)="appUpdateService.startUpdate(true)"
                                 style="
                                     padding: 8px 16px;
                                     border-radius: 8px;

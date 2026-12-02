@@ -135,7 +135,7 @@
                 @if (appUpdateState?.hasUpdate && appUpdateState?.remoteVersion) {
                     <button
                         type="button"
-                        (click)="appUpdateService.openModal()"
+                        (click)="appUpdateService.openModal(true)"
                         style="
                             padding: 2px 10px;
                             border-radius: 999px;
@@ -148,7 +148,9 @@
                             line-height: 1.4;
                         "
                     >
-                        @if (appUpdateState?.stage === 'downloading') {
+                        @if (appUpdateState?.stage === 'checking') {
+                            Đang kiểm tra cập nhật...
+                        } @else if (appUpdateState?.stage === 'downloading') {
                             Đang tải v{{ appUpdateState?.remoteVersion }} ({{ appUpdateState?.percent }}%)
                         } @else {
                             Cập nhật v{{ appUpdateState?.remoteVersion }}

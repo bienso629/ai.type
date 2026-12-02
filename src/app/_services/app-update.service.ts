@@ -162,6 +162,7 @@ export class AppUpdateService implements OnDestroy {
         }
 
         if (!isInitialSync && merged.stage === 'up-to-date' && merged.manual) {
+            this._modalVisible$.next(false);
             this._toastr.info(
                 merged.message ||
                     `Bạn đang dùng phiên bản mới nhất AI.Type v${merged.currentVersion}.`,
@@ -197,11 +198,14 @@ export class AppUpdateService implements OnDestroy {
         }
     }
 
-    async startUpdate(): Promise<void> {
+    async startUpdate(forceRefresh: boolean = false): Promise<void> {
         if (!this.isElectron) return;
         this._modalVisible$.next(true);
         try {
-            await (window as any).electron.startUpdate({ autoInstall: true });
+            await (window as any).electron.startUpdate({
+                autoInstall: true,
+                forceRefresh,
+            });
         } catch (err: any) {
             const msg = err?.message || 'Lỗi khi tải bản cập nhật.';
             this._handleStatusUpdate({
@@ -244,8 +248,19 @@ export class AppUpdateService implements OnDestroy {
         }
     }
 
-    openModal(): void {
+    openModal(refreshIfIdle: boolean = false): void {
         this._modalVisible$.next(true);
+        if (refreshIfIdle && this.isElectron) {
+            const st = this._state$.value;
+            if (
+                st.stage === 'available' ||
+                st.stage === 'error' ||
+                st.stage === 'idle' ||
+                st.stage === 'up-to-date'
+            ) {
+                void this.checkForUpdates(true);
+            }
+        }
     }
 
     dismissModal(): void {
