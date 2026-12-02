@@ -157,7 +157,8 @@ export class AddStyleDialog implements OnInit, OnDestroy {
     }
 
     save(): void {
-        let styles: any = this.multiAccountService.getItem('styles') || [];
+        const cachedStyles: any = this.multiAccountService.getItem('styles');
+        const styles: any[] = Array.isArray(cachedStyles) ? [...cachedStyles] : [];
 
         if (this.editForm.valid) {
             let style = this.editForm.value;
@@ -192,6 +193,9 @@ export class AddStyleDialog implements OnInit, OnDestroy {
     }
 
     update() {
+        if (!Array.isArray(this.data?.['styles'])) {
+            this.data = { ...(this.data || {}), styles: [] };
+        }
         this.data['styles'][this.index] = this.editForm.value;
 
         this._userClientService
@@ -252,7 +256,7 @@ export class AddStyleDialog implements OnInit, OnDestroy {
     ngOnInit(): void {
         const targetStyle =
             this.data &&
-            this.data['styles'] &&
+            Array.isArray(this.data['styles']) &&
             this.index > -1 &&
             this.data['styles'][this.index]
                 ? this.data['styles'][this.index]

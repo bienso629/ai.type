@@ -20,8 +20,12 @@ import { MultiAccountService } from 'app/_services/multi-account.service';
 export class SettingsStyleComponent implements OnInit {
     user: User;
 
-    styles = [];
+    styles: any[] = [];
     private _unsubscribeAll: Subject<any> = new Subject<any>();
+
+    private _normalizeStyles(raw: any): any[] {
+        return Array.isArray(raw) ? raw : [];
+    }
 
     add() {
         const dialogRef = this.dialog.open(AddStyleDialog, {
@@ -34,14 +38,17 @@ export class SettingsStyleComponent implements OnInit {
 
         dialogRef.afterClosed().subscribe(result => {
             if (result) {
-                let styles: any = this.multiAccountService.getItem('styles') || [];
-                this.styles = styles;
+                this.styles = this._normalizeStyles(this.multiAccountService.getItem('styles'));
                 this.cd.markForCheck();
             }
         });
     }
 
     delete(i: number) {
+        if (!Array.isArray(this.styles)) {
+            this.styles = [];
+            return;
+        }
         this.styles.splice(i, 1);
         this.update();
     }
@@ -57,8 +64,7 @@ export class SettingsStyleComponent implements OnInit {
 
         dialogRef.afterClosed().subscribe(result => {
             if (result) {
-                let styles: any = this.multiAccountService.getItem('styles') || [];
-                this.styles = styles;
+                this.styles = this._normalizeStyles(this.multiAccountService.getItem('styles'));
                 this.cd.markForCheck();
             }
         });
@@ -112,13 +118,16 @@ export class SettingsStyleComponent implements OnInit {
      * On init
      */
     ngOnInit(): void {
-        let styles: any = this.multiAccountService.getItem('styles') || [];
-        this.styles = styles;
+        const cachedStyles = this.multiAccountService.getItem('styles');
+        this.styles = this._normalizeStyles(cachedStyles);
+        if (cachedStyles && !Array.isArray(cachedStyles)) {
+            this.multiAccountService.setItem('styles', []);
+        }
 
         this.multiAccountService.activeAccount$
             .pipe(takeUntil(this._unsubscribeAll))
             .subscribe((account: any) => {
-                if (account && account.styles && account.styles.length > 0) {
+                if (account && Array.isArray(account.styles) && account.styles.length > 0) {
                     this.styles = account.styles;
                     this.cd.markForCheck();
                 }
@@ -128,13 +137,14 @@ export class SettingsStyleComponent implements OnInit {
             .pipe(takeUntil(this._unsubscribeAll))
             .subscribe((user: User) => {
                 this.user = user;
-                if (user && user.name && (!this.styles || this.styles.length === 0)) {
+                if (user && user.name && (!Array.isArray(this.styles) || this.styles.length === 0)) {
                     this._userClientService.profile({ name: user.name })
                         .pipe(takeUntil(this._unsubscribeAll))
                         .subscribe(res => {
-                            if (res && res.success && res.data && res.data.styles) {
-                                this.styles = res.data.styles;
-                                this.multiAccountService.setItem('styles', this.styles);
+                            if (res && res.success && res.data) {
+                                const serverStyles = this._normalizeStyles(res.data.styles);
+                                this.styles = serverStyles;
+                                this.multiAccountService.setItem('styles', serverStyles);
                                 this.cd.markForCheck();
                             }
                         });
