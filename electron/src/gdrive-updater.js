@@ -195,12 +195,19 @@ async function fetchTextWithNetOrNode(targetUrl, options = {}) {
             signal.addEventListener('abort', onOuterAbort, { once: true });
         }
         try {
-            const reqHeaders = { 'User-Agent': USER_AGENT, Accept: '*/*', ...headers };
+            const reqHeaders = {
+                'User-Agent': USER_AGENT,
+                Accept: '*/*',
+                'Cache-Control': 'no-cache',
+                Pragma: 'no-cache',
+                ...headers,
+            };
             const cookieStr = formatCookieHeader(cookieJar);
             if (cookieStr) reqHeaders.Cookie = cookieStr;
             const res = await net.fetch(targetUrl, {
                 method: 'GET',
                 headers: reqHeaders,
+                cache: 'no-store',
                 redirect: 'follow',
                 signal: ctrl.signal,
             });
@@ -503,18 +510,31 @@ async function resolveUpdateFromDrive({
             for (const key of fallbackKeys) {
                 const p = platforms[key];
                 if (p && p.version && (p.fileId || p.fileName)) {
-                    const matchedEntry = p.fileId
-                        ? entries.find((e) => e.fileId === p.fileId) || { fileId: p.fileId, name: p.fileName || '' }
-                        : findEntryByName(entries, p.fileName);
+                    let matchedEntry = p.fileId ? entries.find((e) => e.fileId === p.fileId) : null;
+                    if (!matchedEntry && p.fileName) {
+                        matchedEntry = findEntryByName(entries, p.fileName);
+                    }
+                    // Chỉ dùng fallback fileId thô nếu không liệt kê được danh sách tệp thư mục;
+                    // nếu thư mục có danh sách tệp mà fileId không tồn tại -> tệp đã bị xóa/prune, bỏ qua để quét bản mới hơn.
+                    if (!matchedEntry && entries.length === 0 && p.fileId) {
+                        matchedEntry = { fileId: p.fileId, name: p.fileName || '' };
+                    }
                     if (matchedEntry && matchedEntry.fileId) {
-                        const fileName = p.fileName || matchedEntry.name;
+                        const fileName = matchedEntry.name || p.fileName;
+                        const isSameFileId = Boolean(p.fileId && matchedEntry.fileId === p.fileId);
                         bestCandidate = {
                             version: p.version,
                             fileId: matchedEntry.fileId,
                             fileName,
                             ext: path.extname(fileName).toLowerCase(),
-                            sizeBytes: Number(p.size || p.sizeBytes || matchedEntry.sizeBytes || 0),
-                            sha512: p.sha512 || null,
+                            sizeBytes: Number(
+                                (isSameFileId ? p.size || p.sizeBytes : 0) ||
+                                    matchedEntry.sizeBytes ||
+                                    p.size ||
+                                    p.sizeBytes ||
+                                    0
+                            ),
+                            sha512: isSameFileId ? p.sha512 || null : null,
                             source: 'manifest',
                         };
                         if (typeof p.releaseNotes === 'string' && p.releaseNotes) {
@@ -1158,6 +1178,98 @@ function buildWindowsUpdatePsScript({
 /**
  * Tạo cặp script bash (thường + nâng quyền root) để ghi đè atomic và mở lại .app trên macOS.
  */
+/**
+ * Dọn các biến môi trường bị Electron tự tiêm trong runtime trên Linux trước khi khởi động lại app.
+ * Đặc biệt CHROME_DESKTOP nếu bị kế thừa sang tiến trình Electron mới sẽ khiến libgio/GTK tạo luồng nền
+ * sớm trong zygote, làm CHECK(sandbox::ThreadHelpers::IsSingleThreaded()) nổ SIGTRAP (trap int3)
+ * khiến toàn bộ WebTool (<webview>) treo xám không tải được trang nào.
+ */
+function buildCleanLinuxRelaunchEnv(baseEnv = process.env) {
+    const cleanEnv = { ...(baseEnv || {}) };
+    if (cleanEnv.ORIGINAL_XDG_CURRENT_DESKTOP) {
+        cleanEnv.XDG_CURRENT_DESKTOP = cleanEnv.ORIGINAL_XDG_CURRENT_DESKTOP;
+        delete cleanEnv.ORIGINAL_XDG_CURRENT_DESKTOP;
+    }
+    delete cleanEnv.CHROME_DESKTOP;
+    delete cleanEnv.GDK_BACKEND;
+    delete cleanEnv.NO_AT_BRIDGE;
+    delete cleanEnv.GIO_LAUNCHED_DESKTOP_FILE_PID;
+    delete cleanEnv.ELECTRON_RUN_AS_NODE;
+    return cleanEnv;
+}
+
+function buildLinuxUpdateScript({
+    mode,
+    pid,
+    downloadedPath,
+    targetPath,
+    execPath,
+}) {
+    const cleanPrelude = `# Đóng các file descriptor thừa rò rỉ từ tiến trình Electron cũ (giữ lại 0,1,2 và tệp script hiện tại)
+for fd_path in /proc/$$/fd/*; do
+  fd="\${fd_path##*/}"
+  if [ "$fd" -gt 2 ] 2>/dev/null; then
+    case "$(readlink "$fd_path" 2>/dev/null || true)" in
+      *apply-update-*.sh) continue ;;
+    esac
+    eval "exec \${fd}>&-" 2>/dev/null || true
+  fi
+done
+
+# Khôi phục môi trường desktop sạch (tránh CHROME_DESKTOP làm crash zygote khiến WebTool đơ xám)
+if [ -n "\${ORIGINAL_XDG_CURRENT_DESKTOP:-}" ]; then
+  export XDG_CURRENT_DESKTOP="$ORIGINAL_XDG_CURRENT_DESKTOP"
+fi
+unset CHROME_DESKTOP ORIGINAL_XDG_CURRENT_DESKTOP GDK_BACKEND NO_AT_BRIDGE GIO_LAUNCHED_DESKTOP_FILE_PID ELECTRON_RUN_AS_NODE`;
+
+    if (mode === 'appimage') {
+        return `#!/bin/bash
+set -u
+PID=${Number(pid) || 0}
+TARGET=${shSingleQuote(targetPath)}
+NEW_FILE=${shSingleQuote(downloadedPath)}
+BAK="\${TARGET}.old_update"
+
+${cleanPrelude}
+
+for i in $(seq 1 60); do
+  if ! kill -0 "$PID" 2>/dev/null; then break; fi
+  sleep 0.5
+done
+
+chmod +x "$NEW_FILE"
+rm -f "$BAK"
+mv "$TARGET" "$BAK" && mv "$NEW_FILE" "$TARGET" && chmod +x "$TARGET" && rm -f "$BAK" || {
+  if [ ! -e "$TARGET" ] && [ -e "$BAK" ]; then mv "$BAK" "$TARGET"; fi
+}
+rm -f "$0" 2>/dev/null || true
+nohup "$TARGET" --no-sandbox </dev/null >/dev/null 2>&1 &
+`;
+    }
+
+    return `#!/bin/bash
+set -u
+PID=${Number(pid) || 0}
+DEB_FILE=${shSingleQuote(downloadedPath)}
+EXEC_BIN=${shSingleQuote(execPath)}
+
+${cleanPrelude}
+
+for i in $(seq 1 60); do
+  if ! kill -0 "$PID" 2>/dev/null; then break; fi
+  sleep 0.5
+done
+
+if command -v pkexec >/dev/null 2>&1; then
+  pkexec dpkg -i "$DEB_FILE" || pkexec apt-get install -y "$DEB_FILE"
+else
+  dpkg -i "$DEB_FILE"
+fi
+rm -f "$DEB_FILE" "$0" 2>/dev/null || true
+nohup "$EXEC_BIN" --no-sandbox </dev/null >/dev/null 2>&1 &
+`;
+}
+
 function buildMacUpdateScripts({
     pid,
     appBundlePath,
@@ -1596,6 +1708,7 @@ function createGoogleDriveUpdater({
                     const res = await net.fetch(targetUrl, {
                         method: 'GET',
                         headers: reqHeaders,
+                        cache: 'no-store',
                         redirect: 'follow',
                         signal: attemptCtrl.signal,
                     });
@@ -1609,7 +1722,9 @@ function createGoogleDriveUpdater({
                     } catch (_) {}
 
                     if (res.status >= 400) {
-                        throw new Error(`Google Drive trả về mã lỗi HTTP ${res.status}.`);
+                        const httpErr = new Error(`Google Drive trả về mã lỗi HTTP ${res.status}.`);
+                        httpErr.httpStatus = res.status;
+                        throw httpErr;
                     }
 
                     const ctype = String(res.headers.get('content-type') || '').toLowerCase();
@@ -1704,7 +1819,9 @@ function createGoogleDriveUpdater({
 
                 if (status >= 400) {
                     res.resume();
-                    throw new Error(`Google Drive trả về mã lỗi HTTP ${status}.`);
+                    const httpErr = new Error(`Google Drive trả về mã lỗi HTTP ${status}.`);
+                    httpErr.httpStatus = status;
+                    throw httpErr;
                 }
 
                 if (ctype.includes('text/html')) {
@@ -1858,7 +1975,12 @@ function createGoogleDriveUpdater({
                     }
                 } catch (_) {}
                 if (attempt < maxResumeAttempts) {
-                    await new Promise((r) => setTimeout(r, 1500 * attempt));
+                    const httpStatus = Number(err && err.httpStatus ? err.httpStatus : 0);
+                    const isMissingFile = httpStatus === 404 || httpStatus === 410;
+                    if (isMissingFile && attempt >= candidateBaseUrls.length) {
+                        break;
+                    }
+                    await new Promise((r) => setTimeout(r, isMissingFile ? 300 : 1500 * attempt));
                 }
             }
         }
@@ -2133,53 +2255,36 @@ function createGoogleDriveUpdater({
             const ext = path.extname(downloadedPath).toLowerCase();
             const appImagePath = process.env.APPIMAGE || '';
             const shPath = path.join(tempDir, `apply-update-${Date.now()}.sh`);
+            const cleanLinuxEnv = buildCleanLinuxRelaunchEnv(process.env);
 
             if (appImagePath && ext === '.appimage') {
-                const shContent = `#!/bin/bash
-set -u
-PID=${pid}
-TARGET=${shSingleQuote(appImagePath)}
-NEW_FILE=${shSingleQuote(downloadedPath)}
-BAK="\${TARGET}.old_update"
-
-for i in $(seq 1 60); do
-  if ! kill -0 "$PID" 2>/dev/null; then break; fi
-  sleep 0.5
-done
-
-chmod +x "$NEW_FILE"
-rm -f "$BAK"
-mv "$TARGET" "$BAK" && mv "$NEW_FILE" "$TARGET" && chmod +x "$TARGET" && rm -f "$BAK" || {
-  if [ ! -e "$TARGET" ] && [ -e "$BAK" ]; then mv "$BAK" "$TARGET"; fi
-}
-rm -f "$0" 2>/dev/null || true
-nohup "$TARGET" --no-sandbox >/dev/null 2>&1 &
-`;
+                const shContent = buildLinuxUpdateScript({
+                    mode: 'appimage',
+                    pid,
+                    downloadedPath,
+                    targetPath: appImagePath,
+                    execPath,
+                });
                 fs.writeFileSync(shPath, shContent, { mode: 0o755 });
-                const child = spawn('/bin/bash', [shPath], { detached: true, stdio: 'ignore' });
+                const child = spawn('/bin/bash', [shPath], {
+                    detached: true,
+                    stdio: 'ignore',
+                    env: cleanLinuxEnv,
+                });
                 child.unref();
             } else if (ext === '.deb') {
-                const shContent = `#!/bin/bash
-set -u
-PID=${pid}
-DEB_FILE=${shSingleQuote(downloadedPath)}
-EXEC_BIN=${shSingleQuote(execPath)}
-
-for i in $(seq 1 60); do
-  if ! kill -0 "$PID" 2>/dev/null; then break; fi
-  sleep 0.5
-done
-
-if command -v pkexec >/dev/null 2>&1; then
-  pkexec dpkg -i "$DEB_FILE" || pkexec apt-get install -y "$DEB_FILE"
-else
-  dpkg -i "$DEB_FILE"
-fi
-rm -f "$DEB_FILE" "$0" 2>/dev/null || true
-nohup "$EXEC_BIN" --no-sandbox >/dev/null 2>&1 &
-`;
+                const shContent = buildLinuxUpdateScript({
+                    mode: 'deb',
+                    pid,
+                    downloadedPath,
+                    execPath,
+                });
                 fs.writeFileSync(shPath, shContent, { mode: 0o755 });
-                const child = spawn('/bin/bash', [shPath], { detached: true, stdio: 'ignore' });
+                const child = spawn('/bin/bash', [shPath], {
+                    detached: true,
+                    stdio: 'ignore',
+                    env: cleanLinuxEnv,
+                });
                 child.unref();
             } else {
                 throw new Error(`Không thể tự ghi đè gói ${ext} trên chế độ cài đặt Linux hiện tại.`);
@@ -2206,13 +2311,26 @@ nohup "$EXEC_BIN" --no-sandbox >/dev/null 2>&1 &
         return { success: true, installing: true };
     }
 
-    async function startUpdate({ autoInstall = true } = {}) {
+    const STALE_UPDATE_CHECK_MS = 2 * 60 * 1000;
+
+    async function startUpdate({ autoInstall = true, forceRefresh = false } = {}) {
         if (isDownloading) {
             return { success: false, message: 'Đang tải bản cập nhật...' };
         }
 
-        // Đảm bảo đã có thông tin tệp cài đặt mới nhất
-        if (!currentState.hasUpdate || !currentState.asset || !currentState.asset.fileId) {
+        const checkedAtMs = currentState.checkedAt ? Date.parse(currentState.checkedAt) : 0;
+        const isStaleCheck =
+            !checkedAtMs || !Number.isFinite(checkedAtMs) || Date.now() - checkedAtMs > STALE_UPDATE_CHECK_MS;
+        const mustRefresh =
+            Boolean(forceRefresh) ||
+            currentState.stage === 'error' ||
+            !currentState.hasUpdate ||
+            !currentState.asset ||
+            !currentState.asset.fileId ||
+            isStaleCheck;
+
+        // Luôn làm mới thông tin tệp cài đặt khi thử lại sau lỗi hoặc metadata đã quá hạn (tránh kẹt fileId cũ đã bị prune)
+        if (mustRefresh) {
             await checkForUpdates(true);
         }
         if (!currentState.hasUpdate || !currentState.asset || !currentState.asset.fileId) {
@@ -2222,61 +2340,98 @@ nohup "$EXEC_BIN" --no-sandbox >/dev/null 2>&1 &
             };
         }
 
-        isDownloading = true;
-        activeAbortController = new AbortController();
-        pushState({
-            stage: 'downloading',
-            percent: 0,
-            downloadedBytes: 0,
-            totalBytes: currentState.asset.sizeBytes || 0,
-            speedBytesPerSec: 0,
-            etaSeconds: null,
-            error: null,
-            message: `Đang kết nối Google Drive để tải ${currentState.asset.fileName}...`,
-        });
+        let retriedAfterMissing = false;
 
-        try {
-            const downloadedPath = await downloadToFile(currentState.asset, activeAbortController.signal);
-            isDownloading = false;
-            activeAbortController = null;
-
-            if (autoInstall) {
-                return await applyUpdateAndRestart(downloadedPath);
-            }
-
+        while (true) {
+            const activeAsset = currentState.asset;
+            isDownloading = true;
+            activeAbortController = new AbortController();
             pushState({
-                stage: 'downloaded',
-                downloadedPath,
-                percent: 100,
-                message: 'Đã tải xong bản cập nhật, sẵn sàng cài đặt và khởi động lại.',
-            });
-            return { success: true, downloadedPath };
-        } catch (err) {
-            isDownloading = false;
-            activeAbortController = null;
-            const isCancelled = err && err.message === 'CANCELLED';
-            if (isCancelled) {
-                pushState({
-                    stage: 'available',
-                    percent: 0,
-                    downloadedBytes: 0,
-                    speedBytesPerSec: 0,
-                    etaSeconds: null,
-                    error: null,
-                    message: 'Đã hủy quá trình tải cập nhật.',
-                });
-                return { success: false, cancelled: true };
-            }
-            const errMsg = err && err.message ? err.message : String(err);
-            writeLog(`[AutoUpdate] Lỗi tải/cài đặt cập nhật: ${errMsg}`);
-            pushState({
-                stage: 'error',
-                error: errMsg,
+                stage: 'downloading',
+                percent: 0,
+                downloadedBytes: 0,
+                totalBytes: activeAsset.sizeBytes || 0,
                 speedBytesPerSec: 0,
                 etaSeconds: null,
-                message: `Cập nhật thất bại: ${errMsg}`,
+                error: null,
+                message: `Đang kết nối Google Drive để tải ${activeAsset.fileName}...`,
             });
-            return { success: false, error: errMsg };
+
+            try {
+                const downloadedPath = await downloadToFile(activeAsset, activeAbortController.signal);
+                isDownloading = false;
+                activeAbortController = null;
+
+                if (autoInstall) {
+                    return await applyUpdateAndRestart(downloadedPath);
+                }
+
+                pushState({
+                    stage: 'downloaded',
+                    downloadedPath,
+                    percent: 100,
+                    message: 'Đã tải xong bản cập nhật, sẵn sàng cài đặt và khởi động lại.',
+                });
+                return { success: true, downloadedPath };
+            } catch (err) {
+                isDownloading = false;
+                activeAbortController = null;
+                const isCancelled = err && err.message === 'CANCELLED';
+                if (isCancelled) {
+                    pushState({
+                        stage: 'available',
+                        percent: 0,
+                        downloadedBytes: 0,
+                        speedBytesPerSec: 0,
+                        etaSeconds: null,
+                        error: null,
+                        message: 'Đã hủy quá trình tải cập nhật.',
+                    });
+                    return { success: false, cancelled: true };
+                }
+
+                const httpStatus = Number(err && err.httpStatus ? err.httpStatus : 0);
+                const errMsg = err && err.message ? err.message : String(err);
+                const isMissingFile =
+                    httpStatus === 404 || httpStatus === 410 || /\bHTTP\s*(404|410)\b/i.test(errMsg);
+
+                // Nếu fileId vừa bị xóa/prune khi có bản mới hơn, tự quét lại Google Drive 1 lần và tải bản mới ngay
+                if (isMissingFile && !retriedAfterMissing) {
+                    retriedAfterMissing = true;
+                    const failedFileId = activeAsset.fileId;
+                    writeLog(
+                        `[AutoUpdate] Tệp ${activeAsset.fileName} (${failedFileId}) trả về HTTP ${httpStatus || 404}, đang quét lại Google Drive để lấy bản mới nhất...`
+                    );
+                    await checkForUpdates(true);
+                    if (
+                        currentState.hasUpdate &&
+                        currentState.asset &&
+                        currentState.asset.fileId &&
+                        currentState.asset.fileId !== failedFileId
+                    ) {
+                        writeLog(
+                            `[AutoUpdate] Đã phát hiện bộ cài mới v${currentState.remoteVersion} (${currentState.asset.fileName}), tự động tải lại...`
+                        );
+                        continue;
+                    }
+                    if (currentState.stage === 'up-to-date') {
+                        return { success: false, message: currentState.message };
+                    }
+                }
+
+                writeLog(`[AutoUpdate] Lỗi tải/cài đặt cập nhật: ${errMsg}`);
+                const displayError = isMissingFile
+                    ? 'Tệp bộ cài trước đó trên Google Drive đã được thay thế hoặc bị gỡ bỏ (HTTP 404). Vui lòng bấm Thử lại hoặc mở Google Drive tải bản mới nhất.'
+                    : errMsg;
+                pushState({
+                    stage: 'error',
+                    error: displayError,
+                    speedBytesPerSec: 0,
+                    etaSeconds: null,
+                    message: `Cập nhật thất bại: ${displayError}`,
+                });
+                return { success: false, error: displayError };
+            }
         }
     }
 
@@ -2340,5 +2495,7 @@ module.exports = {
     buildWindowsUpdateCmdScript,
     buildWindowsUpdatePsScript,
     buildMacUpdateScripts,
+    buildCleanLinuxRelaunchEnv,
+    buildLinuxUpdateScript,
     createGoogleDriveUpdater,
 };

@@ -349,43 +349,126 @@ function classifyPlatformKey(platformArg, fileName) {
   return null;
 }
 
+function classifyPlatformKeyFromFileName(fileName) {
+  const lower = String(fileName || '').toLowerCase();
+  if (!lower || lower.endsWith('.blockmap') || lower.endsWith('.yml') || lower.endsWith('.yaml') || lower.endsWith('.json')) {
+    return null;
+  }
+  if (lower.endsWith('.appx')) return 'win32-store';
+  if (lower.endsWith('.exe')) return 'win32';
+  if (lower.endsWith('.zip')) return lower.includes('arm64') ? 'darwin-arm64' : 'darwin-x64';
+  if (lower.endsWith('.dmg')) return lower.includes('arm64') ? 'darwin-arm64-dmg' : 'darwin-x64-dmg';
+  if (lower.endsWith('.appimage')) return 'linux-appimage';
+  if (lower.endsWith('.deb')) return 'linux-deb';
+  return null;
+}
+
+export function reconcileManifestWithFolderFiles(
+  currentManifest,
+  liveFiles,
+  platformEntries,
+  appVersion,
+  folderId
+) {
+  const hasLiveSnapshot = Array.isArray(liveFiles);
+  const liveById = new Map();
+  if (hasLiveSnapshot) {
+    for (const f of liveFiles) {
+      if (!f || !f.id || !f.name) continue;
+      if (f.mimeType === 'application/vnd.google-apps.folder') continue;
+      liveById.set(f.id, f);
+    }
+  }
+
+  const nextPlatforms = {};
+  const existingPlatforms =
+    currentManifest && currentManifest.platforms && typeof currentManifest.platforms === 'object'
+      ? currentManifest.platforms
+      : {};
+
+  // 1. Giữ lại các nền tảng đang có trong manifest cũ CHỈ KHI tệp vẫn còn tồn tại trên Google Drive
+  for (const [k, entry] of Object.entries(existingPlatforms)) {
+    if (!entry || !entry.fileId) continue;
+    if (hasLiveSnapshot && !liveById.has(entry.fileId)) continue;
+    nextPlatforms[k] = entry;
+  }
+
+  // 2. Gộp các tệp vừa upload ở workflow hiện tại (không hạ cấp nếu nền tảng đó đã có bản mới hơn còn sống trên Drive)
+  for (const [k, info] of Object.entries(platformEntries || {})) {
+    if (!info || !info.fileId) continue;
+    const prev = nextPlatforms[k];
+    if (prev && prev.version && info.version && compareSemver(prev.version, info.version) > 0) {
+      continue;
+    }
+    nextPlatforms[k] = info;
+  }
+
+  // 3. Đối chiếu trực tiếp với danh sách tệp thực tế trên Drive để tránh mất cập nhật khi nhiều workflow chạy song song
+  if (hasLiveSnapshot) {
+    for (const f of liveById.values()) {
+      const pKey = classifyPlatformKeyFromFileName(f.name);
+      if (!pKey) continue;
+      const ver = extractSemver(f.name);
+      if (!ver) continue;
+      const cur = nextPlatforms[pKey];
+      if (cur && cur.fileId === f.id) continue;
+      const curVer = cur && cur.version ? cur.version : '0.0.0';
+      const cmp = compareSemver(ver, curVer);
+      if (!cur || cmp > 0) {
+        nextPlatforms[pKey] = {
+          version: ver,
+          fileName: f.name,
+          fileId: f.id,
+          size: Number(f.size || 0),
+          sha512: null,
+          updatedAt: f.modifiedTime || new Date().toISOString(),
+        };
+      }
+    }
+  }
+
+  let highest = appVersion || '0.0.0';
+  for (const p of Object.values(nextPlatforms)) {
+    if (p && p.version && compareSemver(p.version, highest) > 0) {
+      highest = p.version;
+    }
+  }
+
+  return {
+    ...(currentManifest && typeof currentManifest === 'object' ? currentManifest : {}),
+    version: highest,
+    updatedAt: new Date().toISOString(),
+    folderId,
+    platforms: nextPlatforms,
+  };
+}
+
 async function updateRemoteManifest(token, folderId, appVersion, platformEntries) {
   if (!platformEntries || Object.keys(platformEntries).length === 0) return;
 
-  // Chờ ngẫu nhiên nhẹ + đọc-gộp-ghi để tránh ghi đè lẫn nhau khi nhiều workflow xong gần nhau
+  // Đọc-đối chiếu thực tế trên Drive-gộp-ghi để tránh ghi đè fileId đã bị prune khi nhiều workflow xong gần nhau
   for (let attempt = 1; attempt <= 3; attempt++) {
     try {
       const existing = await findExistingFile(token, folderId, 'update-manifest.json');
-      let manifest = {
-        version: appVersion,
-        updatedAt: new Date().toISOString(),
-        folderId,
-        platforms: {},
-      };
+      let current = null;
       if (existing && existing.id) {
-        const current = await downloadJsonFile(token, existing.id);
-        if (current && typeof current === 'object') {
-          manifest = {
-            ...current,
-            platforms: { ...(current.platforms || {}) },
-          };
-        }
+        current = await downloadJsonFile(token, existing.id);
       }
 
-      for (const [k, info] of Object.entries(platformEntries)) {
-        manifest.platforms[k] = info;
+      let liveFiles = null;
+      try {
+        liveFiles = await listFolderFiles(token, folderId);
+      } catch (_) {
+        liveFiles = null;
       }
 
-      // Phiên bản tổng quát là phiên bản cao nhất đang có trong manifest
-      let highest = appVersion;
-      for (const p of Object.values(manifest.platforms)) {
-        if (p && p.version && compareSemver(p.version, highest) > 0) {
-          highest = p.version;
-        }
-      }
-      manifest.version = highest;
-      manifest.updatedAt = new Date().toISOString();
-      manifest.folderId = folderId;
+      const manifest = reconcileManifestWithFolderFiles(
+        current,
+        liveFiles,
+        platformEntries,
+        appVersion,
+        folderId
+      );
 
       const tmpPath = path.resolve(process.cwd(), `.tmp-update-manifest-${Date.now()}.json`);
       fs.writeFileSync(tmpPath, JSON.stringify(manifest, null, 2) + '\n', 'utf8');
