@@ -1372,6 +1372,13 @@ YÊU CẦU BẮT BUỘC:
             .pipe(takeUntil(this._unsubscribeAll))
             .subscribe((user: User) => {
                 this.user = user;
+                if (user && !this._userService.canAccessAutomation(user)) {
+                    if (this.router.url.includes('/amxh/schedule')) {
+                        this.toastr.error('Chỉ tài khoản thuộc nhóm "nhóm-tự-động-hóa" mới được phép sử dụng tính năng Tự động.');
+                    }
+                    this.router.navigate(['/tools']);
+                    return;
+                }
             });
 
         if (this._globalAgentService) {

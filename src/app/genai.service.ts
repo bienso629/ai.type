@@ -4104,6 +4104,16 @@ export class GenaiService {
         const candidateRequests: any[] = [];
 
         if (b64DataUris.length > 0) {
+            if (b64DataUris.length > 1) {
+                // 0. Ưu tiên gửi đủ mảng nhiều ảnh tham chiếu (san_pham.*, nguoi_mau.*, boi_canh.*) cho các model hỗ trợ multi-image (VD: Seedream 4.x/5.x)
+                candidateRequests.push({
+                    model: activeModel,
+                    prompt: promptText,
+                    n: 1,
+                    size: size,
+                    image: b64DataUris
+                });
+            }
             candidateRequests.push(
                 // 1. Chuẩn OpenAI Image-to-Image / Edit phổ biến nhất (dùng size, prompt, ref_image, image)
                 {

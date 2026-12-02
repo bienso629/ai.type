@@ -15,6 +15,7 @@ import { FuseNavigationService, FuseVerticalNavigationComponent } from '@fuse/co
 import { MultiAccountService } from 'app/_services/multi-account.service';
 
 import { getSettings } from 'app/_services/user-settings.service';
+import { ToastrService } from 'ngx-toastr';
 
 @Component({
     selector: 'n8n',
@@ -205,7 +206,8 @@ export class AMXHComponent implements OnInit, OnDestroy {
         private router: Router,
         private _fuseMediaWatcherService: FuseMediaWatcherService,
         private _fuseNavigationService: FuseNavigationService,
-        private _multiAccountService: MultiAccountService
+        private _multiAccountService: MultiAccountService,
+        private _toastr: ToastrService
     ) {
         this.updatePanels();
 
@@ -241,6 +243,11 @@ export class AMXHComponent implements OnInit, OnDestroy {
             .pipe(takeUntil(this._unsubscribeAll))
             .subscribe((user: User) => {
                 this.user = user;
+                if (user && !this._userService.canAccessAutomation(user)) {
+                    this._toastr.error('Chỉ tài khoản thuộc nhóm "nhóm-tự-động-hóa" mới được phép sử dụng tính năng Tự động.');
+                    this.router.navigate(['/tools']);
+                    return;
+                }
                 this.updatePanels();
             });
 

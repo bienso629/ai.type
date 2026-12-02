@@ -437,8 +437,8 @@
                                         }
                                     </div>
 
-                                    <!-- Nút Colab GPU ở bên phải footer (bỏ border) -->
-                                    @if (isColabPluginActive) {
+                                    <!-- Nút Colab GPU ở bên phải footer (chỉ hiển thị cho nhóm nhóm-sử-dụng-plugins) -->
+                                    @if (canUseColabGpu && isColabPluginActive) {
                                         <div
                                             class="flex items-center px-2 py-0.5 mr-2 rounded-md bg-transparent"
                                             [matTooltip]="

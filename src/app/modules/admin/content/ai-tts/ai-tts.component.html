@@ -175,7 +175,7 @@
                                     ></mat-icon>
                                 </button>
 
-                                @if (isColabPluginActive) {
+                                @if (canUseColabGpu && isColabPluginActive) {
                                     <div
                                         class="flex items-center mx-1.5"
                                         [matTooltip]="

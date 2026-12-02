@@ -12,7 +12,11 @@
                                 <mat-label>{{
                                     "app.channel_url" | transloco
                                 }}</mat-label>
-                                <input [(ngModel)]="channel" matInput />
+                                <input
+                                    [(ngModel)]="channel"
+                                    placeholder="https://www.youtube.com/@vothuatcanchien"
+                                    matInput
+                                />
                                 <mat-select
                                     [(ngModel)]="channel"
                                     matSuffix

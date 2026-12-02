@@ -112,11 +112,13 @@ export const appRoutes: Route[] = [
             // --- Routes protected by nhóm-đã-mua-ai-type ---
             { path: 'import',      canActivate: [PermissionGuard], data: { requiredGroup: 'nhóm-đã-mua-ai-type' }, loadChildren: () => import('app/modules/admin/content/sitemap/sitemap.module').then(m => m.SitemapModule) },
             { path: 'all-tube',    canActivate: [PermissionGuard], data: { requiredGroup: 'nhóm-đã-mua-ai-type' }, loadChildren: () => import('app/modules/admin/content/all-tube/all-tube.module').then(m => m.AllTubeModule) },
-            { path: 'chatbot',     canActivate: [PermissionGuard], data: { requiredGroup: 'nhóm-đã-mua-ai-type' }, loadChildren: () => import('app/modules/admin/marketing/chatbot/chatbot.module').then(m => m.ChatBotModule) },
             { path: 'profiles',    canActivate: [PermissionGuard], data: { requiredGroup: 'nhóm-đã-mua-ai-type' }, loadChildren: () => import('app/modules/admin/marketing/gologin/gologin.module').then(m => m.ProfilesModule) },
             { path: 'woocommerce', canActivate: [PermissionGuard], data: { requiredGroup: 'nhóm-đã-mua-ai-type' }, loadChildren: () => import('app/modules/admin/marketing/clone-product/export.module').then(m => m.WoocommerceExportModule) },
             { path: 'customers',   canActivate: [PermissionGuard], data: { requiredGroup: 'nhóm-đã-mua-ai-type' }, loadChildren: () => import('app/modules/admin/marketing/x-cms/x-cms.module').then(m => m.XCmsModule) },
             { path: 'zalo',        canActivate: [PermissionGuard], data: { requiredGroup: 'nhóm-đã-mua-ai-type' }, loadChildren: () => import('app/modules/admin/marketing/zalo/zalo.module').then(m => m.ZaloModule) },
+
+            // --- Routes protected by nhóm-đã-mua-chatbot ---
+            { path: 'chatbot',     canActivate: [PermissionGuard], data: { requiredGroup: 'nhóm-đã-mua-chatbot' }, loadChildren: () => import('app/modules/admin/marketing/chatbot/chatbot.module').then(m => m.ChatBotModule) },
 
             // --- Routes protected by nhóm-thu-thập-dữ-liệu ---
             { path: 'ai-crawl',  canActivate: [PermissionGuard], data: { requiredGroup: 'nhóm-thu-thập-dữ-liệu' }, loadChildren: () => import('app/modules/admin/content/ai-crawl/ai-crawl.module').then(m => m.AIWordModule) },

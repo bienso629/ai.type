@@ -43,7 +43,7 @@ export class ScanVideoLinkFormComponent implements OnInit, OnDestroy {
 
     quality: 'hd' | 'audio' = 'hd';
     mode: 'sequential' | 'parallel' = 'sequential';
-    channel = 'https://www.youtube.com/@vothuatcanchien';
+    channel = '';
     tiktoker = '';
     channels = [];
     items = [];
@@ -156,8 +156,6 @@ export class ScanVideoLinkFormComponent implements OnInit, OnDestroy {
                         result.data.length > 0
                     ) {
                         this.links = result.data;
-                        this.channel =
-                            this.links[0]?.link || 'https://youtube.com';
                     }
                 },
                 error: () => {

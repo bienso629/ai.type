@@ -211,6 +211,7 @@
 
                                     <mat-form-field
                                         class="w-full mt-1 mb-3 fuse-mat-dense fuse-mat-emphasized-affix"
+                                        [subscriptSizing]="'dynamic'"
                                     >
                                         <mat-label>Bộ lọc bài viết (tùy chọn)</mat-label>
                                         <input
@@ -577,13 +578,25 @@
                                         }
                                         @if (!row.isHeader) {
                                             <div
+                                                class="trend-row-cell flex items-center gap-2 min-w-0 cursor-pointer"
                                                 [class.active-row]="
                                                     isActive(row)
                                                 "
+                                                [class.rewritten-row]="
+                                                    isRowRewritten(row)
+                                                "
+                                                (click)="previewNow(row)"
                                             >
+                                                @if (isRowRewritten(row)) {
+                                                    <span
+                                                        class="trend-row-ai-badge shrink-0"
+                                                        matTooltip="Bài viết đã được AI viết lại"
+                                                    >
+                                                        AI
+                                                    </span>
+                                                }
                                                 <p
-                                                    class="trend-row-title font-normal truncate hover:text-clip cursor-pointer"
-                                                    (click)="previewNow(row)"
+                                                    class="trend-row-title font-normal truncate hover:text-clip flex-1 min-w-0"
                                                     [ngClass]="{
                                                         used: row.used > 0,
                                                     }"
@@ -1009,7 +1022,7 @@
                                             preview["images"].length > 0
                                         ) {
                                             <div
-                                                class="relative flex-auto px-6 mt-6"
+                                                class="relative w-full px-6 mt-6"
                                             >
                                                 <div class="trend-img-toolbar flex flex-wrap items-center justify-between gap-2 mb-3">
                                                     <div class="flex flex-wrap items-center gap-2">
@@ -1044,47 +1057,25 @@
                                                             </button>
                                                         }
                                                     </div>
-
-                                                    @if (selectedPreviewImages.length > 0) {
-                                                        <button
-                                                            type="button"
-                                                            mat-flat-button
-                                                            class="trend-btn-create-image"
-                                                            [disabled]="isGeneratingAiImage"
-                                                            (click)="openGenerateImageDialog()"
-                                                        >
-                                                            <mat-icon class="icon-size-4" [svgIcon]="'feather:image'"></mat-icon>
-                                                            <span class="ml-2">Tạo ảnh AI ({{ selectedPreviewImages.length }})</span>
-                                                        </button>
-                                                    }
                                                 </div>
 
-                                                <mat-grid-list
-                                                    cols="3"
-                                                    rowHeight="1:1"
-                                                    gutterSize="24px"
-                                                >
+                                                <div class="trend-img-grid">
                                                     @for (
                                                         img of preview.images;
                                                         track $index + '_' + img
                                                     ) {
-                                                        <mat-grid-tile
+                                                        <div
                                                             class="rounded-2xl trend-img-tile"
                                                             [class.trend-img-tile--selected]="isPreviewImageSelected(img)"
                                                             (click)="toggleSelectPreviewImage(img)"
-                                                            [ngStyle]="{
-                                                                'background-image':
-                                                                    'url(\'' +
-                                                                    img +
-                                                                    '\')',
-                                                                'background-size':
-                                                                    'cover',
-                                                                'background-repeat':
-                                                                    'no-repeat',
-                                                                'background-position':
-                                                                    'center',
-                                                            }"
                                                         >
+                                                            <img
+                                                                class="trend-img-media"
+                                                                [src]="img"
+                                                                alt=""
+                                                                loading="lazy"
+                                                                draggable="false"
+                                                            />
                                                             <button
                                                                 type="button"
                                                                 class="trend-img-select-badge"
@@ -1177,9 +1168,9 @@
                                                                     </button>
                                                                 </div>
                                                             }
-                                                        </mat-grid-tile>
+                                                        </div>
                                                     }
-                                                </mat-grid-list>
+                                                </div>
                                             </div>
                                         }
 
@@ -1195,14 +1186,6 @@
                                 @if (hasPreviewContent()) {
                                     <footer class="trend-preview-footer px-6 py-3 border-t border-gray-200 dark:border-slate-700 bg-white dark:bg-slate-900 flex flex-wrap items-center justify-between gap-3 shrink-0">
                                         <div class="flex flex-wrap items-center gap-2">
-                                            <span class="trend-footer-chip">
-                                                {{ getPreviewMediaSummary() }}
-                                            </span>
-                                            @if (selectedPreviewImages.length > 0) {
-                                                <span class="trend-footer-chip trend-footer-chip-selected">
-                                                    Đã chọn {{ selectedPreviewImages.length }} ảnh
-                                                </span>
-                                            }
                                             @if (isPreviewRewritten) {
                                                 <span class="trend-footer-chip trend-footer-chip-ai">
                                                     Đã viết lại AI
@@ -1233,26 +1216,33 @@
                                                 </button>
                                             }
 
-                                            <button
-                                                type="button"
-                                                mat-flat-button
-                                                class="trend-btn-rewrite"
-                                                [disabled]="isRewritingPreview || isSharingFacebook || !preview.text"
-                                                (click)="rewritePreviewWithAI(false)"
-                                            >
-                                                @if (isRewritingPreview && !isSharingFacebook) {
+                                            @if (isRewritingPreview && !isSharingFacebook) {
+                                                <button
+                                                    type="button"
+                                                    mat-flat-button
+                                                    class="trend-btn-rewrite"
+                                                    [disabled]="true"
+                                                >
                                                     <mat-progress-spinner
                                                         class="trend-btn-spinner"
                                                         [diameter]="16"
                                                         [strokeWidth]="2.5"
                                                         [mode]="'indeterminate'"
                                                     ></mat-progress-spinner>
-                                                    <span class="ml-2">Đang viết lại...</span>
-                                                } @else {
+                                                    <mat-label class="ml-2">Đang viết lại...</mat-label>
+                                                </button>
+                                            } @else {
+                                                <button
+                                                    type="button"
+                                                    mat-flat-button
+                                                    class="trend-btn-rewrite"
+                                                    [disabled]="isRewritingPreview || isSharingFacebook || !hasPreviewContent()"
+                                                    (click)="openRewriteDialog()"
+                                                >
                                                     <mat-icon class="icon-size-4" [svgIcon]="'feather:edit-3'"></mat-icon>
-                                                    <span class="ml-2">Viết lại AI</span>
-                                                }
-                                            </button>
+                                                    <mat-label class="ml-2">Viết lại AI</mat-label>
+                                                </button>
+                                            }
 
                                             <button
                                                 type="button"
@@ -1442,26 +1432,259 @@
             >
                 Đóng
             </button>
-            <button
-                type="button"
-                mat-flat-button
-                class="trend-btn-create-image"
-                [disabled]="isGeneratingAiImage || selectedPreviewImages.length === 0 || !customImagePrompt.trim()"
-                (click)="generateImageFromSelected()"
-            >
-                @if (isGeneratingAiImage) {
+            @if (isGeneratingAiImage) {
+                <button
+                    type="button"
+                    mat-flat-button
+                    class="trend-btn-create-image"
+                    [disabled]="true"
+                >
                     <mat-progress-spinner
                         class="trend-btn-spinner"
                         [diameter]="16"
                         [strokeWidth]="2.5"
                         [mode]="'indeterminate'"
                     ></mat-progress-spinner>
-                    <span class="ml-2">Đang tạo ảnh AI...</span>
-                } @else {
+                    <mat-label class="ml-2">Đang tạo ảnh AI...</mat-label>
+                </button>
+            } @else {
+                <button
+                    type="button"
+                    mat-flat-button
+                    class="trend-btn-create-image"
+                    [disabled]="selectedPreviewImages.length === 0 || !customImagePrompt.trim()"
+                    (click)="generateImageFromSelected()"
+                >
                     <mat-icon class="icon-size-4" [svgIcon]="'feather:image'"></mat-icon>
-                    <span class="ml-2">{{ lastGeneratedAiImageUrl ? 'Tạo thêm ảnh khác' : 'Tạo ảnh' }}</span>
-                }
+                    <mat-label class="ml-2">{{ lastGeneratedAiImageUrl ? 'Tạo thêm ảnh khác' : 'Tạo ảnh' }}</mat-label>
+                </button>
+            }
+        </mat-dialog-actions>
+    </div>
+</ng-template>
+
+<ng-template #rewriteAiDialog>
+    <div class="trend-ai-dialog trend-ai-dialog--rewrite">
+        <div class="trend-ai-dialog-header">
+            <div>
+                <h2 class="trend-ai-dialog-title">Viết lại bài viết bằng AI</h2>
+                <p class="trend-ai-dialog-subtitle">
+                    Nhập yêu cầu tùy chỉnh hoặc để trống để AI viết lại tự nhiên mặc định
+                </p>
+            </div>
+            <button
+                type="button"
+                mat-icon-button
+                mat-dialog-close
+                [disabled]="isRewritingPreview"
+                aria-label="Đóng"
+            >
+                <mat-icon class="icon-size-5" [svgIcon]="'feather:x'"></mat-icon>
             </button>
+        </div>
+
+        <mat-dialog-content class="trend-ai-dialog-body">
+            <div class="trend-ai-section">
+                <div class="trend-ai-section-head">
+                    <span class="trend-ai-section-label">
+                        Phong cách viết của bạn
+                        @if (writingStyles.length > 0) {
+                            <span class="trend-ai-style-count">({{ writingStyles.length }})</span>
+                        }
+                    </span>
+                    <button
+                        type="button"
+                        mat-button
+                        class="trend-select-util-btn"
+                        [disabled]="isRewritingPreview"
+                        (click)="openWritingStyleSettings()"
+                    >
+                        {{ writingStyles.length > 0 ? 'Quản lý phong cách' : 'Tạo phong cách ngay' }}
+                    </button>
+                </div>
+
+                @if (writingStyles.length > 0) {
+                    <mat-form-field
+                        class="w-full fuse-mat-dense trend-ai-style-field"
+                        [subscriptSizing]="'dynamic'"
+                    >
+                        <mat-select
+                            [(ngModel)]="selectedRewriteStyle"
+                            (ngModelChange)="onRewriteStyleChange($event)"
+                            [disabled]="isRewritingPreview"
+                            placeholder="Chọn phong cách viết của bạn (tùy chọn)"
+                        >
+                            <mat-option [value]="null">
+                                Mặc định (không áp phong cách riêng)
+                            </mat-option>
+                            @for (st of writingStyles; track $index + '_' + (st?.name || '')) {
+                                <mat-option [value]="st">
+                                    {{ st.name }}
+                                </mat-option>
+                            }
+                        </mat-select>
+                    </mat-form-field>
+
+                    @if (selectedRewriteStyle?.desc) {
+                        <div class="trend-ai-style-desc">
+                            <strong>{{ selectedRewriteStyle.name }}:</strong> {{ selectedRewriteStyle.desc }}
+                        </div>
+                    }
+                } @else {
+                    <div class="trend-ai-empty-ref">
+                        Bạn chưa tạo phong cách viết nào. Bấm "Tạo phong cách ngay" để cấu hình trong Cài đặt.
+                    </div>
+                }
+            </div>
+
+            @if (hasRewriteAttachableMedia()) {
+                <div class="trend-ai-section">
+                    <div class="trend-ai-section-head">
+                        <span class="trend-ai-section-label">
+                            Tệp tham chiếu đính kèm
+                            <span class="trend-ai-style-count">({{ getRewriteAttachmentSummary() }})</span>
+                        </span>
+                        <label class="trend-ai-attach-toggle">
+                            <input
+                                type="checkbox"
+                                [(ngModel)]="includeMediaInRewrite"
+                                [disabled]="isRewritingPreview"
+                            />
+                            <span>Gửi hình &amp; video cho AI</span>
+                        </label>
+                    </div>
+
+                    <div
+                        class="trend-ai-attach-strip"
+                        [class.trend-ai-attach-strip--muted]="!includeMediaInRewrite"
+                    >
+                        @if (getPreviewLocalVideo() || getPreviewVideoLink()) {
+                            <div
+                                class="trend-ai-attach-thumb trend-ai-attach-thumb--video"
+                                [matTooltip]="getPreviewLocalVideo() ? 'Video MP4 cục bộ sẽ được đính kèm làm tham chiếu' : 'Ảnh bìa video sẽ được đính kèm làm tham chiếu'"
+                            >
+                                @if (preview.videoPoster || preview.images?.[0]) {
+                                    <img [src]="preview.videoPoster || preview.images?.[0]" alt="Video tham chiếu" />
+                                }
+                                <span class="trend-ai-attach-tag">
+                                    <mat-icon class="icon-size-3" [svgIcon]="'feather:video'"></mat-icon>
+                                    <span>{{ getPreviewLocalVideo() ? 'Video' : 'Poster' }}</span>
+                                </span>
+                            </div>
+                        }
+                        @for (attImg of getRewritePreviewImages().slice(0, 6); track $index + '_' + attImg) {
+                            <div class="trend-ai-attach-thumb">
+                                <img [src]="attImg" [alt]="'Ảnh tham chiếu ' + ($index + 1)" />
+                            </div>
+                        }
+                        @if (getRewritePreviewImages().length > 6) {
+                            <div class="trend-ai-attach-more">
+                                +{{ getRewritePreviewImages().length - 6 }}
+                            </div>
+                        }
+                    </div>
+                </div>
+            }
+
+            <div class="trend-ai-section">
+                <div class="trend-ai-section-head">
+                    <label class="trend-ai-section-label" for="trendCustomRewritePrompt">
+                        Custom Prompt (tùy chọn)
+                    </label>
+                    @if (customRewritePrompt.trim()) {
+                        <button
+                            type="button"
+                            mat-button
+                            class="trend-select-util-btn"
+                            [disabled]="isRewritingPreview"
+                            (click)="customRewritePrompt = ''"
+                        >
+                            Xóa prompt
+                        </button>
+                    }
+                </div>
+
+                <textarea
+                    id="trendCustomRewritePrompt"
+                    class="trend-ai-prompt-textarea"
+                    rows="4"
+                    [(ngModel)]="customRewritePrompt"
+                    [disabled]="isRewritingPreview"
+                    placeholder="Nhập yêu cầu tùy chỉnh... Ví dụ: Viết lại theo giọng bán hàng bắt trend, nhấn mạnh lợi ích, giữ gọn dưới 120 từ và thêm CTA ở cuối (để trống nếu muốn viết lại mặc định)."
+                ></textarea>
+            </div>
+
+            <div class="trend-ai-section">
+                <div class="trend-ai-section-head">
+                    <span class="trend-ai-section-label">Gợi ý nhanh</span>
+                </div>
+                <div class="trend-ai-ratio-list">
+                    @for (preset of rewritePromptPresets; track preset.label) {
+                        <button
+                            type="button"
+                            class="trend-ai-ratio-pill"
+                            [class.trend-ai-ratio-pill--active]="customRewritePrompt.trim() === preset.prompt"
+                            [disabled]="isRewritingPreview"
+                            (click)="applyRewritePreset(preset.prompt)"
+                        >
+                            {{ preset.label }}
+                        </button>
+                    }
+                </div>
+            </div>
+
+            <div class="trend-ai-section">
+                <div class="trend-ai-section-head">
+                    <span class="trend-ai-section-label">Nội dung gốc</span>
+                </div>
+                <div class="trend-ai-source-preview">
+                    {{ getPlainPreviewText(originalPreviewText || preview?.text || '') || 'Bài viết gốc không có văn bản — AI sẽ viết dựa trên hình ảnh / video đính kèm.' }}
+                </div>
+            </div>
+
+            @if (aiRewriteError) {
+                <div class="trend-ai-error-box">
+                    {{ aiRewriteError }}
+                </div>
+            }
+        </mat-dialog-content>
+
+        <mat-dialog-actions align="end" class="trend-ai-dialog-actions">
+            <button
+                type="button"
+                mat-stroked-button
+                mat-dialog-close
+                [disabled]="isRewritingPreview"
+            >
+                Đóng
+            </button>
+            @if (isRewritingPreview) {
+                <button
+                    type="button"
+                    mat-flat-button
+                    class="trend-btn-rewrite"
+                    [disabled]="true"
+                >
+                    <mat-progress-spinner
+                        class="trend-btn-spinner"
+                        [diameter]="16"
+                        [strokeWidth]="2.5"
+                        [mode]="'indeterminate'"
+                    ></mat-progress-spinner>
+                    <mat-label class="ml-2">Đang viết lại...</mat-label>
+                </button>
+            } @else {
+                <button
+                    type="button"
+                    mat-flat-button
+                    class="trend-btn-rewrite"
+                    [disabled]="!hasPreviewContent()"
+                    (click)="rewritePreviewWithAI(false, customRewritePrompt)"
+                >
+                    <mat-icon class="icon-size-4" [svgIcon]="'feather:edit-3'"></mat-icon>
+                    <mat-label class="ml-2">Viết lại</mat-label>
+                </button>
+            }
         </mat-dialog-actions>
     </div>
 </ng-template>

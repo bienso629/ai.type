@@ -13,13 +13,22 @@
  *
  * Biến môi trường tùy chọn:
  * - GDRIVE_FOLDER_ID (mặc định: 1p228LR7CLBpATu2ZuaG4_qHxQpmP_vvr)
+ * - GDRIVE_KEEP_VERSIONS (mặc định: 1 — chỉ giữ N phiên bản mới nhất cho mỗi nền tảng/định dạng, xóa vĩnh viễn bản cũ để tiết kiệm dung lượng)
+ *
+ * Tham số CLI tùy chọn:
+ * - --keep=N       : Số phiên bản mới nhất giữ lại cho mỗi định dạng (mặc định: 1, tối thiểu 1)
+ * - --no-prune     : Không tự động xóa phiên bản cũ sau khi upload
+ * - --prune-only   : Chỉ dọn dẹp các phiên bản cũ trên Google Drive (không upload tệp mới)
+ * - --dry-run      : Chạy thử chế độ dọn dẹp (chỉ in danh sách tệp sẽ xóa, không xóa thật)
  */
 
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import { pathToFileURL } from 'node:url';
 
 const DEFAULT_FOLDER_ID = '1p228LR7CLBpATu2ZuaG4_qHxQpmP_vvr';
+const DEFAULT_KEEP_VERSIONS = 1;
 const CHUNK_SIZE = 16 * 1024 * 1024; // 16 MB (bội số của 256 KB theo chuẩn Google Drive Resumable Upload)
 
 function parseArgs(argv) {
@@ -399,6 +408,228 @@ async function updateRemoteManifest(token, folderId, appVersion, platformEntries
   }
 }
 
+function extractSemver(fileName) {
+  const m = String(fileName || '').match(/(\d+\.\d+\.\d+)/);
+  return m ? m[1] : null;
+}
+
+function classifyArtifactSlot(fileName) {
+  const lower = String(fileName || '').toLowerCase();
+  if (!lower) return null;
+
+  // Bỏ qua các tệp metadata auto-update
+  if (
+    lower === 'update-manifest.json' ||
+    lower === 'latest.yml' ||
+    lower === 'latest-mac.yml' ||
+    lower === 'latest-linux.yml'
+  ) {
+    return null;
+  }
+
+  const isBlockmap = lower.endsWith('.blockmap');
+  const base = isBlockmap ? lower.slice(0, -'.blockmap'.length) : lower;
+  const suffix = isBlockmap ? '-blockmap' : '';
+
+  if (base.endsWith('.appx')) return `win32-store-appx${suffix}`;
+  if (base.endsWith('.exe')) return `win32-exe${suffix}`;
+  if (base.endsWith('.zip')) {
+    return `${base.includes('arm64') ? 'darwin-arm64-zip' : 'darwin-x64-zip'}${suffix}`;
+  }
+  if (base.endsWith('.dmg')) {
+    return `${base.includes('arm64') ? 'darwin-arm64-dmg' : 'darwin-x64-dmg'}${suffix}`;
+  }
+  if (base.endsWith('.appimage')) return `linux-appimage${suffix}`;
+  if (base.endsWith('.deb')) return `linux-deb${suffix}`;
+  return null;
+}
+
+async function listFolderFiles(token, folderId) {
+  const allFiles = [];
+  let pageToken = '';
+  const q = `'${folderId}' in parents and trashed = false`;
+
+  do {
+    const url =
+      `https://www.googleapis.com/drive/v3/files?q=${encodeURIComponent(q)}` +
+      `&fields=nextPageToken,files(id,name,size,modifiedTime,mimeType)` +
+      `&pageSize=1000&supportsAllDrives=true&includeItemsFromAllDrives=true` +
+      (pageToken ? `&pageToken=${encodeURIComponent(pageToken)}` : '');
+    const res = await fetch(url, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      throw new Error(`Lỗi liệt kê tệp trong thư mục Drive ${folderId}: ${JSON.stringify(data)}`);
+    }
+    if (Array.isArray(data.files)) {
+      allFiles.push(...data.files);
+    }
+    pageToken = data.nextPageToken || '';
+  } while (pageToken);
+
+  return allFiles;
+}
+
+async function deleteFilePermanently(token, fileId, fileName) {
+  const delUrl = `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?supportsAllDrives=true`;
+  const res = await fetch(delUrl, {
+    method: 'DELETE',
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  if (res.ok || res.status === 204 || res.status === 404) {
+    return 'deleted';
+  }
+
+  // Fallback sang chuyển vào thùng rác nếu Shared Drive không cho phép xóa vĩnh viễn
+  if (res.status === 403) {
+    const trashUrl = `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?supportsAllDrives=true`;
+    const trashRes = await fetch(trashUrl, {
+      method: 'PATCH',
+      headers: {
+        Authorization: `Bearer ${token}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ trashed: true }),
+    });
+    if (trashRes.ok) {
+      return 'trashed';
+    }
+  }
+
+  const txt = await res.text().catch(() => '');
+  throw new Error(`Không xóa được tệp "${fileName}" (${fileId}): HTTP ${res.status} ${txt}`);
+}
+
+export function planPruneOperations(files, options = {}) {
+  const keepVersions = Math.max(1, Number.parseInt(String(options.keepVersions ?? DEFAULT_KEEP_VERSIONS), 10) || DEFAULT_KEEP_VERSIONS);
+  const allowedSlots = options.allowedSlots ? new Set(options.allowedSlots) : null;
+  const protectedFileIds = new Set(options.protectedFileIds || []);
+
+  const bySlot = new Map();
+  for (const f of files || []) {
+    if (!f || !f.id || !f.name) continue;
+    if (f.mimeType === 'application/vnd.google-apps.folder') continue;
+    const slot = classifyArtifactSlot(f.name);
+    if (!slot) continue;
+    if (allowedSlots && !allowedSlots.has(slot)) continue;
+    const version = extractSemver(f.name);
+    if (!version) continue;
+    if (!bySlot.has(slot)) bySlot.set(slot, []);
+    bySlot.get(slot).push({
+      ...f,
+      slot,
+      version,
+      sizeNum: Number(f.size || 0),
+      mtimeMs: Date.parse(f.modifiedTime || '') || 0,
+    });
+  }
+
+  const toKeep = [];
+  const toDelete = [];
+
+  for (const [slot, items] of bySlot.entries()) {
+    items.sort((a, b) => {
+      const sem = compareSemver(b.version, a.version);
+      if (sem !== 0) return sem;
+      // Ưu tiên giữ bản đang được bảo vệ trong manifest/vừa upload
+      const aProt = protectedFileIds.has(a.id) ? 1 : 0;
+      const bProt = protectedFileIds.has(b.id) ? 1 : 0;
+      if (aProt !== bProt) return bProt - aProt;
+      return b.mtimeMs - a.mtimeMs;
+    });
+
+    const keptVersionSet = new Set();
+    const seenKeptVersions = new Set();
+
+    for (const item of items) {
+      const isProtected = protectedFileIds.has(item.id);
+      if (!keptVersionSet.has(item.version) && keptVersionSet.size < keepVersions) {
+        keptVersionSet.add(item.version);
+      }
+
+      if (isProtected) {
+        keptVersionSet.add(item.version);
+        seenKeptVersions.add(item.version);
+        toKeep.push(item);
+        continue;
+      }
+
+      if (keptVersionSet.has(item.version) && !seenKeptVersions.has(item.version)) {
+        // Giữ 1 tệp mới nhất cho mỗi (slot, version); nếu có bản trùng tên cũ hơn thì xóa
+        seenKeptVersions.add(item.version);
+        toKeep.push(item);
+      } else {
+        toDelete.push(item);
+      }
+    }
+  }
+
+  return { keepVersions, toKeep, toDelete };
+}
+
+async function pruneOldVersions(token, folderId, options = {}) {
+  const { keepVersions = DEFAULT_KEEP_VERSIONS, allowedSlots = null, protectedFileIds = [], dryRun = false } = options;
+  const allFiles = await listFolderFiles(token, folderId);
+
+  const effectiveProtected = new Set(protectedFileIds);
+  const manifestFile = allFiles.find((f) => String(f.name || '').toLowerCase() === 'update-manifest.json');
+  if (manifestFile && manifestFile.id) {
+    effectiveProtected.add(manifestFile.id);
+    const manifest = await downloadJsonFile(token, manifestFile.id);
+    if (manifest && manifest.platforms && typeof manifest.platforms === 'object') {
+      for (const entry of Object.values(manifest.platforms)) {
+        if (entry && entry.fileId) {
+          effectiveProtected.add(entry.fileId);
+        }
+      }
+    }
+  }
+
+  const plan = planPruneOperations(allFiles, {
+    keepVersions,
+    allowedSlots,
+    protectedFileIds: effectiveProtected,
+  });
+
+  if (plan.toDelete.length === 0) {
+    console.log(
+      `[GDrive] Không có phiên bản cũ nào cần xóa (đang giữ tối đa ${plan.keepVersions} bản mới nhất/định dạng).`
+    );
+    return { deletedCount: 0, freedBytes: 0 };
+  }
+
+  let deletedCount = 0;
+  let freedBytes = 0;
+  const totalMb = (plan.toDelete.reduce((sum, f) => sum + f.sizeNum, 0) / 1048576).toFixed(2);
+  console.log(
+    `[GDrive] ${dryRun ? '[DRY-RUN] Dự kiến xóa' : 'Đang xóa'} ${plan.toDelete.length} tệp phiên bản cũ (~${totalMb} MB), giữ lại ${plan.toKeep.length} tệp mới nhất (keep=${plan.keepVersions})...`
+  );
+
+  for (const item of plan.toDelete) {
+    const mb = (item.sizeNum / 1048576).toFixed(2);
+    if (dryRun) {
+      console.log(`  [DRY-RUN] Xóa [${item.slot} v${item.version}] "${item.name}" (${mb} MB, id=${item.id})`);
+      continue;
+    }
+    try {
+      const action = await deleteFilePermanently(token, item.id, item.name);
+      deletedCount++;
+      freedBytes += item.sizeNum;
+      console.log(`  -> Đã ${action === 'trashed' ? 'chuyển thùng rác' : 'xóa vĩnh viễn'} [${item.slot} v${item.version}] "${item.name}" (${mb} MB)`);
+    } catch (err) {
+      console.warn(`  -> Cảnh báo bỏ qua "${item.name}": ${err.message}`);
+    }
+  }
+
+  if (!dryRun) {
+    console.log(
+      `[GDrive] Dọn dẹp hoàn tất: đã xóa ${deletedCount}/${plan.toDelete.length} tệp cũ, giải phóng ~${(freedBytes / 1048576).toFixed(2)} MB.`
+    );
+  }
+  return { deletedCount, freedBytes };
+}
+
 function collectFilesFromDir(dirPath, filters) {
   if (!fs.existsSync(dirPath)) return [];
   const entries = fs.readdirSync(dirPath, { withFileTypes: true });
@@ -427,6 +658,14 @@ async function main() {
   const platformArg = (args.platform || '').trim();
   const dirArg = path.resolve(args.dir || 'electron/dist');
   const filterArg = (args.files || '').split(',').map((s) => s.trim()).filter(Boolean);
+  const pruneOnly = args['prune-only'] === 'true';
+  const noPrune = args['no-prune'] === 'true';
+  const dryRun = args['dry-run'] === 'true';
+  const keepVersions = Math.max(
+    1,
+    Number.parseInt(String(args.keep || process.env.GDRIVE_KEEP_VERSIONS || DEFAULT_KEEP_VERSIONS), 10) ||
+      DEFAULT_KEEP_VERSIONS
+  );
 
   let appVersion = (args.version || '').trim();
   if (!appVersion) {
@@ -441,8 +680,21 @@ async function main() {
   const token = await getAccessToken();
   if (!token) {
     console.log(
-      '::warning::Chưa cấu hình Google Drive Secrets (GDRIVE_CLIENT_ID + GDRIVE_CLIENT_SECRET + GDRIVE_REFRESH_TOKEN hoặc GDRIVE_SERVICE_ACCOUNT_JSON). Bỏ qua bước tự động đẩy lên Google Drive.'
+      '::warning::Chưa cấu hình Google Drive Secrets (GDRIVE_CLIENT_ID + GDRIVE_CLIENT_SECRET + GDRIVE_REFRESH_TOKEN hoặc GDRIVE_SERVICE_ACCOUNT_JSON). Bỏ qua bước thao tác Google Drive.'
     );
+    return;
+  }
+
+  if (pruneOnly) {
+    console.log(
+      `[GDrive] Chạy dọn dẹp phiên bản cũ trên thư mục ${folderId} (keep=${keepVersions}, dryRun=${dryRun})`
+    );
+    await pruneOldVersions(token, folderId, {
+      keepVersions,
+      allowedSlots: null,
+      protectedFileIds: [],
+      dryRun,
+    });
     return;
   }
 
@@ -455,8 +707,16 @@ async function main() {
   console.log(`[GDrive] Chuẩn bị đẩy ${filesToUpload.length} tệp (v${appVersion}, platform=${platformArg}) lên thư mục ${folderId}`);
 
   const manifestUpdates = {};
+  const uploadedIds = [];
+  const uploadedSlots = new Set();
+
   for (const filePath of filesToUpload) {
     const uploaded = await uploadResumable(token, folderId, filePath);
+    uploadedIds.push(uploaded.id);
+    const slot = classifyArtifactSlot(uploaded.name);
+    if (slot) {
+      uploadedSlots.add(slot);
+    }
     const pKey = classifyPlatformKey(platformArg, uploaded.name);
     if (pKey) {
       const sha512 = await computeSha512Base64(filePath);
@@ -472,10 +732,29 @@ async function main() {
   }
 
   await updateRemoteManifest(token, folderId, appVersion, manifestUpdates);
+
+  if (!noPrune && uploadedSlots.size > 0) {
+    try {
+      await pruneOldVersions(token, folderId, {
+        keepVersions,
+        allowedSlots: uploadedSlots,
+        protectedFileIds: uploadedIds,
+        dryRun,
+      });
+    } catch (pruneErr) {
+      console.warn(`[GDrive] Cảnh báo lỗi khi dọn phiên bản cũ (upload vẫn thành công): ${pruneErr.message}`);
+    }
+  }
+
   console.log('[GDrive] Đồng bộ lên Google Drive thành công!');
 }
 
-main().catch((err) => {
-  console.error('[GDrive] Lỗi đồng bộ lên Google Drive:', err);
-  process.exit(1);
-});
+const isDirectRun =
+  process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href;
+
+if (isDirectRun) {
+  main().catch((err) => {
+    console.error('[GDrive] Lỗi đồng bộ lên Google Drive:', err);
+    process.exit(1);
+  });
+}

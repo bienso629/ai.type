@@ -364,6 +364,35 @@ export class CrawlService {
         );
     }
 
+    /**
+     * Cập nhật bài viết Facebook (nội dung đã viết lại, danh sách đường dẫn ảnh local...)
+     * - Khi bật lưu cục bộ: ghi trực tiếp vào SQLite local_facebook_posts (INSERT OR REPLACE).
+     * - Khi dùng server từ xa: gửi cập nhật lên /crawl/facebook/post/update (chỉ gửi đường dẫn ảnh, không gửi base64).
+     */
+    public saveFacePostChanges(dataForm: any): Observable<any> {
+        const isAutoSaveLocal = isAutoSaveLocalEnabled();
+        const electron = (window as any).electron;
+        if (isAutoSaveLocal && electron && electron.saveLocalFacebookPost) {
+            return from(electron.saveLocalFacebookPost(dataForm)).pipe(
+                map((result: any) => result),
+                catchError(this.handleError('saveLocalFacebookPost', { success: false }))
+            );
+        }
+
+        const item = dataForm?.data || dataForm || {};
+        return this.facePostUpdate({
+            username: dataForm?.username || this.user?.name,
+            id: item._id || item.id,
+            uuid: item.uuid,
+            text: item.text,
+            originalText: item.originalText,
+            isAiRewritten: item.isAiRewritten,
+            images: item.images,
+            generatedImages: item.generatedImages,
+            data: item,
+        });
+    }
+
     public statistics(dataForm: any): Observable<any> {
         const isAutoSaveLocal = isAutoSaveLocalEnabled();
         const electron = (window as any).electron;
