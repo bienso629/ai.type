@@ -436,12 +436,27 @@
                                 <button
                                     type="button"
                                     class="ws-btn ws-btn--sm ws-btn--primary"
-                                    [disabled]="isGeneratingPrompts || selectedTableItems.length === 0"
+                                    [disabled]="isGeneratingPrompts || isCheckingExistingPrompts || selectedTableItems.length === 0"
                                     (click)="generatePromptsForSelectedItems()"
                                     title="AI Agent quét nội dung từng thư mục đã chọn để tạo prompt gợi ý video"
                                 >
-                                    <mat-icon class="!text-white">{{ isGeneratingPrompts ? 'hourglass_top' : 'auto_awesome' }}</mat-icon>
-                                    <span>{{ isGeneratingPrompts ? 'Đang tạo...' : 'Tạo prompt' }}</span>
+                                    <mat-icon class="!text-white">{{ (isGeneratingPrompts || isCheckingExistingPrompts) ? 'hourglass_top' : 'auto_awesome' }}</mat-icon>
+                                    <span>{{ isGeneratingPrompts ? 'Đang tạo...' : (isCheckingExistingPrompts ? 'Đang kiểm tra...' : 'Tạo prompt') }}</span>
+                                </button>
+
+                                <button
+                                    type="button"
+                                    class="ws-btn ws-btn--sm ws-btn--ghost ws-prompt-edit-btn"
+                                    [class.ws-prompt-edit-btn--active]="hasSavedPromptInstruction"
+                                    [disabled]="isGeneratingPrompts || isCheckingExistingPrompts"
+                                    (click)="openPromptCustomizeSettings()"
+                                    [matTooltip]="promptCustomizeButtonTooltip"
+                                    aria-label="Chỉnh sửa yêu cầu tạo prompt"
+                                >
+                                    <mat-icon>tune</mat-icon>
+                                    @if (hasSavedPromptInstruction) {
+                                        <span class="ws-prompt-edit-btn__dot"></span>
+                                    }
                                 </button>
 
                                 @if (!isAllTableItemsSelected) {
@@ -1290,6 +1305,215 @@
                         <mat-label class="ml-2">{{ isGeneratingQuickVideos ? 'Đang tạo video...' : 'Tạo video nhanh' }}</mat-label>
                     </button>
                 }
+            </div>
+        </div>
+    </div>
+</ng-template>
+
+<!-- DIALOG TÙY CHỈNH YÊU CẦU TẠO PROMPT LẦN ĐẦU (KHI CHƯA CÓ prompt_video.txt) -->
+<ng-template #promptCustomizeDialog>
+    <div class="ws-prompt-dialog ws-prompt-custom-dialog">
+        <div class="ws-prompt-dialog__header">
+            <div class="ws-prompt-dialog__title-wrap">
+                <mat-icon class="ws-prompt-dialog__icon">tune</mat-icon>
+                <div>
+                    <h2 class="ws-prompt-dialog__title">
+                        {{ promptCustomizeEditOnly ? 'Chỉnh sửa yêu cầu tạo prompt mặc định' : 'Tùy chỉnh tạo prompt video' }}
+                    </h2>
+                    <div class="ws-prompt-dialog__sub">
+                        @if (promptCustomizeEditOnly) {
+                            Lưu dưới máy để tự động áp dụng cho các lần bấm "Tạo prompt" tiếp theo (để trống nếu muốn hỏi lại mỗi lần).
+                        } @else if (promptPendingMissingNames.length === promptPendingTotalCount) {
+                            Chưa có tệp prompt_video.txt cho {{ promptPendingMissingNames.length }} mục:
+                            <strong>{{ promptPendingMissingNames.slice(0, 3).join(', ') }}</strong>@if (promptPendingMissingNames.length > 3) { và {{ promptPendingMissingNames.length - 3 }} mục khác}
+                        } @else {
+                            {{ promptPendingMissingNames.length }}/{{ promptPendingTotalCount }} mục chưa có prompt_video.txt:
+                            <strong>{{ promptPendingMissingNames.slice(0, 3).join(', ') }}</strong>@if (promptPendingMissingNames.length > 3) { và {{ promptPendingMissingNames.length - 3 }} mục khác}
+                        }
+                    </div>
+                </div>
+            </div>
+
+            <button
+                type="button"
+                mat-icon-button
+                (click)="closePromptCustomizeDialog()"
+                matTooltip="Đóng"
+            >
+                <mat-icon [svgIcon]="'feather:x'"></mat-icon>
+            </button>
+        </div>
+
+        <div class="ws-prompt-dialog__body ws-prompt-custom-dialog__body">
+            <!-- Chọn chế độ: AI sinh theo yêu cầu hoặc tự viết thủ công (ẩn tab thủ công khi đang chỉnh sửa cài đặt mặc định) -->
+            @if (!promptCustomizeEditOnly) {
+                <div class="ws-prompt-custom__modes">
+                    <button
+                        type="button"
+                        class="ws-prompt-custom__mode-btn"
+                        [class.ws-prompt-custom__mode-btn--active]="promptCustomizeMode === 'ai'"
+                        (click)="promptCustomizeMode = 'ai'"
+                    >
+                        <mat-icon class="icon-size-4" [svgIcon]="'feather:cpu'"></mat-icon>
+                        <span>AI sinh prompt theo yêu cầu</span>
+                    </button>
+                    <button
+                        type="button"
+                        class="ws-prompt-custom__mode-btn"
+                        [class.ws-prompt-custom__mode-btn--active]="promptCustomizeMode === 'manual'"
+                        (click)="promptCustomizeMode = 'manual'"
+                    >
+                        <mat-icon class="icon-size-4" [svgIcon]="'feather:edit-3'"></mat-icon>
+                        <span>Tự viết prompt thủ công</span>
+                    </button>
+                </div>
+            }
+
+            <!-- Tham số thời lượng & tỉ lệ khung hình đồng bộ với thanh công cụ -->
+            <div class="ws-prompt-custom__params">
+                <div
+                    class="ws-duration-range"
+                    matTooltip="Chọn thời lượng video min – max (3s đến 30s)"
+                >
+                    <span class="ws-duration-range__label">
+                        Thời lượng: <b>{{ promptDurationMin }}s – {{ promptDurationMax }}s</b>
+                    </span>
+                    <mat-slider
+                        class="ws-duration-slider"
+                        color="primary"
+                        [min]="promptDurationSliderMin"
+                        [max]="promptDurationSliderMax"
+                        [step]="1"
+                    >
+                        <input
+                            matSliderStartThumb
+                            [(ngModel)]="promptDurationMin"
+                            (ngModelChange)="onPromptDurationRangeChange()"
+                            aria-label="Thời lượng tối thiểu"
+                        />
+                        <input
+                            matSliderEndThumb
+                            [(ngModel)]="promptDurationMax"
+                            (ngModelChange)="onPromptDurationRangeChange()"
+                            aria-label="Thời lượng tối đa"
+                        />
+                    </mat-slider>
+                </div>
+
+                <div
+                    class="ws-aspect-range"
+                    title="Chọn tỉ lệ khung hình video để điền vào prompt tạo video"
+                >
+                    <span class="ws-aspect-range__label">Tỉ lệ:</span>
+                    <mat-select
+                        [(ngModel)]="promptAspectRatio"
+                        class="ws-aspect-select"
+                        aria-label="Tỉ lệ khung hình video"
+                    >
+                        @for (opt of promptAspectRatioOptions; track opt.value) {
+                            <mat-option [value]="opt.value">{{ opt.label }}</mat-option>
+                        }
+                    </mat-select>
+                </div>
+            </div>
+
+            @if (promptCustomizeMode === 'ai') {
+                <div class="ws-prompt-custom__section">
+                    <div class="ws-prompt-custom__label-row">
+                        <label class="ws-prompt-custom__label" for="wsPromptCustomInput">
+                            Yêu cầu / ý tưởng để AI sinh prompt đúng ý bạn
+                        </label>
+                        @if (promptCustomInstruction.trim()) {
+                            <button
+                                type="button"
+                                class="ws-prompt-custom__clear-btn"
+                                (click)="clearPromptCustomInstruction()"
+                            >
+                                Xóa nhanh
+                            </button>
+                        }
+                    </div>
+
+                    <div class="ws-prompt-custom__presets">
+                        @for (preset of promptCustomPresets; track preset.label) {
+                            <button
+                                type="button"
+                                class="ws-hashtag-chip"
+                                (click)="appendPromptCustomPreset(preset.text)"
+                                [title]="preset.text"
+                            >
+                                + {{ preset.label }}
+                            </button>
+                        }
+                    </div>
+
+                    <textarea
+                        id="wsPromptCustomInput"
+                        class="ws-prompt-card__textarea ws-prompt-custom__textarea"
+                        rows="5"
+                        [(ngModel)]="promptCustomInstruction"
+                        placeholder="Nhập yêu cầu cụ thể cho AI (VD: phong cách review TikTok Shop năng động, người mẫu mặc áo blazer xoay 360 độ, quay cận chất vải ở giữa clip, có lời thoại tiếng Việt chốt đơn ngắn gọn, ánh sáng studio ấm...). Có thể để trống để AI tự đề xuất theo tư liệu thư mục."
+                    ></textarea>
+                </div>
+            } @else {
+                <div class="ws-prompt-custom__section">
+                    <div class="ws-prompt-custom__label-row">
+                        <label class="ws-prompt-custom__label" for="wsPromptManualInput">
+                            Nội dung prompt tùy chỉnh (sẽ lưu thẳng vào tệp prompt_video.txt)
+                        </label>
+                    </div>
+                    <textarea
+                        id="wsPromptManualInput"
+                        class="ws-prompt-card__textarea ws-prompt-custom__textarea"
+                        rows="7"
+                        [(ngModel)]="promptManualContent"
+                        placeholder="Nhập hoặc dán trực tiếp câu prompt hoàn chỉnh của bạn vào đây. Hệ thống sẽ lưu trực tiếp vào prompt_video.txt mà không gọi AI viết lại..."
+                    ></textarea>
+                    @if (promptPendingMissingNames.length > 1) {
+                        <div class="ws-prompt-custom__hint">
+                            Prompt thủ công này sẽ được lưu cho cả {{ promptPendingMissingNames.length }} mục chưa có tệp prompt_video.txt (bạn vẫn có thể sửa riêng từng mục ở bước kế tiếp).
+                        </div>
+                    }
+                </div>
+            }
+
+            <div class="ws-prompt-custom__options">
+                <mat-checkbox [(ngModel)]="promptAutoGenerateSketch" color="primary">
+                    <span class="text-sm text-slate-700 dark:text-slate-200">
+                        Tự động vẽ ảnh phác họa (anh_phac_hoa) sau khi tạo prompt
+                    </span>
+                </mat-checkbox>
+            </div>
+        </div>
+
+        <div class="ws-prompt-dialog__footer">
+            <div class="ws-prompt-dialog__footer-right">
+                <button
+                    type="button"
+                    mat-stroked-button
+                    (click)="closePromptCustomizeDialog()"
+                >
+                    <mat-label>Hủy</mat-label>
+                </button>
+                <button
+                    type="button"
+                    mat-flat-button
+                    [color]="'primary'"
+                    [disabled]="!promptCustomizeEditOnly && promptCustomizeMode === 'manual' && !promptManualContent.trim()"
+                    (click)="confirmPromptCustomizeAndRun()"
+                >
+                    <mat-icon
+                        class="icon-size-4 !text-white"
+                        [svgIcon]="promptCustomizeEditOnly || promptCustomizeMode === 'manual' ? 'feather:check' : 'feather:zap'"
+                    ></mat-icon>
+                    <mat-label class="ml-2">
+                        {{
+                            promptCustomizeEditOnly
+                                ? 'Lưu yêu cầu'
+                                : (promptCustomizeMode === 'manual' ? 'Lưu prompt & tiếp tục' : 'Bắt đầu tạo prompt')
+                        }}
+                    </mat-label>
+                </button>
             </div>
         </div>
     </div>

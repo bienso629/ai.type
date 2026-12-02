@@ -1097,12 +1097,7 @@ QUY TẮC BẮT BUỘC:
 
                 if (res && res.success !== false && (res.url || res.filePath)) {
                     const rawPath = String(res.url || res.filePath);
-                    task.sub.audioUrl =
-                        rawPath.startsWith('http://') ||
-                        rawPath.startsWith('https://') ||
-                        rawPath.startsWith('media://')
-                            ? rawPath
-                            : this.toElectronMediaUrl(rawPath);
+                    task.sub.audioUrl = this.toElectronMediaUrl(rawPath);
                     task.sub.voiceHash = hash;
 
                     if (electronApi.getMediaDuration) {
@@ -1189,15 +1184,33 @@ QUY TẮC BẮT BUỘC:
             raw.startsWith('http://') ||
             raw.startsWith('https://') ||
             raw.startsWith('data:') ||
-            raw.startsWith('media://')
+            raw.startsWith('blob:')
         ) {
             return raw;
         }
-        const normalized = raw.replace(/\\/g, '/').replace(/^file:\/+/i, '');
-        if (/^[a-zA-Z]:\//.test(normalized)) {
-            return `media:///${normalized}`;
+        let normalized = raw.replace(/\\/g, '/');
+        const wasSchemeUrl = /^(media|file):\/+/i.test(normalized);
+        if (wasSchemeUrl) {
+            normalized = normalized.replace(/^(media|file):\/+/i, '');
+            if (/^(smart_find|auto_find)\//i.test(normalized)) {
+                return raw;
+            }
+            try {
+                normalized = decodeURIComponent(normalized);
+            } catch (_) {}
         }
-        return `media:///${normalized.replace(/^\/+/, '')}`;
+
+        const encodeSegments = (p: string): string =>
+            p
+                .split('/')
+                .map((seg) => encodeURIComponent(seg))
+                .join('/');
+
+        const winDriveMatch = normalized.match(/^\/?([a-zA-Z]:)\/(.*)$/);
+        if (winDriveMatch) {
+            return `media:///${winDriveMatch[1]}/${encodeSegments(winDriveMatch[2])}`;
+        }
+        return `media:///${encodeSegments(normalized.replace(/^\/+/, ''))}`;
     }
 
     private async resolveImageUrlToBase64(url: string): Promise<{ base64: string; mimeType: string } | null> {
@@ -1895,12 +1908,7 @@ ${selfCheckRule}`;
                     });
                     if (ttsRes && ttsRes.success !== false && (ttsRes.url || ttsRes.filePath)) {
                         const rawPath = String(ttsRes.url || ttsRes.filePath);
-                        sub.audioUrl =
-                            rawPath.startsWith('http://') ||
-                            rawPath.startsWith('https://') ||
-                            rawPath.startsWith('media://')
-                                ? rawPath
-                                : this.toElectronMediaUrl(rawPath);
+                        sub.audioUrl = this.toElectronMediaUrl(rawPath);
                         sub.voiceHash = hash;
                         if (electronApi.getMediaDuration) {
                             try {
@@ -2220,7 +2228,17 @@ ${selfCheckRule}`;
         const uuid = draft.uuid || this.getLivestreamUuid(draft.product);
         const storageKey = `${this.STORAGE_CLIPS_KEY}_${uuid}`;
         const totalDurationSec = this.computeTotalDurationSec(draft.scenes);
-        const preferredImg = draft.backdropImageUrl || draft.product?.image_url || './assets/images/logo/favicon.svg';
+        const isElectronEnv = !!(window as any)?.electron?.invoke;
+        const normalizeMedia = (url?: string, localPath?: string): string => {
+            const candidate = isElectronEnv && localPath ? localPath : url || '';
+            if (!candidate) return '';
+            if (isElectronEnv || /^(media|file):\/\//i.test(candidate)) {
+                return this.toElectronMediaUrl(candidate);
+            }
+            return candidate;
+        };
+        const normalizedBackdropUrl = normalizeMedia(draft.backdropImageUrl, draft.backdropLocalPath);
+        const preferredImg = normalizedBackdropUrl || draft.product?.image_url || './assets/images/logo/favicon.svg';
         const ttsEnabled = draft.useTts !== false && draft.voice !== 'none';
 
         const projectPayload = {
@@ -2240,7 +2258,7 @@ ${selfCheckRule}`;
             useTts: ttsEnabled,
             aspectRatio: draft.aspectRatio,
             hookSummary: draft.hookSummary,
-            backdropImageUrl: draft.backdropImageUrl || '',
+            backdropImageUrl: normalizedBackdropUrl,
             backdropLocalPath: draft.backdropLocalPath || '',
             product: {
                 _id: draft.product._id || draft.product.id,
@@ -2259,27 +2277,34 @@ ${selfCheckRule}`;
                 offer_link: draft.product.offer_link || '',
                 short_link: draft.product.short_link || '',
             },
-            scenes: draft.scenes.map((sc) => ({
-                id: sc.id,
-                title: sc.title,
-                phase: sc.phase,
-                actionCue: sc.actionCue,
-                durationSec: sc.durationSec,
-                imageUrl: draft.backdropImageUrl || sc.imageUrl || preferredImg,
-                videoUrl: sc.videoUrl || '',
-                videoLocalPath: sc.videoLocalPath || '',
-                videoName: sc.videoName || '',
-                videoDurationSec: sc.videoDurationSec || 0,
-                subtitles: (sc.subtitles || []).map((sub) => ({
-                    id: sub.id,
-                    text: sub.text,
-                    duration: Number(sub.duration) || 5,
-                    audioUrl: !ttsEnabled || sc.videoUrl || sub.videoUrl ? '' : (sub.audioUrl || ''),
-                    videoUrl: sc.videoUrl ? '' : (sub.videoUrl || ''),
-                    videoLocalPath: sc.videoUrl ? '' : (sub.videoLocalPath || ''),
-                    videoName: sc.videoUrl ? '' : (sub.videoName || ''),
-                })),
-            })),
+            scenes: draft.scenes.map((sc) => {
+                const normalizedSceneVideo = normalizeMedia(sc.videoUrl, sc.videoLocalPath);
+                const normalizedSceneImg = normalizedBackdropUrl || normalizeMedia(sc.imageUrl) || preferredImg;
+                return {
+                    id: sc.id,
+                    title: sc.title,
+                    phase: sc.phase,
+                    actionCue: sc.actionCue,
+                    durationSec: sc.durationSec,
+                    imageUrl: normalizedSceneImg,
+                    videoUrl: normalizedSceneVideo,
+                    videoLocalPath: sc.videoLocalPath || '',
+                    videoName: sc.videoName || '',
+                    videoDurationSec: sc.videoDurationSec || 0,
+                    subtitles: (sc.subtitles || []).map((sub) => {
+                        const normalizedSubVideo = normalizedSceneVideo ? '' : normalizeMedia(sub.videoUrl, sub.videoLocalPath);
+                        return {
+                            id: sub.id,
+                            text: sub.text,
+                            duration: Number(sub.duration) || 5,
+                            audioUrl: !ttsEnabled || normalizedSceneVideo || normalizedSubVideo ? '' : normalizeMedia(sub.audioUrl),
+                            videoUrl: normalizedSubVideo,
+                            videoLocalPath: normalizedSceneVideo ? '' : (sub.videoLocalPath || ''),
+                            videoName: normalizedSceneVideo ? '' : (sub.videoName || ''),
+                        };
+                    }),
+                };
+            }),
             updatedAt: new Date().toISOString(),
         };
 

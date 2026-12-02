@@ -84,17 +84,20 @@ export class ChatBotComponent implements OnInit, OnDestroy {
                 const res = await (window as any).electronAPI.checkColabGpuStatus();
                 connected = !!(res && res.is_connected);
                 pluginActive = !!(res && res.plugin_active);
-            } else {
-                const resp = await fetch('http://127.0.0.1:7868/status', { signal: AbortSignal.timeout(1500) });
-                if (resp.ok) {
-                    const data = await resp.json();
-                    connected = !!(data && data.is_connected);
-                    pluginActive = true;
-                    if (data && data.colab_url) {
-                        localStorage.setItem('colabMcpUrl', data.colab_url);
-                        localStorage.setItem('isColabMcpEnabled', 'true');
+            }
+            if (!pluginActive) {
+                try {
+                    const resp = await fetch('http://127.0.0.1:7868/status', { signal: AbortSignal.timeout(1500) });
+                    if (resp.ok) {
+                        const data = await resp.json();
+                        connected = connected || !!(data && data.is_connected);
+                        pluginActive = true;
+                        if (data && data.colab_url) {
+                            localStorage.setItem('colabMcpUrl', data.colab_url);
+                            localStorage.setItem('isColabMcpEnabled', 'true');
+                        }
                     }
-                }
+                } catch (_) {}
             }
             this.isColabPluginActive = pluginActive;
             this.isColabConnected = connected;

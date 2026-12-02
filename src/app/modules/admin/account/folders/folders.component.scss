@@ -1639,3 +1639,136 @@
         transform: rotate(360deg);
     }
 }
+
+.ws-prompt-custom-dialog {
+    &__body {
+        gap: 12px;
+    }
+}
+
+.ws-prompt-custom {
+    &__modes {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 8px;
+        padding: 4px;
+        border-radius: 10px;
+        background: #f1f5f9;
+        border: 1px solid #e2e8f0;
+    }
+
+    &__mode-btn {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 8px;
+        height: 36px;
+        padding: 0 12px;
+        border: 1px solid transparent;
+        border-radius: 7px;
+        background: transparent;
+        color: #475569;
+        font-size: 13px;
+        font-weight: 600;
+        cursor: pointer;
+        transition: all 0.14s ease;
+
+        &:hover {
+            color: #0f172a;
+        }
+
+        &--active {
+            background: #ffffff;
+            color: #0f766e;
+            border-color: rgba(13, 148, 136, 0.35);
+            box-shadow: 0 1px 2px rgba(15, 23, 42, 0.06);
+        }
+    }
+
+    &__params {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px 12px;
+    }
+
+    &__section {
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+    }
+
+    &__label-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+    }
+
+    &__label {
+        font-size: 13px;
+        font-weight: 600;
+        color: #1e293b;
+    }
+
+    &__clear-btn {
+        border: 0;
+        background: transparent;
+        color: #64748b;
+        font-size: 12px;
+        font-weight: 500;
+        cursor: pointer;
+        padding: 2px 4px;
+
+        &:hover {
+            color: #dc2626;
+            text-decoration: underline;
+        }
+    }
+
+    &__presets {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+    }
+
+    &__textarea {
+        width: 100%;
+        min-height: 112px;
+        resize: vertical;
+    }
+
+    &__hint {
+        font-size: 12px;
+        color: #64748b;
+        line-height: 1.45;
+    }
+
+    &__options {
+        padding-top: 2px;
+    }
+}
+
+.ws-prompt-edit-btn {
+    position: relative;
+    padding: 0 9px !important;
+    min-width: 34px;
+    justify-content: center;
+
+    &--active {
+        border-color: rgba(13, 148, 136, 0.45) !important;
+        color: #0f766e !important;
+        background: rgba(13, 148, 136, 0.08) !important;
+    }
+
+    &__dot {
+        position: absolute;
+        top: 5px;
+        right: 5px;
+        width: 6px;
+        height: 6px;
+        border-radius: 999px;
+        background: #0d9488;
+    }
+}

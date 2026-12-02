@@ -284,7 +284,7 @@ export class LivestreamComponent implements OnInit, OnDestroy {
                         if (rawSession) loaded = JSON.parse(rawSession);
                     } catch (_) {}
                 }
-                this.projectData = loaded || null;
+                this.projectData = this.normalizeProjectMediaUrls(loaded || null);
 
                 this.isPreviewMode =
                     queryMode === 'live'
@@ -856,14 +856,93 @@ export class LivestreamComponent implements OnInit, OnDestroy {
     private toElectronMediaUrl(filePath: string): string {
         const raw = String(filePath || '').trim();
         if (!raw) return '';
-        if (raw.startsWith('http://') || raw.startsWith('https://') || raw.startsWith('data:') || raw.startsWith('media://')) {
+        if (
+            raw.startsWith('http://') ||
+            raw.startsWith('https://') ||
+            raw.startsWith('data:') ||
+            raw.startsWith('blob:')
+        ) {
             return raw;
         }
-        const normalized = raw.replace(/\\/g, '/').replace(/^file:\/+/i, '');
-        if (/^[a-zA-Z]:\//.test(normalized)) {
-            return `media:///${normalized}`;
+        let normalized = raw.replace(/\\/g, '/');
+        const wasSchemeUrl = /^(media|file):\/+/i.test(normalized);
+        if (wasSchemeUrl) {
+            normalized = normalized.replace(/^(media|file):\/+/i, '');
+            if (/^(smart_find|auto_find)\//i.test(normalized)) {
+                return raw;
+            }
+            try {
+                normalized = decodeURIComponent(normalized);
+            } catch (_) {}
         }
-        return `media:///${normalized.replace(/^\/+/, '')}`;
+
+        const encodeSegments = (p: string): string =>
+            p
+                .split('/')
+                .map((seg) => encodeURIComponent(seg))
+                .join('/');
+
+        const winDriveMatch = normalized.match(/^\/?([a-zA-Z]:)\/(.*)$/);
+        if (winDriveMatch) {
+            return `media:///${winDriveMatch[1]}/${encodeSegments(winDriveMatch[2])}`;
+        }
+        return `media:///${encodeSegments(normalized.replace(/^\/+/, ''))}`;
+    }
+
+    private normalizeProjectMediaUrls(data: any): any {
+        if (!data || typeof data !== 'object') return data;
+        const isElectronEnv = !!(window as any)?.electron?.invoke;
+        const norm = (url?: string, localPath?: string): string => {
+            const candidate = isElectronEnv && localPath ? localPath : url || '';
+            if (!candidate) return '';
+            if (isElectronEnv || /^(media|file):\/\//i.test(candidate)) {
+                return this.toElectronMediaUrl(candidate);
+            }
+            return candidate;
+        };
+
+        const normalizedBackdrop = norm(data.backdropImageUrl, data.backdropLocalPath);
+        const scenes = Array.isArray(data.scenes)
+            ? data.scenes.map((sc: any) => {
+                  if (!sc || typeof sc !== 'object') return sc;
+                  const videoUrl = norm(sc.videoUrl, sc.videoLocalPath);
+                  const imageUrl = norm(sc.imageUrl);
+                  const subtitles = Array.isArray(sc.subtitles)
+                      ? sc.subtitles.map((sub: any) => {
+                            if (!sub || typeof sub !== 'object') return sub;
+                            return {
+                                ...sub,
+                                videoUrl: norm(sub.videoUrl, sub.videoLocalPath),
+                                audioUrl: norm(sub.audioUrl),
+                            };
+                        })
+                      : sc.subtitles;
+                  const videos = Array.isArray(sc.videos)
+                      ? sc.videos.map((v: any) =>
+                            v && typeof v === 'object'
+                                ? {
+                                      ...v,
+                                      videoUrl: norm(v.videoUrl, v.videoLocalPath),
+                                      imageUrl: norm(v.imageUrl),
+                                  }
+                                : v,
+                        )
+                      : sc.videos;
+                  return {
+                      ...sc,
+                      videoUrl,
+                      imageUrl: imageUrl || normalizedBackdrop || sc.imageUrl,
+                      subtitles,
+                      videos,
+                  };
+              })
+            : data.scenes;
+
+        return {
+            ...data,
+            backdropImageUrl: normalizedBackdrop || data.backdropImageUrl || '',
+            scenes,
+        };
     }
 
     private readFileAsDataUrl(file: File): Promise<string> {
@@ -1866,6 +1945,13 @@ export class LivestreamComponent implements OnInit, OnDestroy {
     }
 
     private startChainVideoPlayback(videoUrl: string, onFallback: () => void): void {
+        const normalizedUrl = /^(media|file):\/\//i.test(videoUrl) ? this.toElectronMediaUrl(videoUrl) : videoUrl;
+        if (!this.chainVideoARef?.nativeElement && !this.chainVideoBRef?.nativeElement) {
+            try {
+                this.cd.detectChanges();
+            } catch (_) {}
+        }
+
         const currentSlot = this.activeVideoSlot;
         const standbySlot: 'A' | 'B' = currentSlot === 'A' ? 'B' : 'A';
         const standbyEl = this.getVideoElement(standbySlot);
@@ -1874,20 +1960,24 @@ export class LivestreamComponent implements OnInit, OnDestroy {
         let targetSlot: 'A' | 'B' = currentSlot;
         let targetEl: HTMLVideoElement | null = currentEl;
 
-        if (standbyEl && this.getSlotSrc(standbySlot) === videoUrl) {
+        if (standbyEl && this.getSlotSrc(standbySlot) === normalizedUrl) {
             // Đã nạp sẵn vào bộ đệm dự phòng -> tráo khe ngay lập tức (zero-gap transition)
             targetSlot = standbySlot;
             targetEl = standbyEl;
             this.activeVideoSlot = targetSlot;
         } else if (targetEl) {
-            if (this.getSlotSrc(targetSlot) !== videoUrl) {
-                this.setSlotSrc(targetSlot, videoUrl);
-                targetEl.src = videoUrl;
+            if (this.getSlotSrc(targetSlot) !== normalizedUrl || targetEl.getAttribute('src') !== normalizedUrl) {
+                this.setSlotSrc(targetSlot, normalizedUrl);
+                targetEl.src = normalizedUrl;
+                try {
+                    targetEl.load();
+                } catch (_) {}
             }
         }
 
         const prevEl = targetSlot === 'A' ? this.getVideoElement('B') : this.getVideoElement('A');
         if (targetEl) {
+            const prevMutedState = this.isVideoMuted;
             try {
                 targetEl.currentTime = 0;
             } catch (_) {}
@@ -1904,9 +1994,10 @@ export class LivestreamComponent implements OnInit, OnDestroy {
                     this.preloadNextChainVideo();
                     this.cd.markForCheck();
                 })
-                .catch(() => {
-                    // Nếu trình duyệt chặn autoplay có tiếng, tự động phát tắt tiếng để không gián đoạn chuỗi live
-                    if (targetEl) {
+                .catch((playErr) => {
+                    // Chỉ thử phát lại ở chế độ tắt tiếng khi trình duyệt chặn autoplay có tiếng (NotAllowedError)
+                    const isAutoplayBlocked = !playErr || playErr.name === 'NotAllowedError';
+                    if (targetEl && isAutoplayBlocked && !prevMutedState) {
                         targetEl.muted = true;
                         this.isVideoMuted = true;
                         targetEl
@@ -1921,8 +2012,11 @@ export class LivestreamComponent implements OnInit, OnDestroy {
                                 this.cd.markForCheck();
                             })
                             .catch(() => {
+                                this.isVideoMuted = prevMutedState;
                                 onFallback();
                             });
+                    } else {
+                        onFallback();
                     }
                 });
         } else {
@@ -2182,7 +2276,7 @@ export class LivestreamComponent implements OnInit, OnDestroy {
     isVideo(url: string | null): boolean {
         if (!url) return false;
         if (url.startsWith('blob:')) return true;
-        const cleanUrl = url.replace(/^(file|media):\/+/i, '').split('?')[0];
+        const cleanUrl = url.replace(/^(file|media):\/+/i, '').split('?')[0].split('#')[0];
         const ext = cleanUrl.split('.').pop()?.toLowerCase();
         return ['mp4', 'webm', 'ogg', 'mov', 'mkv', 'avi', 'flv'].includes(ext || '');
     }

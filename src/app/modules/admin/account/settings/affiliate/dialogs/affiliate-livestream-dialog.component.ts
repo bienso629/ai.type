@@ -132,6 +132,8 @@ export class AffiliateLivestreamDialogComponent implements OnInit, OnDestroy {
     generatingSceneVideoStatus: Record<string, string> = {};
     copiedSubtitlePromptId = '';
     private _copiedPromptTimer: any = null;
+    copiedProductDetails = false;
+    private _copiedProductDetailsTimer: any = null;
     private _autoSaveTimer: any = null;
     generationPhaseText = '';
     isPreparingPreview = false;
@@ -417,15 +419,19 @@ export class AffiliateLivestreamDialogComponent implements OnInit, OnDestroy {
                         ? this._livestreamService.enforceMaxSceneDuration(
                               draft.scenes.filter(Boolean).map((sc) => ({
                                   ...sc,
+                                  imageUrl:
+                                      sc.imageUrl && this.isElectronEnv
+                                          ? this._livestreamService.toElectronMediaUrl(sc.imageUrl)
+                                          : sc.imageUrl || '',
                                   videoUrl:
-                                      sc.videoUrl && this.isElectronEnv
-                                          ? this._livestreamService.toElectronMediaUrl(sc.videoUrl)
+                                      (sc.videoLocalPath || sc.videoUrl) && this.isElectronEnv
+                                          ? this._livestreamService.toElectronMediaUrl(sc.videoLocalPath || sc.videoUrl || '')
                                           : sc.videoUrl || '',
                                   subtitles: (sc.subtitles || []).filter(Boolean).map((sub) => ({
                                       ...sub,
                                       videoUrl:
-                                          sub.videoUrl && this.isElectronEnv
-                                              ? this._livestreamService.toElectronMediaUrl(sub.videoUrl)
+                                          (sub.videoLocalPath || sub.videoUrl) && this.isElectronEnv
+                                              ? this._livestreamService.toElectronMediaUrl(sub.videoLocalPath || sub.videoUrl || '')
                                               : sub.videoUrl || '',
                                   })),
                               })),
@@ -437,11 +443,14 @@ export class AffiliateLivestreamDialogComponent implements OnInit, OnDestroy {
                     this.referenceImages = Array.isArray(draft.referenceImages)
                         ? draft.referenceImages.filter(Boolean).map((r) => ({ ...r }))
                         : [];
-                    const normalizedBackdropUrl = draft.backdropImageUrl
-                        ? this.isElectronEnv
-                            ? this._livestreamService.toElectronMediaUrl(draft.backdropImageUrl)
-                            : draft.backdropImageUrl
-                        : '';
+                    const normalizedBackdropUrl =
+                        draft.backdropLocalPath || draft.backdropImageUrl
+                            ? this.isElectronEnv
+                                ? this._livestreamService.toElectronMediaUrl(
+                                      draft.backdropLocalPath || draft.backdropImageUrl || '',
+                                  )
+                                : draft.backdropImageUrl || ''
+                            : '';
                     this.backdropImageUrl = normalizedBackdropUrl;
                     this.backdropPreviewSrc = normalizedBackdropUrl;
                     this.backdropLocalPath = draft.backdropLocalPath || '';
@@ -512,6 +521,10 @@ export class AffiliateLivestreamDialogComponent implements OnInit, OnDestroy {
         if (this._copiedPromptTimer) {
             clearTimeout(this._copiedPromptTimer);
             this._copiedPromptTimer = null;
+        }
+        if (this._copiedProductDetailsTimer) {
+            clearTimeout(this._copiedProductDetailsTimer);
+            this._copiedProductDetailsTimer = null;
         }
         this.flushAutoSaveDraft();
         this.pausePlaylistPlayer();
@@ -2535,6 +2548,56 @@ export class AffiliateLivestreamDialogComponent implements OnInit, OnDestroy {
 
     toggleProductDetailPanel(): void {
         this.showProductDetailPanel = !this.showProductDetailPanel;
+        this._cdr.markForCheck();
+    }
+
+    copyProductDetails(event?: Event): void {
+        event?.stopPropagation();
+        if (!this.hasProductDetailContent) return;
+
+        const sections: string[] = [];
+        const productName = String(this.product?.product_name || '').trim();
+        if (productName) {
+            sections.push(`SẢN PHẨM: ${productName}`);
+        }
+
+        if (this.productVariations.length > 0) {
+            const lines = this.productVariations
+                .filter((v) => v?.name && Array.isArray(v.options) && v.options.length > 0)
+                .map((v) => `${v.name}: ${v.options.join(', ')}`);
+            if (lines.length > 0) {
+                sections.push(`PHÂN LOẠI HÀNG\n${lines.join('\n')}`);
+            }
+        }
+
+        if (this.productAttributes.length > 0) {
+            const lines = this.productAttributes
+                .filter((attr) => attr?.name && attr?.value !== undefined && String(attr.value).trim() !== '')
+                .map((attr) => `${attr.name}: ${String(attr.value).trim()}`);
+            if (lines.length > 0) {
+                sections.push(`CHI TIẾT SẢN PHẨM\n${lines.join('\n')}`);
+            }
+        }
+
+        const desc = String(this.productDescription || '').trim();
+        if (desc) {
+            sections.push(`MÔ TẢ SẢN PHẨM\n${desc}`);
+        }
+
+        const payload = sections.join('\n\n').trim();
+        if (!payload) return;
+
+        this._clipboard.copy(payload);
+        this.copiedProductDetails = true;
+        if (this._copiedProductDetailsTimer) {
+            clearTimeout(this._copiedProductDetailsTimer);
+        }
+        this._copiedProductDetailsTimer = setTimeout(() => {
+            this.copiedProductDetails = false;
+            this._copiedProductDetailsTimer = null;
+            this._cdr.markForCheck();
+        }, 1800);
+        this._toastr.success('Đã sao chép chi tiết & mô tả sản phẩm.');
         this._cdr.markForCheck();
     }
 
