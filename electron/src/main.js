@@ -8811,6 +8811,7 @@ ipcMain.handle('stop-colab-gpu', async () => {
 });
 
 ipcMain.handle('check-colab-gpu-status', async () => {
+    let pluginActive = false;
     try {
         const userPluginsDir = path.join(os.homedir(), "Documents", "ai.type", "plugins");
         const binaryName = process.platform === 'win32' ? 'colab-agent-win.exe' : (process.platform === 'darwin' ? 'colab-agent-macos' : 'colab-agent-linux');
@@ -8832,31 +8833,35 @@ ipcMain.handle('check-colab-gpu-status', async () => {
         const colabEnabled = isColabAgentEnabled();
         const diskAccounts = readColabDiskAccounts();
         const hasAccounts = diskAccounts && Array.isArray(diskAccounts.accounts) && diskAccounts.accounts.length > 0;
-        const pluginActive = colabEnabled && (colabInstalled || hasAccounts || fs.existsSync(path.join(os.homedir(), ".config", "colab-cli")));
+        pluginActive = colabEnabled && (colabInstalled || hasAccounts || fs.existsSync(path.join(os.homedir(), ".config", "colab-cli")));
 
         if (colabMcpClient && colabMcpClient.isConnected && colabMcpClient.baseUrl) {
             return {
                 success: true,
-                plugin_active: pluginActive,
+                plugin_active: pluginActive || colabEnabled,
                 is_connected: true,
                 colab_url: colabMcpClient.baseUrl,
                 gpu: colabMcpClient.serverInfo?.gpu || ''
             };
         }
-        const resp = await fetch('http://127.0.0.1:7868/status', { signal: AbortSignal.timeout(1500) });
-        if (resp.ok) {
-            const data = await resp.json();
-            return {
-                success: true,
-                plugin_active: pluginActive,
-                is_connected: !!(data && data.is_connected),
-                colab_url: data?.colab_url || '',
-                gpu: data?.gpu || ''
-            };
+        try {
+            const resp = await fetch('http://127.0.0.1:7868/status', { signal: AbortSignal.timeout(1500) });
+            if (resp.ok) {
+                const data = await resp.json();
+                return {
+                    success: true,
+                    plugin_active: pluginActive || colabEnabled,
+                    is_connected: !!(data && data.is_connected),
+                    colab_url: data?.colab_url || '',
+                    gpu: data?.gpu || ''
+                };
+            }
+        } catch (_fetchErr) {
+            // Daemon 7868 có thể đang khởi động hoặc chưa chạy -> vẫn giữ nguyên pluginActive đã xác định từ cấu hình/ổ đĩa
         }
         return { success: true, plugin_active: pluginActive, is_connected: false };
     } catch(e) {
-        return { success: false, plugin_active: false, is_connected: false, error: e.message };
+        return { success: false, plugin_active: pluginActive, is_connected: false, error: e.message };
     }
 });
 
@@ -8962,10 +8967,11 @@ app.whenReady().then(async () => {
     startFallbackServer();
     const resolveMediaPath = (originalUrl) => {
         let targetPath = '';
-        let url = originalUrl;
-        try { url = decodeURIComponent(url); } catch (e) {}
+        let decodedFullUrl = originalUrl;
+        try { decodedFullUrl = decodeURIComponent(originalUrl); } catch (e) {}
 
-        if (url.toLowerCase().startsWith('smart_find/')) {
+        if (decodedFullUrl.toLowerCase().startsWith('smart_find/')) {
+            const url = decodedFullUrl;
             const queryString = url.substring(url.indexOf('?') + 1);
             const params = new URLSearchParams(queryString);
             let originalPath = params.get('path') || '';
@@ -9018,28 +9024,47 @@ app.whenReady().then(async () => {
             }
             targetPath = require('path').join(ttsAdminDir, uuid, basename);
             return targetPath;
-        } else if (url.toLowerCase().startsWith('auto_find/')) {
-            const rest = url.substring('auto_find/'.length);
+        } else if (decodedFullUrl.toLowerCase().startsWith('auto_find/')) {
+            const rawNoQueryHash = originalUrl.split('?')[0].split('#')[0];
+            let decodedAuto = rawNoQueryHash;
+            try { decodedAuto = decodeURIComponent(rawNoQueryHash); } catch (e) {}
+            const rest = decodedAuto.substring('auto_find/'.length);
             const parts = rest.split('/');
             const uuid = parts[0];
-            const basename = parts.slice(1).join('/').split('?')[0].split('#')[0];
+            const basename = parts.slice(1).join('/');
             const docPath = app.getPath('documents');
             targetPath = require('path').join(docPath, 'ai.type', 'data', 'tts', 'admin', uuid, basename);
         } else {
-            let cleaned = url.split('?')[0].split('#')[0];
-            if (cleaned.startsWith('/')) cleaned = cleaned.substring(1);
-            const driveMatch = cleaned.match(/^([a-zA-Z])(:?)\//);
-            if (driveMatch) {
-                const driveLetter = driveMatch[1].toUpperCase();
-                if (driveMatch[2] === ':') {
-                    cleaned = driveLetter + cleaned.substring(1);
+            // Tách query (?) và fragment (#) TRƯỚC khi decodeURIComponent để không cắt cụt tên thư mục/tệp chứa %23 (#) hoặc %3F (?)
+            const normalizeRawPath = (rawStr) => {
+                let c = rawStr;
+                if (c.startsWith('/')) c = c.substring(1);
+                const driveMatch = c.match(/^([a-zA-Z])(:?)\//);
+                if (driveMatch) {
+                    const driveLetter = driveMatch[1].toUpperCase();
+                    if (driveMatch[2] === ':') {
+                        c = driveLetter + c.substring(1);
+                    } else {
+                        c = driveLetter + ':' + c.substring(1);
+                    }
                 } else {
-                    cleaned = driveLetter + ':' + cleaned.substring(1);
+                    c = '/' + c;
                 }
-            } else {
-                cleaned = '/' + cleaned;
+                return require('path').normalize(c);
+            };
+
+            const rawStripped = originalUrl.split('?')[0].split('#')[0];
+            let decodedStripped = rawStripped;
+            try { decodedStripped = decodeURIComponent(rawStripped); } catch (e) {}
+            targetPath = normalizeRawPath(decodedStripped);
+
+            // Dự phòng nếu caller cũ truyền thẳng '#' chưa percent-encode và tệp đầy đủ thực sự tồn tại trên đĩa
+            if (!fs.existsSync(targetPath) && decodedFullUrl !== decodedStripped) {
+                const fullCandidate = normalizeRawPath(decodedFullUrl.split('?')[0]);
+                if (fs.existsSync(fullCandidate)) {
+                    targetPath = fullCandidate;
+                }
             }
-            targetPath = cleaned;
         }
 
         targetPath = require('path').normalize(targetPath);
@@ -13679,22 +13704,37 @@ async function ensureFileIsPlayableH264Mp4(mp4FilePath) {
 ipcMain.handle('ensure-playable-video', async (_event, rawVideoPath) => {
     try {
         if (!rawVideoPath) return { success: false, converted: false };
-        let clean = String(rawVideoPath)
-            .trim()
+        const rawTrim = String(rawVideoPath).trim();
+        // Nếu là đường dẫn tệp cục bộ thực sự (có thể chứa '#' hoặc '?'), không cắt bỏ phần sau '#'
+        if (!/^(unsafe:|media:|mediacors:|file:)/i.test(rawTrim) && fs.existsSync(rawTrim)) {
+            return await ensureFileIsPlayableH264Mp4(rawTrim);
+        }
+        let clean = rawTrim
             .replace(/^unsafe:/i, '')
             .replace(/^media:\/{2,3}/i, '/')
             .replace(/^mediacors:\/{2,3}/i, '/')
             .replace(/^file:\/{2,3}/i, '/');
+        const stripped = clean.split('?')[0].split('#')[0];
+        let decoded = stripped;
         try {
-            clean = decodeURIComponent(clean.split('?')[0].split('#')[0]);
-        } catch (_e) {
-            clean = clean.split('?')[0].split('#')[0];
+            decoded = decodeURIComponent(stripped);
+        } catch (_e) {}
+        if (decoded.startsWith('//')) decoded = decoded.replace(/^\/+/, '/');
+        if (process.platform === 'win32' && decoded.startsWith('/') && /^\/[a-zA-Z]:/.test(decoded)) {
+            decoded = decoded.slice(1);
         }
-        if (clean.startsWith('//')) clean = clean.replace(/^\/+/, '/');
-        if (process.platform === 'win32' && clean.startsWith('/') && /^\/[a-zA-Z]:/.test(clean)) {
-            clean = clean.slice(1);
+        if (!fs.existsSync(decoded)) {
+            let fullDecoded = clean.split('?')[0];
+            try { fullDecoded = decodeURIComponent(fullDecoded); } catch (_e) {}
+            if (fullDecoded.startsWith('//')) fullDecoded = fullDecoded.replace(/^\/+/, '/');
+            if (process.platform === 'win32' && fullDecoded.startsWith('/') && /^\/[a-zA-Z]:/.test(fullDecoded)) {
+                fullDecoded = fullDecoded.slice(1);
+            }
+            if (fs.existsSync(fullDecoded)) {
+                decoded = fullDecoded;
+            }
         }
-        return await ensureFileIsPlayableH264Mp4(clean);
+        return await ensureFileIsPlayableH264Mp4(decoded);
     } catch (err) {
         return { success: false, converted: false, error: err.message };
     }
@@ -13722,7 +13762,7 @@ function resolveShopeeProductOfferDir({ productName = '', itemId = '', shopId = 
 
     const safeTitle = String(productName || '')
         .normalize('NFC')
-        .replace(/[<>:"/\\|?*\x00-\x1f]/g, ' ')
+        .replace(/[<>:"/\\|?*#%\x00-\x1f]/g, ' ')
         .replace(/\s+/g, ' ')
         .trim()
         .slice(0, 64)

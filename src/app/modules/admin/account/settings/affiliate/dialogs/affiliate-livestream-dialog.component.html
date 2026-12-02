@@ -170,23 +170,45 @@
                     <!-- Mô tả & Chi tiết sản phẩm do AI Agent phân tích ở chế độ Demo -->
                     @if (hasProductDetailContent) {
                         <div class="pt-2 border-t border-gray-200/80 dark:border-gray-700/60 space-y-2">
-                            <button
-                                type="button"
-                                class="flex items-center justify-between w-full text-left text-lg font-medium text-primary hover:underline bg-transparent border-0 p-0 cursor-pointer"
-                                (click)="toggleProductDetailPanel()"
-                            >
-                                <span>
-                                    Mô tả &amp; Chi tiết sản phẩm (AI Agent)
-                                    @if (productAttributes.length > 0) {
-                                        <span class="text-base font-normal text-secondary ml-1">
-                                            · {{ productAttributes.length }} thuộc tính · Đã nạp vào ngữ cảnh kịch bản
-                                        </span>
-                                    }
-                                </span>
-                                <span class="text-base text-secondary shrink-0">
-                                    {{ showProductDetailPanel ? 'Thu gọn' : 'Xem chi tiết' }}
-                                </span>
-                            </button>
+                            <div class="flex items-center justify-between gap-2 w-full">
+                                <button
+                                    type="button"
+                                    class="flex-1 text-left text-lg font-medium text-primary hover:underline bg-transparent border-0 p-0 cursor-pointer"
+                                    (click)="toggleProductDetailPanel()"
+                                >
+                                    <span>
+                                        Mô tả &amp; Chi tiết sản phẩm (AI Agent)
+                                        @if (productAttributes.length > 0) {
+                                            <span class="text-base font-normal text-secondary ml-1">
+                                                · {{ productAttributes.length }} thuộc tính · Đã nạp vào ngữ cảnh kịch bản
+                                            </span>
+                                        }
+                                    </span>
+                                </button>
+                                <div class="flex items-center gap-1 shrink-0">
+                                    <button
+                                        type="button"
+                                        mat-icon-button
+                                        class="w-7 h-7 min-h-7 flex items-center justify-center"
+                                        (click)="copyProductDetails($event)"
+                                        matTooltip="Sao chép chi tiết & mô tả sản phẩm"
+                                        aria-label="Sao chép chi tiết và mô tả sản phẩm"
+                                    >
+                                        <mat-icon
+                                            class="icon-size-4"
+                                            [ngClass]="copiedProductDetails ? 'text-primary' : 'text-secondary'"
+                                            [svgIcon]="copiedProductDetails ? 'feather:check' : 'feather:copy'"
+                                        ></mat-icon>
+                                    </button>
+                                    <button
+                                        type="button"
+                                        class="text-base text-secondary hover:underline bg-transparent border-0 p-0 cursor-pointer shrink-0"
+                                        (click)="toggleProductDetailPanel()"
+                                    >
+                                        {{ showProductDetailPanel ? 'Thu gọn' : 'Xem chi tiết' }}
+                                    </button>
+                                </div>
+                            </div>
 
                             @if (showProductDetailPanel) {
                                 <div class="p-3 rounded-md bg-white dark:bg-gray-900 border space-y-3 text-lg">
@@ -450,21 +472,43 @@
                     <!-- Chi tiết sản phẩm & Mô tả sản phẩm đã lấy từ Shopee -->
                     @if (hasProductDetailContent) {
                         <div class="pt-2 border-t border-gray-200/80 dark:border-gray-700/60 space-y-2">
-                            <button
-                                type="button"
-                                class="flex items-center justify-between w-full text-left text-lg font-medium text-primary hover:underline bg-transparent border-0 p-0 cursor-pointer"
-                                (click)="toggleProductDetailPanel()"
-                            >
-                                <span>
-                                    Chi tiết sản phẩm ({{ productAttributes.length }}) &amp; Mô tả sản phẩm
-                                    <span class="text-base font-normal text-secondary ml-1">
-                                        · Đã tự động nạp vào ngữ cảnh tạo kịch bản
+                            <div class="flex items-center justify-between gap-2 w-full">
+                                <button
+                                    type="button"
+                                    class="flex-1 text-left text-lg font-medium text-primary hover:underline bg-transparent border-0 p-0 cursor-pointer"
+                                    (click)="toggleProductDetailPanel()"
+                                >
+                                    <span>
+                                        Chi tiết sản phẩm ({{ productAttributes.length }}) &amp; Mô tả sản phẩm
+                                        <span class="text-base font-normal text-secondary ml-1">
+                                            · Đã tự động nạp vào ngữ cảnh tạo kịch bản
+                                        </span>
                                     </span>
-                                </span>
-                                <span class="text-base text-secondary shrink-0">
-                                    {{ showProductDetailPanel ? 'Thu gọn' : 'Xem chi tiết' }}
-                                </span>
-                            </button>
+                                </button>
+                                <div class="flex items-center gap-1 shrink-0">
+                                    <button
+                                        type="button"
+                                        mat-icon-button
+                                        class="w-7 h-7 min-h-7 flex items-center justify-center"
+                                        (click)="copyProductDetails($event)"
+                                        matTooltip="Sao chép chi tiết & mô tả sản phẩm"
+                                        aria-label="Sao chép chi tiết và mô tả sản phẩm"
+                                    >
+                                        <mat-icon
+                                            class="icon-size-4"
+                                            [ngClass]="copiedProductDetails ? 'text-primary' : 'text-secondary'"
+                                            [svgIcon]="copiedProductDetails ? 'feather:check' : 'feather:copy'"
+                                        ></mat-icon>
+                                    </button>
+                                    <button
+                                        type="button"
+                                        class="text-base text-secondary hover:underline bg-transparent border-0 p-0 cursor-pointer shrink-0"
+                                        (click)="toggleProductDetailPanel()"
+                                    >
+                                        {{ showProductDetailPanel ? 'Thu gọn' : 'Xem chi tiết' }}
+                                    </button>
+                                </div>
+                            </div>
 
                             @if (showProductDetailPanel) {
                                 <div class="p-3 rounded-md bg-white dark:bg-gray-900 border space-y-3 text-lg">

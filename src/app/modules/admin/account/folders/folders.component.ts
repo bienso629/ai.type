@@ -117,6 +117,9 @@ export interface FolderPromptResult {
     videoFileName?: string;
     videoPreviewSafeUrl?: SafeUrl;
     videoError?: string;
+    customInstruction?: string;
+    manualPrompt?: string;
+    skipAutoSketch?: boolean;
 }
 
 @Component({
@@ -129,6 +132,7 @@ export interface FolderPromptResult {
 export class WorkspaceFoldersComponent implements OnInit {
     @ViewChild('tableWrapRef') tableWrapRef?: ElementRef<HTMLElement>;
     @ViewChild('promptGeneratorDialog') promptGeneratorDialog?: TemplateRef<any>;
+    @ViewChild('promptCustomizeDialog') promptCustomizeDialog?: TemplateRef<any>;
 
     isLoadingRoots = false;
     treeRoots: WorkspaceTreeNode[] = [];
@@ -168,11 +172,51 @@ export class WorkspaceFoldersComponent implements OnInit {
         { value: '4:3', label: '4:3 (Ngang)', promptDesc: 'khung hình ngang 4:3' }
     ];
     isGeneratingPrompts = false;
+    isCheckingExistingPrompts = false;
     isGeneratingQuickVideos = false;
     private _promptGenAborted = false;
     private _videoGenAborted = false;
     promptResults: FolderPromptResult[] = [];
     private _promptDialogRef: MatDialogRef<any> | null = null;
+    private _promptCustomizeDialogRef: MatDialogRef<any> | null = null;
+
+    // Cấu hình dialog tùy chỉnh lần đầu khi thư mục chưa có prompt_video.txt
+    private readonly _promptInstructionStorageKey = 'ws_folder_prompt_custom_instruction';
+    private readonly _promptAutoSketchStorageKey = 'ws_folder_prompt_auto_sketch';
+    promptCustomizeMode: 'ai' | 'manual' = 'ai';
+    promptCustomizeEditOnly = false;
+    promptCustomInstruction = '';
+    promptManualContent = '';
+    promptAutoGenerateSketch = true;
+    promptPendingMissingNames: string[] = [];
+    promptPendingTotalCount = 0;
+    private _pendingPromptJobs: FolderPromptResult[] = [];
+    readonly promptCustomPresets: Array<{ label: string; text: string }> = [
+        {
+            label: 'Review TikTok Shop',
+            text: 'Quay theo phong cách review bán hàng TikTok Shop năng động, mở đầu 2 giây đầu gây chú ý mạnh vào điểm ăn tiền của sản phẩm và kết thúc bằng lời kêu gọi chốt đơn.'
+        },
+        {
+            label: 'Lookbook thời trang',
+            text: 'Phong cách lookbook thời trang hiện đại, người mẫu tự tin xoay nhẹ khoe toàn bộ phom dáng, chuyển cảnh mượt mà kết hợp góc cận chất liệu vải và đường may.'
+        },
+        {
+            label: 'Cận cảnh sản phẩm',
+            text: 'Ưu tiên các góc quay cận cảnh sắc nét xoay 360 độ làm nổi bật chất liệu, họa tiết, đường nét hoàn thiện và chi tiết đắt giá của sản phẩm.'
+        },
+        {
+            label: 'Lời thoại tiếng Việt',
+            text: 'Kèm lời thoại tiếng Việt tự nhiên, ngắn gọn, dễ nghe, khớp đúng nhịp hình ảnh và thời lượng video.'
+        },
+        {
+            label: 'Không lời thoại · Cinematic',
+            text: 'Không dùng lời thoại, tập trung hoàn toàn vào hình ảnh điện ảnh sang trọng, ánh sáng tự nhiên và nhịp chuyển động chậm cuốn hút.'
+        },
+        {
+            label: 'Góc quay chậm sang trọng',
+            text: 'Chuyển động máy quay chậm mượt (slow-motion push-in / orbit), ánh sáng studio cao cấp, màu sắc thanh lịch.'
+        }
+    ];
 
     searchQuery = '';
     activeCategoryFilter: string = 'all';
@@ -254,6 +298,7 @@ export class WorkspaceFoldersComponent implements OnInit {
     }
 
     ngOnInit(): void {
+        this._loadSavedPromptPreferences();
         this.loadSavedFacebookPages();
         this.loadWorkspaceRoots(true);
     }
@@ -1099,9 +1144,189 @@ export class WorkspaceFoldersComponent implements OnInit {
         }
     }
 
+    get hasSavedPromptInstruction(): boolean {
+        return !!this._getSavedPromptCustomInstruction();
+    }
+
+    get promptCustomizeButtonTooltip(): string {
+        const saved = this._getSavedPromptCustomInstruction();
+        if (saved) {
+            const preview = saved.length > 90 ? `${saved.slice(0, 90)}...` : saved;
+            return `Chỉnh sửa yêu cầu tạo prompt đang lưu: "${preview}"`;
+        }
+        return 'Cài đặt yêu cầu / ý tưởng để AI sinh prompt đúng ý bạn';
+    }
+
+    private _getSavedPromptCustomInstruction(): string {
+        try {
+            const raw = localStorage.getItem(this._promptInstructionStorageKey);
+            if (raw && raw.trim()) return raw.trim();
+        } catch (_) {}
+        return '';
+    }
+
+    private _loadSavedPromptPreferences(): void {
+        try {
+            const savedInstruction = localStorage.getItem(this._promptInstructionStorageKey);
+            this.promptCustomInstruction = savedInstruction ? savedInstruction.trim() : '';
+            const savedAutoSketch = localStorage.getItem(this._promptAutoSketchStorageKey);
+            if (savedAutoSketch === 'false') {
+                this.promptAutoGenerateSketch = false;
+            } else if (savedAutoSketch === 'true') {
+                this.promptAutoGenerateSketch = true;
+            }
+        } catch (_) {}
+    }
+
+    private _savePromptPreferences(instruction: string, autoSketch: boolean): void {
+        const clean = (instruction || '').trim();
+        this.promptCustomInstruction = clean;
+        this.promptAutoGenerateSketch = autoSketch;
+        try {
+            if (clean) {
+                localStorage.setItem(this._promptInstructionStorageKey, clean);
+            } else {
+                localStorage.removeItem(this._promptInstructionStorageKey);
+            }
+            localStorage.setItem(this._promptAutoSketchStorageKey, String(autoSketch));
+        } catch (_) {}
+    }
+
+    openPromptCustomizeSettings(): void {
+        if (this.isGeneratingPrompts || this.isCheckingExistingPrompts || !this.promptCustomizeDialog) return;
+        this._loadSavedPromptPreferences();
+        this._pendingPromptJobs = [];
+        this.promptPendingMissingNames = [];
+        this.promptPendingTotalCount = 0;
+        this.promptCustomizeEditOnly = true;
+        this.promptCustomizeMode = 'ai';
+        this.promptManualContent = '';
+        this._cdr.markForCheck();
+
+        this._promptCustomizeDialogRef = this._dialog.open(this.promptCustomizeDialog, {
+            width: '680px',
+            maxWidth: '94vw',
+            maxHeight: '88vh',
+            disableClose: false,
+            panelClass: 'custom-dialog-bulk'
+        });
+        this._promptCustomizeDialogRef.afterClosed().subscribe(() => {
+            this._promptCustomizeDialogRef = null;
+            this.promptCustomizeEditOnly = false;
+            this._pendingPromptJobs = [];
+            this._cdr.markForCheck();
+        });
+    }
+
+    closePromptCustomizeDialog(): void {
+        this._pendingPromptJobs = [];
+        this.promptPendingMissingNames = [];
+        this.promptPendingTotalCount = 0;
+        this.promptCustomizeEditOnly = false;
+        if (this._promptCustomizeDialogRef) {
+            this._promptCustomizeDialogRef.close();
+            this._promptCustomizeDialogRef = null;
+        }
+    }
+
+    appendPromptCustomPreset(presetText: string): void {
+        const cleanPreset = (presetText || '').trim();
+        if (!cleanPreset) return;
+        const current = (this.promptCustomInstruction || '').trim();
+        if (!current) {
+            this.promptCustomInstruction = cleanPreset;
+        } else if (!current.includes(cleanPreset)) {
+            this.promptCustomInstruction = `${current}\n${cleanPreset}`;
+        }
+        this._cdr.markForCheck();
+    }
+
+    clearPromptCustomInstruction(): void {
+        this.promptCustomInstruction = '';
+        this._cdr.markForCheck();
+    }
+
+    async confirmPromptCustomizeAndRun(): Promise<void> {
+        this.onPromptDurationRangeChange();
+        const instruction = this.promptCustomInstruction.trim();
+        const autoSketch = this.promptAutoGenerateSketch;
+
+        // Chế độ bấm nút Sửa cài đặt ở cạnh nút Tạo prompt -> chỉ lưu xuống local
+        if (this.promptCustomizeEditOnly) {
+            this._savePromptPreferences(instruction, autoSketch);
+            this.closePromptCustomizeDialog();
+            if (instruction) {
+                this._toastr.success('Đã lưu yêu cầu tạo prompt mặc định. Lần sau bấm "Tạo prompt" sẽ tự động áp dụng.');
+            } else {
+                this._toastr.info('Đã xóa yêu cầu mặc định. Lần sau khi tạo prompt mới hệ thống sẽ hỏi lại.');
+            }
+            this._cdr.markForCheck();
+            return;
+        }
+
+        const jobs = [...this._pendingPromptJobs];
+        if (jobs.length === 0) {
+            this.closePromptCustomizeDialog();
+            return;
+        }
+
+        if (this.promptCustomizeMode === 'manual' && !this.promptManualContent.trim()) {
+            this._toastr.warning('Vui lòng nhập nội dung prompt tùy chỉnh trước khi lưu.');
+            return;
+        }
+
+        const manualText = this.promptCustomizeMode === 'manual' ? this.promptManualContent.trim() : '';
+        const skipAutoSketch = !autoSketch;
+
+        this._savePromptPreferences(instruction, autoSketch);
+
+        for (const job of jobs) {
+            job.customInstruction = instruction || undefined;
+            job.manualPrompt = manualText || undefined;
+            job.skipAutoSketch = skipAutoSketch;
+        }
+
+        this._pendingPromptJobs = [];
+        this.promptPendingMissingNames = [];
+        this.promptPendingTotalCount = 0;
+        this.promptCustomizeEditOnly = false;
+        if (this._promptCustomizeDialogRef) {
+            this._promptCustomizeDialogRef.close();
+            this._promptCustomizeDialogRef = null;
+        }
+
+        await this._executeFolderPromptJobs(jobs);
+    }
+
+    private async _jobHasExistingPromptContent(job: FolderPromptResult): Promise<boolean> {
+        try {
+            let files: Array<{ name: string; relPath: string; path: string; ext: string; category: string; size: number; mtimeMs: number }> = [];
+            if (job.isDirectory) {
+                files = await this._collectFilesInDirectory(job.path);
+            } else {
+                files = job.sourceItems.map(item => ({
+                    name: item.name,
+                    relPath: item.name,
+                    path: item.path,
+                    ext: (item.ext || '').toLowerCase(),
+                    category: item.category || 'other',
+                    size: item.size || 0,
+                    mtimeMs: item.mtimeMs || 0
+                }));
+            }
+            const existingPromptFile = this._findExistingPromptFile(files);
+            if (!existingPromptFile) return false;
+            const prevRes = await this._electron.invoke('workspace:preview-item', { itemPath: existingPromptFile.path });
+            const text = prevRes?.success && prevRes.type === 'text' ? String(prevRes.content || '').trim() : '';
+            return text.length > 0;
+        } catch {
+            return false;
+        }
+    }
+
     async generatePromptsForSelectedItems(): Promise<void> {
         const selected = this.selectedTableItems;
-        if (selected.length === 0 || this.isGeneratingPrompts) return;
+        if (selected.length === 0 || this.isGeneratingPrompts || this.isCheckingExistingPrompts) return;
         if (!this._electron?.invoke) {
             this._toastr.warning('Tính năng đọc tệp thư mục yêu cầu chạy trên ứng dụng Desktop.');
             return;
@@ -1151,6 +1376,64 @@ export class WorkspaceFoldersComponent implements OnInit {
 
         if (jobs.length === 0) return;
 
+        // Kiểm tra nhanh xem có mục nào chưa có tệp prompt_video.txt không
+        this.isCheckingExistingPrompts = true;
+        this._cdr.markForCheck();
+        let missingJobs: FolderPromptResult[] = [];
+        try {
+            const checks = await Promise.all(
+                jobs.map(async (job) => ({
+                    job,
+                    hasPrompt: await this._jobHasExistingPromptContent(job)
+                }))
+            );
+            missingJobs = checks.filter(c => !c.hasPrompt).map(c => c.job);
+        } finally {
+            this.isCheckingExistingPrompts = false;
+            this._cdr.markForCheck();
+        }
+
+        // Đọc yêu cầu đã lưu dưới local; nếu đã có yêu cầu thì tự động áp dụng mà không cần bật lại dialog
+        this._loadSavedPromptPreferences();
+        const savedInstruction = this._getSavedPromptCustomInstruction();
+        const skipAutoSketch = !this.promptAutoGenerateSketch;
+
+        for (const job of jobs) {
+            job.customInstruction = savedInstruction || undefined;
+            job.skipAutoSketch = skipAutoSketch;
+        }
+
+        // Chỉ mở dialog tùy chỉnh lần đầu khi có mục chưa có prompt_video.txt VÀ chưa có yêu cầu nào được lưu dưới local
+        if (missingJobs.length > 0 && !savedInstruction && this.promptCustomizeDialog) {
+            this._pendingPromptJobs = jobs;
+            this.promptPendingMissingNames = missingJobs.map(j => j.name);
+            this.promptPendingTotalCount = jobs.length;
+            this.promptCustomizeEditOnly = false;
+            this.promptCustomizeMode = 'ai';
+            this.promptManualContent = '';
+            this._cdr.markForCheck();
+
+            this._promptCustomizeDialogRef = this._dialog.open(this.promptCustomizeDialog, {
+                width: '680px',
+                maxWidth: '94vw',
+                maxHeight: '88vh',
+                disableClose: false,
+                panelClass: 'custom-dialog-bulk'
+            });
+            this._promptCustomizeDialogRef.afterClosed().subscribe(() => {
+                this._promptCustomizeDialogRef = null;
+                this._pendingPromptJobs = [];
+                this._cdr.markForCheck();
+            });
+            return;
+        }
+
+        await this._executeFolderPromptJobs(jobs);
+    }
+
+    private async _executeFolderPromptJobs(jobs: FolderPromptResult[]): Promise<void> {
+        if (!jobs || jobs.length === 0) return;
+
         this.promptResults = jobs;
         this.isGeneratingPrompts = true;
         this._promptGenAborted = false;
@@ -1191,6 +1474,10 @@ export class WorkspaceFoldersComponent implements OnInit {
 
     async regenerateSingleFolderPrompt(job: FolderPromptResult): Promise<void> {
         if (!job || this.isGeneratingPrompts) return;
+        const savedInstruction = this._getSavedPromptCustomInstruction();
+        if (savedInstruction) {
+            job.customInstruction = savedInstruction;
+        }
         this.isGeneratingPrompts = true;
         this._promptGenAborted = false;
         this._cdr.markForCheck();
@@ -2052,12 +2339,43 @@ ${roleRules.join('\n')}`;
                         }
 
                         // Chỉ tự tạo lần đầu khi thư mục chưa có anh_phac_hoa.*
-                        await this._generatePreviewSketchForJob(job, false);
+                        if (!job.skipAutoSketch) {
+                            await this._generatePreviewSketchForJob(job, false);
+                        }
                         return;
                     }
                 } catch (cacheErr) {
                     console.warn('[FolderPrompt] Lỗi đọc prompt có sẵn, chuyển sang tạo mới bằng AI:', cacheErr);
                 }
+            }
+
+            // Chế độ người dùng tự viết prompt thủ công (khi thư mục chưa có prompt_video.txt)
+            if (!forceRegenerate && job.manualPrompt && job.manualPrompt.trim()) {
+                const aspectOptManual = this.promptAspectRatioOptions.find(o => o.value === this.promptAspectRatio) || this.promptAspectRatioOptions[0];
+                const defaultDur = Math.round((this.promptDurationMin + this.promptDurationMax) / 2);
+                job.summary = 'Prompt tùy chỉnh do người dùng tự nhập';
+                job.recommendedDurationSec = defaultDur;
+                job.prompt = job.manualPrompt.trim();
+                job.status = 'done';
+                job.statusText = `Prompt tùy chỉnh · ${defaultDur}s · ${aspectOptManual.value}`;
+                this._cdr.markForCheck();
+
+                if (job.path) {
+                    await this.savePromptToFolder(job, true);
+                }
+
+                if (!this._promptGenAborted && !job.videoPreviewSafeUrl) {
+                    if (existingSketch) {
+                        const loaded = await this._loadExistingPreviewImage(job, existingSketch);
+                        this._cdr.markForCheck();
+                        if (!loaded && !job.skipAutoSketch) {
+                            await this._generatePreviewSketchForJob(job, false);
+                        }
+                    } else if (!job.skipAutoSketch) {
+                        await this._generatePreviewSketchForJob(job, false);
+                    }
+                }
+                return;
             }
 
             // Đọc chi tiết nội dung từng nhóm tệp để Agent hiểu sâu nội dung thư mục
@@ -2210,6 +2528,10 @@ ${roleRules.join('\n')}`;
                 roleHintLines.push(`- Tệp BỐI CẢNH có sẵn: ${backdropImg?.name || 'boi_canh.*'} (hãy bám sát bối cảnh này làm không gian quay trong prompt video).`);
             }
             const roleHintSection = roleHintLines.length > 0 ? `\n${roleHintLines.join('\n')}` : '';
+            const customReqText = (job.customInstruction || '').trim();
+            const customReqSection = customReqText
+                ? `\n\nYÊU CẦU TÙY CHỈNH BẮT BUỘC TỪ NGƯỜI DÙNG (ƯU TIÊN TUÂN THỦ CAO NHẤT):\n${customReqText}`
+                : '';
 
             const agentInstruction = `Bạn là AI Agent chuyên phân tích tư liệu thư mục và sáng tạo câu prompt làm video ngắn cực cuốn, sát thực tế.
 
@@ -2218,14 +2540,14 @@ THÔNG TIN THƯ MỤC ĐANG KIỂM TRA:
 - Đường dẫn: "${job.path}"
 - Thống kê tư liệu: ${job.fileStatsText}
 - Yêu cầu thời lượng video: ${durationText} (giới hạn min = ${this.promptDurationMin}s, max = ${this.promptDurationMax}s).
-- Yêu cầu tỉ lệ khung hình video: ${aspectOpt.value} (${aspectOpt.promptDesc}).${roleHintSection}
+- Yêu cầu tỉ lệ khung hình video: ${aspectOpt.value} (${aspectOpt.promptDesc}).${roleHintSection}${customReqSection}
 
 DANH SÁCH CÁC TỆP BÊN TRONG THƯ MỤC:
 ${fileManifest}${textSection}
 
 NHIỆM VỤ CỦA BẠN:
 1. Quan sát kỹ toàn bộ hình ảnh/khung hình video đính kèm (nếu có), đọc kỹ tên tệp và nội dung văn bản trích xuất ở trên để hiểu chính xác thư mục này đang chứa sản phẩm, chủ đề, phong cách hay câu chuyện gì.
-2. Đề xuất ĐÚNG 1 câu prompt gợi ý hoàn chỉnh bằng tiếng Việt, cụ thể, sinh động, dùng ngay được để tạo video (BẮT BUỘC ghi rõ tỉ lệ khung hình ${aspectOpt.value} và bố cục máy quay phù hợp với ${aspectOpt.promptDesc}; nêu rõ chủ thể/sản phẩm thấy trong thư mục, bối cảnh, hành động/chuyển động máy quay, ánh sáng, không khí, điểm nhấn cần làm nổi bật và nhịp dựng phù hợp đúng khung thời lượng ${durationText}).
+2. Đề xuất ĐÚNG 1 câu prompt gợi ý hoàn chỉnh bằng tiếng Việt, cụ thể, sinh động, dùng ngay được để tạo video (BẮT BUỘC ghi rõ tỉ lệ khung hình ${aspectOpt.value} và bố cục máy quay phù hợp với ${aspectOpt.promptDesc}; nêu rõ chủ thể/sản phẩm thấy trong thư mục, bối cảnh, hành động/chuyển động máy quay, ánh sáng, không khí, điểm nhấn cần làm nổi bật và nhịp dựng phù hợp đúng khung thời lượng ${durationText}${customReqText ? '; ĐẶC BIỆT BÁM SÁT mọi yêu cầu tùy chỉnh của người dùng nêu ở trên' : ''}).
 3. Chọn một thời lượng đề xuất hợp lý ("recommendedDurationSec") nằm trong khoảng [${this.promptDurationMin}, ${this.promptDurationMax}].
 
 ĐỊNH DẠNG ĐẦU RA BẮT BUỘC:
@@ -2269,15 +2591,15 @@ Trả về duy nhất 1 đối tượng JSON hợp lệ (không bọc markdown c
                 await this.savePromptToFolder(job, true);
             }
 
-            // Nếu thư mục đã có sẵn anh_phac_hoa.* thì nạp lại (tránh tự động vẽ lại tốn thời gian); chỉ tự vẽ khi chưa có
+            // Nếu thư mục đã có sẵn anh_phac_hoa.* thì nạp lại (tránh tự động vẽ lại tốn thời gian); chỉ tự vẽ khi chưa có và người dùng không tắt tùy chọn vẽ phác họa
             if (!this._promptGenAborted && !job.videoPreviewSafeUrl) {
                 if (existingSketch) {
                     const loaded = await this._loadExistingPreviewImage(job, existingSketch);
                     this._cdr.markForCheck();
-                    if (!loaded) {
+                    if (!loaded && !job.skipAutoSketch) {
                         await this._generatePreviewSketchForJob(job, false);
                     }
-                } else {
+                } else if (!job.skipAutoSketch) {
                     await this._generatePreviewSketchForJob(job, false);
                 }
             }
