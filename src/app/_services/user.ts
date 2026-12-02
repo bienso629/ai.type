@@ -161,6 +161,9 @@ export class UserClientService {
             if (dataForm.profile.following_users) {
                 this.multiAccountService.setItem('following_users', dataForm.profile.following_users);
             }
+            if (Array.isArray(dataForm.profile.styles)) {
+                this.multiAccountService.setItem('styles', dataForm.profile.styles);
+            }
         }
 
         const activeInfoStr = this.multiAccountService.getItem('active_info');
@@ -225,6 +228,8 @@ export class UserClientService {
             const localSettings = getSettings();
             const localEditor = this.multiAccountService.getItem('editor') || {};
             const localFollowing = this.multiAccountService.getItem('following_users') || [];
+            const rawLocalStyles = this.multiAccountService.getItem('styles');
+            const localStyles = Array.isArray(rawLocalStyles) ? rawLocalStyles : [];
             const sessionUserName = this.multiAccountService.currentAccountId || 'user';
             const localUser = this.multiAccountService.getItem('user') || this.user || { name: sessionUserName };
             return of({
@@ -233,7 +238,8 @@ export class UserClientService {
                     user: localUser,
                     settings: localSettings,
                     editor: localEditor,
-                    following_users: localFollowing
+                    following_users: localFollowing,
+                    styles: localStyles
                 }
             });
         }
@@ -243,6 +249,8 @@ export class UserClientService {
             const localSettings = getSettings();
             const localEditor = this.multiAccountService.getItem('editor') || {};
             const localFollowing = this.multiAccountService.getItem('following_users') || [];
+            const rawLocalStyles = this.multiAccountService.getItem('styles');
+            const localStyles = Array.isArray(rawLocalStyles) ? rawLocalStyles : [];
             const sessionUserName = this.multiAccountService.currentAccountId || 'user';
             const localUser = this.multiAccountService.getItem('user') || this.user || { name: sessionUserName };
             return of({
@@ -251,7 +259,8 @@ export class UserClientService {
                     user: localUser,
                     settings: localSettings,
                     editor: localEditor,
-                    following_users: localFollowing
+                    following_users: localFollowing,
+                    styles: localStyles
                 }
             });
         }
@@ -292,6 +301,8 @@ export class UserClientService {
                 const localSettings = getSettings();
                 const localEditor = this.multiAccountService.getItem('editor') || {};
                 const localFollowing = this.multiAccountService.getItem('following_users') || [];
+                const rawLocalStyles = this.multiAccountService.getItem('styles');
+                const localStyles = Array.isArray(rawLocalStyles) ? rawLocalStyles : [];
                 const sessionUserName = targetUsername || this.multiAccountService.currentAccountId || 'user';
                 const localUser = this.multiAccountService.getItem('user') || this.user || { name: sessionUserName };
                 return of({
@@ -300,7 +311,8 @@ export class UserClientService {
                         user: localUser,
                         settings: localSettings,
                         editor: localEditor,
-                        following_users: localFollowing
+                        following_users: localFollowing,
+                        styles: localStyles
                     }
                 });
             })
