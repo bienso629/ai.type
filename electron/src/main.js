@@ -8949,7 +8949,9 @@ app.on('will-quit', () => {
     stopZaloPlugin();
     stopColabAgent();
     stopTiktokPlugin();
-    cleanupAllAppPortsSync();
+    if (!isApplyingAppUpdate) {
+        cleanupAllAppPortsSync();
+    }
 });
 
 app.whenReady().then(async () => {
@@ -11090,6 +11092,7 @@ app.whenReady().then(async () => {
     const gdriveUpdater = createGoogleDriveUpdater({
         app,
         net,
+        shell,
         getCurrentVersion: () => {
             try {
                 const pkg = require(path.join(__dirname, '..', 'package.json'));
@@ -11114,6 +11117,11 @@ app.whenReady().then(async () => {
                     app.releaseSingleInstanceLock();
                 }
             } catch (_) {}
+            try { stopAiAgent(); } catch (_) {}
+            try { stopZaloPlugin(); } catch (_) {}
+            try { stopColabAgent(); } catch (_) {}
+            try { stopTiktokPlugin(); } catch (_) {}
+            try { stopCrmServices(); } catch (_) {}
             try {
                 if (serviceProcess) serviceProcess.kill("SIGTERM");
             } catch (_) {}
