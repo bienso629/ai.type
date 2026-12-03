@@ -1951,112 +1951,151 @@ ${content}`;
             return;
         }
 
-        let promptText = this.removeHTML.transform(item);
-        promptText += ' (Nếu có văn bản xuất hiện trong hình ảnh, bắt buộc phải sử dụng Tiếng Việt)';
+        if (index > -1 && this.loadingDreamina[index]) {
+            return;
+        }
 
+        const rawPrompt = (this.removeHTML.transform(item) || '').trim();
+        if (!rawPrompt) {
+            this.toastr.warning('Prompt gợi ý đang trống!');
+            return;
+        }
 
-        // NẾU BẬT MÌ TÔM AI -> DÙNG MÌ TÔM AI THAY VÌ MỞ DREAMINA
-        if (this._genaiService.isUModelverseEnabled()) {
-            this.toastr.info(`Đang tiến hành tạo ${isVid ? 'video' : 'ảnh'} qua hệ thống Mì Tôm AI...`);
+        const promptText = `${rawPrompt} (Nếu có văn bản xuất hiện trong hình ảnh, bắt buộc phải sử dụng Tiếng Việt)`;
+
+        // TẠO HÌNH ẢNH: luôn gọi trực tiếp luồng AI của hệ thống (AI Agent -> Mì Tôm AI -> Gemini API Key), không mở cửa sổ Dreamina popup
+        if (!isVid) {
+            this.toastr.info('Đang tiến hành tạo ảnh bằng AI...', 'Tạo hình ảnh');
             if (index > -1) {
                 this.loadingDreamina[index] = true;
                 this.cd.markForCheck();
+                try { this.cd.detectChanges(); } catch {}
             }
             try {
-                if (isVid) {
-                    const base64Str = await this._genaiService.generateVideoUModelverse(promptText);
-                    if (base64Str) {
-                        const fileName = `umodelverse_video_${Date.now()}.mp4`;
-                        const res = await (window as any).electron.invoke('save-base64', {
-                            base64: base64Str,
-                            fileName: fileName,
-                            folder: 'thumbnails',
-                            username: this.user.name
-                        });
+                const response = await this._genaiService.generateContent({
+                    model: 'gemini-3.8-flash',
+                    contents: [{ role: 'user', parts: [{ text: promptText }] }],
+                    config: { responseModalities: ['IMAGE'] }
+                } as any);
 
-                        if (res && res.success) {
-                            this.source.playlist[0]['youtube'].unshift(
-                                `<p id="source-youtube-${uuid.v4()}">local-video:${res.path}</p>`
-                            );
-                            this.toastr.success('Video đã tạo thành công và thêm vào danh sách.');
-                            this.cd.markForCheck();
-                        } else {
-                            this.toastr.error('Lưu video thất bại: ' + (res?.error || 'Unknown error'));
+                let base64Str = '';
+                let mimeType = 'image/png';
+                const parts = response?.candidates?.[0]?.content?.parts || [];
+                for (const part of parts) {
+                    if (part?.inlineData?.data) {
+                        base64Str = String(part.inlineData.data).replace(/^data:[^;]+;base64,/, '');
+                        if (part.inlineData.mimeType) {
+                            mimeType = part.inlineData.mimeType;
                         }
-                    }
-                } else {
-                    const response = await this._genaiService.generateContent({
-                        model: 'gemini-3.8-flash',
-                        contents: [{ role: 'user', parts: [{ text: promptText }] }],
-                        config: { responseModalities: ['IMAGE'] }
-                    } as any);
-
-                    let base64Str = '';
-                    const parts = response.candidates?.[0]?.content?.parts || [];
-                    for (const part of parts) {
-                        if (part.inlineData && part.inlineData.data) {
-                            base64Str = part.inlineData.data;
-                            break;
-                        }
-                    }
-
-                    if (base64Str) {
-                        const fileName = `umodelverse_image_${Date.now()}.png`;
-                        let cdnUrl: string | null = null;
-                        try {
-                            cdnUrl = await this._genaiService.uploadBase64ToCdn(base64Str, fileName, 'thumbnails');
-                        } catch (e) {
-                            console.warn('Upload CDN thất bại, fallback lưu local:', e);
-                        }
-
-                        let localPath = '';
-                        if ((window as any).electron?.invoke) {
-                            try {
-                                const res = await (window as any).electron.invoke('save-base64', {
-                                    base64: base64Str,
-                                    fileName: fileName,
-                                    folder: 'thumbnails',
-                                    username: this.user.name
-                                });
-                                if (res && res.success) {
-                                    localPath = res.path;
-                                }
-                            } catch (e) {
-                                console.warn('Lưu local qua electron thất bại:', e);
-                            }
-                        }
-
-                        const finalImgSrc = cdnUrl || (localPath ? `file://${localPath}` : `data:image/png;base64,${base64Str}`);
-
-                        if (finalImgSrc) {
-                            this.source.img.unshift(
-                                `<p id="source-img-${uuid.v4()}"><img src="${finalImgSrc}" /></p>`
-                            );
-                            this.toastr.success(cdnUrl ? 'Hình ảnh đã tạo và tải lên CDN thành công!' : (localPath ? 'Hình ảnh đã tạo thành công và lưu vào ổ cứng.' : 'Hình ảnh đã tạo thành công!'));
-                            this.cd.markForCheck();
-                        } else {
-                            this.toastr.error('Lưu ảnh thất bại.');
-                        }
-                    } else {
-                        console.error('Invalid image response from UModelverse:', response);
-                        this.toastr.error('Không tìm thấy dữ liệu ảnh trả về từ máy chủ!');
-                        // Ghi ra file để debug
-                        try {
-                            await (window as any).electron.invoke('save-base64', {
-                                base64: btoa(unescape(encodeURIComponent(JSON.stringify(response)))),
-                                fileName: `debug_response_${Date.now()}.txt`,
-                                folder: 'thumbnails',
-                                username: this.user.name
-                            });
-                        } catch (e) { }
+                        break;
                     }
                 }
+
+                if (base64Str) {
+                    const ext = mimeType.includes('jpeg') || mimeType.includes('jpg')
+                        ? 'jpg'
+                        : mimeType.includes('webp')
+                            ? 'webp'
+                            : 'png';
+                    const fileName = `prompt_image_${Date.now()}.${ext}`;
+                    let cdnUrl: string | null = null;
+                    try {
+                        cdnUrl = await this._genaiService.uploadBase64ToCdn(base64Str, fileName, 'thumbnails');
+                    } catch (e) {
+                        console.warn('Upload CDN thất bại, fallback lưu local:', e);
+                    }
+
+                    let localPath = '';
+                    if ((window as any).electron?.invoke) {
+                        try {
+                            const res = await (window as any).electron.invoke('save-base64', {
+                                base64: base64Str,
+                                fileName: fileName,
+                                folder: 'thumbnails',
+                                username: this.user?.name
+                            });
+                            if (res && res.success) {
+                                localPath = res.path;
+                            }
+                        } catch (e) {
+                            console.warn('Lưu local qua electron thất bại:', e);
+                        }
+                    }
+
+                    const finalImgSrc = cdnUrl || (localPath ? this.toFileUrl(localPath) : `data:${mimeType};base64,${base64Str}`);
+
+                    if (finalImgSrc) {
+                        if (!Array.isArray(this.source.img)) {
+                            this.source.img = [];
+                        }
+                        this.source.img.unshift(
+                            `<p id="source-img-${uuid.v4()}"><img src="${finalImgSrc}" /></p>`
+                        );
+                        this.update(false);
+                        this.toastr.success(
+                            cdnUrl
+                                ? 'Hình ảnh đã tạo và tải lên CDN thành công!'
+                                : localPath
+                                    ? 'Hình ảnh đã tạo thành công và lưu vào ổ cứng.'
+                                    : 'Hình ảnh đã tạo thành công!'
+                        );
+                        this.cd.markForCheck();
+                    } else {
+                        this.toastr.error('Lưu ảnh thất bại.');
+                    }
+                } else {
+                    console.error('Invalid image response from AI:', response);
+                    this.toastr.error('Không nhận được dữ liệu ảnh trả về từ máy chủ AI!');
+                }
             } catch (err: any) {
-                this.toastr.error(`Lỗi tạo ${isVid ? 'video' : 'ảnh'}: ${err.message || 'Lỗi không xác định'}`);
+                console.error('Lỗi tạo ảnh từ Gợi ý Prompt:', err);
+                this.toastr.error(`Lỗi tạo ảnh: ${err?.message || 'Lỗi không xác định'}`);
             } finally {
                 if (index > -1) {
                     this.loadingDreamina[index] = false;
                     this.cd.markForCheck();
+                    try { this.cd.detectChanges(); } catch {}
+                }
+            }
+            return;
+        }
+
+        // TẠO VIDEO: nếu bật Mì Tôm AI -> dùng Mì Tôm AI thay vì mở Dreamina
+        if (this._genaiService.isUModelverseEnabled()) {
+            this.toastr.info('Đang tiến hành tạo video qua hệ thống Mì Tôm AI...');
+            if (index > -1) {
+                this.loadingDreamina[index] = true;
+                this.cd.markForCheck();
+                try { this.cd.detectChanges(); } catch {}
+            }
+            try {
+                const base64Str = await this._genaiService.generateVideoUModelverse(promptText);
+                if (base64Str) {
+                    const fileName = `umodelverse_video_${Date.now()}.mp4`;
+                    const res = await (window as any).electron.invoke('save-base64', {
+                        base64: base64Str,
+                        fileName: fileName,
+                        folder: 'thumbnails',
+                        username: this.user.name
+                    });
+
+                    if (res && res.success) {
+                        this.source.playlist[0]['youtube'].unshift(
+                            `<p id="source-youtube-${uuid.v4()}">local-video:${res.path}</p>`
+                        );
+                        this.toastr.success('Video đã tạo thành công và thêm vào danh sách.');
+                        this.cd.markForCheck();
+                    } else {
+                        this.toastr.error('Lưu video thất bại: ' + (res?.error || 'Unknown error'));
+                    }
+                }
+            } catch (err: any) {
+                this.toastr.error(`Lỗi tạo video: ${err.message || 'Lỗi không xác định'}`);
+            } finally {
+                if (index > -1) {
+                    this.loadingDreamina[index] = false;
+                    this.cd.markForCheck();
+                    try { this.cd.detectChanges(); } catch {}
                 }
             }
             return;

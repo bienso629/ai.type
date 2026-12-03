@@ -3013,12 +3013,20 @@
                                                                     i
                                                                 ]
                                                             ) {
-                                                                <mat-spinner
-                                                                    [diameter]="
-                                                                        20
-                                                                    "
-                                                                    class="m-1"
-                                                                ></mat-spinner>
+                                                                <div
+                                                                    class="w-8 h-8 flex items-center justify-center"
+                                                                    matTooltip="Đang tạo bằng AI..."
+                                                                >
+                                                                    <mat-spinner
+                                                                        [diameter]="
+                                                                            18
+                                                                        "
+                                                                        [strokeWidth]="
+                                                                            2
+                                                                        "
+                                                                        color="primary"
+                                                                    ></mat-spinner>
+                                                                </div>
                                                             }
                                                             <mat-menu
                                                                 #menu="matMenu"

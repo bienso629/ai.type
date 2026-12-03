@@ -2,6 +2,11 @@ import { Injectable } from '@angular/core';
 import { BehaviorSubject, Observable } from 'rxjs';
 import { tap } from 'rxjs/operators';
 import { UserClientService } from './user';
+import { UserService } from 'app/core/user/user.service';
+import { MultiAccountService } from './multi-account.service';
+
+const AUTO_SAVE_LOCAL_HINT_PREFIX = 'ai_type_auto_save_local_hint_';
+const AUTO_SAVE_LOCAL_HINT_LAST = 'ai_type_auto_save_local_hint_last';
 
 /**
  * [Refactor 2026-11-11] Nguoi quan ly duy nhat cua "data settings" cua tai khoan.
@@ -16,6 +21,7 @@ import { UserClientService } from './user';
 })
 export class UserSettingsService {
     private _settings: any = {};
+    private _loaded: boolean = false;
     private _settingsSubject = new BehaviorSubject<any>(this._settings);
 
     /** Stream phat settings moi nhat (sau khi tai/luu tu server) */
@@ -23,8 +29,62 @@ export class UserSettingsService {
 
     private _loading: Promise<any> | null = null;
 
-    constructor(private _userClientService: UserClientService) {
+    constructor(
+        private _userClientService: UserClientService,
+        private _userService: UserService,
+        private _multiAccountService: MultiAccountService
+    ) {
         registerUserSettingsService(this);
+    }
+
+    private _resolveAccountHintKey(explicitUsername?: string): string {
+        const raw =
+            (typeof explicitUsername === 'string' && explicitUsername.trim()) ||
+            this._userService?.user?.name ||
+            this._multiAccountService?.currentAccountId ||
+            '';
+        return raw ? raw.trim().toLowerCase() : '';
+    }
+
+    private _readAutoSaveLocalHint(explicitUsername?: string): boolean | null {
+        if (typeof localStorage === 'undefined') return null;
+        try {
+            const key = this._resolveAccountHintKey(explicitUsername);
+            if (key) {
+                const scoped = localStorage.getItem(AUTO_SAVE_LOCAL_HINT_PREFIX + key);
+                if (scoped === 'false') return false;
+                if (scoped === 'true') return true;
+            }
+            const last = localStorage.getItem(AUTO_SAVE_LOCAL_HINT_LAST);
+            if (last === 'false') return false;
+            if (last === 'true') return true;
+        } catch (_) {}
+        return null;
+    }
+
+    private _writeAutoSaveLocalHint(enabled: boolean, explicitUsername?: string): void {
+        if (typeof localStorage === 'undefined') return;
+        const val = enabled ? 'true' : 'false';
+        try {
+            const key = this._resolveAccountHintKey(explicitUsername);
+            if (key) {
+                localStorage.setItem(AUTO_SAVE_LOCAL_HINT_PREFIX + key, val);
+            }
+            localStorage.setItem(AUTO_SAVE_LOCAL_HINT_LAST, val);
+        } catch (_) {}
+    }
+
+    /** Da dong bo settings tu server it nhat 1 lan trong phien hien tai chua */
+    isLoaded(): boolean {
+        return this._loaded;
+    }
+
+    /** Reset RAM cache khi dang xuat / chuyen tai khoan */
+    resetCache(): void {
+        this._settings = {};
+        this._loaded = false;
+        this._loading = null;
+        this._settingsSubject.next(this._settings);
     }
 
     /** Ban sao settings hien tai (doc dong bo tu cache RAM cua du lieu server) */
@@ -32,20 +92,29 @@ export class UserSettingsService {
         return this._settings;
     }
 
-    /** Flag "Luu cục bộ" doc tu settings tren server (mac dinh bat) */
+    /** Flag "Luu cục bộ" doc tu settings tren server (dung hint 1-bit truoc khi profile tai xong sau Ctrl+R) */
     isAutoSaveLocalEnabled(): boolean {
-        return this._settings?.autoSaveLocal !== false;
+        if (this._loaded || Object.prototype.hasOwnProperty.call(this._settings || {}, 'autoSaveLocal')) {
+            return this._settings?.autoSaveLocal !== false;
+        }
+        const hint = this._readAutoSaveLocalHint();
+        if (hint !== null) {
+            return hint;
+        }
+        return true;
     }
 
-    /** Nhan settings moi tu phan hoi API profile (resolver) - chi cap nhat cache RAM */
-    adoptFromServer(settings: any): void {
+    /** Nhan settings moi tu phan hoi API profile (resolver) - chi cap nhat cache RAM + hint 1-bit */
+    adoptFromServer(settings: any, username?: string): void {
         this._settings = (settings && typeof settings === 'object') ? { ...settings } : {};
+        this._loaded = true;
+        this._writeAutoSaveLocalHint(this._settings?.autoSaveLocal !== false, username);
         this._settingsSubject.next(this._settings);
     }
 
     /** Alias de cap nhat cache RAM khi caller tu goi updateProfile */
-    updateCache(settings: any): void {
-        this.adoptFromServer(settings);
+    updateCache(settings: any, username?: string): void {
+        this.adoptFromServer(settings, username);
     }
 
     /** Tai settings tu server ve cache RAM (idempotent khi dang trong qua trinh tai) */
@@ -57,7 +126,7 @@ export class UserSettingsService {
                 .subscribe({
                     next: (res: any) => {
                         if (res && res.success && res.data && res.data.settings) {
-                            this.adoptFromServer(res.data.settings);
+                            this.adoptFromServer(res.data.settings, username);
                         }
                         this._loading = null;
                         resolve(this._settings);
@@ -73,14 +142,14 @@ export class UserSettingsService {
 
     /** Luu toan bo settings len server - khong ghi bat cu noi nao ben local */
     save(settings: any, username?: string): Observable<any> {
-        this.adoptFromServer(settings);
+        this.adoptFromServer(settings, username);
         return this._userClientService.updateProfile({
             profile: { settings },
             username: username
         }).pipe(
             tap((res: any) => {
                 if (res && res.success && res.data && res.data.settings) {
-                    this.adoptFromServer(res.data.settings);
+                    this.adoptFromServer(res.data.settings, username);
                 }
             })
         );
@@ -127,12 +196,25 @@ export function getSettings(): any {
 
 /** Flag "Luu cục bộ" hien hanh (tu settings tren server, mac dinh bat). */
 export function isAutoSaveLocalEnabled(): boolean {
-    return _instance ? _instance.isAutoSaveLocalEnabled() : true;
+    if (_instance) return _instance.isAutoSaveLocalEnabled();
+    if (typeof localStorage !== 'undefined') {
+        try {
+            const last = localStorage.getItem(AUTO_SAVE_LOCAL_HINT_LAST);
+            if (last === 'false') return false;
+            if (last === 'true') return true;
+        } catch (_) {}
+    }
+    return true;
 }
 
 /** Cap nhat cache RAM sau khi caller tu goi updateProfile thanh cong. */
-export function updateUserSettingsCache(settings: any): void {
-    if (_instance) _instance.updateCache(settings);
+export function updateUserSettingsCache(settings: any, username?: string): void {
+    if (_instance) _instance.updateCache(settings, username);
+}
+
+/** Xoa RAM cache settings khi doi tai khoan / dang xuat. */
+export function resetUserSettingsCache(): void {
+    if (_instance) _instance.resetCache();
 }
 
 /** Ghep cau hinh mot pham vi roi luu len server (fire-and-forget). */
