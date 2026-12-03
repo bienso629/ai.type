@@ -188,6 +188,19 @@ mat-icon,
     }
 }
 
+/* Ensure standalone mat-spinner / mat-progress-spinner always has a visible stroke color */
+.mat-mdc-progress-spinner {
+    --mat-progress-spinner-active-indicator-color: var(--fuse-primary);
+
+    &.mat-accent {
+        --mat-progress-spinner-active-indicator-color: var(--fuse-accent);
+    }
+
+    &.mat-warn {
+        --mat-progress-spinner-active-indicator-color: var(--fuse-warn);
+    }
+}
+
 /* Adjust the color of mat-progress-spinner when used within buttons */
 .mat-mdc-button,
 .mat-mdc-raised-button,

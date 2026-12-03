@@ -77,7 +77,7 @@ interface CommentGroup {
     items: any[];
 }
 
-import { getSettings, isAutoSaveLocalEnabled } from 'app/_services/user-settings.service';
+import { UserSettingsService, getSettings, isAutoSaveLocalEnabled } from 'app/_services/user-settings.service';
 
 @Injectable()
 export class ScheduleMonthRangeState {
@@ -253,6 +253,8 @@ export class AMXHScheduleComponent implements OnInit, OnDestroy, AfterViewInit, 
     private syncDomainAutoWriteDebounceTimer: any = null;
     private saveAutoWriteContextTimer: any = null;
     private saveScriptContextTimer: any = null;
+    private _lastLoadedUsername: string | null = null;
+    private _lastLoadedAutoSaveLocal: boolean | null = null;
     private isSyncingDomainsAutoWrite: boolean = false;
     private pendingAutoWriteSyncDomains: Set<string> = new Set();
     private lastMasterCheckboxSig: string = '';
@@ -1339,7 +1341,8 @@ YÊU CẦU BẮT BUỘC:
         private _forumService: ForumService,
         private monthRangeState: ScheduleMonthRangeState,
         private sanitizer: DomSanitizer,
-        private _pdfTextService: PdfTextService
+        private _pdfTextService: PdfTextService,
+        private _userSettingsService: UserSettingsService
     ) {
         this.titleService.setTitle(`lên kịch bản | ai.type - công cụ tạo content`);
         this.updateTimelineMonthRange(this.month, this.year);
@@ -1368,6 +1371,7 @@ YÊU CẦU BẮT BUỘC:
 
     ngOnInit(): void {
         this.isChatOpened = false;
+        this.user = this._userService.user || this.user;
         this._userService.user$
             .pipe(takeUntil(this._unsubscribeAll))
             .subscribe((user: User) => {
@@ -1378,6 +1382,32 @@ YÊU CẦU BẮT BUỘC:
                     }
                     this.router.navigate(['/tools']);
                     return;
+                }
+                if (user?.name && this._lastLoadedUsername && this._lastLoadedUsername !== user.name) {
+                    this.items = [];
+                    this.allDomainsList = [];
+                    this.loadScheduleFromDB(this.month, this.year);
+                }
+            });
+
+        // Khi settings từ máy chủ đồng bộ xong sau Ctrl+R, nếu cờ autoSaveLocal thay đổi
+        // so với chế độ đã nạp ban đầu -> tự động tải lại lịch từ đúng nguồn dữ liệu (server vs local).
+        this._userSettingsService.settings$
+            .pipe(takeUntil(this._unsubscribeAll))
+            .subscribe((settings: any) => {
+                if (settings && typeof settings === 'object' && Object.keys(settings).length > 0) {
+                    this.settings = settings;
+                    this.secretKey = settings.secretKey ? settings.secretKey.split(';') : this.secretKey;
+                    this.searchAPIKey = settings.searchAPIKey ? settings.searchAPIKey.split(';') : this.searchAPIKey;
+                }
+                if (!this._userSettingsService.isLoaded()) {
+                    return;
+                }
+                const activeAutoSaveLocal = isAutoSaveLocalEnabled();
+                if (this._lastLoadedAutoSaveLocal !== null && this._lastLoadedAutoSaveLocal !== activeAutoSaveLocal) {
+                    this.items = [];
+                    this.allDomainsList = [];
+                    this.loadScheduleFromDB(this.month, this.year);
                 }
             });
 
@@ -2185,7 +2215,7 @@ ${domainRows.join('\n')}
             );
         }
 
-        const username = this.user?.name || 'admin';
+        const username = this.user?.name || this._userService.user?.name || 'admin';
         const normalizeDomain = (s: any) => (String(s || '')).toLowerCase().trim().replace(/https?:\/\//, '').replace(/^www\./, '').replace(/\/$/, '');
 
         const domainsForMonth = this.allDomainsList.map((d: any) => {
@@ -3650,7 +3680,9 @@ Không dùng markdown \`\`\`json.`;
     }
 
     private getMonthCacheKey(month: number, year: number): string {
-        return `${this.user?.name || 'admin'}|${year}-${month}`;
+        const username = this.user?.name || this._userService.user?.name || 'admin';
+        const storageMode = isAutoSaveLocalEnabled() ? 'local' : 'server';
+        return `${username}|${storageMode}|${year}-${month}`;
     }
 
     private cloneDomainsForCache(domains: any[]): any[] {
@@ -3781,7 +3813,9 @@ Không dùng markdown \`\`\`json.`;
 
         this.isLoadingSchedule = true;
         this.cd.markForCheck();
-        const username = this.user?.name || 'admin';
+        const username = this.user?.name || this._userService.user?.name || 'admin';
+        this._lastLoadedUsername = username;
+        this._lastLoadedAutoSaveLocal = isAutoSaveLocalEnabled();
         this._domainService.fetch({ username: username }).subscribe({
             next: (res: any) => {
                 if (requestId !== this.monthLoadRequestId) return;

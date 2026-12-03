@@ -16,7 +16,7 @@ import { ForumService } from 'app/_services/forum';
 import { MultiAccountService } from 'app/_services/multi-account.service';
 import { AuthUtils } from 'app/core/auth/auth.utils';
 import { LicenseStateService } from 'app/core/auth/license-state.service';
-import { isAutoSaveLocalEnabled, updateUserSettingsCache } from 'app/_services/user-settings.service';
+import { isAutoSaveLocalEnabled, resetUserSettingsCache, updateUserSettingsCache } from 'app/_services/user-settings.service';
 import { appConfig } from 'app/core/config/app.config';
 
 @Injectable({
@@ -30,6 +30,7 @@ export class InitialDataResolver
     public static resetCache(): void {
         InitialDataResolver._cachedResult = null;
         InitialDataResolver._backgroundSyncKey = null;
+        resetUserSettingsCache();
     }
 
     /**
@@ -134,7 +135,7 @@ export class InitialDataResolver
                             if (result.data.settings) {
                                 // [Refactor 2026-11-11] Settings chi nam tren server: cap nhat
                                 // cache RAM + appConfig, khong ghi ban sao local nua.
-                                updateUserSettingsCache(result.data.settings);
+                                updateUserSettingsCache(result.data.settings, user.name);
                                 Object.assign(appConfig.settings, result.data.settings);
                             }
                         }
@@ -142,119 +143,129 @@ export class InitialDataResolver
                     catchError(() => of(null))
                 );
 
+                // Đợi profile$ cập nhật xong cờ autoSaveLocal từ server trước khi đọc collections/statistics
+                // để tránh đọc nhầm SQLite cục bộ sau Ctrl+R khi người dùng tắt chế độ Lưu cục bộ.
+                const profileAndData$ = profile$.pipe(
+                    switchMap(() => {
+                        const isAutoSaveLocal = isAutoSaveLocalEnabled();
 
-                const isAutoSaveLocal = isAutoSaveLocalEnabled();
+                        const collections$ = (isAutoSaveLocal && (window as any).electron && (window as any).electron.listLocalCollections)
+                            ? new Observable(observer => {
+                                (window as any).electron.listLocalCollections({ username: user.name }).then((res: any) => {
+                                    if (res && res.success && res.data) {
+                                        const lightweightCache = res.data.map((col: any) => ({
+                                            _id: col._id,
+                                            title: col.title,
+                                            count: col.count || (col.uuid && Array.isArray(col.uuid) ? col.uuid.length : 0),
+                                            lastItemUpdatedAt: col.lastItemUpdatedAt,
+                                            lastUpdatedAt: col.lastUpdatedAt,
+                                            lastUpdated: col.lastUpdated,
+                                            updatedAt: col.updatedAt
+                                        }));
+                                        localStorage.setItem(`dashboard_collections_${user.name}`, JSON.stringify(lightweightCache));
+                                        (window as any)['dashboard_collections_preloaded'] = true;
+                                    }
+                                    observer.next(res);
+                                    observer.complete();
+                                }).catch((err: any) => {
+                                    observer.next(null);
+                                    observer.complete();
+                                });
+                            })
+                            : this._crawlService.collections({
+                                username: user.name,
+                                page: { size: 100 },
+                                includeUuid: false
+                            }).pipe(
+                                tap(result => {
+                                    if (result && result.success && result.data) {
+                                        const lightweightCache = result.data.map((col: any) => ({
+                                            _id: col._id,
+                                            title: col.title,
+                                            count: col.count || (col.uuid && Array.isArray(col.uuid) ? col.uuid.length : 0),
+                                            lastItemUpdatedAt: col.lastItemUpdatedAt,
+                                            lastUpdatedAt: col.lastUpdatedAt,
+                                            lastUpdated: col.lastUpdated,
+                                            updatedAt: col.updatedAt
+                                        }));
+                                        localStorage.setItem(`dashboard_collections_${user.name}`, JSON.stringify(lightweightCache));
+                                        (window as any)['dashboard_collections_preloaded'] = true;
+                                    }
+                                }),
+                                catchError(() => of(null))
+                            );
 
-                const collections$ = (isAutoSaveLocal && (window as any).electron && (window as any).electron.listLocalCollections)
-                    ? new Observable(observer => {
-                        (window as any).electron.listLocalCollections({ username: user.name }).then((res: any) => {
-                            if (res && res.success && res.data) {
-                                const lightweightCache = res.data.map((col: any) => ({
-                                    _id: col._id,
-                                    title: col.title,
-                                    count: col.count || (col.uuid && Array.isArray(col.uuid) ? col.uuid.length : 0),
-                                    lastItemUpdatedAt: col.lastItemUpdatedAt,
-                                    lastUpdatedAt: col.lastUpdatedAt,
-                                    lastUpdated: col.lastUpdated,
-                                    updatedAt: col.updatedAt
-                                }));
-                                localStorage.setItem(`dashboard_collections_${user.name}`, JSON.stringify(lightweightCache));
-                                (window as any)['dashboard_collections_preloaded'] = true;
-                            }
-                            observer.next(res);
-                            observer.complete();
-                        }).catch((err: any) => {
-                            observer.next(null);
-                            observer.complete();
-                        });
-                    })
-                    : this._crawlService.collections({
-                        username: user.name,
-                        page: { size: 100 },
-                        includeUuid: false
-                    }).pipe(
-                        tap(result => {
-                            if (result && result.success && result.data) {
-                                const lightweightCache = result.data.map((col: any) => ({
-                                    _id: col._id,
-                                    title: col.title,
-                                    count: col.count || (col.uuid && Array.isArray(col.uuid) ? col.uuid.length : 0),
-                                    lastItemUpdatedAt: col.lastItemUpdatedAt,
-                                    lastUpdatedAt: col.lastUpdatedAt,
-                                    lastUpdated: col.lastUpdated,
-                                    updatedAt: col.updatedAt
-                                }));
-                                localStorage.setItem(`dashboard_collections_${user.name}`, JSON.stringify(lightweightCache));
-                                (window as any)['dashboard_collections_preloaded'] = true;
-                            }
-                        }),
-                        catchError(() => of(null))
-                    );
+                        const statistics$ = (isAutoSaveLocal && (window as any).electron && (window as any).electron.getLocalStatistics)
+                            ? new Observable(observer => {
+                                (window as any).electron.getLocalStatistics({ username: user.name }).then((res: any) => {
+                                    if (res && res.success && res.data) {
+                                        let oldStats: any = {};
+                                        try {
+                                            const cached = localStorage.getItem('statistics');
+                                            if (cached) oldStats = JSON.parse(cached);
+                                        } catch (e) {}
 
-                const statistics$ = (isAutoSaveLocal && (window as any).electron && (window as any).electron.getLocalStatistics)
-                    ? new Observable(observer => {
-                        (window as any).electron.getLocalStatistics({ username: user.name }).then((res: any) => {
-                            if (res && res.success && res.data) {
-                                let oldStats: any = {};
-                                try {
-                                    const cached = localStorage.getItem('statistics');
-                                    if (cached) oldStats = JSON.parse(cached);
-                                } catch (e) {}
+                                        const newStats = {
+                                            ...oldStats,
+                                            ...res.data,
+                                            archives: res.data.archives !== undefined ? res.data.archives : (res.total || 0)
+                                        };
+                                        localStorage.setItem('statistics', JSON.stringify(newStats));
+                                        (window as any)['dashboard_statistics_preloaded'] = true;
+                                    }
+                                    observer.next(res);
+                                    observer.complete();
+                                }).catch(() => {
+                                    observer.next(null);
+                                    observer.complete();
+                                });
+                            })
+                            : this._crawlService.statistics({
+                                username: user.name,
+                                reportYear: selectedYear
+                            }).pipe(
+                                tap(result => {
+                                    if (result && result.success) {
+                                        const nodes = result.data || [];
+                                        const doneCount = nodes[0] ? nodes[0].length : 0;
+                                        const moneyCount = nodes[0] ? nodes[0].reduce((total: number, obj: any) => (obj.amount || 0) + total, 0) : 0;
+                                        const writingData = nodes[1] || { total: 0 };
+                                        const archivesData = nodes[2] || { total: 0 };
+                                        const domainStatsDataRaw = nodes[3] || {};
+                                        const domainStatsData: any = {};
+                                        for (const rawDomain of Object.keys(domainStatsDataRaw)) {
+                                            const dom = (rawDomain || '').trim().toLowerCase();
+                                            if (!dom || dom.includes('[object') || dom.includes('object object')) continue;
+                                            domainStatsData[rawDomain] = domainStatsDataRaw[rawDomain];
+                                        }
 
-                                const newStats = {
-                                    ...oldStats,
-                                    ...res.data,
-                                    archives: res.data.archives !== undefined ? res.data.archives : (res.total || 0)
-                                };
-                                localStorage.setItem('statistics', JSON.stringify(newStats));
-                                (window as any)['dashboard_statistics_preloaded'] = true;
-                            }
-                            observer.next(res);
-                            observer.complete();
-                        }).catch(() => {
-                            observer.next(null);
-                            observer.complete();
-                        });
-                    })
-                    : this._crawlService.statistics({
-                        username: user.name,
-                        reportYear: selectedYear
-                    }).pipe(
-                        tap(result => {
-                            if (result && result.success) {
-                                const nodes = result.data || [];
-                                const doneCount = nodes[0] ? nodes[0].length : 0;
-                                const moneyCount = nodes[0] ? nodes[0].reduce((total: number, obj: any) => (obj.amount || 0) + total, 0) : 0;
-                                const writingData = nodes[1] || { total: 0 };
-                                const archivesData = nodes[2] || { total: 0 };
-                                const domainStatsDataRaw = nodes[3] || {};
-                                const domainStatsData: any = {};
-                                for (const rawDomain of Object.keys(domainStatsDataRaw)) {
-                                    const dom = (rawDomain || '').trim().toLowerCase();
-                                    if (!dom || dom.includes('[object') || dom.includes('object object')) continue;
-                                    domainStatsData[rawDomain] = domainStatsDataRaw[rawDomain];
-                                }
+                                        let oldStats: any = {};
+                                        try {
+                                            const cached = localStorage.getItem('statistics');
+                                            if (cached) oldStats = JSON.parse(cached);
+                                        } catch (e) {}
 
-                                let oldStats: any = {};
-                                try {
-                                    const cached = localStorage.getItem('statistics');
-                                    if (cached) oldStats = JSON.parse(cached);
-                                } catch (e) {}
+                                        const newStats = {
+                                            ...oldStats,
+                                            done: doneCount,
+                                            money: moneyCount,
+                                            archives: archivesData.total || archivesData || 0,
+                                            writing: writingData.total || writingData || 0,
+                                            domainStats: domainStatsData
+                                        };
+                                        localStorage.setItem('statistics', JSON.stringify(newStats));
+                                        (window as any)['dashboard_statistics_preloaded'] = true;
+                                    }
+                                }),
+                                catchError(() => of(null))
+                            );
 
-                                const newStats = {
-                                    ...oldStats,
-                                    done: doneCount,
-                                    money: moneyCount,
-                                    archives: archivesData.total || archivesData || 0,
-                                    writing: writingData.total || writingData || 0,
-                                    domainStats: domainStatsData
-                                };
-                                localStorage.setItem('statistics', JSON.stringify(newStats));
-                                (window as any)['dashboard_statistics_preloaded'] = true;
-                            }
-                        }),
-                        catchError(() => of(null))
-                    );
+                        return forkJoin([collections$, statistics$]).pipe(
+                            catchError(() => of(null))
+                        );
+                    }),
+                    catchError(() => of(null))
+                );
 
                 // Đồng bộ lại danh sách nhóm (VD: làm-phim, nhóm-đã-mua-ai-type...) chạy nền cho phiên khôi phục
                 const groups$ = this._forumService.getGroups(user.server || 'vn.s3').pipe(
@@ -294,9 +305,9 @@ export class InitialDataResolver
                     catchError(() => of(null))
                 );
 
-                // Chạy đồng bộ nền (non-blocking) cho profile / collections / statistics / groups
+                // Chạy đồng bộ nền (non-blocking) cho profile -> (collections, statistics) song song với groups
                 // để Router kích hoạt màn hình ngay lập tức, KHÔNG bao giờ treo giao diện chờ mạng/SQLite.
-                forkJoin([profile$, collections$, statistics$, groups$]).pipe(
+                forkJoin([profileAndData$, groups$]).pipe(
                     catchError(() => of(null))
                 ).subscribe();
     }
