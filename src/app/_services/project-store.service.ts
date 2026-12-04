@@ -314,10 +314,21 @@ export class ProjectStoreService {
 
         if (this.isElectron) {
             try {
-                const res = await this.electron.invoke('project-store:load', {
-                    username: this.activeUsername(username) || 'anonymous',
+                const requestedUser = this.activeUsername(username) || 'anonymous';
+                let res = await this.electron.invoke('project-store:load', {
+                    username: requestedUser,
                     uuid,
                 });
+                // Dự phòng khi URL truyền slug tiêu đề thay vì username thật: thử lại bằng tài khoản đang đăng nhập
+                if (!(res?.success && res.exists && res.data)) {
+                    const fallbackUser = this.activeUsername(null);
+                    if (fallbackUser && fallbackUser !== requestedUser) {
+                        res = await this.electron.invoke('project-store:load', {
+                            username: fallbackUser,
+                            uuid,
+                        });
+                    }
+                }
                 if (res?.success && res.exists && res.data) {
                     return {
                         meta: res.data.meta || null,

@@ -210,50 +210,55 @@
                                     "
                                 >
                                     <!-- Video Element -->
-                                    <video
-                                        #videoEl
-                                        [id]="'video-node-' + node.id"
-                                        crossorigin="anonymous"
-                                        [hidden]="
-                                            !node.data.isVideo ||
-                                            !(
-                                                node.data.videoUrl ||
-                                                node.data.imageUrl
-                                            )
-                                        "
-                                        [src]="
-                                            getSafeVideoUrl(
-                                                node.data.isVideo
-                                                    ? node.data.videoUrl ||
-                                                          node.data.imageUrl
-                                                    : null
-                                            )
-                                        "
-                                        [poster]="getSafeUrl(node.data.imageUrl) || null"
-                                        preload="metadata"
-                                        playsinline
-                                        webkit-playsinline
-                                        class="w-full h-full object-cover cursor-pointer"
-                                        (loadedmetadata)="
-                                            onVideoLoaded(node, videoEl)
-                                        "
-                                        (timeupdate)="
-                                            onVideoTimeUpdate(node, videoEl)
-                                        "
-                                        (error)="
-                                            onVideoError($event, node)
-                                        "
-                                        (click)="
-                                            !videoEl.paused
-                                                ? videoEl.pause()
-                                                : playVideo(videoEl, $event);
-                                            $event.preventDefault();
-                                            $event.stopPropagation()
-                                        "
-                                    ></video>
+                                    @if (
+                                        node.data.isVideo &&
+                                        (node.data.videoUrl ||
+                                            getSafeUrl(node.data.imageUrl))
+                                    ) {
+                                        <video
+                                            #videoEl
+                                            [id]="'video-node-' + node.id"
+                                            crossorigin="anonymous"
+                                            [src]="
+                                                getSafeVideoUrl(
+                                                    node.data.videoUrl ||
+                                                        node.data.imageUrl
+                                                ) || ''
+                                            "
+                                            [poster]="
+                                                getSafeUrl(
+                                                    node.data.imageUrl
+                                                ) || ''
+                                            "
+                                            preload="metadata"
+                                            playsinline
+                                            webkit-playsinline
+                                            class="w-full h-full object-cover cursor-pointer"
+                                            (loadedmetadata)="
+                                                onVideoLoaded(node, videoEl)
+                                            "
+                                            (timeupdate)="
+                                                onVideoTimeUpdate(node, videoEl)
+                                            "
+                                            (error)="
+                                                onVideoError($event, node)
+                                            "
+                                            (click)="
+                                                !videoEl.paused
+                                                    ? videoEl.pause()
+                                                    : playVideo(
+                                                          videoEl,
+                                                          $event
+                                                      );
+                                                $event.preventDefault();
+                                                $event.stopPropagation()
+                                            "
+                                        ></video>
+                                    }
                                     <!-- Image Fallback -->
                                     @if (
-                                        !node.data.isVideo && node.data.imageUrl
+                                        !node.data.isVideo &&
+                                        getSafeUrl(node.data.imageUrl)
                                     ) {
                                         <img
                                             [src]="
@@ -264,7 +269,7 @@
                                     }
                                     <!-- Empty State -->
                                     @if (
-                                        !node.data.imageUrl &&
+                                        !getSafeUrl(node.data.imageUrl) &&
                                         !node.data.videoUrl
                                     ) {
                                         <div
@@ -1800,13 +1805,13 @@
                         class="hover:bg-gray-50 transition-colors !h-auto py-2"
                     >
                         <div class="flex items-center w-full">
-                            @if (node.data?.imageUrl) {
+                            @if (getSafeUrl(node.data?.imageUrl)) {
                                 <img
-                                    [src]="getSafeUrl(node.data.imageUrl)"
+                                    [src]="getSafeUrl(node.data?.imageUrl)"
                                     class="w-10 h-10 object-cover rounded shadow-sm mr-3 shrink-0"
                                 />
                             }
-                            @if (!node.data?.imageUrl) {
+                            @if (!getSafeUrl(node.data?.imageUrl)) {
                                 <mat-icon
                                     class="icon-size-5 text-gray-400 mr-3 shrink-0"
                                     >movie</mat-icon
