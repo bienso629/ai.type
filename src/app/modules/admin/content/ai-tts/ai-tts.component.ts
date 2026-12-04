@@ -1245,6 +1245,7 @@ export class Voice2videoComponent implements OnInit, OnDestroy, AfterViewInit {
         const parsed =
             this.multiAccountService.getItem(storageKey) ||
             this._diskProjectCache?.meta ||
+            this._diskProjectCache ||
             null;
 
         if (parsed) {
@@ -4566,12 +4567,13 @@ export class Voice2videoComponent implements OnInit, OnDestroy, AfterViewInit {
             .then((parts) => {
                 if (parts?.meta) {
                     this._diskProjectCache = parts.meta;
-                    // Chỉ đổ vào session nếu session đang thiếu (giữ tương thích luồng cũ)
-                    if (
-                        !this.multiAccountService.getItem(
-                            `ai_type_audio_merger_data_${uuid}`,
-                        )
-                    ) {
+                    const existingMeta = this.multiAccountService.getItem(
+                        `ai_type_audio_merger_data_${uuid}`,
+                    );
+                    const diskUpdatedAt = Number(parts.meta?.updatedAt || 0);
+                    const sessionUpdatedAt = Number(existingMeta?.updatedAt || 0);
+                    // Nạp vào session nếu session thiếu hoặc bản trên đĩa mới hơn (VD vừa chuyển từ Xem kịch bản)
+                    if (!existingMeta || (diskUpdatedAt > 0 && diskUpdatedAt >= sessionUpdatedAt)) {
                         this.multiAccountService.setItem(
                             `ai_type_audio_merger_data_${uuid}`,
                             parts.meta,

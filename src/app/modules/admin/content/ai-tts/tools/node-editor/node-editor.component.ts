@@ -977,7 +977,7 @@ export class NodeEditorComponent
                 inputs: [],
                 outputs: ['out'],
                 data: {
-                    imageUrl: 'assets/images/placeholder.jpg',
+                    imageUrl: '',
                     text: 'A speed boat on the coast line during the summer, cinematic, moody and colorful',
                 },
                 baseX: 150,
@@ -993,7 +993,7 @@ export class NodeEditorComponent
                 inputs: ['in1'],
                 outputs: ['out'],
                 data: {
-                    imageUrl: 'assets/images/placeholder.jpg',
+                    imageUrl: '',
                     text: 'Camera moves from start frame to end frame',
                     aspectRatio: '16:9',
                     sceneData: {
@@ -1033,7 +1033,7 @@ export class NodeEditorComponent
                 y: 200,
                 inputs: ['vid_in', 'audio_in'],
                 outputs: [],
-                data: { imageUrl: 'assets/images/placeholder.jpg' },
+                data: { imageUrl: '' },
                 baseX: 950,
                 baseY: 200,
             },
@@ -5445,22 +5445,34 @@ export class NodeEditorComponent
         });
     }
 
-    private safeUrlCache: { [url: string]: SafeResourceUrl | SafeUrl | string } = {};
+    private safeUrlCache: { [url: string]: SafeUrl | string } = {};
     private safeAudioUrlCache: { [url: string]: SafeUrl | string } = {};
-    private safeVideoUrlCache: { [url: string]: SafeResourceUrl | SafeUrl | string } = {};
+    private safeVideoUrlCache: { [url: string]: SafeUrl | string } = {};
 
-    getSafeUrl(url: string | null): SafeResourceUrl | SafeUrl | string | null {
-        if (!url) return null;
+    private _isInvalidPlaceholderUrl(url: string | null | undefined): boolean {
+        if (!url || typeof url !== 'string') return true;
+        const trimmed = url.trim();
+        if (!trimmed || trimmed === 'null' || trimmed === 'undefined') return true;
+        if (/(^|\/)assets\/images\/placeholder\.jpg$/i.test(trimmed)) return true;
+        return false;
+    }
+
+    getSafeUrl(url: string | null): SafeUrl | string | null {
+        if (this._isInvalidPlaceholderUrl(url)) return null;
+        const raw = url!.trim();
         if (
-            url.startsWith('http://') ||
-            url.startsWith('https://') ||
-            url.startsWith('blob:') ||
-            url.startsWith('data:')
+            raw.startsWith('http://') ||
+            raw.startsWith('https://') ||
+            raw.startsWith('blob:') ||
+            raw.startsWith('data:')
         ) {
-            return this.sanitizer.bypassSecurityTrustResourceUrl(url);
+            if (this.safeUrlCache[raw]) return this.safeUrlCache[raw];
+            const safe = this.sanitizer.bypassSecurityTrustUrl(raw);
+            this.safeUrlCache[raw] = safe;
+            return safe;
         }
 
-        let cleanUrl = url.replace(/^unsafe:/, '');
+        let cleanUrl = raw.replace(/^unsafe:/, '');
 
         if (Capacitor.isNativePlatform()) {
             if (cleanUrl.startsWith('file://')) {
@@ -5469,7 +5481,7 @@ export class NodeEditorComponent
                 cleanUrl = Capacitor.convertFileSrc('file://' + cleanUrl);
             }
             if (this.safeUrlCache[cleanUrl]) return this.safeUrlCache[cleanUrl];
-            const safe = this.sanitizer.bypassSecurityTrustResourceUrl(cleanUrl);
+            const safe = this.sanitizer.bypassSecurityTrustUrl(cleanUrl);
             this.safeUrlCache[cleanUrl] = safe;
             return safe;
         }
@@ -5490,23 +5502,27 @@ export class NodeEditorComponent
 
         if (this.safeUrlCache[cleanUrl]) return this.safeUrlCache[cleanUrl];
 
-        const safeUrl = this.sanitizer.bypassSecurityTrustResourceUrl(cleanUrl);
+        const safeUrl = this.sanitizer.bypassSecurityTrustUrl(cleanUrl);
         this.safeUrlCache[cleanUrl] = safeUrl;
         return safeUrl;
     }
 
-    getSafeVideoUrl(url: string | null): SafeResourceUrl | SafeUrl | string | null {
-        if (!url) return null;
+    getSafeVideoUrl(url: string | null): SafeUrl | string | null {
+        if (this._isInvalidPlaceholderUrl(url)) return null;
+        const raw = url!.trim();
         if (
-            url.startsWith('http://') ||
-            url.startsWith('https://') ||
-            url.startsWith('blob:') ||
-            url.startsWith('data:')
+            raw.startsWith('http://') ||
+            raw.startsWith('https://') ||
+            raw.startsWith('blob:') ||
+            raw.startsWith('data:')
         ) {
-            return this.sanitizer.bypassSecurityTrustResourceUrl(url);
+            if (this.safeVideoUrlCache[raw]) return this.safeVideoUrlCache[raw];
+            const safe = this.sanitizer.bypassSecurityTrustUrl(raw);
+            this.safeVideoUrlCache[raw] = safe;
+            return safe;
         }
 
-        let cleanUrl = url.replace(/^unsafe:/, '');
+        let cleanUrl = raw.replace(/^unsafe:/, '');
 
         // Trên iOS / iPad Capacitor: dùng Capacitor.convertFileSrc() chuyển sang capacitor://localhost/_capacitor_file_/
         if (Capacitor.isNativePlatform()) {
@@ -5523,7 +5539,7 @@ export class NodeEditorComponent
                 cleanUrl = Capacitor.convertFileSrc('file://' + capPath);
             }
             if (this.safeVideoUrlCache[cleanUrl]) return this.safeVideoUrlCache[cleanUrl];
-            const safe = this.sanitizer.bypassSecurityTrustResourceUrl(cleanUrl);
+            const safe = this.sanitizer.bypassSecurityTrustUrl(cleanUrl);
             this.safeVideoUrlCache[cleanUrl] = safe;
             return safe;
         }
@@ -5555,7 +5571,7 @@ export class NodeEditorComponent
         const mediaUrl = `media:///${targetPath.replace(/^[\/\\]+/, '')}`;
         if (this.safeVideoUrlCache[mediaUrl]) return this.safeVideoUrlCache[mediaUrl];
 
-        const safeUrl = this.sanitizer.bypassSecurityTrustResourceUrl(mediaUrl);
+        const safeUrl = this.sanitizer.bypassSecurityTrustUrl(mediaUrl);
         this.safeVideoUrlCache[mediaUrl] = safeUrl;
         return safeUrl;
     }

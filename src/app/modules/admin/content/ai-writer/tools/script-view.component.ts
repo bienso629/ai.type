@@ -2727,7 +2727,7 @@ QUY TẮC BẮT BUỘC CHUYỂN THỂ SIÊU CHI TIẾT:
         return clean;
     }
 
-    navigateToVideoGenerator(): void {
+    async navigateToVideoGenerator(): Promise<void> {
         if (!this.uuid) {
             this.toastr.error('Không tìm thấy mã hiệu kịch bản!');
             return;
@@ -2740,70 +2740,166 @@ QUY TẮC BẮT BUỘC CHUYỂN THỂ SIÊU CHI TIẾT:
             this.parseScriptText();
         }
 
+        const isHeadingLine = (t: string) =>
+            /^(PHẦN\s+KỊCH\s+BẢN|CHƯƠNG\s+\d+|PHẦN\s+\d+|CẢNH\s+\d+|PHÂN\s+CẢNH|===+)/i.test(
+                t.trim(),
+            );
+
+        const extractDurationSec = (t: string): number => {
+            const range = t.match(/(\d{1,2}):(\d{2})\s*[-–—]\s*(\d{1,2}):(\d{2})/);
+            if (range) {
+                const s1 = parseInt(range[1], 10) * 60 + parseInt(range[2], 10);
+                const s2 = parseInt(range[3], 10) * 60 + parseInt(range[4], 10);
+                if (s2 > s1 && s2 - s1 <= 60) return s2 - s1;
+            }
+            const sec = t.match(/(\d+(?:\.\d+)?)\s*(?:giây|sec|s)\b/i);
+            if (sec) {
+                const v = Math.round(parseFloat(sec[1]));
+                if (v > 0 && v <= 60) return v;
+            }
+            return 0;
+        };
+
         const audioClips: any[] = [];
         let currentCharacter = '';
+        let currentSlugline = '';
+        let pendingActions: string[] = [];
+        let currentDuration = 0;
+
+        const buildVisualNote = (): string => {
+            const parts: string[] = [];
+            if (currentSlugline) parts.push(`Bối cảnh: ${currentSlugline}`);
+            if (pendingActions.length > 0) {
+                parts.push(pendingActions.join(' '));
+            }
+            if (currentCharacter) parts.push(`Nhân vật: ${currentCharacter}`);
+            return parts.join(' | ').trim();
+        };
 
         for (let i = 0; i < this.parsedLines.length; i++) {
             const lineItem = this.parsedLines[i];
-            if (lineItem.type === 'character') {
-                currentCharacter = lineItem.text.trim();
-            } else if (lineItem.type === 'dialogue') {
-                const rawDialogue = (lineItem.text || '').trim();
+            const rawText = (lineItem.text || '').trim();
 
-                // Lọc bỏ nếu đây là tiêu đề chương / tiêu đề kịch bản
-                if (
-                    /^(PHẦN\s+KỊCH\s+BẢN|CHƯƠNG\s+\d+|PHẦN\s+\d+|CẢNH\s+\d+|PHÂN\s+CẢNH)/i.test(
-                        rawDialogue,
-                    )
-                ) {
+            if (
+                lineItem.type === 'empty' ||
+                lineItem.type === 'character-list-header' ||
+                lineItem.type === 'character-card-title' ||
+                lineItem.type === 'character-list-item'
+            ) {
+                continue;
+            }
+
+            if (lineItem.type === 'slugline') {
+                currentSlugline = rawText;
+                currentCharacter = '';
+                pendingActions = [];
+                const d = extractDurationSec(rawText);
+                if (d > 0) currentDuration = d;
+                continue;
+            }
+
+            if (lineItem.type === 'action') {
+                if (!rawText || isHeadingLine(rawText)) {
+                    const d = extractDurationSec(rawText);
+                    if (d > 0) currentDuration = d;
                     continue;
                 }
+                const d = extractDurationSec(rawText);
+                if (d > 0) currentDuration = d;
 
-                const dialogueContent = this.cleanDialogueText(rawDialogue);
-                if (dialogueContent && dialogueContent.length > 1) {
-                    audioClips.push({
-                        id: String(audioClips.length + 1),
-                        name: dialogueContent,
-                        description: dialogueContent,
-                        voice: 'vi-VN-HoaiMyNeural',
-                        rate: 1.0,
-                        pitch: 0,
-                        duration: 0,
-                    });
-                }
-            }
-        }
-
-        // Fallback nếu kịch bản không chứa thoại phân lập
-        if (audioClips.length === 0 && this.parsedLines.length > 0) {
-            for (let i = 0; i < this.parsedLines.length; i++) {
-                const lineItem = this.parsedLines[i];
-                if (
-                    lineItem.text &&
-                    lineItem.type !== 'empty' &&
-                    lineItem.type !== 'slugline'
-                ) {
-                    const rawText = lineItem.text.trim();
-                    if (
-                        /^(PHẦN\s+KỊCH\s+BẢN|CHƯƠNG\s+\d+|PHẦN\s+\d+|CẢNH\s+\d+|PHÂN\s+CẢNH)/i.test(
-                            rawText,
-                        )
-                    ) {
-                        continue;
-                    }
-
-                    const textContent = this.cleanDialogueText(rawText);
-                    if (textContent && textContent.length > 5) {
+                // Hỗ trợ định dạng kịch bản ngắn/TikTok có nhãn lời thoại trên cùng 1 dòng:
+                // VD: "Lời thoại: ...", "Voiceover: ...", "MC: ...", "VO: ..."
+                const inlineVoiceMatch = rawText.match(
+                    /^(?:lời\s*thoại|lời\s*bình|voice\s*over|voiceover|vo|narration|narrator|mc|host|người\s*dẫn|nhân\s*vật[^:]{0,20})\s*[:\-–]\s*(.+)$/i,
+                );
+                if (inlineVoiceMatch && inlineVoiceMatch[1]) {
+                    const spoken = this.cleanDialogueText(inlineVoiceMatch[1]);
+                    if (spoken && spoken.length > 1) {
                         audioClips.push({
                             id: String(audioClips.length + 1),
-                            name: textContent,
-                            description: textContent,
+                            name: spoken,
+                            description: spoken,
+                            visualNote: buildVisualNote(),
+                            scriptDuration: currentDuration,
                             voice: 'vi-VN-HoaiMyNeural',
                             rate: 1.0,
                             pitch: 0,
                             duration: 0,
                         });
+                        pendingActions = [];
+                        currentDuration = 0;
                     }
+                    continue;
+                }
+
+                pendingActions.push(rawText);
+                continue;
+            }
+
+            if (lineItem.type === 'character') {
+                currentCharacter = rawText;
+                continue;
+            }
+
+            if (lineItem.type === 'dialogue') {
+                if (!rawText || isHeadingLine(rawText)) {
+                    continue;
+                }
+
+                const dialogueContent = this.cleanDialogueText(rawText);
+                if (dialogueContent && dialogueContent.length > 1) {
+                    const d = extractDurationSec(rawText) || currentDuration;
+                    audioClips.push({
+                        id: String(audioClips.length + 1),
+                        name: dialogueContent,
+                        description: dialogueContent,
+                        visualNote: buildVisualNote(),
+                        scriptDuration: d,
+                        voice: 'vi-VN-HoaiMyNeural',
+                        rate: 1.0,
+                        pitch: 0,
+                        duration: 0,
+                    });
+                    pendingActions = [];
+                    currentDuration = 0;
+                }
+            }
+        }
+
+        // Fallback nếu kịch bản viết dạng đoạn kể/hành động không phân tách thoại riêng
+        if (audioClips.length === 0 && this.parsedLines.length > 0) {
+            let fallbackSlug = '';
+            for (let i = 0; i < this.parsedLines.length; i++) {
+                const lineItem = this.parsedLines[i];
+                if (
+                    lineItem.type === 'empty' ||
+                    lineItem.type === 'character-list-header' ||
+                    lineItem.type === 'character-card-title' ||
+                    lineItem.type === 'character-list-item'
+                ) {
+                    continue;
+                }
+                const rawText = (lineItem.text || '').trim();
+                if (!rawText) continue;
+                if (lineItem.type === 'slugline') {
+                    fallbackSlug = rawText;
+                    continue;
+                }
+                if (isHeadingLine(rawText)) continue;
+
+                const textContent = this.cleanDialogueText(rawText);
+                if (textContent && textContent.length > 5) {
+                    audioClips.push({
+                        id: String(audioClips.length + 1),
+                        name: textContent,
+                        description: textContent,
+                        visualNote: fallbackSlug ? `Bối cảnh: ${fallbackSlug}` : '',
+                        scriptDuration: extractDurationSec(rawText),
+                        voice: 'vi-VN-HoaiMyNeural',
+                        rate: 1.0,
+                        pitch: 0,
+                        duration: 0,
+                    });
                 }
             }
         }
@@ -2815,6 +2911,12 @@ QUY TẮC BẮT BUỘC CHUYỂN THỂ SIÊU CHI TIẾT:
             return;
         }
 
+        const ownerName =
+            this.name ||
+            this._blogService.user?.name ||
+            this.projectStore.activeUsername(null) ||
+            'admin';
+
         const dataToSave = {
             uuid: this.uuid,
             title: scriptTitle,
@@ -2822,20 +2924,27 @@ QUY TẮC BẮT BUỘC CHUYỂN THỂ SIÊU CHI TIẾT:
             videoFormat: 'video',
             aspectRatio: '16:9',
             maxDuration: 0,
+            updatedAt: Date.now(),
+            fromScript: true,
             clips: audioClips,
         };
 
-        // Lưu cấu trúc dự án xuống đĩa qua project-store (không nhét vào session IndexedDB)
-        this.projectStore.save(this.name || null, this.uuid, {
+        // Chờ lưu xong cấu trúc dự án xuống đĩa (và đồng bộ bộ đệm) trước khi chuyển trang
+        await this.projectStore.save(ownerName, this.uuid, {
             meta: dataToSave,
         });
+        this._multiAccountService.setItem(
+            `ai_type_audio_merger_data_${this.uuid}`,
+            dataToSave,
+        );
+
         this.toastr.success(
-            `Đã trích xuất ${audioClips.length} câu thoại từ kịch bản để chuẩn bị dựng video!`,
+            `Đã trích xuất ${audioClips.length} phân đoạn thoại từ kịch bản để chuẩn bị dựng video!`,
             'Chuyển sang Dựng video',
         );
 
-        const scriptNameSlug = this.toSlug(scriptTitle) || 'kich-ban';
-        this.router.navigate([`/voice2video/${scriptNameSlug}/${this.uuid}`]);
+        // Truyền đúng username (ownerName) khớp với :name trong route /voice2video/:name/:uuid
+        this.router.navigate(['/voice2video', ownerName, this.uuid]);
     }
 
     /** Thẻ chương ở sidebar có đang được đọc không. */
