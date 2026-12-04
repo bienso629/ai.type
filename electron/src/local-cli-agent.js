@@ -197,17 +197,21 @@ function normalizeModelForEngine(rawModel, engine) {
         return '';
     }
 
+    const lower = m.toLowerCase();
+    // Các model chuyên tạo/sửa ảnh hoặc video không phải model chat của CLI -> để CLI dùng model mặc định
+    if (/(image|imagen|dall-e|seedream|flux|veo|kling|sora|video|midjourney)/i.test(lower)) {
+        return '';
+    }
+
     if (engine === 'agy') {
-        // Ánh xạ alias phổ biến hoặc tên model cũ sang model thực của agy
-        const lower = m.toLowerCase();
-        if (lower === 'gemini-3.8-flash' || lower === 'gemini-3.7-flash') return 'gemini-3.8-flash-medium';
-        if (lower === 'gemini-3.7-flash-low' || lower === 'gemini-3.6-flash-low') return 'gemini-3.8-flash-low';
-        if (lower === 'gemini-3.7-flash-medium' || lower === 'gemini-3.6-flash-medium') return 'gemini-3.8-flash-medium';
-        if (lower === 'gemini-3.7-flash-high' || lower === 'gemini-3.6-flash-high') return 'gemini-3.8-flash-high';
+        // Ánh xạ alias phổ biến hoặc tên model cũ (đã ngừng hỗ trợ trên agy) sang model hiện hành của agy
+        if (lower === 'gemini-3.8-flash-low' || lower === 'gemini-3.7-flash-low' || lower === 'gemini-3.6-flash-low') return 'gemini-4-carbon-low';
+        if (lower === 'gemini-3.8-flash' || lower === 'gemini-3.8-flash-medium' || lower === 'gemini-3.7-flash' || lower === 'gemini-3.7-flash-medium' || lower === 'gemini-3.6-flash-medium') return 'gemini-4-carbon-medium';
+        if (lower === 'gemini-3.8-flash-high' || lower === 'gemini-3.7-flash-high' || lower === 'gemini-3.6-flash-high') return 'gemini-4-carbon-high';
         if (lower === 'gemini-3.5-pro' || lower === 'gemini-3.1-pro') return 'gemini-4-neon-medium';
         if (lower === 'sonnet') return 'claude-sonnet-5-5-medium';
         if (lower === 'opus' || lower === 'fable') return 'claude-opus-5-5-medium';
-        if (lower === 'haiku') return 'gemini-3.8-flash-low';
+        if (lower === 'haiku') return 'gemini-4-carbon-low';
         // Nếu tên model hợp lệ dạng agy (gemini-*, claude-*-low/medium/high, gpt-*)
         if (/^(gemini-|claude-.*-(low|medium|high)$|gpt-)/i.test(lower)) {
             return m;
@@ -818,10 +822,11 @@ async function runLocalCliAgent(event, payload = {}) {
             const prevSession = conversationKey && !isFirstMessage ? sessionMap.get(conversationKey) : null;
             const resumeSessionId = (prevSession && prevSession.engine === eng) ? prevSession.sessionId : '';
 
-            // Nếu agy gặp lỗi quá tải (503 / unavailable / quota) trên model Gemini, tự động đổi sang model dự phòng trong agy (Claude Sonnet 5.5 / Gemini Flash Low)
+            // Nếu agy gặp lỗi quá tải / gián đoạn / model cũ không tồn tại, tự động đổi sang model dự phòng hiện hành trong agy
             const primaryModel = rawModel;
+            const normPrimary = normalizeModelForEngine(primaryModel, 'agy');
             const agyBackupModels = eng === 'agy'
-                ? ['claude-sonnet-5-5-medium', 'gemini-3.8-flash-low'].filter((bm) => bm !== normalizeModelForEngine(primaryModel, 'agy'))
+                ? ['claude-sonnet-5-5-medium', 'gemini-4-carbon-medium', 'gemini-4-carbon-low'].filter((bm) => bm !== normPrimary)
                 : [];
             const modelAttempts = [primaryModel, ...agyBackupModels];
 
@@ -873,7 +878,7 @@ async function runLocalCliAgent(event, payload = {}) {
                 if (res.success || res.aborted) break;
 
                 const errText = String(res.error || '');
-                const isModelOverloadOrInvalid = /503|429|UNAVAILABLE|overloaded|high demand|RESOURCE_EXHAUSTED|quota|unknown model|invalid model/i.test(errText);
+                const isModelOverloadOrInvalid = /503|429|UNAVAILABLE|overloaded|high demand|RESOURCE_EXHAUSTED|quota|unknown model|invalid model|not recognized|interrupted|server restart|connection reset|econnreset|eof|stream closed/i.test(errText);
                 if (!isModelOverloadOrInvalid || mIdx === modelAttempts.length - 1) {
                     break;
                 }

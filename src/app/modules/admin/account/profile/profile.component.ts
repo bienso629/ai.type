@@ -34,6 +34,8 @@ import { GenaiService } from 'app/genai.service';
 import { ToastrService } from 'ngx-toastr';
 import { FuseConfirmationService } from '@fuse/services/confirmation';
 import { Design3DService, Design3DSnapshot, Design3DPreset } from 'app/_services/design3d.service';
+import { ShopeeOfferItem, ShopeeOffersService } from 'app/_services/shopee-offers.service';
+import { StorefrontPlatform, StorefrontSyncService } from 'app/_services/storefront-sync.service';
 
 // Scene PlayCanvas mặc định trống: không có món đồ mặc định nào (bàn trưng bày built-in đã bị gỡ bỏ), người dùng tự thêm đồ vật.
 const DEFAULT_PROPS: any[] = [];
@@ -230,6 +232,50 @@ export class ProfileComponent implements AfterViewInit, OnDestroy {
 
   private _destroy$    = new Subject<void>();
 
+  // ── Đồng bộ kết quả Scene 3D & sản phẩm Affiliate lên s.type.vn ──
+  showStorefrontSyncModal = false;
+  storefrontSyncLoadingProducts = false;
+  storefrontSyncSubmitting = false;
+  storefrontSyncStatusMsg = '';
+  storefrontSyncError = '';
+  storefrontSyncResultUrl = '';
+  storefrontSceneId = '';
+  storefrontSceneTitle = '';
+  storefrontSceneDesc = '';
+  storefrontScenePrompt = '';
+  storefrontSceneThumbPreview: string | null = null;
+  storefrontSceneHasVideo = false;
+  storefrontSceneVideoCount = 0;
+  storefrontSceneAspectRatio = '16:9';
+  storefrontSceneDurationSec = 0;
+  storefrontScenePropCount = 0;
+  storefrontIncludeAllVideos = true;
+  storefrontProductSearch = '';
+  storefrontSelectableProducts: Array<{
+    id: string;
+    platform: StorefrontPlatform;
+    product_name: string;
+    shop_name: string;
+    price: number;
+    image_url: string;
+    synced: boolean;
+    rawOffer?: ShopeeOfferItem;
+  }> = [];
+  storefrontSelectedProductIds = new Set<string>();
+  private _storefrontTargetPreset: Design3DPreset | null = null;
+  private _storefrontTargetVideos: Array<{
+    id?: string;
+    resultUrl?: string | null;
+    resultFilePath?: string | null;
+    capturedFilePath?: string | null;
+    base64?: string | null;
+    prompt?: string;
+    duration?: number;
+    aspectRatio?: string;
+    resolution?: string;
+    createdAt?: number | string;
+  }> = [];
+
   constructor(
     private sceneService: SontinhSceneService,
     private profileDataService: ProfileDataService,
@@ -239,6 +285,8 @@ export class ProfileComponent implements AfterViewInit, OnDestroy {
     private genaiService: GenaiService,
     private _fuseConfirmationService: FuseConfirmationService,
     private _design3dService: Design3DService,
+    private _shopeeOffersService: ShopeeOffersService,
+    private _storefrontSyncService: StorefrontSyncService,
     private router: Router
   ) {}
 
@@ -290,6 +338,7 @@ export class ProfileComponent implements AfterViewInit, OnDestroy {
 
       // 2a. Nạp danh sách mẫu thiết kế 3D
       this.loadDesignPresets();
+      void this._storefrontSyncService.refreshStatus().then(() => this.cdr.markForCheck());
 
       // 2b. Nạp danh sách đồ vật đã lưu NGAY LẬP TỨC (trước khi init scene)
       //     để loadSavedPropGlbs() ở bước 4c có dữ liệu duyệt
@@ -438,9 +487,10 @@ export class ProfileComponent implements AfterViewInit, OnDestroy {
       // 4c. Nạp lại các đồ vật GLB đã upload trước đó (dựa vào glbPath lưu trong props)
       this.loadSavedPropGlbs();
 
-      // 4d. Khôi phục mẫu thiết kế đang kích hoạt & toàn bộ trạng thái + lịch sử VIDEO CẢNH 3D sau F5
+      // 4d. Khôi phục scene đang kích hoạt & toàn bộ trạng thái + lịch sử VIDEO CẢNH 3D sau F5
       const savedSceneObj: any = (this.profile as any)?.scene || (this.profile as any)?.room || {};
-      this.activeDesignPresetId = savedSceneObj?.activeDesignPresetId || null;
+      const restoredActiveId = savedSceneObj?.activeDesignPresetId || this._readStoredActiveDesignPresetId() || null;
+      this._persistActiveDesignPresetId(restoredActiveId);
       if (savedSceneObj?.aiVideo3d) {
         if (this.activeDesignPresetId) {
           this._designAiVideo3dCache.set(this.activeDesignPresetId, JSON.parse(JSON.stringify(savedSceneObj.aiVideo3d)));
@@ -1902,6 +1952,7 @@ export class ProfileComponent implements AfterViewInit, OnDestroy {
   }> = [];
   aiVideo3dActiveHistoryId: string | null = null;
   activeDesignPresetId: string | null = null;
+  loadingDesignPresetId: string | null = null;
   private _aiVideo3dSaveTimer: any = null;
   private _aiVideo3dRestoreSeq = 0;
   private _aiVideo3dRestoring = false;
@@ -10031,6 +10082,24 @@ ${JSON.stringify({
     this.cdr.markForCheck();
   }
 
+  /** Phím tắt Ctrl+S / Cmd+S: lưu nhanh trực tiếp vào scene đang active */
+  @HostListener('window:keydown', ['$event'])
+  onSceneSaveShortcut(event: KeyboardEvent): void {
+    if (!event || !(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey) return;
+    if ((event.key || '').toLowerCase() !== 's') return;
+    if (this.showStorefrontSyncModal) return;
+
+    event.preventDefault();
+    event.stopPropagation();
+
+    if (this.savingDesign) return;
+    if (this.showDesignSaveForm) {
+      this.confirmSaveDesign();
+      return;
+    }
+    this.saveActiveDesignPresetOrOpenForm();
+  }
+
   toggleFullScreen(): void {
     const elem = this.sceneContainerRef?.nativeElement || document.querySelector('.profile-scene-wrap');
     if (!elem) return;
@@ -10223,11 +10292,55 @@ ${JSON.stringify({
   // QUẢN LÝ MẪU THIẾT KẾ 3D (Design Presets)
   // ═══════════════════════════════════════════════════════════════
 
+  private _getActiveDesignStorageKey(): string {
+    const userKey = String(this.username || 'admin').trim().toLowerCase().replace(/[^a-z0-9_-]/g, '_');
+    return `aitype_active_scene_id_${userKey || 'admin'}`;
+  }
+
+  private _readStoredActiveDesignPresetId(): string | null {
+    try {
+      const val = localStorage.getItem(this._getActiveDesignStorageKey());
+      return val && val.trim() ? val.trim() : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  private _persistActiveDesignPresetId(id: string | null): void {
+    const cleanId = id && String(id).trim() ? String(id).trim() : null;
+    this.activeDesignPresetId = cleanId;
+    if (this.profile) {
+      if (!(this.profile as any).scene) {
+        (this.profile as any).scene = {};
+      }
+      (this.profile as any).scene.activeDesignPresetId = cleanId;
+    }
+    try {
+      const key = this._getActiveDesignStorageKey();
+      if (cleanId) {
+        localStorage.setItem(key, cleanId);
+      } else {
+        localStorage.removeItem(key);
+      }
+    } catch (_) {}
+  }
+
   /** Nạp danh sách mẫu thiết kế từ backend */
   loadDesignPresets(): void {
     this._design3dService.list().subscribe((res: any) => {
       const list = res?.data || res || [];
       this.designPresets = Array.isArray(list) ? list : [];
+      const candidateId = this.activeDesignPresetId || this._readStoredActiveDesignPresetId();
+      if (candidateId) {
+        const exists = this.designPresets.some((p) => p && p.id === candidateId);
+        if (exists) {
+          if (this.activeDesignPresetId !== candidateId) {
+            this._persistActiveDesignPresetId(candidateId);
+          }
+        } else if (this.activeDesignPresetId) {
+          this._persistActiveDesignPresetId(null);
+        }
+      }
       this.cdr.markForCheck();
     });
   }
@@ -10282,8 +10395,73 @@ ${JSON.stringify({
     }
   }
 
+  /** Lưu nhanh thẳng vào scene đang active (không mở form); nếu chưa active scene nào thì mở form tạo mới */
+  saveActiveDesignPresetOrOpenForm(): void {
+    if (this.savingDesign) return;
+
+    const activePreset = this.activeDesignPresetId
+      ? this.designPresets.find((p) => p && p.id === this.activeDesignPresetId) || null
+      : null;
+
+    if (!activePreset) {
+      this.openDesignSaveForm();
+      return;
+    }
+
+    const snapshot = this._buildDesignSnapshot();
+    const designId = activePreset.id;
+    const name = (activePreset.name || '').trim() || 'Scene 3D';
+    const description = activePreset.description || '';
+
+    this.savingDesign = true;
+    this.showDesignSaveForm = false;
+    this.pendingDesignId = null;
+    this.cdr.markForCheck();
+
+    this._design3dService.save({
+      id: designId,
+      name,
+      description,
+      sceneData: snapshot
+    }).subscribe({
+      next: (res: any) => {
+        this.savingDesign = false;
+        const ok = !!res && (res.success === true || (res.success !== false && !res.error));
+        if (ok) {
+          this._persistActiveDesignPresetId(designId);
+          if (snapshot.aiVideo3d) {
+            this._designAiVideo3dCache.set(designId, JSON.parse(JSON.stringify(snapshot.aiVideo3d)));
+          }
+          this.profileDataService.saveSceneSilent({
+            aiVideo3d: snapshot.aiVideo3d,
+            activeDesignPresetId: designId
+          }).subscribe();
+          const thumb = this._captureThumbnail();
+          if (thumb) {
+            this._design3dService.saveThumbnail(designId, thumb).subscribe(() => {
+              this.loadDesignPresets();
+            });
+          } else {
+            this.loadDesignPresets();
+          }
+          this.toastr.success(`Đã lưu scene "${name}".`, 'Đã lưu', { timeOut: 2200 });
+        } else {
+          const reason = typeof res?.error === 'string' && res.error.trim() ? ` (${res.error.trim()})` : '';
+          this.toastr.error(`Không thể lưu scene${reason}. Vui lòng thử lại.`, 'Lỗi');
+        }
+        this.cdr.markForCheck();
+      },
+      error: () => {
+        this.savingDesign = false;
+        this.toastr.error('Không thể lưu scene. Vui lòng thử lại.', 'Lỗi');
+        this.cdr.markForCheck();
+      }
+    });
+  }
+
   /** Mở form lưu mẫu thiết kế mới */
   openDesignSaveForm(): void {
+    this.pendingDesignId = null;
     this.newDesignName = 'Thiết kế ' + new Date().toLocaleString('vi-VN');
     this.newDesignDesc = '';
     this.showDesignSaveForm = true;
@@ -10322,7 +10500,7 @@ ${JSON.stringify({
       if (ok) {
         // Xác định designId: ưu tiên res.data, sau đó pendingDesignId, sau đó tự sinh
         const designId = res?.data?.id || res?.data?.designId || this.pendingDesignId || ('design_' + Date.now());
-        this.activeDesignPresetId = designId;
+        this._persistActiveDesignPresetId(designId);
         if (snapshot.aiVideo3d) {
           this._designAiVideo3dCache.set(designId, JSON.parse(JSON.stringify(snapshot.aiVideo3d)));
         }
@@ -10367,7 +10545,8 @@ ${JSON.stringify({
     const mySeq = ++this._applyDesignSeq;
     const prevActiveId = this.activeDesignPresetId;
     this._switchingDesignPreset = true;
-    this.activeDesignPresetId = preset.id;
+    this.loadingDesignPresetId = preset.id;
+    this._persistActiveDesignPresetId(preset.id);
     this.cdr.markForCheck();
 
     let res: any;
@@ -10375,7 +10554,8 @@ ${JSON.stringify({
       res = await this._design3dService.get(preset.id).toPromise();
     } catch (e) {
       if (mySeq === this._applyDesignSeq) {
-        this.activeDesignPresetId = prevActiveId;
+        this._persistActiveDesignPresetId(prevActiveId);
+        this.loadingDesignPresetId = null;
         this._switchingDesignPreset = false;
         this.cdr.markForCheck();
       }
@@ -10391,7 +10571,8 @@ ${JSON.stringify({
       (Array.isArray(res?.data?.props) ? res.data : null) ||
       res?.sceneData;
     if (!sceneData || !Array.isArray(sceneData.props)) {
-      this.activeDesignPresetId = prevActiveId;
+      this._persistActiveDesignPresetId(prevActiveId);
+      this.loadingDesignPresetId = null;
       this._switchingDesignPreset = false;
       this.cdr.markForCheck();
       this.toastr.error('Mẫu thiết kế không có dữ liệu hợp lệ.', 'Lỗi');
@@ -10464,12 +10645,16 @@ ${JSON.stringify({
         this.profileDataService.saveSceneSilent(freshScenePatch).subscribe();
       });
       this.onSearchChange();
+      if (mySeq === this._applyDesignSeq) {
+        this.loadingDesignPresetId = null;
+      }
       this.cdr.markForCheck();
 
-      this.toastr.success(`Đã nạp mẫu thiết kế "${preset.name}".`, 'Thành công');
+      this.toastr.success(`Đã nạp scene "${preset.name}".`, 'Thành công');
     } catch (e) {
       if (mySeq === this._applyDesignSeq) {
         this._switchingDesignPreset = false;
+        this.loadingDesignPresetId = null;
       }
       console.error('[Profile] Nạp mẫu thiết kế lỗi:', e);
       this.toastr.error('Không nạp được mẫu thiết kế.', 'Lỗi');
@@ -10681,8 +10866,8 @@ ${JSON.stringify({
   deleteDesignPreset(preset: Design3DPreset, event: Event): void {
     event.stopPropagation();
     const confirmRef = this._fuseConfirmationService.open({
-      title: 'Xóa mẫu thiết kế',
-      message: `Bạn chắc chắn muốn xóa mẫu "${preset.name}"? Hành động này không thể hoàn tác.`,
+      title: 'Xóa scene',
+      message: `Bạn chắc chắn muốn xóa scene "${preset.name}"? Hành động này không thể hoàn tác.`,
       icon: { name: 'delete_forever', color: 'warn' },
       actions: {
         confirm: { label: 'Xóa' },
@@ -10696,7 +10881,7 @@ ${JSON.stringify({
         if (res?.success !== false) {
           this._designAiVideo3dCache.delete(preset.id);
           if (this.activeDesignPresetId === preset.id) {
-            this.activeDesignPresetId = null;
+            this._persistActiveDesignPresetId(null);
             this.profileDataService.saveSceneSilent({ activeDesignPresetId: null }).subscribe();
           }
           this.toastr.success(`Đã xóa mẫu "${preset.name}".`, 'Thành công');
@@ -10724,6 +10909,403 @@ ${JSON.stringify({
     if (preset.sceneData?.thumbnail) return preset.sceneData.thumbnail;
     if (preset.thumbnailPath && /^(https?:|data:|blob:)/i.test(preset.thumbnailPath)) return preset.thumbnailPath;
     return null;
+  }
+
+  // ── ĐỒNG BỘ KẾT QUẢ SCENE 3D LÊN WEBSITE BÁN HÀNG s.type.vn ──
+
+  isSceneSyncedToStorefront(sceneId: string): boolean {
+    return this._storefrontSyncService.isSceneSynced(sceneId);
+  }
+
+  getSceneStorefrontUrl(sceneId: string): string | null {
+    return this._storefrontSyncService.getScenePublicUrl(sceneId);
+  }
+
+  get filteredStorefrontProducts() {
+    const q = (this.storefrontProductSearch || '').toLowerCase().trim();
+    if (!q) return this.storefrontSelectableProducts;
+    return this.storefrontSelectableProducts.filter(
+      (p) =>
+        p.product_name.toLowerCase().includes(q) ||
+        p.shop_name.toLowerCase().includes(q) ||
+        p.platform.toLowerCase().includes(q)
+    );
+  }
+
+  toggleStorefrontProduct(productId: string): void {
+    if (this.storefrontSelectedProductIds.has(productId)) {
+      this.storefrontSelectedProductIds.delete(productId);
+    } else {
+      this.storefrontSelectedProductIds.add(productId);
+    }
+    this.cdr.markForCheck();
+  }
+
+  formatStorefrontPrice(price: number): string {
+    const n = Number(price) || 0;
+    return n > 0 ? n.toLocaleString('vi-VN') + 'đ' : 'Xem giá';
+  }
+
+  openStorefrontExternal(url: string): void {
+    if (!url) return;
+    const electron: any = (window as any).electron;
+    if (electron?.openExternal) {
+      electron.openExternal(url);
+    } else {
+      window.open(url, '_blank', 'noopener,noreferrer');
+    }
+  }
+
+  copyStorefrontLink(url: string): void {
+    if (!url) return;
+    if (navigator.clipboard?.writeText) {
+      navigator.clipboard.writeText(url).then(() => {
+        this.toastr.success('Đã sao chép liên kết s.type.vn!');
+      }).catch(() => {});
+    }
+  }
+
+  closeStorefrontSyncModal(): void {
+    if (this.storefrontSyncSubmitting) return;
+    this.showStorefrontSyncModal = false;
+    this.cdr.markForCheck();
+  }
+
+  async openStorefrontSceneSyncDialog(preset: Design3DPreset | null = null): Promise<void> {
+    this.showStorefrontSyncModal = true;
+    this.storefrontSyncError = '';
+    this.storefrontSyncStatusMsg = '';
+    this.storefrontSyncResultUrl = '';
+    this.storefrontProductSearch = '';
+    this.storefrontSelectedProductIds = new Set<string>();
+    this._storefrontTargetPreset = preset;
+    this._storefrontTargetVideos = [];
+
+    const activePreset =
+      preset ||
+      (this.activeDesignPresetId
+        ? this.designPresets.find((d) => d.id === this.activeDesignPresetId) || null
+        : null);
+
+    const targetId = activePreset?.id || `scene_${Date.now()}`;
+    this.storefrontSceneId = targetId;
+    this.storefrontSceneTitle = activePreset?.name || `Cảnh 3D của ${this.username || 'admin'}`;
+    this.storefrontSceneDesc = activePreset?.description || '';
+    this.storefrontScenePropCount = activePreset?.propCount || (this.roomProps?.length || 0);
+    this.storefrontSceneThumbPreview = (activePreset ? this.designThumbUrl(activePreset) : null) || null;
+
+    // Thu thập video kết quả của cảnh (từ preset nếu mở từ danh sách, hoặc từ state AI Video 3D hiện tại)
+    let aiVidState: any = null;
+    if (preset && preset.id !== this.activeDesignPresetId) {
+      try {
+        const res = await this._design3dService.get(preset.id).toPromise();
+        const detail = res?.data || res;
+        aiVidState = detail?.sceneData?.aiVideo3d || detail?.data?.aiVideo3d || detail?.aiVideo3d || null;
+        if (!this.storefrontSceneThumbPreview) {
+          this.storefrontSceneThumbPreview = detail?.thumbnailDataUrl || detail?.sceneData?.thumbnail || null;
+        }
+      } catch (_) {}
+    } else {
+      aiVidState = {
+        prompt: this.aiVideo3dPrompt,
+        duration: this.aiVideo3dDuration,
+        aspectRatio: this.aiVideo3dAspectRatio,
+        resolution: this.aiVideo3dResolution,
+        capturedFilePath: this.aiVideo3dCapturedFilePath,
+        resultFilePath: this.aiVideo3dResultFilePath,
+        resultUrl: this.aiVideo3dResultRemoteUrl,
+        resultBase64: this.aiVideo3dResultBase64,
+        capturedBase64: this.aiVideo3dCapturedMp4Base64,
+        history: this.aiVideo3dHistory,
+      };
+      if (!this.storefrontSceneThumbPreview) {
+        try {
+          const snap = this.sceneService.captureSceneSnapshotBase64(960);
+          this.storefrontSceneThumbPreview = snap?.dataUrl || this._captureThumbnail();
+        } catch (_) {
+          this.storefrontSceneThumbPreview = this._captureThumbnail();
+        }
+      }
+    }
+
+    const collectedVideos: typeof this._storefrontTargetVideos = [];
+    const seenVideoKey = new Set<string>();
+    const pushVid = (v: typeof this._storefrontTargetVideos[number]) => {
+      const k = String(v.resultFilePath || v.resultUrl || v.capturedFilePath || (v.base64 ? 'b64' : '')).trim();
+      if (!k || seenVideoKey.has(k)) return;
+      seenVideoKey.add(k);
+      collectedVideos.push(v);
+    };
+
+    if (aiVidState) {
+      this.storefrontScenePrompt = String(aiVidState.prompt || '').trim();
+      this.storefrontSceneAspectRatio = String(aiVidState.aspectRatio || '16:9');
+      this.storefrontSceneDurationSec = Number(aiVidState.duration) || 0;
+
+      if (aiVidState.resultFilePath || aiVidState.resultUrl || aiVidState.resultBase64) {
+        pushVid({
+          id: 'main_result',
+          resultFilePath: aiVidState.resultFilePath || null,
+          resultUrl: aiVidState.resultUrl || null,
+          base64: aiVidState.resultBase64 || null,
+          prompt: aiVidState.prompt || '',
+          duration: aiVidState.duration || 0,
+          aspectRatio: aiVidState.aspectRatio || '16:9',
+          resolution: aiVidState.resolution || '720p',
+          createdAt: Date.now(),
+        });
+      }
+      if (Array.isArray(aiVidState.history)) {
+        for (const h of aiVidState.history) {
+          if (h?.resultFilePath || h?.resultUrl) {
+            pushVid({
+              id: h.id,
+              resultFilePath: h.resultFilePath || null,
+              resultUrl: h.resultUrl || null,
+              prompt: h.prompt || '',
+              duration: h.duration || 0,
+              aspectRatio: h.aspectRatio || '16:9',
+              resolution: h.resolution || '720p',
+              createdAt: h.createdAt || Date.now(),
+            });
+          }
+        }
+      }
+      if (collectedVideos.length === 0 && (aiVidState.capturedFilePath || aiVidState.capturedBase64)) {
+        pushVid({
+          id: 'captured_scene',
+          capturedFilePath: aiVidState.capturedFilePath || null,
+          base64: aiVidState.capturedBase64 || null,
+          prompt: aiVidState.prompt || '',
+          duration: aiVidState.duration || 0,
+          aspectRatio: aiVidState.aspectRatio || '16:9',
+          resolution: aiVidState.resolution || '720p',
+          createdAt: Date.now(),
+        });
+      }
+    }
+
+    this._storefrontTargetVideos = collectedVideos;
+    this.storefrontSceneHasVideo = collectedVideos.length > 0;
+    this.storefrontSceneVideoCount = collectedVideos.length;
+    this.cdr.markForCheck();
+
+    // Tải danh sách sản phẩm Affiliate (kết hợp kho cục bộ Shopee + TikTok Shop và sản phẩm đang có trên s.type.vn)
+    await this._loadStorefrontSelectableProducts(targetId);
+  }
+
+  private async _loadStorefrontSelectableProducts(sceneId: string): Promise<void> {
+    this.storefrontSyncLoadingProducts = true;
+    this.cdr.markForCheck();
+    try {
+      const merged = new Map<string, typeof this.storefrontSelectableProducts[number]>();
+      const [status, remoteProducts, shopeeAll, tiktokRes] = await Promise.all([
+        this._storefrontSyncService.refreshStatus().catch(() => null),
+        this._storefrontSyncService.fetchRemoteProducts(1000).catch(() => []),
+        this._shopeeOffersService.listAllOffers(this.username || 'admin').catch(() => []),
+        (async () => {
+          try {
+            const electron: any = (window as any).electron;
+            if (electron?.invoke) {
+              const r = await electron.invoke('list-local-tiktok-offers', { username: this.username || 'admin' });
+              return Array.isArray(r?.items) ? r.items : (Array.isArray(r?.data) ? r.data : []);
+            }
+          } catch (_) {}
+          return [];
+        })(),
+      ]);
+
+      for (const rp of remoteProducts || []) {
+        if (!rp?.id) continue;
+        merged.set(rp.id, {
+          id: rp.id,
+          platform: rp.platform || 'shopee',
+          product_name: rp.product_name || 'Sản phẩm',
+          shop_name: rp.shop_name || '',
+          price: Number(rp.price) || 0,
+          image_url: rp.image_url || '',
+          synced: true,
+        });
+      }
+
+      const addLocal = (items: ShopeeOfferItem[], platform: StorefrontPlatform) => {
+        for (const it of items || []) {
+          if (!it?.product_name) continue;
+          const sid = this._storefrontSyncService.buildStableProductId(it, platform);
+          const already = merged.get(sid);
+          merged.set(sid, {
+            id: sid,
+            platform,
+            product_name: it.product_name,
+            shop_name: it.shop_name || already?.shop_name || '',
+            price: Number(it.price) || already?.price || 0,
+            image_url: it.image_url || already?.image_url || '',
+            synced: Boolean(already?.synced || status?.productIds?.has(sid)),
+            rawOffer: it,
+          });
+        }
+      };
+
+      addLocal(shopeeAll || [], 'shopee');
+      addLocal(tiktokRes || [], 'tiktok');
+
+      this.storefrontSelectableProducts = Array.from(merged.values());
+
+      // Nếu cảnh này đã có trên s.type.vn -> tự tích sẵn các sản phẩm đang gắn với nó
+      try {
+        const { baseUrl } = this._storefrontSyncService.getConfig();
+        const cleanId = String(sceneId || '').replace(/[^a-zA-Z0-9_-]/g, '_');
+        const resp = await fetch(`${baseUrl}/api/scenes/${encodeURIComponent(cleanId)}`);
+        if (resp.ok) {
+          const json = await resp.json();
+          const existingIds: string[] = Array.isArray(json?.data?.product_ids) ? json.data.product_ids : [];
+          for (const pid of existingIds) {
+            this.storefrontSelectedProductIds.add(pid);
+          }
+        }
+      } catch (_) {}
+    } finally {
+      this.storefrontSyncLoadingProducts = false;
+      this.cdr.markForCheck();
+    }
+  }
+
+  async confirmSyncSceneToStorefront(): Promise<void> {
+    if (this.storefrontSyncSubmitting) return;
+    const title = (this.storefrontSceneTitle || '').trim();
+    if (!title) {
+      this.storefrontSyncError = 'Vui lòng nhập tên cảnh hiển thị trên s.type.vn.';
+      this.cdr.markForCheck();
+      return;
+    }
+
+    this.storefrontSyncSubmitting = true;
+    this.storefrontSyncError = '';
+    this.storefrontSyncResultUrl = '';
+    this.storefrontSyncStatusMsg = 'Đang chuẩn bị dữ liệu cảnh 3D...';
+    this.cdr.markForCheck();
+
+    try {
+      const electronWin: any = typeof window !== 'undefined' ? window : null;
+      const readBase64Fn = electronWin?.electron?.readFileBase64;
+
+      // 1. Tải ảnh thumbnail lên s.type.vn nếu là dataURL/local
+      let thumbnailUrl = '';
+      const rawThumb = this.storefrontSceneThumbPreview || '';
+      if (rawThumb.startsWith('http://') || rawThumb.startsWith('https://')) {
+        thumbnailUrl = rawThumb;
+      } else if (rawThumb.startsWith('data:')) {
+        this.storefrontSyncStatusMsg = 'Đang tải ảnh bìa cảnh 3D lên s.type.vn...';
+        this.cdr.markForCheck();
+        thumbnailUrl = await this._storefrontSyncService.uploadBase64Media(
+          rawThumb,
+          `${this.storefrontSceneId}_thumb.jpg`,
+          'image/jpeg',
+          'scenes'
+        );
+      }
+
+      // 2. Tải video kết quả lên s.type.vn (ưu tiên tái sử dụng URL HTTPS công khai nếu đã có, nếu file local thì đọc và upload)
+      const targetList = this.storefrontIncludeAllVideos
+        ? this._storefrontTargetVideos.slice(0, 6)
+        : this._storefrontTargetVideos.slice(0, 1);
+
+      const uploadedVideos: Array<{
+        id?: string;
+        url: string;
+        prompt?: string;
+        duration?: number;
+        aspectRatio?: string;
+        resolution?: string;
+        createdAt?: number | string;
+      }> = [];
+
+      for (let idx = 0; idx < targetList.length; idx++) {
+        const v = targetList[idx];
+        let publicVideoUrl = '';
+
+        if (v.resultUrl && /^https?:\/\//i.test(v.resultUrl) && (v.resultUrl.includes('s.type.vn') || v.resultUrl.includes('cdn1.type.vn'))) {
+          publicVideoUrl = v.resultUrl;
+        } else {
+          let b64 = v.base64 || '';
+          const diskPath = v.resultFilePath || v.capturedFilePath || '';
+          if (!b64 && diskPath && typeof readBase64Fn === 'function') {
+            this.storefrontSyncStatusMsg = `Đang đọc tệp video #${idx + 1} từ ổ đĩa...`;
+            this.cdr.markForCheck();
+            const readRes = await readBase64Fn(diskPath).catch(() => null);
+            if (readRes?.success && readRes.base64) {
+              b64 = readRes.base64;
+            }
+          }
+          if (b64) {
+            this.storefrontSyncStatusMsg = `Đang tải video #${idx + 1}/${targetList.length} lên s.type.vn...`;
+            this.cdr.markForCheck();
+            publicVideoUrl = await this._storefrontSyncService.uploadBase64Media(
+              b64,
+              `${this.storefrontSceneId}_v${idx + 1}.mp4`,
+              'video/mp4',
+              'scenes'
+            );
+          } else if (v.resultUrl && /^https?:\/\//i.test(v.resultUrl)) {
+            publicVideoUrl = v.resultUrl;
+          }
+        }
+
+        if (publicVideoUrl) {
+          uploadedVideos.push({
+            id: v.id || `vid_${idx + 1}`,
+            url: publicVideoUrl,
+            prompt: v.prompt || '',
+            duration: Number(v.duration) || this.storefrontSceneDurationSec || 0,
+            aspectRatio: v.aspectRatio || this.storefrontSceneAspectRatio || '16:9',
+            resolution: v.resolution || '720p',
+            createdAt: v.createdAt || Date.now(),
+          });
+        }
+      }
+
+      // 3. Gom các sản phẩm Affiliate được chọn (tự động đồng bộ kèm nếu sản phẩm chỉ mới có ở kho cục bộ)
+      const selectedIds = Array.from(this.storefrontSelectedProductIds);
+      const productsToUpsert: any[] = [];
+      for (const pid of selectedIds) {
+        const entry = this.storefrontSelectableProducts.find((p) => p.id === pid);
+        if (entry?.rawOffer) {
+          productsToUpsert.push(
+            this._storefrontSyncService.normalizeOfferForSync(entry.rawOffer, entry.platform, this.username || 'admin')
+          );
+        }
+      }
+
+      this.storefrontSyncStatusMsg = 'Đang lưu thông tin Scene & liên kết sản phẩm lên s.type.vn...';
+      this.cdr.markForCheck();
+
+      const syncRes = await this._storefrontSyncService.syncScene({
+        id: this.storefrontSceneId,
+        title,
+        description: (this.storefrontSceneDesc || '').trim(),
+        prompt: this.storefrontScenePrompt || '',
+        thumbnail_url: thumbnailUrl,
+        video_url: uploadedVideos[0]?.url || '',
+        videos: uploadedVideos,
+        aspect_ratio: this.storefrontSceneAspectRatio || '16:9',
+        duration_sec: uploadedVideos[0]?.duration || this.storefrontSceneDurationSec || 0,
+        prop_count: this.storefrontScenePropCount || 0,
+        product_ids: selectedIds,
+        products: productsToUpsert,
+        owner_username: this.username || 'admin',
+      });
+
+      this.storefrontSyncResultUrl = syncRes.url;
+      this.storefrontSyncStatusMsg = '';
+      this.toastr.success(`Đã đồng bộ "${title}" lên s.type.vn!`);
+    } catch (err: any) {
+      console.error('[ProfileComponent] Lỗi đồng bộ scene lên s.type.vn:', err);
+      this.storefrontSyncError = err?.message || 'Đồng bộ lên s.type.vn thất bại.';
+      this.storefrontSyncStatusMsg = '';
+    } finally {
+      this.storefrontSyncSubmitting = false;
+      this.cdr.markForCheck();
+    }
   }
 
   get dataService(): ProfileDataService { return this.profileDataService; }

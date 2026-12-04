@@ -13,6 +13,7 @@ import { UserClientService } from 'app/_services/user';
 import { UserSettingsService, getSettings, saveSettingsPartial, updateUserSettingsCache } from 'app/_services/user-settings.service';
 import { ShopeeOfferItem, ShopeeOffersService, ShopeeOfferSyncState } from 'app/_services/shopee-offers.service';
 import { AffiliateLivestreamService } from 'app/_services/affiliate-livestream.service';
+import { StorefrontPlatform, StorefrontSyncService, StorefrontSyncStatus } from 'app/_services/storefront-sync.service';
 import {
     AffiliateLivestreamDialogComponent,
     AffiliateLivestreamDialogData,
@@ -132,6 +133,16 @@ export class SettingsAffiliateComponent implements OnInit, OnDestroy {
     private _tiktokAttachRemovedImages: string[] = [];
     private _shopeeAttachRemovedImages: string[] = [];
 
+    // Kết nối đồng bộ lên website bán hàng s.type.vn
+    storefrontStatus: StorefrontSyncStatus;
+    storefrontBaseUrl = 'https://s.type.vn';
+    storefrontSyncKey = '';
+    showStorefrontConfig = false;
+    syncingStorefrontAllPlatform: StorefrontPlatform | null = null;
+    syncingStorefrontProgressText = '';
+    syncingStorefrontOfferId: string | null = null;
+    removingStorefrontOfferId: string | null = null;
+
     get hasMoreOffers(): boolean {
         return this.shopeeOffers.length < this.offerTotalDocs;
     }
@@ -161,6 +172,7 @@ export class SettingsAffiliateComponent implements OnInit, OnDestroy {
         private _multiAccountService: MultiAccountService,
         private _shopeeOffersService: ShopeeOffersService,
         private _affiliateLivestreamService: AffiliateLivestreamService,
+        private _storefrontSyncService: StorefrontSyncService,
         private _matDialog: MatDialog,
         private _router: Router,
         private _activatedRoute: ActivatedRoute,
@@ -170,6 +182,10 @@ export class SettingsAffiliateComponent implements OnInit, OnDestroy {
         private _ngZone: NgZone
     ) {
         this.shopeeSyncState = this._shopeeOffersService.currentState;
+        this.storefrontStatus = this._storefrontSyncService.currentStatus;
+        const sfCfg = this._storefrontSyncService.getConfig();
+        this.storefrontBaseUrl = sfCfg.baseUrl;
+        this.storefrontSyncKey = sfCfg.syncKey;
     }
 
     private _ensureAffiliateAccess(notify = true): boolean {
@@ -235,6 +251,16 @@ export class SettingsAffiliateComponent implements OnInit, OnDestroy {
                     this._cdr.markForCheck();
                 });
             });
+
+        this._storefrontSyncService.status$
+            .pipe(takeUntil(this._unsubscribeAll))
+            .subscribe((st) => {
+                this._ngZone.run(() => {
+                    this.storefrontStatus = st;
+                    this._cdr.markForCheck();
+                });
+            });
+        void this._storefrontSyncService.refreshStatus();
 
         window.addEventListener('shopee-offers-synced', this._onOffersSynced);
         window.addEventListener('tiktok-offers-updated', this._onTiktokOffersUpdated);
@@ -595,7 +621,10 @@ export class SettingsAffiliateComponent implements OnInit, OnDestroy {
                 if (!loading) {
                     setTimeout(() => {
                         if (!this.shopeeSyncState?.isSyncing) {
-                            this._shopeeOffersService.syncAllFromWebview(wv);
+                            this._shopeeOffersService.syncAllFromWebview(wv, {
+                                mode: 'multi_category',
+                                keepExisting: true,
+                            });
                         }
                     }, 500);
                     return;
@@ -3535,6 +3564,142 @@ export class SettingsAffiliateComponent implements OnInit, OnDestroy {
             this.shopeeAttachError = err?.message || 'Lỗi khi lưu sản phẩm Shopee.';
         } finally {
             this.shopeeAttachSaving = false;
+            this._cdr.markForCheck();
+        }
+    }
+
+    // ── ĐỒNG BỘ SẢN PHẨM AFFILIATE LÊN WEBSITE BÁN HÀNG s.type.vn ──
+
+    isOfferSyncedToStorefront(item: ShopeeOfferItem, platform: StorefrontPlatform): boolean {
+        return this._storefrontSyncService.isProductSynced(item, platform);
+    }
+
+    getOfferStorefrontUrl(item: ShopeeOfferItem, platform: StorefrontPlatform): string | null {
+        return this._storefrontSyncService.getProductPublicUrl(item, platform);
+    }
+
+    saveStorefrontConfig(): void {
+        const cfg = this._storefrontSyncService.saveConfig(this.storefrontBaseUrl, this.storefrontSyncKey);
+        this.storefrontBaseUrl = cfg.baseUrl;
+        this.storefrontSyncKey = cfg.syncKey;
+        this.showStorefrontConfig = false;
+        this._toastr.info('Đang kiểm tra kết nối tới ' + cfg.baseUrl + '...');
+        this._storefrontSyncService.refreshStatus().then((st) => {
+            if (st.connected) {
+                this._toastr.success(`Đã kết nối thành công ${st.shopName} (${st.productCount} SP, ${st.sceneCount} Video 3D)`);
+            } else {
+                this._toastr.error('Không thể kết nối tới ' + cfg.baseUrl + '. Hãy kiểm tra URL hoặc Sync Key.');
+            }
+            this._cdr.markForCheck();
+        });
+    }
+
+    openStorefrontUrl(url?: string | null): void {
+        const target = url || this._storefrontSyncService.getConfig().baseUrl;
+        if (!target) return;
+        const electron: any = (window as any).electron;
+        if (electron?.openExternal) {
+            electron.openExternal(target);
+        } else {
+            window.open(target, '_blank', 'noopener,noreferrer');
+        }
+    }
+
+    async syncSingleOfferToStorefront(item: ShopeeOfferItem, platform: StorefrontPlatform): Promise<void> {
+        const rowId = this.trackByOfferId(0, item);
+        if (this.syncingStorefrontOfferId === rowId) return;
+        this.syncingStorefrontOfferId = rowId;
+        this._cdr.markForCheck();
+        try {
+            const username = this._getActiveUsername();
+            const res = await this._storefrontSyncService.syncProducts([item], platform, username);
+            const url = res.items?.[0]?.url;
+            this._toastr.success(
+                url
+                    ? `Đã đồng bộ "${item.product_name}" lên s.type.vn!`
+                    : 'Đã đồng bộ sản phẩm lên s.type.vn!'
+            );
+        } catch (err: any) {
+            this._toastr.error(err?.message || 'Lỗi đồng bộ sản phẩm lên s.type.vn');
+        } finally {
+            this.syncingStorefrontOfferId = null;
+            this._cdr.markForCheck();
+        }
+    }
+
+    async removeOfferFromStorefront(item: ShopeeOfferItem, platform: StorefrontPlatform, event?: Event): Promise<void> {
+        if (event) {
+            event.stopPropagation();
+            event.preventDefault();
+        }
+        const rowId = this.trackByOfferId(0, item);
+        if (this.removingStorefrontOfferId === rowId) return;
+        this.removingStorefrontOfferId = rowId;
+        this._cdr.markForCheck();
+        try {
+            const stableId = this._storefrontSyncService.buildStableProductId(item, platform);
+            await this._storefrontSyncService.deleteProduct(stableId);
+            this._toastr.info('Đã gỡ sản phẩm khỏi s.type.vn.');
+        } catch (err: any) {
+            this._toastr.error(err?.message || 'Không thể gỡ sản phẩm khỏi s.type.vn');
+        } finally {
+            this.removingStorefrontOfferId = null;
+            this._cdr.markForCheck();
+        }
+    }
+
+    async syncAllOffersToStorefront(platform: 'shopee' | 'tiktok'): Promise<void> {
+        if (this.syncingStorefrontAllPlatform) return;
+        this.syncingStorefrontAllPlatform = platform;
+        this.syncingStorefrontProgressText = 'Đang chuẩn bị...';
+        this._cdr.markForCheck();
+        try {
+            const username = this._getActiveUsername();
+            let list: ShopeeOfferItem[] = [];
+
+            if (platform === 'tiktok') {
+                list = Array.isArray(this.tiktokOffers) ? [...this.tiktokOffers] : [];
+                if (list.length === 0) {
+                    const electron: any = (window as any).electron;
+                    if (electron?.invoke) {
+                        const r = await electron.invoke('list-local-tiktok-offers', { username }).catch(() => null);
+                        list = Array.isArray(r?.items) ? r.items : (Array.isArray(r?.data) ? r.data : []);
+                    }
+                }
+            } else {
+                this.syncingStorefrontProgressText = `Đang tải danh sách (0/${this.offerTotalDocs || '?'})...`;
+                this._cdr.markForCheck();
+                list = await this._shopeeOffersService.listAllOffers(username, (loaded, total) => {
+                    this.syncingStorefrontProgressText = `Đang đọc kho (${loaded}/${total})...`;
+                    this._cdr.markForCheck();
+                });
+                if (list.length === 0 && this.shopeeOffers.length > 0) {
+                    list = [...this.shopeeOffers];
+                }
+            }
+
+            if (!list.length) {
+                this._toastr.warning(
+                    platform === 'tiktok'
+                        ? 'Chưa có sản phẩm TikTok Shop nào để đồng bộ lên s.type.vn.'
+                        : 'Chưa có sản phẩm Shopee nào để đồng bộ lên s.type.vn.'
+                );
+                return;
+            }
+
+            this.syncingStorefrontProgressText = `Đang đẩy 0/${list.length} SP...`;
+            this._cdr.markForCheck();
+            this._toastr.info(`Đang đồng bộ toàn bộ ${list.length} sản phẩm ${platform === 'tiktok' ? 'TikTok Shop' : 'Shopee'} lên s.type.vn...`);
+            const res = await this._storefrontSyncService.syncProducts(list, platform, username, (done, total) => {
+                this.syncingStorefrontProgressText = `Đang đẩy ${done}/${total} SP...`;
+                this._cdr.markForCheck();
+            });
+            this._toastr.success(`Đã đồng bộ thành công toàn bộ ${res.syncedCount} sản phẩm lên s.type.vn!`);
+        } catch (err: any) {
+            this._toastr.error(err?.message || 'Lỗi đồng bộ hàng loạt lên s.type.vn');
+        } finally {
+            this.syncingStorefrontAllPlatform = null;
+            this.syncingStorefrontProgressText = '';
             this._cdr.markForCheck();
         }
     }

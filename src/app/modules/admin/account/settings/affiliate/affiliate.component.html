@@ -1,4 +1,86 @@
 <div class="w-full">
+    <!-- Thanh kết nối website bán hàng s.type.vn -->
+    <div class="mb-4 px-4 py-3 rounded-lg border bg-card flex flex-col gap-3">
+        <div class="flex flex-wrap items-center justify-between gap-3">
+            <div class="flex items-center gap-2.5 min-w-0">
+                <span
+                    class="w-2.5 h-2.5 rounded-full shrink-0"
+                    [ngClass]="storefrontStatus?.connected ? 'bg-emerald-500' : 'bg-amber-400'"
+                ></span>
+                <div class="min-w-0">
+                    <div class="text-xl font-semibold flex flex-wrap items-center gap-2">
+                        <span>Website bán hàng s.type.vn</span>
+                        @if (storefrontStatus?.connected) {
+                            <span class="px-2.5 py-0.5 text-base font-semibold rounded-full bg-emerald-50 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-300">
+                                {{ storefrontStatus.productCount }} sản phẩm · {{ storefrontStatus.sceneCount }} Video 3D
+                            </span>
+                        } @else {
+                            <span class="px-2.5 py-0.5 text-base font-semibold rounded-full bg-amber-50 text-amber-700">
+                                Chưa kết nối
+                            </span>
+                        }
+                    </div>
+                    <div class="text-lg text-secondary mt-0.5 truncate">
+                        Đồng bộ sản phẩm Affiliate và video Scene 3D trực tiếp lên <strong>{{ storefrontBaseUrl }}</strong>
+                    </div>
+                </div>
+            </div>
+            <div class="flex items-center gap-2 shrink-0">
+                <button
+                    type="button"
+                    mat-flat-button
+                    color="primary"
+                    (click)="showStorefrontConfig = !showStorefrontConfig"
+                >
+                    <mat-icon class="icon-size-4 !text-white" [svgIcon]="'feather:settings'"></mat-icon>
+                    <span class="ml-1.5">Cấu hình</span>
+                </button>
+            </div>
+        </div>
+
+        @if (showStorefrontConfig) {
+            <div class="pt-3 border-t grid grid-cols-1 md:grid-cols-3 gap-3 items-end">
+                <mat-form-field class="w-full fuse-mat-dense" [subscriptSizing]="'dynamic'">
+                    <mat-label>Địa chỉ website bán hàng</mat-label>
+                    <input
+                        matInput
+                        type="text"
+                        [(ngModel)]="storefrontBaseUrl"
+                        [ngModelOptions]="{ standalone: true }"
+                        placeholder="https://s.type.vn"
+                    />
+                </mat-form-field>
+                <mat-form-field class="w-full fuse-mat-dense" [subscriptSizing]="'dynamic'">
+                    <mat-label>Khóa đồng bộ (X-Sync-Key)</mat-label>
+                    <input
+                        matInput
+                        type="password"
+                        [(ngModel)]="storefrontSyncKey"
+                        [ngModelOptions]="{ standalone: true }"
+                        placeholder="Nhập SYNC_SECRET của s.type.vn"
+                    />
+                </mat-form-field>
+                <div class="flex items-center gap-2">
+                    <button
+                        type="button"
+                        mat-flat-button
+                        color="primary"
+                        (click)="saveStorefrontConfig()"
+                    >
+                        Lưu &amp; kiểm tra
+                    </button>
+                    <button
+                        type="button"
+                        mat-button
+                        (click)="showStorefrontConfig = false"
+                    >
+                        Đóng
+                    </button>
+                </div>
+            </div>
+        }
+    </div>
+
     <form [formGroup]="affiliateForm" (ngSubmit)="save()">
         <mat-tab-group
             class="border rounded-lg"
@@ -138,6 +220,23 @@
                                 <button
                                     type="button"
                                     mat-flat-button
+                                    color="primary"
+                                    [disabled]="syncingStorefrontAllPlatform !== null || (offerTotalDocs === 0 && shopeeOffers.length === 0)"
+                                    (click)="syncAllOffersToStorefront('shopee')"
+                                    matTooltip="Đẩy toàn bộ sản phẩm Shopee trong kho lên gian hàng s.type.vn"
+                                >
+                                    <mat-icon
+                                        class="icon-size-4 !text-white"
+                                        [class.animate-spin]="syncingStorefrontAllPlatform === 'shopee'"
+                                        [svgIcon]="syncingStorefrontAllPlatform === 'shopee' ? 'feather:refresh-cw' : 'feather:upload-cloud'"
+                                    ></mat-icon>
+                                    <mat-label class="ml-2">
+                                        {{ syncingStorefrontAllPlatform === 'shopee' ? (syncingStorefrontProgressText || 'Đang đẩy...') : 'Lên web' }}
+                                    </mat-label>
+                                </button>
+                                <button
+                                    type="button"
+                                    mat-flat-button
                                     class="btn-demo-livestream"
                                     (click)="openDemoLivestreamDialog()"
                                     matTooltip="Mở hộp thoại Tạo kịch bản Livestream trắng tinh để tự upload nội dung sau"
@@ -172,7 +271,16 @@
                                             {{
                                                 shopeeSyncState?.stopping
                                                     ? "Ép dừng ngay"
-                                                    : "Dừng (T" + shopeeSyncState.currentPage + (shopeeSyncState.totalPages ? "/" + shopeeSyncState.totalPages : "") + " · " + shopeeSyncState.collectedCount + " SP)"
+                                                    : "Dừng (" +
+                                                      (shopeeSyncState.totalSlices && shopeeSyncState.totalSlices > 1
+                                                          ? "DM " + shopeeSyncState.currentSliceIndex + "/" + shopeeSyncState.totalSlices + " · "
+                                                          : "") +
+                                                      "T" +
+                                                      shopeeSyncState.currentPage +
+                                                      (shopeeSyncState.totalPages ? "/" + shopeeSyncState.totalPages : "") +
+                                                      " · " +
+                                                      shopeeSyncState.collectedCount +
+                                                      " SP)"
                                             }}
                                         </mat-label>
                                     </button>
@@ -191,12 +299,13 @@
                                         mat-flat-button
                                         style="background-color: #ee4d2d; color: #fff"
                                         (click)="openWebToolsAndSyncShopeeOffers()"
+                                        matTooltip="Tự động quét nhiều danh mục & bộ lọc trên Shopee Affiliate (vượt mốc 500 SP, cộng dồn không xóa sản phẩm cũ)"
                                     >
                                         <mat-icon
                                             class="icon-size-4 !text-white"
                                             [svgIcon]="'feather:refresh-cw'"
                                         ></mat-icon>
-                                        <mat-label class="ml-2">Đồng bộ sản phẩm offer</mat-label>
+                                        <mat-label class="ml-2">Đồng bộ</mat-label>
                                     </button>
                                 }
                             </div>
@@ -327,9 +436,55 @@
                                                     {{ getOfferAffiliateLink(item) }}
                                                 </span>
                                             }
+                                            @if (isOfferSyncedToStorefront(item, 'shopee')) {
+                                                <span
+                                                    class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-50 dark:bg-emerald-900/30 text-emerald-700 dark:text-emerald-300 font-semibold text-base cursor-pointer"
+                                                    (click)="openStorefrontUrl(getOfferStorefrontUrl(item, 'shopee'))"
+                                                    matTooltip="Đã đăng trên s.type.vn · Bấm để mở trang sản phẩm"
+                                                >
+                                                    <span>Đã lên s.type.vn</span>
+                                                    <span
+                                                        class="ml-0.5 text-emerald-700/70 hover:text-red-600"
+                                                        (click)="removeOfferFromStorefront(item, 'shopee', $event)"
+                                                        matTooltip="Gỡ sản phẩm khỏi s.type.vn"
+                                                    >&times;</span>
+                                                </span>
+                                            }
                                         </div>
                                     </div>
                                     <div class="flex items-center gap-1 shrink-0">
+                                        <button
+                                            type="button"
+                                            mat-icon-button
+                                            (click)="syncSingleOfferToStorefront(item, 'shopee')"
+                                            [disabled]="syncingStorefrontOfferId === trackByOfferId(0, item)"
+                                            [matTooltip]="
+                                                syncingStorefrontOfferId === trackByOfferId(0, item)
+                                                    ? 'Đang đẩy lên s.type.vn...'
+                                                    : isOfferSyncedToStorefront(item, 'shopee')
+                                                      ? 'Cập nhật lại sản phẩm này trên s.type.vn'
+                                                      : 'Đăng sản phẩm này lên website s.type.vn'
+                                            "
+                                            aria-label="Đồng bộ lên s.type.vn"
+                                        >
+                                            <mat-icon
+                                                class="icon-size-4"
+                                                [ngClass]="
+                                                    syncingStorefrontOfferId === trackByOfferId(0, item)
+                                                        ? 'animate-spin text-primary'
+                                                        : isOfferSyncedToStorefront(item, 'shopee')
+                                                          ? 'text-emerald-600'
+                                                          : 'text-indigo-600'
+                                                "
+                                                [svgIcon]="
+                                                    syncingStorefrontOfferId === trackByOfferId(0, item)
+                                                        ? 'feather:refresh-cw'
+                                                        : isOfferSyncedToStorefront(item, 'shopee')
+                                                          ? 'feather:check-circle'
+                                                          : 'feather:upload-cloud'
+                                                "
+                                            ></mat-icon>
+                                        </button>
                                         <button
                                             type="button"
                                             mat-icon-button
@@ -682,6 +837,23 @@
                                 <button
                                     type="button"
                                     mat-flat-button
+                                    color="primary"
+                                    [disabled]="syncingStorefrontAllPlatform !== null || tiktokOffers.length === 0"
+                                    (click)="syncAllOffersToStorefront('tiktok')"
+                                    matTooltip="Đẩy toàn bộ sản phẩm TikTok Shop lên gian hàng s.type.vn"
+                                >
+                                    <mat-icon
+                                        class="icon-size-4 !text-white"
+                                        [class.animate-spin]="syncingStorefrontAllPlatform === 'tiktok'"
+                                        [svgIcon]="syncingStorefrontAllPlatform === 'tiktok' ? 'feather:refresh-cw' : 'feather:upload-cloud'"
+                                    ></mat-icon>
+                                    <mat-label class="ml-2">
+                                        {{ syncingStorefrontAllPlatform === 'tiktok' ? (syncingStorefrontProgressText || 'Đang đẩy...') : 'Lên web' }}
+                                    </mat-label>
+                                </button>
+                                <button
+                                    type="button"
+                                    mat-flat-button
                                     class="btn-tiktok-attach"
                                     (click)="openAttachTiktokLinkDialog()"
                                     matTooltip="Dán link Affiliate TikTok Shop để tự động trích xuất tên, ảnh sản phẩm và lưu vào kho"
@@ -802,9 +974,55 @@
                                                         {{ item.short_link || item.offer_link }}
                                                     </span>
                                                 }
+                                                @if (isOfferSyncedToStorefront(item, 'tiktok')) {
+                                                    <span
+                                                        class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-50 dark:bg-emerald-900/30 text-emerald-700 dark:text-emerald-300 font-semibold text-base cursor-pointer"
+                                                        (click)="openStorefrontUrl(getOfferStorefrontUrl(item, 'tiktok'))"
+                                                        matTooltip="Đã đăng trên s.type.vn · Bấm để mở trang sản phẩm"
+                                                    >
+                                                        <span>Đã lên s.type.vn</span>
+                                                        <span
+                                                            class="ml-0.5 text-emerald-700/70 hover:text-red-600"
+                                                            (click)="removeOfferFromStorefront(item, 'tiktok', $event)"
+                                                            matTooltip="Gỡ sản phẩm khỏi s.type.vn"
+                                                        >&times;</span>
+                                                    </span>
+                                                }
                                             </div>
                                         </div>
                                         <div class="flex items-center gap-1 shrink-0">
+                                            <button
+                                                type="button"
+                                                mat-icon-button
+                                                (click)="syncSingleOfferToStorefront(item, 'tiktok')"
+                                                [disabled]="syncingStorefrontOfferId === trackByOfferId(0, item)"
+                                                [matTooltip]="
+                                                    syncingStorefrontOfferId === trackByOfferId(0, item)
+                                                        ? 'Đang đẩy lên s.type.vn...'
+                                                        : isOfferSyncedToStorefront(item, 'tiktok')
+                                                          ? 'Cập nhật lại sản phẩm này trên s.type.vn'
+                                                          : 'Đăng sản phẩm này lên website s.type.vn'
+                                                "
+                                                aria-label="Đồng bộ lên s.type.vn"
+                                            >
+                                                <mat-icon
+                                                    class="icon-size-4"
+                                                    [ngClass]="
+                                                        syncingStorefrontOfferId === trackByOfferId(0, item)
+                                                            ? 'animate-spin text-primary'
+                                                            : isOfferSyncedToStorefront(item, 'tiktok')
+                                                              ? 'text-emerald-600'
+                                                              : 'text-indigo-600'
+                                                    "
+                                                    [svgIcon]="
+                                                        syncingStorefrontOfferId === trackByOfferId(0, item)
+                                                            ? 'feather:refresh-cw'
+                                                            : isOfferSyncedToStorefront(item, 'tiktok')
+                                                              ? 'feather:check-circle'
+                                                              : 'feather:upload-cloud'
+                                                    "
+                                                ></mat-icon>
+                                            </button>
                                             <button
                                                 type="button"
                                                 mat-icon-button
