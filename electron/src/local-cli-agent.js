@@ -856,6 +856,9 @@ async function runLocalCliAgent(event, payload = {}) {
                 // Nếu resume phiên cũ lỗi -> tự khởi tạo phiên mới 1 lần
                 if (!res.success && !res.aborted && curResumeId) {
                     sessionMap.delete(conversationKey);
+                    if (event.sender && !event.sender.isDestroyed()) {
+                        event.sender.send('ai-agent:cli-stream', { requestId, type: 'reset' });
+                    }
                     res = await spawnSingleCliRun({
                         engine: eng,
                         binaryPath,
@@ -882,6 +885,9 @@ async function runLocalCliAgent(event, payload = {}) {
                 if (!isModelOverloadOrInvalid || mIdx === modelAttempts.length - 1) {
                     break;
                 }
+                if (event.sender && !event.sender.isDestroyed()) {
+                    event.sender.send('ai-agent:cli-stream', { requestId, type: 'reset' });
+                }
                 appendCliLog(`RETRY_MODEL req=${requestId} eng=${eng} failedModel=${attemptModel} nextModel=${modelAttempts[mIdx + 1]} err=${errText.slice(0, 180)}`);
             }
 
@@ -891,6 +897,9 @@ async function runLocalCliAgent(event, payload = {}) {
             }
             if (!res || !res.retriableFallback || i === engineOrder.length - 1) {
                 break;
+            }
+            if (event.sender && !event.sender.isDestroyed()) {
+                event.sender.send('ai-agent:cli-stream', { requestId, type: 'reset' });
             }
             console.warn(`[Local CLI Agent] ${eng} lỗi (${res.error}), tự động chuyển sang ${engineOrder[i + 1]}...`);
             appendCliLog(`FALLBACK_ENGINE req=${requestId} from=${eng} to=${engineOrder[i + 1]} err=${String(res.error || '').slice(0, 180)}`);
