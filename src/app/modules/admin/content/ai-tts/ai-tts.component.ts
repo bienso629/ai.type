@@ -119,7 +119,8 @@ export class Voice2videoComponent implements OnInit, OnDestroy, AfterViewInit {
     videoFormat: string = 'video'; // Biến lưu định dạng tác phẩm
     aspectRatio: string = '16:9'; // [MỚI] Tỉ lệ khung hình
     resolution: string = '720p'; // [MỚI] Độ phân giải video mục tiêu (480p | 720p | 1080p | 4k)
-    maxDuration: number = 0; // [MỚI] Thời lượng mặc định của mỗi cảnh (0 = Tự do, 1..30s)
+    minDuration: number = 0; // Thời lượng tối thiểu của mỗi cảnh (0 = Không giới hạn dưới, 1..30s)
+    maxDuration: number = 0; // Thời lượng tối đa của mỗi cảnh (0 = Tự do, 1..30s)
     attachedVideoFiles: { file: File; base64: string; mimeType: string }[] = [];
 
     // [MỚI] Lưu lại params để dùng cho tính năng "Làm mới" (Reload)
@@ -1192,6 +1193,7 @@ export class Voice2videoComponent implements OnInit, OnDestroy, AfterViewInit {
             videoFormat: this.videoFormat,
             aspectRatio: this.aspectRatio,
             resolution: this.resolution,
+            minDuration: this.minDuration,
             maxDuration: this.maxDuration,
             clips: this.audioList.map((clip) => ({
                 id: clip.id,
@@ -1214,6 +1216,7 @@ export class Voice2videoComponent implements OnInit, OnDestroy, AfterViewInit {
         if (this.videoProject) {
             this.videoProject.aspectRatio = this.aspectRatio || '16:9';
             this.videoProject.resolution = this.resolution || '720p';
+            this.videoProject.minDuration = this.minDuration;
             this.videoProject.maxDuration = this.maxDuration;
         }
 
@@ -1230,6 +1233,7 @@ export class Voice2videoComponent implements OnInit, OnDestroy, AfterViewInit {
                       {
                           aspectRatio: this.aspectRatio || '16:9',
                           resolution: this.resolution || '720p',
+                          minDuration: this.minDuration,
                           maxDuration: this.maxDuration,
                       },
                   )
@@ -1274,11 +1278,21 @@ export class Voice2videoComponent implements OnInit, OnDestroy, AfterViewInit {
                     this.resolution = parsed.resolution;
                 }
 
+                if (parsed.minDuration !== undefined) {
+                    const parsedMin = Number(parsed.minDuration);
+                    this.minDuration = Number.isFinite(parsedMin)
+                        ? Math.max(0, Math.min(30, Math.round(parsedMin)))
+                        : 0;
+                }
+
                 if (parsed.maxDuration !== undefined) {
                     const parsedDur = Number(parsed.maxDuration);
                     this.maxDuration = Number.isFinite(parsedDur)
                         ? Math.max(0, Math.min(30, Math.round(parsedDur)))
                         : 0;
+                }
+                if (this.maxDuration > 0 && this.minDuration > this.maxDuration) {
+                    this.minDuration = this.maxDuration;
                 }
 
                 const clips = parsed.clips || [];
@@ -1696,6 +1710,7 @@ export class Voice2videoComponent implements OnInit, OnDestroy, AfterViewInit {
                 videoFormat: this.videoFormat,
                 aspectRatio: this.aspectRatio,
                 resolution: this.resolution,
+                minDuration: this.minDuration,
                 maxDuration: this.maxDuration,
                 hasVideoProject: !!this.videoProject,
                 isAnalyzing: this.isAnalyzing,
@@ -1710,10 +1725,17 @@ export class Voice2videoComponent implements OnInit, OnDestroy, AfterViewInit {
                 if (result.resolution) {
                     this.resolution = result.resolution;
                 }
+                const parsedMin = Number(result.minDuration);
+                this.minDuration = Number.isFinite(parsedMin)
+                    ? Math.max(0, Math.min(30, Math.round(parsedMin)))
+                    : 0;
                 const parsedDur = Number(result.maxDuration);
                 this.maxDuration = Number.isFinite(parsedDur)
                     ? Math.max(0, Math.min(30, Math.round(parsedDur)))
                     : 0;
+                if (this.maxDuration > 0 && this.minDuration > this.maxDuration) {
+                    this.minDuration = this.maxDuration;
+                }
 
                 if (
                     result.attachedVideoFiles &&
@@ -2446,39 +2468,74 @@ export class Voice2videoComponent implements OnInit, OnDestroy, AfterViewInit {
         let storyboardTaskRule = '';
         let sceneDurationDirective = '';
 
+        const effectiveMinDur =
+            this.minDuration > 0 && this.maxDuration > 0
+                ? Math.min(this.minDuration, this.maxDuration)
+                : this.minDuration;
+        const effectiveMaxDur = this.maxDuration;
+        const hasDurationRange = effectiveMinDur > 0 || effectiveMaxDur > 0;
+        const defaultEstHint =
+            effectiveMinDur > 0 && effectiveMaxDur > 0
+                ? `${effectiveMinDur}s-${effectiveMaxDur}s`
+                : effectiveMinDur > 0
+                  ? `tối thiểu ${effectiveMinDur}s`
+                  : effectiveMaxDur > 0
+                    ? `tối đa ${effectiveMaxDur}s`
+                    : '3s-5s';
+
         if (isStrictSceneMapping) {
             storyboardTaskRule = `3. CHUYỂN THỂ ĐÚNG TỪNG PHÂN CẢNH KỊCH BẢN (STRICT 1:1 SCENE MAPPING - BẮT BUỘC): Kịch bản đầu vào đã được chia sẵn thành đúng ${allClips.length} phân cảnh hoặc người dùng yêu cầu bám sát từng phân cảnh. BẮT BUỘC mảng "scenes" trả về PHẢI CÓ ĐÚNG CHÍNH XÁC ${allClips.length} PHÂN CẢNH theo đúng thứ tự từ 1 đến ${allClips.length}. Mỗi scene thứ i chỉ chứa đúng 1 ID đầu vào tương ứng ("subtitleIds": ["<id_thứ_i>"]). TUYỆT ĐỐI CẤM tự bịa/chèn thêm bất kỳ cảnh phụ không lời nào ("subtitleIds": []), CẤM tách 1 ID thành nhiều scene và CẤM gộp nhiều ID vào 1 scene!`;
-            sceneDurationDirective = `- ⏱️ THỜI LƯỢNG CẢNH (estimatedDuration): BẮT BUỘC điền cho mọi scene. Nếu dòng đầu vào đã có SCRIPT_DURATION hoặc mốc thời gian (ví dụ 0:00 - 0:03 = 3s, 0:06 - 0:10 = 4s) hoặc AUDIO duration, BẮT BUỘC đặt "estimatedDuration" bằng ĐÚNG số giây đó. Nếu không có, ước lượng hợp lý từ 3s-5s. TUYỆT ĐỐI KHÔNG tự tạo thêm scene rỗng ("subtitleIds": [])!`;
+            sceneDurationDirective = `- ⏱️ THỜI LƯỢNG CẢNH (estimatedDuration): BẮT BUỘC điền cho mọi scene. Nếu dòng đầu vào đã có SCRIPT_DURATION hoặc mốc thời gian (ví dụ 0:00 - 0:03 = 3s, 0:06 - 0:10 = 4s) hoặc AUDIO duration, BẮT BUỘC đặt "estimatedDuration" bằng ĐÚNG số giây đó. Nếu không có, ước lượng hợp lý trong khoảng ${defaultEstHint}. TUYỆT ĐỐI KHÔNG tự tạo thêm scene rỗng ("subtitleIds": [])!`;
         } else if (allowExtraCutawayScenes) {
             const targetCountNote =
                 requestedSceneCount !== null && requestedSceneCount > 0
                     ? ` Đảm bảo tổng số lượng phần tử trong "scenes" khớp yêu cầu (${requestedSceneCount} phân cảnh).`
                     : '';
             storyboardTaskRule = `3. CHIA PHÂN CẢNH VÀ TẠO BỐI CẢNH (STORYBOARD/SHOT LIST): Thiết kế các cảnh quay sinh động từ kịch bản.${targetCountNote} Với những đoạn AUDIO quá dài (>8s) hoặc khi người dùng yêu cầu thêm cảnh phụ, bạn có thể chèn thêm cảnh hành động minh họa ("subtitleIds": []) tiếp nối để tránh khung hình bị tĩnh quá lâu.`;
-            sceneDurationDirective = `- ⏱️ THỜI LƯỢNG CẢNH (estimatedDuration): BẮT BUỘC điền cho mọi scene (từ 2s-5s mỗi cảnh quay). Nếu 1 câu thoại có AUDIO dài (>8s), bạn có thể tạo 1 scene 4s-5s gắn ID đó rồi bổ sung scene minh họa tiếp nối để lấp phần thời gian còn lại.`;
+            sceneDurationDirective = `- ⏱️ THỜI LƯỢNG CẢNH (estimatedDuration): BẮT BUỘC điền cho mọi scene (ưu tiên nằm trong khoảng ${defaultEstHint} mỗi cảnh quay). Nếu 1 câu thoại có AUDIO dài hơn giới hạn tối đa, có thể chia tiếp nối hợp lý để khớp tổng thời gian.`;
         } else {
             const targetCountNote =
                 requestedSceneCount !== null && requestedSceneCount > 0
                     ? ` Tổng số scene trả về phải đúng ${requestedSceneCount} phân cảnh.`
                     : '';
             storyboardTaskRule = `3. CHIA PHÂN CẢNH VÀ TẠO BỐI CẢNH (STORYBOARD/SHOT LIST): Thiết kế phân cảnh bám sát danh sách ID đầu vào.${targetCountNote} Mỗi scene PHẢI gắn với ít nhất 1 ID trong "subtitleIds". TUYỆT ĐỐI KHÔNG tự ý bịa thêm các scene rỗng không lời ("subtitleIds": []) gây lệch bố cục kịch bản của người dùng!`;
-            sceneDurationDirective = `- ⏱️ THỜI LƯỢNG CẢNH (estimatedDuration): BẮT BUỘC điền cho mọi scene. Ưu tiên khớp đúng SCRIPT_DURATION hoặc AUDIO duration của ID gắn với scene đó (nếu chưa có thì ước lượng 3s-5s). KHÔNG tự ý chèn thêm scene rỗng ("subtitleIds": []).`;
+            sceneDurationDirective = `- ⏱️ THỜI LƯỢNG CẢNH (estimatedDuration): BẮT BUỘC điền cho mọi scene. Ưu tiên khớp đúng SCRIPT_DURATION hoặc tổng AUDIO duration của các ID gắn với scene đó (trong khoảng ${defaultEstHint}). KHÔNG tự ý chèn thêm scene rỗng ("subtitleIds": []).`;
         }
 
         if (isVideo) {
             // LUẬT KHẮT KHE CHO VIDEO (Để AI render không bị lỗi)
-            if (this.maxDuration > 0 || totalSecs > 0) {
+            if (hasDurationRange || totalSecs > 0) {
                 timeConstraintPrompt = `Tôi có kịch bản gồm ${allClips.length} mục với TỔNG THỜI LƯỢNG MỤC TIÊU: ${durationString} (${totalSecs}s).`;
             } else {
                 timeConstraintPrompt = `Tôi có kịch bản gồm ${allClips.length} mục chi tiết.`;
             }
 
-            if (this.maxDuration > 0) {
+            if (effectiveMinDur > 0 && effectiveMaxDur > 0) {
+                const rangeText =
+                    effectiveMinDur === effectiveMaxDur
+                        ? `đúng khoảng ${effectiveMinDur} GIÂY`
+                        : `từ ${effectiveMinDur} GIÂY đến ${effectiveMaxDur} GIÂY`;
+                const minMergeInstruction = isStrictSceneMapping
+                    ? ''
+                    : `\n            - 🔗 GỘP THOẠI NGẮN ĐỂ ĐẠT TỐI THIỂU (${effectiveMinDur}s): Nếu một đoạn thoại có thời lượng ngắn hơn ${effectiveMinDur} giây, BẮT BUỘC chủ động gộp nhiều ID liền kề có cùng bối cảnh/mạch cảm xúc vào chung 1 scene sao cho tổng thời lượng mỗi scene đạt TỐI THIỂU ${effectiveMinDur} giây và KHÔNG VƯỢT QUÁ ${effectiveMaxDur} giây (tránh sinh ra các cảnh vụn 2s-3s).`;
                 maxDurationRule = `
-            - GIỚI HẠN THỜI GIAN: Tối đa ${this.maxDuration} GIÂY cho mỗi Phân cảnh.
-            - ⚠️ NGOẠI LỆ BẮT BUỘC: Nếu bản thân MỘT đoạn thoại (1 ID) đã có thời lượng dài hơn ${this.maxDuration} giây, BẠN PHẢI xếp ID đó đứng một mình trong một scene. VÀ BẮT BUỘC trong nội dung "prompt" của scene đó, bạn phải chủ động chia thành nhiều câu prompt nhỏ (mỗi prompt đại diện cho tối đa ${this.maxDuration}s, kết hợp thay đổi góc máy để sinh động) để người dùng có thể tạo nhiều video nối tiếp. 
-              (Ví dụ: "Prompt 1 (${this.maxDuration}s): Góc máy rộng... \\nPrompt 2 (6s): Góc máy cận cảnh..."). 
+            - GIỚI HẠN THỜI LƯỢNG MỖI PHÂN CẢNH (MIN - MAX): ${rangeText} cho mỗi Phân cảnh (tối thiểu ${effectiveMinDur}s, tối đa ${effectiveMaxDur}s).${minMergeInstruction}
+            - ⚠️ NGOẠI LỆ KHI 1 ID VƯỢT TRẦN ${effectiveMaxDur}s: Nếu bản thân MỘT đoạn thoại (1 ID) đã có thời lượng dài hơn ${effectiveMaxDur} giây, BẠN PHẢI xếp ID đó đứng một mình trong một scene. VÀ BẮT BUỘC trong nội dung "prompt" của scene đó, bạn phải chủ động chia đều thành nhiều câu prompt nhỏ (mỗi prompt nằm trong khoảng ${effectiveMinDur}s-${effectiveMaxDur}s, tránh đoạn cuối bị ngắn dưới ${effectiveMinDur}s, kết hợp thay đổi góc máy để sinh động).
+              (Ví dụ: "Prompt 1 (${effectiveMaxDur}s): Góc máy rộng... \\nPrompt 2 (${Math.max(effectiveMinDur, Math.min(effectiveMaxDur, 8))}s): Góc máy cận cảnh...").
             TUYỆT ĐỐI KHÔNG ĐƯỢC TỰ Ý CHIA CẮT một ID ra làm nhiều scene riêng biệt trong JSON.`;
+            } else if (effectiveMaxDur > 0) {
+                maxDurationRule = `
+            - GIỚI HẠN THỜI GIAN: Tối đa ${effectiveMaxDur} GIÂY cho mỗi Phân cảnh.
+            - ⚠️ NGOẠI LỆ BẮT BUỘC: Nếu bản thân MỘT đoạn thoại (1 ID) đã có thời lượng dài hơn ${effectiveMaxDur} giây, BẠN PHẢI xếp ID đó đứng một mình trong một scene. VÀ BẮT BUỘC trong nội dung "prompt" của scene đó, bạn phải chủ động chia thành nhiều câu prompt nhỏ (mỗi prompt đại diện cho tối đa ${effectiveMaxDur}s, kết hợp thay đổi góc máy để sinh động) để người dùng có thể tạo nhiều video nối tiếp. 
+              (Ví dụ: "Prompt 1 (${effectiveMaxDur}s): Góc máy rộng... \\nPrompt 2 (6s): Góc máy cận cảnh..."). 
+            TUYỆT ĐỐI KHÔNG ĐƯỢC TỰ Ý CHIA CẮT một ID ra làm nhiều scene riêng biệt trong JSON.`;
+            } else if (effectiveMinDur > 0) {
+                const minMergeInstruction = isStrictSceneMapping
+                    ? ''
+                    : `\n            - 🔗 GỘP THOẠI NGẮN: Chủ động gộp các ID thoại ngắn liền kề (cùng bối cảnh/mạch cảm xúc) vào chung 1 scene sao cho tổng thời lượng mỗi phân cảnh đạt TỐI THIỂU ${effectiveMinDur} giây.`;
+                maxDurationRule = `
+            - GIỚI HẠN TỐI THIỂU: Tối thiểu ${effectiveMinDur} GIÂY cho mỗi Phân cảnh.${minMergeInstruction}
+            - BẢO TOÀN SỐ LƯỢNG ID: Toàn bộ 100% ID đầu vào phải xuất hiện đúng 1 lần trong JSON trả về. Ghi rõ "estimatedDuration" (>= ${effectiveMinDur}s) cho mỗi scene.`;
             } else if (isStrictSceneMapping) {
                 maxDurationRule = `
             - ÁNH XẠ PHÂN CẢNH 1-1 TUYỆT ĐỐI:
@@ -2762,6 +2819,9 @@ export class Voice2videoComponent implements OnInit, OnDestroy, AfterViewInit {
                     };
                 });
 
+                const minVideoLength = effectiveMinDur;
+                const maxVideoLength = effectiveMaxDur;
+
                 if (explicitSceneScriptDuration > 0) {
                     // Nếu kịch bản gốc đã ghi rõ mốc thời gian (VD: 0:00 - 0:03 => 3s), ưu tiên tôn trọng tuyệt đối
                     // nhưng không cắt ngắn hơn thời lượng file Audio thực tế (nếu đã tạo giọng đọc).
@@ -2770,7 +2830,7 @@ export class Voice2videoComponent implements OnInit, OnDestroy, AfterViewInit {
                         : explicitSceneScriptDuration;
                 } else if (
                     isVideo &&
-                    this.maxDuration === 0 &&
+                    maxVideoLength === 0 &&
                     scene.estimatedDuration
                 ) {
                     exactSceneDuration = hasAnyAudio
@@ -2780,21 +2840,32 @@ export class Voice2videoComponent implements OnInit, OnDestroy, AfterViewInit {
                     // Cố định exactSceneDuration = tổng thời lượng các audio của scene này
                     // Không lấy estimatedDuration từ AI để đảm bảo khớp tổng thời gian
                 } else if (!hasAnyAudio) {
-                    // maxDuration là GIỚI HẠN TỐI ĐA mỗi cảnh, không phải thời lượng mặc định: không tự kéo cảnh lên 30s
-                    exactSceneDuration =
+                    // Kẹp thời lượng ước tính vào khoảng [minVideoLength, maxVideoLength] người dùng chọn
+                    const fallbackDur = minVideoLength > 0 ? minVideoLength : 5;
+                    let candidateDur =
                         scene.estimatedDuration && scene.estimatedDuration > 0
-                            ? this.maxDuration > 0
-                                ? Math.min(scene.estimatedDuration, this.maxDuration)
-                                : scene.estimatedDuration
-                            : this.maxDuration > 0
-                              ? Math.min(5, this.maxDuration)
-                              : 5;
+                            ? scene.estimatedDuration
+                            : fallbackDur;
+                    if (minVideoLength > 0) {
+                        candidateDur = Math.max(candidateDur, minVideoLength);
+                    }
+                    if (maxVideoLength > 0) {
+                        candidateDur = Math.min(candidateDur, maxVideoLength);
+                    }
+                    exactSceneDuration = candidateDur;
                 }
 
                 let roundedDuration =
                     Math.round(exactSceneDuration * 10) / 10;
                 if (isVideo && roundedDuration <= 0) {
-                    roundedDuration = this.maxDuration > 0 ? Math.min(5, this.maxDuration) : 5;
+                    const baseDur = minVideoLength > 0 ? minVideoLength : 5;
+                    roundedDuration =
+                        maxVideoLength > 0
+                            ? Math.min(baseDur, maxVideoLength)
+                            : baseDur;
+                }
+                if (isVideo && minVideoLength > 0 && roundedDuration < minVideoLength) {
+                    roundedDuration = minVideoLength;
                 }
 
                 // KHÔNG TỰ ĐỘNG DÁN MASTER PROMPT VÀO ĐÂY vì ở VideoTimelineDialogComponent (khi bấm Copy) đã có logic tự dán masterPrompt rồi!
@@ -2857,7 +2928,6 @@ export class Voice2videoComponent implements OnInit, OnDestroy, AfterViewInit {
                 const characters = aiResponse.characters || [];
 
                 let videos = [];
-                const maxVideoLength = this.maxDuration;
 
                 // Cố gắng tách các "Prompt 1 (5s):", "Prompt 2:" ra nếu AI có sinh ra
                 let individualPrompts: string[] = [];
@@ -2905,16 +2975,40 @@ export class Voice2videoComponent implements OnInit, OnDestroy, AfterViewInit {
                     roundedDuration > maxVideoLength
                 ) {
                     const parts = Math.ceil(roundedDuration / maxVideoLength);
+                    // Kiểm tra phần dư cuối cùng khi cắt theo maxVideoLength: nếu nhỏ hơn minVideoLength thì chia đều các phần để không bị đoạn lẻ quá ngắn
+                    const naiveLastPart =
+                        Math.round(
+                            (roundedDuration - (parts - 1) * maxVideoLength) * 10,
+                        ) / 10;
+                    const useBalancedSplit =
+                        minVideoLength > 0 && naiveLastPart < minVideoLength;
+                    const balancedUnit =
+                        Math.round((roundedDuration / parts) * 10) / 10;
 
                     for (let i = 0; i < parts; i++) {
-                        let partDuration = maxVideoLength;
+                        let partDuration = useBalancedSplit
+                            ? balancedUnit
+                            : maxVideoLength;
                         if (i === parts - 1) {
+                            const usedSoFar =
+                                (parts - 1) *
+                                (useBalancedSplit
+                                    ? balancedUnit
+                                    : maxVideoLength);
                             partDuration =
-                                Math.round(
-                                    (roundedDuration - i * maxVideoLength) * 10,
-                                ) / 10;
-                            if (partDuration <= 0)
-                                partDuration = maxVideoLength;
+                                Math.round((roundedDuration - usedSoFar) * 10) /
+                                10;
+                            if (partDuration <= 0) {
+                                partDuration = useBalancedSplit
+                                    ? balancedUnit
+                                    : maxVideoLength;
+                            }
+                        }
+                        if (minVideoLength > 0 && partDuration < minVideoLength) {
+                            partDuration = Math.min(minVideoLength, maxVideoLength);
+                        }
+                        if (partDuration > maxVideoLength) {
+                            partDuration = maxVideoLength;
                         }
 
                         let basePrompt = finalScenePrompt;
@@ -2942,10 +3036,16 @@ export class Voice2videoComponent implements OnInit, OnDestroy, AfterViewInit {
                     individualPrompts.length > 1
                 ) {
                     for (let i = 0; i < individualPrompts.length; i++) {
-                        let partDuration = individualDurations[i] || 5; // Mặc định 5s nếu AI không ghi rõ
-                        // GIỚI HẠN CỨNG: Không để clip nào quá 10s dù AI có ảo giác ghi số lớn
-                        if (partDuration > 10) {
-                            partDuration = 10;
+                        let partDuration =
+                            individualDurations[i] ||
+                            (minVideoLength > 0 ? minVideoLength : 5);
+                        if (minVideoLength > 0 && partDuration < minVideoLength) {
+                            partDuration = minVideoLength;
+                        }
+                        // GIỚI HẠN CỨNG: Không để clip tự do quá 10s trừ khi người dùng đặt minVideoLength lớn hơn
+                        const autoCap = Math.max(10, minVideoLength);
+                        if (partDuration > autoCap) {
+                            partDuration = autoCap;
                         }
                         videos.push({
                             id: i + 1,
@@ -2961,7 +3061,11 @@ export class Voice2videoComponent implements OnInit, OnDestroy, AfterViewInit {
 
                     if (isVideo && maxVideoLength === 0) {
                         let partDuration =
-                            roundedDuration > 0 ? roundedDuration : 5;
+                            roundedDuration > 0
+                                ? roundedDuration
+                                : minVideoLength > 0
+                                  ? minVideoLength
+                                  : 5;
                         // Chỉ tìm (5s) hoặc (6.5s) có hậu tố s/S rõ ràng khi kịch bản gốc không khai báo sẵn thời lượng
                         if (explicitSceneScriptDuration <= 0) {
                             const timeMatch =
@@ -2971,8 +3075,12 @@ export class Voice2videoComponent implements OnInit, OnDestroy, AfterViewInit {
                             }
                         }
 
-                        // Giới hạn phần cứng API (không quá 10s/scene đơn lẻ để tránh lỗi khi render)
-                        if (partDuration > 10) partDuration = 10;
+                        if (minVideoLength > 0 && partDuration < minVideoLength) {
+                            partDuration = minVideoLength;
+                        }
+                        // Giới hạn phần cứng API (không quá 10s/scene đơn lẻ trừ khi người dùng đặt minVideoLength lớn hơn)
+                        const autoCap = Math.max(10, minVideoLength);
+                        if (partDuration > autoCap) partDuration = autoCap;
 
                         videos.push({
                             id: 1,
@@ -3019,6 +3127,7 @@ export class Voice2videoComponent implements OnInit, OnDestroy, AfterViewInit {
                 scenes: finalScenes,
                 aspectRatio: this.aspectRatio, // Lưu tỉ lệ khung hình để render sau này
                 resolution: this.resolution || '720p',
+                minDuration: this.minDuration,
                 maxDuration: this.maxDuration,
             };
 
@@ -3089,6 +3198,10 @@ export class Voice2videoComponent implements OnInit, OnDestroy, AfterViewInit {
         data['username'] = navOwner; // Đảm bảo có username trong data
         data.aspectRatio = this.aspectRatio || data.aspectRatio || '16:9';
         data.resolution = this.resolution || data.resolution || '720p';
+        data.minDuration =
+            this.minDuration !== undefined
+                ? this.minDuration
+                : data.minDuration || 0;
         data.maxDuration =
             this.maxDuration !== undefined
                 ? this.maxDuration
@@ -3509,6 +3622,7 @@ export class Voice2videoComponent implements OnInit, OnDestroy, AfterViewInit {
             videoFormat: this.videoFormat,
             aspectRatio: this.aspectRatio,
             resolution: this.resolution,
+            minDuration: this.minDuration,
             maxDuration: this.maxDuration,
             videoProject: null,
             clips: [],
@@ -3672,11 +3786,20 @@ export class Voice2videoComponent implements OnInit, OnDestroy, AfterViewInit {
                     this.aspectRatio = data.aspectRatio;
                 if (data.resolution !== undefined)
                     this.resolution = data.resolution;
+                if (data.minDuration !== undefined) {
+                    const importedMin = Number(data.minDuration);
+                    this.minDuration = Number.isFinite(importedMin)
+                        ? Math.max(0, Math.min(30, Math.round(importedMin)))
+                        : 0;
+                }
                 if (data.maxDuration !== undefined) {
                     const importedDur = Number(data.maxDuration);
                     this.maxDuration = Number.isFinite(importedDur)
                         ? Math.max(0, Math.min(30, Math.round(importedDur)))
                         : 0;
+                }
+                if (this.maxDuration > 0 && this.minDuration > this.maxDuration) {
+                    this.minDuration = this.maxDuration;
                 }
 
                 if (data.videoProject) {

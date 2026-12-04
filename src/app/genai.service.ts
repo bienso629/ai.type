@@ -2890,6 +2890,11 @@ export class GenaiService {
                     if (ev.conversationId) {
                         conversationId = ev.conversationId;
                     }
+                    if (ev.type === 'reset') {
+                        replyText = '';
+                        localTTSQueue.buffer = '';
+                        return;
+                    }
                     if (ev.type === 'delta' && ev.content) {
                         if (ev.content.includes('waiting for background') || ev.content.includes('waiting for subagent')) {
                             return;
@@ -2975,13 +2980,13 @@ export class GenaiService {
             if (cliRes.conversationId) {
                 conversationId = cliRes.conversationId;
             }
-            if (!replyText && typeof cliRes.result === 'string' && cliRes.result) {
+            // Luôn ưu tiên cliRes.result từ lượt chạy thành công cuối cùng (tránh dính delta rác từ lượt retry bị ngắt giữa chừng)
+            if (typeof cliRes.result === 'string' && cliRes.result.trim().length > 0) {
+                const hadStreamed = !!replyText;
                 replyText = cliRes.result;
-                if ((params.config as any)?.onStream) {
+                if (!hadStreamed && (params.config as any)?.onStream) {
                     (params.config as any).onStream(replyText, true);
                 }
-            } else if (typeof cliRes.result === 'string' && cliRes.result.length > replyText.length) {
-                replyText = cliRes.result;
             }
 
             localTTSQueue.play(true);
