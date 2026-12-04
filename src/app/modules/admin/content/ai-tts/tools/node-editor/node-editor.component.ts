@@ -5445,9 +5445,9 @@ export class NodeEditorComponent
         });
     }
 
-    private safeUrlCache: { [url: string]: SafeUrl | string } = {};
+    private safeUrlCache: { [url: string]: string } = {};
     private safeAudioUrlCache: { [url: string]: SafeUrl | string } = {};
-    private safeVideoUrlCache: { [url: string]: SafeUrl | string } = {};
+    private safeVideoUrlCache: { [url: string]: string } = {};
 
     private _isInvalidPlaceholderUrl(url: string | null | undefined): boolean {
         if (!url || typeof url !== 'string') return true;
@@ -5457,7 +5457,7 @@ export class NodeEditorComponent
         return false;
     }
 
-    getSafeUrl(url: string | null): SafeUrl | string | null {
+    getSafeUrl(url: string | null): string | null {
         if (this._isInvalidPlaceholderUrl(url)) return null;
         const raw = url!.trim();
         if (
@@ -5466,10 +5466,7 @@ export class NodeEditorComponent
             raw.startsWith('blob:') ||
             raw.startsWith('data:')
         ) {
-            if (this.safeUrlCache[raw]) return this.safeUrlCache[raw];
-            const safe = this.sanitizer.bypassSecurityTrustUrl(raw);
-            this.safeUrlCache[raw] = safe;
-            return safe;
+            return raw;
         }
 
         let cleanUrl = raw.replace(/^unsafe:/, '');
@@ -5480,10 +5477,8 @@ export class NodeEditorComponent
             } else if (cleanUrl.startsWith('/')) {
                 cleanUrl = Capacitor.convertFileSrc('file://' + cleanUrl);
             }
-            if (this.safeUrlCache[cleanUrl]) return this.safeUrlCache[cleanUrl];
-            const safe = this.sanitizer.bypassSecurityTrustUrl(cleanUrl);
-            this.safeUrlCache[cleanUrl] = safe;
-            return safe;
+            this.safeUrlCache[raw] = cleanUrl;
+            return cleanUrl;
         }
 
         if (cleanUrl.startsWith('file://')) {
@@ -5502,12 +5497,11 @@ export class NodeEditorComponent
 
         if (this.safeUrlCache[cleanUrl]) return this.safeUrlCache[cleanUrl];
 
-        const safeUrl = this.sanitizer.bypassSecurityTrustUrl(cleanUrl);
-        this.safeUrlCache[cleanUrl] = safeUrl;
-        return safeUrl;
+        this.safeUrlCache[cleanUrl] = cleanUrl;
+        return cleanUrl;
     }
 
-    getSafeVideoUrl(url: string | null): SafeUrl | string | null {
+    getSafeVideoUrl(url: string | null): string | null {
         if (this._isInvalidPlaceholderUrl(url)) return null;
         const raw = url!.trim();
         if (
@@ -5516,10 +5510,7 @@ export class NodeEditorComponent
             raw.startsWith('blob:') ||
             raw.startsWith('data:')
         ) {
-            if (this.safeVideoUrlCache[raw]) return this.safeVideoUrlCache[raw];
-            const safe = this.sanitizer.bypassSecurityTrustUrl(raw);
-            this.safeVideoUrlCache[raw] = safe;
-            return safe;
+            return raw;
         }
 
         let cleanUrl = raw.replace(/^unsafe:/, '');
@@ -5538,10 +5529,8 @@ export class NodeEditorComponent
                 if (!capPath.startsWith('/')) capPath = '/' + capPath;
                 cleanUrl = Capacitor.convertFileSrc('file://' + capPath);
             }
-            if (this.safeVideoUrlCache[cleanUrl]) return this.safeVideoUrlCache[cleanUrl];
-            const safe = this.sanitizer.bypassSecurityTrustUrl(cleanUrl);
-            this.safeVideoUrlCache[cleanUrl] = safe;
-            return safe;
+            this.safeVideoUrlCache[raw] = cleanUrl;
+            return cleanUrl;
         }
 
         let targetPath = '';
@@ -5567,13 +5556,38 @@ export class NodeEditorComponent
             targetPath = '/' + targetPath;
         }
 
+        // Tách suffix ?v=... / ?_t=... hoặc #t=... hợp lệ ở cuối (nếu có) trước khi mã hóa đường dẫn tệp
+        let suffix = '';
+        const hashMatch = targetPath.match(/(#t=[\d.,]+)$/i);
+        if (hashMatch) {
+            suffix = hashMatch[1] + suffix;
+            targetPath = targetPath.slice(0, -hashMatch[1].length);
+        }
+        const queryMatch = targetPath.match(/(\?(?:v|_t)=\d+)$/i);
+        if (queryMatch) {
+            suffix = queryMatch[1] + suffix;
+            targetPath = targetPath.slice(0, -queryMatch[1].length);
+        }
+
+        const normalizedPath = targetPath.replace(/\\/g, '/').replace(/^\/+/, '');
+        const encodedPath = normalizedPath
+            .split('/')
+            .map((seg, idx) => {
+                if (idx === 0 && /^[a-zA-Z]:$/.test(seg)) return seg;
+                let decoded = seg;
+                try {
+                    decoded = decodeURIComponent(seg);
+                } catch {}
+                return encodeURIComponent(decoded);
+            })
+            .join('/');
+
         // Dùng media:/// protocol để Electron stream byte-range (HTTP 206) cho thẻ <video>
-        const mediaUrl = `media:///${targetPath.replace(/^[\/\\]+/, '')}`;
+        const mediaUrl = `media:///${encodedPath}${suffix}`;
         if (this.safeVideoUrlCache[mediaUrl]) return this.safeVideoUrlCache[mediaUrl];
 
-        const safeUrl = this.sanitizer.bypassSecurityTrustUrl(mediaUrl);
-        this.safeVideoUrlCache[mediaUrl] = safeUrl;
-        return safeUrl;
+        this.safeVideoUrlCache[mediaUrl] = mediaUrl;
+        return mediaUrl;
     }
 
     playVideo(videoEl: HTMLVideoElement, event?: Event) {
@@ -6447,15 +6461,19 @@ export class NodeEditorComponent
                 node.data.isVideo = true;
 
                 if ((window as any).electron.extractLastFrame) {
-                    const thumbRes = await (
-                        window as any
-                    ).electron.extractLastFrame(filePath);
-                    if (thumbRes && thumbRes.success) {
-                        if (thumbRes.path) {
-                            node.data.imageUrl = `file://${thumbRes.path.replace(/\\/g, '/')}`;
-                        } else if (thumbRes.base64) {
-                            node.data.imageUrl = `data:image/jpeg;base64,${thumbRes.base64}`;
+                    try {
+                        const thumbRes = await (
+                            window as any
+                        ).electron.extractLastFrame(filePath);
+                        if (thumbRes && thumbRes.success) {
+                            if (thumbRes.path) {
+                                node.data.imageUrl = `file://${thumbRes.path.replace(/\\/g, '/')}`;
+                            } else if (thumbRes.base64) {
+                                node.data.imageUrl = `data:image/png;base64,${thumbRes.base64}`;
+                            }
                         }
+                    } catch (thumbErr) {
+                        console.warn('Không trích xuất được thumbnail khung cuối:', thumbErr);
                     }
                 }
 
