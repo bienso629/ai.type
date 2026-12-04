@@ -274,13 +274,13 @@
             <!-- Nút Đồng bộ sản phẩm Offer Shopee (hiển thị khi đang mở affiliate.shopee.vn) -->
             @if (isShopeeAffiliateTool) {
                 <button
-                    (click)="toggleSyncShopeeOffers()"
+                    (click)="toggleSyncShopeeOffers('multi_category')"
                     [title]="
                         shopeeSyncState.stopping
                             ? 'Bấm lần nữa để ép dừng đồng bộ ngay lập tức'
                             : shopeeSyncState.isSyncing
                               ? 'Dừng đồng bộ và lưu toàn bộ sản phẩm đã thu thập'
-                              : 'Đồng bộ tất cả sản phẩm Offer của Shopee vào database collection của tài khoản'
+                              : 'Tự động quét nhiều danh mục & bộ lọc trên Shopee Affiliate (vượt mốc 500 SP, cộng dồn không xóa cũ)'
                     "
                     [style.background]="
                         shopeeSyncState.stopping
@@ -327,7 +327,11 @@
                         shopeeSyncState.stopping
                             ? "Ép dừng ngay"
                             : shopeeSyncState.isSyncing
-                              ? "Dừng (T" +
+                              ? "Dừng (" +
+                                (shopeeSyncState.totalSlices && shopeeSyncState.totalSlices > 1
+                                    ? "DM " + shopeeSyncState.currentSliceIndex + "/" + shopeeSyncState.totalSlices + " · "
+                                    : "") +
+                                "T" +
                                 shopeeSyncState.currentPage +
                                 (shopeeSyncState.totalPages
                                     ? "/" + shopeeSyncState.totalPages
@@ -335,9 +339,35 @@
                                 " · " +
                                 shopeeSyncState.collectedCount +
                                 " SP)"
-                              : "Đồng bộ sản phẩm offer"
+                              : "Đồng bộ đa danh mục"
                     }}</span>
                 </button>
+
+                @if (!shopeeSyncState.isSyncing) {
+                    <button
+                        (click)="toggleSyncShopeeOffers('current_view')"
+                        title="Chỉ quét bộ lọc / từ khóa / danh mục đang mở trên trang này và cộng dồn vào kho"
+                        style="
+                            background: #334155;
+                            border: none;
+                            color: #fff;
+                            cursor: pointer;
+                            display: flex;
+                            align-items: center;
+                            justify-content: center;
+                            gap: 4px;
+                            padding: 4px 9px;
+                            border-radius: 5px;
+                            margin-right: 6px;
+                            font-size: 11.5px;
+                            font-weight: 600;
+                            white-space: nowrap;
+                            flex-shrink: 0;
+                        "
+                    >
+                        <span>Quét trang này</span>
+                    </button>
+                }
 
                 @if (shopeeSyncState.isSyncing) {
                     <button

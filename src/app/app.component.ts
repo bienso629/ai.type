@@ -410,8 +410,8 @@ export class AppComponent implements OnInit, OnDestroy, AfterViewInit {
         );
     }
 
-    // Bắt đầu hoặc dừng đồng bộ toàn bộ sản phẩm Shopee Offer vào database collection của tài khoản
-    toggleSyncShopeeOffers(): void {
+    // Bắt đầu hoặc dừng đồng bộ sản phẩm Shopee Offer vào database collection của tài khoản
+    toggleSyncShopeeOffers(mode: 'multi_category' | 'current_view' = 'multi_category'): void {
         const activeUser = this.user || this._userService.user;
         if (!this._userService.canAccessAffiliate(activeUser)) {
             this.toastr.warning('Chỉ tài khoản thuộc nhóm "nhóm-làm-affiliate" mới được phép sử dụng tính năng Affiliate.');
@@ -426,7 +426,7 @@ export class AppComponent implements OnInit, OnDestroy, AfterViewInit {
             this.toastr.warning('Vui lòng mở trang Shopee Affiliate trong Web Tools trước.');
             return;
         }
-        this._shopeeOffersService.syncAllFromWebview(webview);
+        this._shopeeOffersService.syncAllFromWebview(webview, { mode, keepExisting: true });
     }
 
     // Dừng ngay tiến trình đồng bộ đang lag/treo và khởi động lại từ trang 1

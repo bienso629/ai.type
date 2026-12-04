@@ -1,0 +1,601 @@
+import {
+    ChangeDetectionStrategy,
+    ChangeDetectorRef,
+    Component,
+    Inject,
+    OnDestroy,
+    OnInit,
+} from '@angular/core';
+import { MAT_DIALOG_DATA, MatDialogRef } from '@angular/material/dialog';
+import { BlogService } from 'app/_services/blog';
+import { GenaiService } from 'app/genai.service';
+import { ToastrService } from 'ngx-toastr';
+
+export interface GoogleImageSearchResult {
+    url: string;
+    thumbnail: string;
+    title: string;
+    displayLink: string;
+    width: number;
+    height: number;
+    contextLink?: string;
+}
+
+export interface GoogleImageSearchDialogData {
+    paragraphHtml: string;
+    paragraphText: string;
+    paragraphIndex: number;
+    searchAPIKey?: string[] | string;
+    onInsertImage: (payload: {
+        url: string;
+        title: string;
+        target: 'outline' | 'source';
+    }) => Promise<boolean>;
+}
+
+@Component({
+    selector: 'google-image-search-dialog',
+    standalone: false,
+    providers: [BlogService],
+    changeDetection: ChangeDetectionStrategy.OnPush,
+    template: `
+        <div
+            class="flex flex-col bg-card text-default rounded-lg overflow-hidden"
+            style="width: min(1060px, 92vw); height: min(86vh, 780px);"
+        >
+            <!-- Header -->
+            <div class="flex items-center justify-between gap-3 px-5 py-3.5 border-b bg-gray-50 dark:bg-gray-900/60 shrink-0">
+                <div class="min-w-0 flex-1">
+                    <div class="flex items-center gap-2">
+                        <mat-icon class="icon-size-5 text-primary" [svgIcon]="'feather:image'"></mat-icon>
+                        <h2 class="text-xl font-bold m-0 truncate">Tìm hình ảnh trên Google</h2>
+                        @if (insertedCount > 0) {
+                            <span class="px-2 py-0.5 text-sm font-semibold rounded-full bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300">
+                                Đã chèn {{ insertedCount }} ảnh
+                            </span>
+                        }
+                    </div>
+                    <div
+                        class="text-base text-secondary truncate mt-0.5"
+                        [title]="paragraphPreview"
+                    >
+                        Đoạn văn: {{ paragraphPreview }}
+                    </div>
+                </div>
+                <button
+                    type="button"
+                    mat-icon-button
+                    (click)="close()"
+                    matTooltip="Đóng"
+                >
+                    <mat-icon [svgIcon]="'feather:x'"></mat-icon>
+                </button>
+            </div>
+
+            <!-- Thanh tìm kiếm + gợi ý từ khóa -->
+            <div class="px-5 py-3 border-b flex flex-col gap-3 bg-card shrink-0">
+                <div class="flex flex-wrap items-center gap-2">
+                    <mat-form-field
+                        class="flex-1 min-w-[240px] fuse-mat-dense fuse-mat-emphasized-affix"
+                        [subscriptSizing]="'dynamic'"
+                    >
+                        <mat-icon
+                            class="icon-size-4"
+                            matPrefix
+                            [svgIcon]="'feather:search'"
+                        ></mat-icon>
+                        <input
+                            matInput
+                            type="text"
+                            [(ngModel)]="searchQuery"
+                            (keyup.enter)="runSearch(true)"
+                            placeholder="Nhập từ khóa tìm hình ảnh trên Google..."
+                        />
+                        @if (searchQuery) {
+                            <button
+                                type="button"
+                                mat-icon-button
+                                matSuffix
+                                (click)="searchQuery = ''"
+                                matTooltip="Xóa từ khóa"
+                            >
+                                <mat-icon class="icon-size-4" [svgIcon]="'feather:x'"></mat-icon>
+                            </button>
+                        }
+                    </mat-form-field>
+
+                    <button
+                        type="button"
+                        mat-flat-button
+                        [color]="'primary'"
+                        [disabled]="!searchQuery.trim() || isLoadingApi"
+                        (click)="runSearch(true)"
+                    >
+                        <mat-icon class="icon-size-4 !text-white" [svgIcon]="'feather:search'"></mat-icon>
+                        <span class="ml-1.5">Tìm ảnh</span>
+                    </button>
+
+                    <button
+                        type="button"
+                        mat-flat-button
+                        [color]="'accent'"
+                        [disabled]="isSuggestingKeywords"
+                        (click)="suggestKeywordsWithAI()"
+                        matTooltip="Nhờ AI rút trích lại các từ khóa tìm ảnh sắc nét từ đoạn văn"
+                    >
+                        <mat-icon
+                            class="icon-size-4 !text-white"
+                            [class.animate-spin]="isSuggestingKeywords"
+                            [svgIcon]="isSuggestingKeywords ? 'feather:loader' : 'heroicons_outline:sparkles'"
+                        ></mat-icon>
+                        <span class="ml-1.5">{{ isSuggestingKeywords ? 'Đang gợi ý...' : 'Gợi ý AI' }}</span>
+                    </button>
+                </div>
+
+                <!-- Chip từ khóa gợi ý -->
+                <div class="flex flex-wrap items-center gap-1.5 min-w-0">
+                    <span class="text-base text-secondary shrink-0">Từ khóa:</span>
+                    @for (kw of suggestedKeywords; track kw) {
+                        <button
+                            type="button"
+                            class="px-2.5 py-0.5 rounded-full text-base border cursor-pointer transition-colors"
+                            [ngClass]="
+                                searchQuery.trim().toLowerCase() === kw.toLowerCase()
+                                    ? 'bg-primary text-white border-primary font-semibold'
+                                    : 'bg-gray-100 dark:bg-gray-800 text-default border-gray-200 dark:border-gray-700 hover:border-primary'
+                            "
+                            (click)="selectKeyword(kw)"
+                        >
+                            {{ kw }}
+                        </button>
+                    }
+                    @if (isSuggestingKeywords && suggestedKeywords.length === 0) {
+                        <span class="text-base text-hint">Đang phân tích đoạn văn...</span>
+                    }
+                </div>
+            </div>
+
+            <!-- Lưới ảnh kết quả từ Google Search API -->
+            <div class="flex-1 min-h-0 overflow-y-auto p-4 bg-default">
+                @if (isLoadingApi && apiResults.length === 0) {
+                    <div class="h-full flex flex-col items-center justify-center gap-3 text-secondary py-12">
+                        <mat-icon class="icon-size-8 animate-spin text-primary" [svgIcon]="'feather:loader'"></mat-icon>
+                        <div class="text-lg">Đang tìm hình ảnh trên Google cho "{{ searchQuery }}"...</div>
+                    </div>
+                } @else if (apiResults.length === 0) {
+                    <div class="h-full flex flex-col items-center justify-center gap-3 text-center py-10 px-4">
+                        <mat-icon class="icon-size-10 text-hint" [svgIcon]="'feather:image'"></mat-icon>
+                        <div class="text-xl font-semibold text-default">
+                            {{ apiMessage || 'Không có kết quả hình ảnh phù hợp' }}
+                        </div>
+                        <div class="text-lg text-secondary max-w-lg">
+                            @if (!hasSearchApiKey) {
+                                Bạn chưa cấu hình Google Search API Key (CX:API_KEY) trong mục Cài đặt tài khoản.
+                            } @else {
+                                Thử đổi sang từ khóa ngắn gọn hơn hoặc bấm Gợi ý AI để tìm thêm.
+                            }
+                        </div>
+                    </div>
+                } @else {
+                    <div class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3">
+                        @for (img of apiResults; track img.url) {
+                            <div class="rounded-lg border bg-card overflow-hidden flex flex-col shadow-sm hover:border-primary transition-colors">
+                                <div class="relative aspect-[4/3] bg-gray-100 dark:bg-gray-800 overflow-hidden">
+                                    <img
+                                        [src]="img.thumbnail || img.url"
+                                        [alt]="img.title"
+                                        loading="lazy"
+                                        referrerpolicy="no-referrer"
+                                        (error)="onImgError(img)"
+                                        class="w-full h-full object-cover"
+                                    />
+                                    @if (img.width > 0 && img.height > 0) {
+                                        <span class="absolute bottom-1.5 left-1.5 px-1.5 py-0.5 rounded bg-black/70 text-white text-xs font-medium">
+                                            {{ img.width }}×{{ img.height }}
+                                        </span>
+                                    }
+                                    @if (isUrlInserted(img.url)) {
+                                        <span class="absolute top-1.5 right-1.5 px-2 py-0.5 rounded bg-emerald-600 text-white text-xs font-semibold">
+                                            Đã chèn
+                                        </span>
+                                    }
+                                </div>
+                                <div class="p-2.5 flex flex-col gap-1.5 flex-1">
+                                    <div
+                                        class="text-base font-medium line-clamp-2 leading-snug text-default"
+                                        [title]="img.title"
+                                    >
+                                        {{ img.title || img.displayLink }}
+                                    </div>
+                                    <div class="text-sm text-secondary truncate">
+                                        {{ img.displayLink }}
+                                    </div>
+                                    <div class="mt-auto pt-1.5 flex items-center gap-1.5">
+                                        <button
+                                            type="button"
+                                            mat-flat-button
+                                            [color]="'primary'"
+                                            class="flex-1 !px-2 !min-w-0"
+                                            [disabled]="insertingUrl === img.url"
+                                            (click)="insertImage(img.url, img.title, 'outline')"
+                                        >
+                                            {{ insertingUrl === img.url ? 'Đang chèn...' : 'Chèn dàn ý' }}
+                                        </button>
+                                        <button
+                                            type="button"
+                                            mat-flat-button
+                                            [color]="'accent'"
+                                            class="!px-2.5 !min-w-0"
+                                            [disabled]="insertingUrl === img.url"
+                                            (click)="insertImage(img.url, img.title, 'source')"
+                                            matTooltip="Lưu vào kho hình ảnh"
+                                        >
+                                            Kho ảnh
+                                        </button>
+                                    </div>
+                                </div>
+                            </div>
+                        }
+                    </div>
+
+                    @if (canLoadMoreApi) {
+                        <div class="flex justify-center mt-4 pb-2">
+                            <button
+                                type="button"
+                                mat-flat-button
+                                [color]="'accent'"
+                                [disabled]="isLoadingApi"
+                                (click)="loadMoreApi()"
+                            >
+                                <mat-icon
+                                    class="icon-size-4 !text-white"
+                                    [class.animate-spin]="isLoadingApi"
+                                    [svgIcon]="isLoadingApi ? 'feather:loader' : 'feather:plus'"
+                                ></mat-icon>
+                                <span class="ml-1.5">{{ isLoadingApi ? 'Đang tải...' : 'Tải thêm ảnh' }}</span>
+                            </button>
+                        </div>
+                    }
+                }
+            </div>
+
+            <!-- Footer: Dán nhanh URL ảnh + Đóng -->
+            <div class="px-5 py-3 border-t bg-gray-50 dark:bg-gray-900/60 flex flex-wrap items-center gap-2 shrink-0">
+                <mat-form-field
+                    class="flex-1 min-w-[240px] fuse-mat-dense fuse-mat-emphasized-affix"
+                    [subscriptSizing]="'dynamic'"
+                >
+                    <mat-icon
+                        class="icon-size-4"
+                        matPrefix
+                        [svgIcon]="'feather:link-2'"
+                    ></mat-icon>
+                    <input
+                        matInput
+                        type="text"
+                        [(ngModel)]="manualImageUrl"
+                        (keyup.enter)="insertManualUrl('outline')"
+                        placeholder="Hoặc dán trực tiếp đường dẫn ảnh (https://...) để chèn ngay dưới đoạn văn"
+                    />
+                    @if (manualImageUrl) {
+                        <button
+                            type="button"
+                            mat-icon-button
+                            matSuffix
+                            (click)="manualImageUrl = ''"
+                            matTooltip="Xóa đường dẫn"
+                        >
+                            <mat-icon class="icon-size-4" [svgIcon]="'feather:x'"></mat-icon>
+                        </button>
+                    }
+                </mat-form-field>
+                <button
+                    type="button"
+                    mat-flat-button
+                    [color]="'primary'"
+                    [disabled]="!manualImageUrl.trim() || insertingUrl === manualImageUrl.trim()"
+                    (click)="insertManualUrl('outline')"
+                >
+                    <mat-icon class="icon-size-4 !text-white" [svgIcon]="'feather:plus-circle'"></mat-icon>
+                    <span class="ml-1.5">Chèn URL</span>
+                </button>
+                <button
+                    type="button"
+                    mat-flat-button
+                    [color]="'accent'"
+                    (click)="close()"
+                >
+                    Đóng
+                </button>
+            </div>
+        </div>
+    `,
+})
+export class GoogleImageSearchDialog implements OnInit, OnDestroy {
+    paragraphPreview = '';
+    searchQuery = '';
+    manualImageUrl = '';
+    suggestedKeywords: string[] = [];
+    isSuggestingKeywords = false;
+
+    hasSearchApiKey = false;
+    apiResults: GoogleImageSearchResult[] = [];
+    isLoadingApi = false;
+    canLoadMoreApi = false;
+    apiStart = 1;
+    apiMessage = '';
+
+    insertingUrl = '';
+    insertedUrls = new Set<string>();
+    insertedCount = 0;
+
+    private _destroyed = false;
+
+    constructor(
+        @Inject(MAT_DIALOG_DATA) public data: GoogleImageSearchDialogData,
+        private _dialogRef: MatDialogRef<GoogleImageSearchDialog>,
+        private _blogService: BlogService,
+        private _genaiService: GenaiService,
+        private _toastr: ToastrService,
+        private _cd: ChangeDetectorRef,
+    ) {}
+
+    ngOnInit(): void {
+        const cleanText = String(this.data?.paragraphText || '').replace(/\s+/g, ' ').trim();
+        this.paragraphPreview = cleanText.length > 160 ? cleanText.slice(0, 160) + '...' : cleanText;
+        this.searchQuery = this._extractInitialQuery(cleanText);
+        if (this.searchQuery) {
+            this.suggestedKeywords = [this.searchQuery];
+        }
+
+        const keys = this._normalizeApiKeys(this.data?.searchAPIKey);
+        this.hasSearchApiKey = keys.length > 0;
+
+        if (this.searchQuery) {
+            this.runSearch(true);
+        }
+
+        if (cleanText.length >= 12) {
+            this.suggestKeywordsWithAI();
+        }
+    }
+
+    ngOnDestroy(): void {
+        this._destroyed = true;
+    }
+
+    close(): void {
+        this._dialogRef.close({ insertedCount: this.insertedCount });
+    }
+
+    isUrlInserted(url: string): boolean {
+        return this.insertedUrls.has(String(url || '').trim());
+    }
+
+    selectKeyword(kw: string): void {
+        const clean = String(kw || '').trim();
+        if (!clean) return;
+        this.searchQuery = clean;
+        this.runSearch(true);
+    }
+
+    async runSearch(reset = true): Promise<void> {
+        const q = String(this.searchQuery || '').trim();
+        if (!q) {
+            this._toastr.warning('Vui lòng nhập từ khóa để tìm hình ảnh.');
+            return;
+        }
+
+        const keys = this._normalizeApiKeys(this.data?.searchAPIKey);
+        if (keys.length === 0) {
+            this.apiResults = [];
+            this.canLoadMoreApi = false;
+            this.apiMessage = 'Chưa cấu hình Google Search API Key.';
+            this._cd.markForCheck();
+            return;
+        }
+
+        if (reset) {
+            this.apiStart = 1;
+            this.apiResults = [];
+            this.apiMessage = '';
+        }
+
+        this.isLoadingApi = true;
+        this._cd.markForCheck();
+
+        try {
+            const rawItems = await this._blogService.googleSearchPromise({
+                query: q,
+                searchAPIKey: keys,
+                index: 0,
+                searchType: 'image',
+                start: this.apiStart,
+                num: 10,
+            });
+            if (this._destroyed) return;
+
+            const mapped: GoogleImageSearchResult[] = (Array.isArray(rawItems) ? rawItems : [])
+                .map((it: any) => ({
+                    url: String(it?.link || '').trim(),
+                    thumbnail: String(it?.image?.thumbnailLink || it?.link || '').trim(),
+                    title: String(it?.title || '').trim(),
+                    displayLink: String(it?.displayLink || '').trim(),
+                    width: Number(it?.image?.width) || 0,
+                    height: Number(it?.image?.height) || 0,
+                    contextLink: String(it?.image?.contextLink || '').trim(),
+                }))
+                .filter((it) => /^https?:\/\//i.test(it.url));
+
+            const existingUrls = new Set(this.apiResults.map((x) => x.url));
+            const uniqueNew = mapped.filter((x) => !existingUrls.has(x.url));
+            this.apiResults = [...this.apiResults, ...uniqueNew];
+            this.canLoadMoreApi = mapped.length >= 10 && this.apiStart < 81;
+            this.apiStart += 10;
+
+            if (reset && this.apiResults.length === 0) {
+                this.apiMessage = 'Không tìm thấy hình ảnh phù hợp (hoặc Google Search API đã hết hạn mức hôm nay).';
+            }
+        } catch (_) {
+            if (this._destroyed) return;
+            this.apiMessage = 'Không gọi được Google Search API.';
+        } finally {
+            if (!this._destroyed) {
+                this.isLoadingApi = false;
+                this._cd.markForCheck();
+            }
+        }
+    }
+
+    loadMoreApi(): void {
+        if (this.isLoadingApi || !this.canLoadMoreApi) return;
+        this.runSearch(false);
+    }
+
+    onImgError(img: GoogleImageSearchResult): void {
+        if (img.thumbnail && img.thumbnail !== img.url) {
+            img.thumbnail = img.url;
+        } else {
+            this.apiResults = this.apiResults.filter((x) => x.url !== img.url);
+        }
+        this._cd.markForCheck();
+    }
+
+    async suggestKeywordsWithAI(): Promise<void> {
+        const text = String(this.data?.paragraphText || '').trim();
+        if (!text || this.isSuggestingKeywords) return;
+
+        this.isSuggestingKeywords = true;
+        this._cd.markForCheck();
+
+        try {
+            const prompt = `Từ đoạn văn sau, hãy đề xuất đúng 4 cụm từ khóa ngắn gọn (mỗi cụm 3 đến 7 từ, ưu tiên tiếng Việt hoặc tên sản phẩm/chủ thể chính xác) để tìm kiếm hình ảnh minh họa đẹp và sát nội dung nhất trên Google Images.
+Chỉ trả về 4 dòng, mỗi dòng 1 cụm từ khóa, không đánh số, không giải thích, không dấu ngoặc kép.
+
+Đoạn văn:
+"""${text.slice(0, 1200)}"""`;
+
+            const resp: any = await this._genaiService.generateContent({
+                model: 'gemini-3.8-flash',
+                contents: [{ role: 'user', parts: [{ text: prompt }] }],
+            } as any);
+
+            if (this._destroyed) return;
+
+            const rawText =
+                resp?.candidates?.[0]?.content?.parts
+                    ?.map((p: any) => p?.text || '')
+                    .join('\n') ||
+                resp?.text ||
+                '';
+
+            const lines = String(rawText)
+                .split(/\r?\n/)
+                .map((s) =>
+                    s
+                        .replace(/^\s*[-*•\d.)]+\s*/, '')
+                        .replace(/^["'`]+|["'`]+$/g, '')
+                        .trim(),
+                )
+                .filter((s) => s.length >= 2 && s.length <= 70);
+
+            const merged: string[] = [];
+            const seen = new Set<string>();
+            for (const item of [...lines, ...this.suggestedKeywords]) {
+                const key = item.toLowerCase();
+                if (!seen.has(key)) {
+                    seen.add(key);
+                    merged.push(item);
+                }
+                if (merged.length >= 5) break;
+            }
+            if (merged.length > 0) {
+                this.suggestedKeywords = merged;
+            }
+        } catch (_) {
+            // Giữ nguyên từ khóa đã trích tự động từ đoạn văn
+        } finally {
+            if (!this._destroyed) {
+                this.isSuggestingKeywords = false;
+                this._cd.markForCheck();
+            }
+        }
+    }
+
+    async insertImage(url: string, title: string, target: 'outline' | 'source'): Promise<void> {
+        const cleanUrl = String(url || '').trim();
+        if (!cleanUrl || !/^https?:\/\//i.test(cleanUrl)) {
+            this._toastr.warning('Đường dẫn hình ảnh không hợp lệ.');
+            return;
+        }
+        if (this.insertingUrl) return;
+
+        this.insertingUrl = cleanUrl;
+        this._cd.markForCheck();
+        try {
+            const ok = await this.data.onInsertImage({
+                url: cleanUrl,
+                title: String(title || this.searchQuery || 'Hình ảnh Google').trim(),
+                target,
+            });
+            if (ok && !this._destroyed) {
+                this.insertedUrls.add(cleanUrl);
+                this.insertedCount += 1;
+            }
+        } finally {
+            if (!this._destroyed) {
+                this.insertingUrl = '';
+                this._cd.markForCheck();
+            }
+        }
+    }
+
+    async insertManualUrl(target: 'outline' | 'source'): Promise<void> {
+        const url = String(this.manualImageUrl || '').trim();
+        if (!url) return;
+        await this.insertImage(url, this.searchQuery || 'Hình ảnh Google', target);
+        if (!this._destroyed && this.insertedUrls.has(url)) {
+            this.manualImageUrl = '';
+            this._cd.markForCheck();
+        }
+    }
+
+    private _normalizeApiKeys(raw: string[] | string | undefined): string[] {
+        if (Array.isArray(raw)) {
+            return raw.map((k) => String(k || '').trim()).filter((k) => k.includes(':'));
+        }
+        if (typeof raw === 'string') {
+            return raw
+                .split(';')
+                .map((k) => k.trim())
+                .filter((k) => k.includes(':'));
+        }
+        return [];
+    }
+
+    private _extractInitialQuery(rawText: string): string {
+        let s = String(rawText || '')
+            .replace(/\s+/g, ' ')
+            .trim();
+        if (!s) return '';
+
+        s = s
+            .replace(/^(cảnh|phân cảnh|scene|phần|bước|mục)\s*\d+\s*[:.\-–—]?\s*/i, '')
+            .replace(/^\d+\s*[.)\-–—]\s*/, '')
+            .trim();
+
+        const firstClause = s.split(/[.!?\n;]/)[0] || s;
+        const words = firstClause
+            .replace(/["""''()\[\]{}]/g, ' ')
+            .replace(/\s+/g, ' ')
+            .trim()
+            .split(' ')
+            .filter(Boolean);
+
+        return words
+            .slice(0, 9)
+            .join(' ')
+            .replace(/[\/\-–—,:;]+$/g, '')
+            .trim();
+    }
+}

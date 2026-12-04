@@ -61,6 +61,8 @@ import { CommentDialog } from 'app/modules/admin/content/ai-writer/tools/comment
 import { GeminiMatrixDialog } from 'app/modules/admin/content/ai-writer/tools/gemini-matrix-dialog';
 import { MediaDataDialog } from 'app/modules/admin/content/ai-writer/tools/media-data-dialog';
 import { KeywordGoogleDataDialog } from 'app/modules/admin/content/ai-writer/tools/keyword-google-data-dialog';
+import { GoogleImageSearchDialog } from 'app/modules/admin/content/ai-writer/tools/google-image-search-dialog';
+import { AiEditImageDialog } from 'app/modules/admin/content/ai-writer/tools/ai-edit-image-dialog';
 import { ChatGPTQuestionSheet } from 'app/modules/admin/content/ai-writer/tools/chatgpt-questions-sheet';
 import { EditBeforeExportSheet } from 'app/modules/admin/content/ai-writer/tools/edit-before-export-sheet';
 import { ArticlePasswordDialog } from 'app/modules/admin/content/ai-writer/tools/article-password-dialog';
@@ -6854,6 +6856,366 @@ ${contentFromDone || '(Chưa có văn bản)'}
             panelClass: 'custom-dialog-bulk',
             disableClose: false
         });
+    }
+
+    /**
+     * Mở hộp thoại tìm kiếm hình ảnh trên Google dựa vào nội dung đoạn văn trong Dàn ý.
+     * Hỗ trợ chèn ảnh trực tiếp ngay bên dưới đoạn văn hoặc lưu vào kho hình ảnh.
+     */
+    openGoogleImageSearchDialog(targetItem: any, paragraphIndex: number): void {
+        const paragraphText = (this.removeHTML.transform(targetItem) || '').trim();
+        if (!paragraphText) {
+            this.toastr.warning('Đoạn văn chưa có nội dung để tìm hình ảnh!', 'Trống');
+            return;
+        }
+
+        // Luôn nạp searchAPIKey mới nhất từ cài đặt nếu có
+        try {
+            const latestSettings = getSettings();
+            if (latestSettings?.searchAPIKey) {
+                this.settings = latestSettings;
+                this.searchAPIKey = String(latestSettings.searchAPIKey)
+                    .split(';')
+                    .map((k) => k.trim())
+                    .filter(Boolean);
+            }
+        } catch (_) {}
+
+        let insertedOffset = 0;
+
+        this.dialog.open(GoogleImageSearchDialog, {
+            maxWidth: '95vw',
+            maxHeight: '92vh',
+            panelClass: 'custom-dialog-bulk',
+            disableClose: false,
+            data: {
+                paragraphHtml: typeof targetItem === 'string' ? targetItem : '',
+                paragraphText,
+                paragraphIndex,
+                searchAPIKey: this.searchAPIKey,
+                onInsertImage: async ({ url, title, target }: { url: string; title: string; target: 'outline' | 'source' }) => {
+                    const ok = await this._insertGoogleImageForParagraph(
+                        paragraphIndex + insertedOffset,
+                        url,
+                        title,
+                        target,
+                    );
+                    if (ok && target === 'outline') {
+                        insertedOffset += 1;
+                    }
+                    return ok;
+                },
+            },
+        });
+    }
+
+    private async _insertGoogleImageForParagraph(
+        anchorIndex: number,
+        rawUrl: string,
+        altText: string,
+        target: 'outline' | 'source',
+    ): Promise<boolean> {
+        const cleanUrl = String(rawUrl || '').trim();
+        if (!cleanUrl || !/^https?:\/\//i.test(cleanUrl)) {
+            this.toastr.warning('Đường dẫn hình ảnh không hợp lệ.');
+            return false;
+        }
+
+        let finalImgSrc = cleanUrl;
+        let uploadedToCdn = false;
+
+        // Ưu tiên tải ảnh về qua tiến trình chính Electron (không dính CORS) rồi đẩy lên CDN/local để không bị chết link hotlink
+        const electron = (window as any).electron;
+        if (electron?.invoke) {
+            try {
+                const dl = await electron.invoke('download-url-base64', {
+                    url: cleanUrl,
+                    timeoutMs: 12000,
+                });
+                if (dl?.success && dl?.base64) {
+                    const ct = String(dl.contentType || 'image/jpeg').toLowerCase();
+                    if (ct.includes('image/') || !ct.includes('text/html')) {
+                        const ext = ct.includes('png') ? 'png' : ct.includes('webp') ? 'webp' : ct.includes('gif') ? 'gif' : 'jpg';
+                        const fileName = `google_img_${Date.now()}.${ext}`;
+                        let cdnUrl: string | null = null;
+                        try {
+                            cdnUrl = await this._genaiService.uploadBase64ToCdn(dl.base64, fileName, 'thumbnails');
+                        } catch (_) {}
+
+                        let localPath = '';
+                        try {
+                            const saved = await electron.invoke('save-base64', {
+                                base64: dl.base64,
+                                fileName,
+                                folder: 'thumbnails',
+                                username: this.user?.name || 'admin',
+                            });
+                            if (saved?.success && saved?.path) {
+                                localPath = saved.path;
+                            }
+                        } catch (_) {}
+
+                        if (cdnUrl) {
+                            finalImgSrc = cdnUrl;
+                            uploadedToCdn = true;
+                        } else if (localPath) {
+                            finalImgSrc = this.toFileUrl(localPath);
+                        }
+                    }
+                }
+            } catch (_) {
+                // Giữ nguyên URL ảnh gốc nếu máy chủ nguồn chặn tải
+            }
+        }
+
+        const safeAlt = String(altText || 'Hình ảnh Google')
+            .replace(/"/g, '&quot;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .trim();
+
+        await this.ensureImageInSource(null, finalImgSrc, safeAlt);
+
+        if (target === 'outline') {
+            if (!Array.isArray(this.done)) {
+                this.done = [];
+            }
+            const imgHtml = `<p id="outline-img-${uuid.v4()}"><img src="${finalImgSrc}" alt="${safeAlt}" /></p>`;
+            const insertAt = Math.max(0, Math.min(this.done.length, anchorIndex + 1));
+            this.done.splice(insertAt, 0, imgHtml);
+            this.update(false);
+            this.cd.markForCheck();
+            this.toastr.success(
+                uploadedToCdn
+                    ? 'Đã tải ảnh Google lên CDN và chèn ngay dưới đoạn văn!'
+                    : 'Đã chèn ảnh Google ngay dưới đoạn văn!',
+                'Thành công',
+            );
+            return true;
+        }
+
+        this.update(false);
+        this.cd.markForCheck();
+        this.toastr.success(
+            uploadedToCdn
+                ? 'Đã tải ảnh Google lên CDN và lưu vào kho hình ảnh!'
+                : 'Đã lưu ảnh Google vào kho hình ảnh!',
+            'Thành công',
+        );
+        return true;
+    }
+
+    private _extractImageMetaFromHtml(item: any): { src: string; alt: string } {
+        const raw = typeof item === 'string' ? item.trim() : '';
+        if (!raw) return { src: '', alt: '' };
+
+        if (/^(https?:\/\/|file:\/\/|media:\/\/|data:image\/|\/|[a-zA-Z]:[\\/])/i.test(raw) && !raw.includes('<')) {
+            return { src: raw, alt: '' };
+        }
+
+        try {
+            const doc = new DOMParser().parseFromString(raw, 'text/html');
+            const img = doc.querySelector('img');
+            if (img) {
+                return {
+                    src: (img.getAttribute('src') || '').trim(),
+                    alt: (img.getAttribute('alt') || '').trim(),
+                };
+            }
+        } catch (_) {}
+
+        const srcMatch = raw.match(/src\s*=\s*["']([^"']+)["']/i);
+        const altMatch = raw.match(/alt\s*=\s*["']([^"']*)["']/i);
+        return {
+            src: srcMatch?.[1]?.trim() || '',
+            alt: altMatch?.[1]?.trim() || '',
+        };
+    }
+
+    /**
+     * Mở hộp thoại Sửa hình ảnh bằng AI cho một hình ảnh trong danh sách Hình ảnh đã chọn.
+     */
+    openEditImageAiDialog(targetItem: any, imageIndex: number): void {
+        const { src, alt } = this._extractImageMetaFromHtml(targetItem);
+        if (!src) {
+            this.toastr.warning('Không tìm thấy đường dẫn hình ảnh để chỉnh sửa.');
+            return;
+        }
+
+        this.dialog.open(AiEditImageDialog, {
+            maxWidth: '95vw',
+            maxHeight: '92vh',
+            panelClass: 'custom-dialog-bulk',
+            disableClose: false,
+            data: {
+                imageSrc: src,
+                imageAlt: alt,
+                imageIndex,
+                onApplyEditedImage: async ({
+                    base64,
+                    mimeType,
+                    prompt,
+                    mode,
+                }: {
+                    base64: string;
+                    mimeType: string;
+                    prompt: string;
+                    mode: 'replace' | 'new' | 'outline';
+                }) => {
+                    return await this._applyEditedAiImage(
+                        imageIndex,
+                        src,
+                        alt,
+                        base64,
+                        mimeType,
+                        prompt,
+                        mode,
+                    );
+                },
+            },
+        });
+    }
+
+    private async _applyEditedAiImage(
+        imageIndex: number,
+        oldSrc: string,
+        oldAlt: string,
+        base64: string,
+        mimeType: string,
+        prompt: string,
+        mode: 'replace' | 'new' | 'outline',
+    ): Promise<boolean> {
+        const cleanB64 = String(base64 || '').replace(/^data:[^;]+;base64,/, '').trim();
+        if (!cleanB64) {
+            this.toastr.error('Dữ liệu hình ảnh sau chỉnh sửa không hợp lệ.');
+            return false;
+        }
+
+        const safeMime = String(mimeType || 'image/png').trim() || 'image/png';
+        const ext = safeMime.includes('jpeg') || safeMime.includes('jpg')
+            ? 'jpg'
+            : safeMime.includes('webp')
+              ? 'webp'
+              : 'png';
+        const fileName = `ai_edited_${Date.now()}.${ext}`;
+
+        let cdnUrl: string | null = null;
+        try {
+            cdnUrl = await this._genaiService.uploadBase64ToCdn(cleanB64, fileName, 'thumbnails');
+        } catch (_) {}
+
+        let localPath = '';
+        const electron = (window as any).electron;
+        if (electron?.invoke) {
+            try {
+                const saved = await electron.invoke('save-base64', {
+                    base64: cleanB64,
+                    fileName,
+                    folder: 'thumbnails',
+                    username: this.user?.name || 'admin',
+                });
+                if (saved?.success && saved?.path) {
+                    localPath = saved.path;
+                }
+            } catch (_) {}
+        }
+
+        const finalImgSrc = cdnUrl || (localPath ? this.toFileUrl(localPath) : `data:${safeMime};base64,${cleanB64}`);
+        const rawAlt = (oldAlt || prompt || 'Hình ảnh đã sửa bằng AI').slice(0, 140);
+        const safeAlt = rawAlt
+            .replace(/"/g, '&quot;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .trim();
+
+        if (!this.source) {
+            this.source = {};
+        }
+        if (!Array.isArray(this.source.img)) {
+            this.source.img = [];
+        }
+
+        const newSourceHtml = `<p id="source-img-${uuid.v4()}"><img src="${finalImgSrc}" alt="${safeAlt}" /></p>`;
+
+        if (mode === 'replace') {
+            if (imageIndex >= 0 && imageIndex < this.source.img.length) {
+                this.source.img[imageIndex] = newSourceHtml;
+            } else {
+                this.source.img.unshift(newSourceHtml);
+            }
+
+            // Đồng bộ cập nhật ảnh cũ đang xuất hiện trong Dàn ý (nếu có)
+            if (oldSrc && Array.isArray(this.done) && this.done.length > 0) {
+                this.done = this.done.map((block: any) => {
+                    if (typeof block === 'string' && block.includes(oldSrc)) {
+                        return block.split(oldSrc).join(finalImgSrc);
+                    }
+                    return block;
+                });
+            }
+
+            // Đồng bộ cập nhật ảnh cũ đang nằm trong thumbnail của step1 (nếu có)
+            const thumbCtrl = this.detectForm?.get('step1')?.get('thumbnail');
+            if (oldSrc && thumbCtrl) {
+                const currentThumb = String(thumbCtrl.value || '');
+                if (currentThumb && currentThumb.includes(oldSrc)) {
+                    thumbCtrl.setValue(currentThumb.split(oldSrc).join(finalImgSrc));
+                }
+            }
+
+            this.update(false);
+            this.cd.markForCheck();
+            this.toastr.success(
+                cdnUrl
+                    ? 'Đã thay ảnh gốc bằng ảnh AI sửa (đã tải lên CDN)!'
+                    : 'Đã thay ảnh gốc bằng ảnh AI sửa!',
+                'Hoàn tất',
+            );
+            return true;
+        }
+
+        // Lưu thành ảnh mới ngay sau ảnh gốc trong danh sách Hình ảnh đã chọn
+        const insertAt = imageIndex >= 0 && imageIndex < this.source.img.length
+            ? imageIndex + 1
+            : 0;
+        this.source.img.splice(insertAt, 0, newSourceHtml);
+
+        if (mode === 'outline') {
+            if (!Array.isArray(this.done)) {
+                this.done = [];
+            }
+            const outlineHtml = `<p id="outline-img-${uuid.v4()}"><img src="${finalImgSrc}" alt="${safeAlt}" /></p>`;
+            this.done.push(outlineHtml);
+            try {
+                this.seo = this.seoScore.transform({
+                    done: this.done,
+                    title: this.detectForm?.get('step1')?.get('title')?.value,
+                    description: this.detectForm?.get('step1')?.get('description')?.value,
+                    mainkey: this.detectForm?.get('step5')?.get('mainkey')?.value,
+                });
+                this.showComments();
+            } catch (_) {}
+
+            this.update(false);
+            this.cd.markForCheck();
+            this.toastr.success(
+                cdnUrl
+                    ? 'Đã lưu ảnh AI sửa lên CDN và chuyển sang Dàn ý!'
+                    : 'Đã lưu ảnh AI sửa và chuyển sang Dàn ý!',
+                'Hoàn tất',
+            );
+            return true;
+        }
+
+        this.update(false);
+        this.cd.markForCheck();
+        this.toastr.success(
+            cdnUrl
+                ? 'Đã lưu ảnh AI sửa thành ảnh mới trên CDN!'
+                : 'Đã lưu ảnh AI sửa thành ảnh mới!',
+            'Hoàn tất',
+        );
+        return true;
     }
 
     onReferenceImageSelected(event: any) {

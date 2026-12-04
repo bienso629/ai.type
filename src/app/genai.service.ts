@@ -2281,7 +2281,13 @@ export class GenaiService {
                     params.model = this._umodelverseImageModel || 'dall-e-3';
                 }
             }
-        } else if (isImageRequest && !isImageEdit && (!params.model || params.model.includes('gemini-') && !params.model.includes('image') || params.model.includes('claude'))) {
+        } else if (
+            isImageRequest &&
+            !isImageEdit &&
+            !(isAiAgentActive && !bypassAiAgent) &&
+            !isUModelverse &&
+            (!params.model || (params.model.includes('gemini-') && !params.model.includes('image')) || params.model.includes('claude'))
+        ) {
             params.model = 'imagen-3.0-generate-002';
         }
 
@@ -2298,6 +2304,7 @@ export class GenaiService {
             this.lastUsedProvider = '';
             let lastError: any = null;
             let aiAgentError: any = null;
+            let umodelverseError: any = null;
 
             // 1. Tầng Ưu Tiên 1: AI Agent Plugin cục bộ (AGY CLI / Claude CLI) khi người dùng đã bật!
             if (isAiAgentActive && !isVideoRequest && !bypassAiAgent) {
@@ -2329,6 +2336,7 @@ export class GenaiService {
                         throw uErr;
                     }
                     console.warn(`[GenaiService] Đang chuyển sang tầng dự phòng tiếp theo...`);
+                    umodelverseError = uErr;
                     lastError = uErr;
                 }
             }
@@ -2547,12 +2555,21 @@ export class GenaiService {
                             const quotaFailures = keyFailures.filter(f => isQuotaErr(f.error));
                             const otherFailures = keyFailures.filter(f => !isQuotaErr(f.error));
 
+                            const priorParts: string[] = [];
+                            if (aiAgentError) {
+                                priorParts.push(`AI Agent lỗi: ${String(aiAgentError?.message || aiAgentError).slice(0, 140)}`);
+                            }
+                            if (umodelverseError) {
+                                priorParts.push(`Mì Tôm AI lỗi: ${String(umodelverseError?.message || umodelverseError).slice(0, 140)}`);
+                            }
+                            const priorNote = priorParts.length > 0 ? ` [${priorParts.join(' | ')}]` : '';
+
                             // Có key hết hạn mức và có key lỗi khác: báo đủ cả hai nhóm
                             if (quotaFailures.length > 0 && otherFailures.length > 0) {
                                 const otherDetail = otherFailures
                                     .map(f => `${f.key.substring(0, 8)}... (${this.summarizeKeyError(f.error)})`)
                                     .join('; ');
-                                throw new Error(`Không còn API Key nào dùng được: ${quotaFailures.length}/${shuffledKeys.length} key đã hết hạn mức (HTTP 429), ${otherFailures.length} key lỗi khác: ${otherDetail}. Vui lòng chờ hạn mức được khôi phục hoặc thay các key bị lỗi.`);
+                                throw new Error(`Không còn API Key nào dùng được: ${quotaFailures.length}/${shuffledKeys.length} key đã hết hạn mức (HTTP 429), ${otherFailures.length} key lỗi khác: ${otherDetail}.${priorNote} Vui lòng chờ hạn mức được khôi phục hoặc thay các key bị lỗi.`);
                             }
 
                             // Tất cả đều hết hạn mức: giữ nguyên thông báo cũ
@@ -2560,9 +2577,9 @@ export class GenaiService {
                                 const finalRetrySec = this.extractRetrySeconds(quotaFailures[quotaFailures.length - 1].error);
                                 if (finalRetrySec > 0 && finalRetrySec <= 3600) {
                                     const waitLabel = finalRetrySec >= 60 ? `${Math.ceil(finalRetrySec / 60)} phút` : `${finalRetrySec} giây`;
-                                    throw new Error(`Tất cả ${shuffledKeys.length} API Key của bạn đều đã chạm trần hạn mức tạm thời (HTTP 429). Google yêu cầu đợi khoảng ${waitLabel} rồi thử lại. Vui lòng thêm key mới để xoay vòng nếu muốn dùng ngay!`);
+                                    throw new Error(`Tất cả ${shuffledKeys.length} API Key của bạn đều đã chạm trần hạn mức tạm thời (HTTP 429). Google yêu cầu đợi khoảng ${waitLabel} rồi thử lại.${priorNote}`);
                                 }
-                                throw new Error(`Tất cả ${shuffledKeys.length} API Key của bạn đều đã hết hạn mức (Quota Exceeded). Vui lòng thêm key mới hoặc chờ ngày mai!`);
+                                throw new Error(`Tất cả ${shuffledKeys.length} API Key của bạn đều đã hết hạn mức (Quota Exceeded).${priorNote}`);
                             }
 
                             // Không key nào hết hạn mức mà tất cả đều lỗi khác
@@ -2570,7 +2587,7 @@ export class GenaiService {
                                 const detail = keyFailures
                                     .map(f => `${f.key.substring(0, 8)}... (${this.summarizeKeyError(f.error)})`)
                                     .join('; ');
-                                throw new Error(`Tất cả ${keyFailures.length} API Key đều lỗi: ${detail}`);
+                                throw new Error(`Tất cả ${keyFailures.length} API Key đều lỗi: ${detail}${priorNote}`);
                             }
                             throw lastError;
                         }
@@ -2670,9 +2687,11 @@ export class GenaiService {
         if (isVideoRequest) {
             finalPrompt = 'Bắt buộc tạo video: ' + finalPrompt;
         }
-        // SỬA ẢNH qua AI Agent: nhét chỉ thị cứng buộc dựa trên ảnh đính kèm, không vẽ mới
+        // SỬA ẢNH qua AI Agent: nhét chỉ thị cứng buộc chỉnh sửa trực tiếp từ ảnh đính kèm và gọi ngay image-generator xuất file ảnh
         if (isImageEditAgent) {
-            finalPrompt = 'Bắt buộc CHỈNH SỬA dựa trên ảnh người dùng đính kèm (giữ nguyên bố cục, nhân vật, phong cách ảnh gốc; chỉ thay đổi đúng theo yêu cầu). Tuyệt đối không vẽ ảnh mới hoàn toàn. Yêu cầu chỉnh sửa: ' + finalPrompt;
+            finalPrompt =
+                'Bắt buộc CHỈNH SỬA HÌNH ẢNH NGAY LẬP TỨC dựa trên tệp ảnh gốc người dùng đính kèm (gọi trực tiếp công cụ hoặc subagent image-generator, truyền đầy đủ đường dẫn tệp ảnh gốc đính kèm để chỉnh sửa; giữ nguyên chủ thể chính và chi tiết sản phẩm/nhân vật, chỉ thay đổi đúng theo yêu cầu; TUYỆT ĐỐI KHÔNG hỏi lại xác nhận và KHÔNG chỉ trả lời văn bản). Sau khi sửa xong, trả về đường dẫn tệp ảnh kết quả theo cú pháp ![image](file:///đường/dẫn/tuyệt/đối).\n\nYêu cầu chỉnh sửa: ' +
+                finalPrompt;
         } else if (isImageRequest) {
             finalPrompt = 'Bắt buộc TẠO ẢNH NGAY LẬP TỨC (gọi trực tiếp công cụ hoặc subagent image-generator để sinh tệp ảnh hoàn chỉnh, TUYỆT ĐỐI KHÔNG hỏi lại xác nhận và KHÔNG chỉ viết prompt văn bản). Sau khi tạo xong, trả về đường dẫn tệp ảnh kết quả theo cú pháp ![image](file:///đường/dẫn/tuyệt/đối).\n\n' + finalPrompt;
         }
@@ -2691,9 +2710,21 @@ export class GenaiService {
         }
 
         const settings = this.getSettingsFromStorage();
-        const configuredAgentModel = isImageRequest
-            ? (params.model || 'gemini-3.8-flash-medium')
-            : (settings.aiAgentModel || params.model || 'gemini-3.8-flash-medium');
+        const isNonCliMediaModel = (m?: string) =>
+            !!m && /(image|imagen|dall-e|seedream|flux|veo|kling|sora|video|midjourney)/i.test(String(m));
+        const mapLegacyAgyModel = (m?: string): string => {
+            const raw = String(m || '').trim();
+            if (!raw || raw === 'default' || raw === 'agent' || isNonCliMediaModel(raw)) return '';
+            const lower = raw.toLowerCase();
+            if (lower === 'gemini-3.8-flash-low' || lower === 'gemini-3.7-flash-low' || lower === 'gemini-3.6-flash-low') return 'gemini-4-carbon-low';
+            if (lower === 'gemini-3.8-flash' || lower === 'gemini-3.8-flash-medium' || lower === 'gemini-3.7-flash' || lower === 'gemini-3.7-flash-medium' || lower === 'gemini-3.6-flash-medium') return 'gemini-4-carbon-medium';
+            if (lower === 'gemini-3.8-flash-high' || lower === 'gemini-3.7-flash-high' || lower === 'gemini-3.6-flash-high') return 'gemini-4-carbon-high';
+            if (lower === 'gemini-3.5-pro' || lower === 'gemini-3.1-pro') return 'gemini-4-neon-medium';
+            return raw;
+        };
+        const safeSettingsModel = mapLegacyAgyModel(settings.aiAgentModel);
+        const safeParamModel = mapLegacyAgyModel(params.model);
+        const configuredAgentModel = safeSettingsModel || safeParamModel || 'gemini-4-carbon-medium';
 
         const isStructuredJsonPrompt =
             !isImageRequest &&
@@ -2709,6 +2740,8 @@ export class GenaiService {
             } else if ((params.config.systemInstruction as any).parts) {
                 sysContent = (params.config.systemInstruction as any).parts.map((p: any) => p.text).join('\n');
             }
+        } else if (isImageEditAgent) {
+            sysContent = 'Bạn là chuyên gia chỉnh sửa hình ảnh bằng AI. Khi nhận yêu cầu sửa ảnh: (1) Đọc kỹ tệp ảnh gốc đính kèm (và ảnh tham khảo nếu có) bằng read_file; (2) Gọi ngay công cụ/subagent image-generator kèm đường dẫn tuyệt đối của tệp ảnh gốc đính kèm để thực hiện đúng yêu cầu chỉnh sửa (giữ nguyên chủ thể chính, chất lượng sắc nét, không hỏi xác nhận); (3) Trả về đường dẫn tệp ảnh kết quả ở dạng ![image](file:///đường/dẫn/tệp).';
         } else if (isImageRequest) {
             sysContent = 'Bạn là chuyên gia tạo hình ảnh thương mại điện tử chuẩn xác 1:1. Khi nhận yêu cầu tạo ảnh: (1) Đọc kỹ tất cả tệp ảnh tham chiếu đính kèm bằng read_file và phân tích chuẩn xác màu sắc chính, phom dáng, chi tiết cổ áo/nắp/kiểu dáng của sản phẩm gốc; (2) Truyền đầy đủ đường dẫn tất cả tệp ảnh tham chiếu sang công cụ/subagent image-generator để tạo tệp ảnh ngay lập tức (không hỏi xác nhận, không tự ý đổi màu hay phom sản phẩm gốc); (3) Sau khi tạo xong, mở tệp ảnh kết quả kiểm tra đối chiếu với ảnh sản phẩm tham chiếu — nếu sản phẩm bị sai màu/sai dáng/sai chi tiết thì tạo lại 1 lần cho khớp; (4) Trả về đường dẫn tệp ảnh cuối cùng ở dạng ![image](file:///đường/dẫn/tệp).';
         } else if (isStructuredJsonPrompt) {
@@ -2765,8 +2798,8 @@ export class GenaiService {
             finalPrompt.includes('===SPLIT===') ||
             finalPrompt.toLowerCase().includes('tách đoạn');
 
-        const requestId = `cli_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
-        this._activeLocalCliRequestId = requestId;
+        let activeReqId = `cli_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+        this._activeLocalCliRequestId = activeReqId;
         const abortSignal: AbortSignal | undefined = (params.config as any)?.abortSignal || (params.config as any)?.signal;
         if (abortSignal?.aborted) {
             throw new DOMException('Đã hủy yêu cầu AI.', 'AbortError');
@@ -2853,7 +2886,7 @@ export class GenaiService {
 
             if (typeof electronAPI.onAiAgentCliStream === 'function') {
                 unsubscribeStream = electronAPI.onAiAgentCliStream((ev: any) => {
-                    if (!ev || ev.requestId !== requestId) return;
+                    if (!ev || ev.requestId !== activeReqId) return;
                     if (ev.conversationId) {
                         conversationId = ev.conversationId;
                     }
@@ -2889,23 +2922,48 @@ export class GenaiService {
                 });
             }
 
-            const cliRes = await electronAPI.runLocalCliAgent({
-                requestId,
-                engine: cliEngine,
-                model: configuredAgentModel,
-                disableThinking: (params.config as any)?.disableThinking === true,
-                prompt: finalPrompt,
-                historyText: historyText.trim(),
-                systemInstructions: sysContent,
-                maxTurns: Number(maxTurns) || 25,
-                conversationKey: scope ? String(scope) : '',
-                isFirstMessage,
-                isImageRequest: !!isImageRequest,
-                files: attachedFiles,
-                ttsVoice,
-                ttsRate,
-                skipTTS
-            });
+            const runCliOnce = (reqId: string, modelName: string) =>
+                electronAPI.runLocalCliAgent({
+                    requestId: reqId,
+                    engine: cliEngine,
+                    model: modelName,
+                    disableThinking: (params.config as any)?.disableThinking === true,
+                    prompt: finalPrompt,
+                    historyText: historyText.trim(),
+                    systemInstructions: sysContent,
+                    maxTurns: Number(maxTurns) || 25,
+                    conversationKey: scope ? String(scope) : '',
+                    isFirstMessage,
+                    isImageRequest: !!isImageRequest,
+                    timeoutMs: isImageRequest ? 240000 : 180000,
+                    files: attachedFiles,
+                    ttsVoice,
+                    ttsRate,
+                    skipTTS
+                });
+
+            let cliRes = await runCliOnce(activeReqId, configuredAgentModel);
+
+            // Nếu CLI cục bộ bị gián đoạn tạm thời (interrupted / server restart / invalid model) thì tự động thử lại 1 lần bằng model dự phòng
+            if (
+                (!cliRes || cliRes.success !== true) &&
+                !cliRes?.aborted &&
+                !abortSignal?.aborted &&
+                /interrupted|invalid model|not recognized|unknown model|server restart|connection reset|econnreset|eof|stream closed|503|overloaded|unavailable/i.test(
+                    String(cliRes?.error || '')
+                )
+            ) {
+                const retryModel = configuredAgentModel.toLowerCase().includes('claude')
+                    ? 'gemini-4-carbon-medium'
+                    : 'claude-sonnet-5-5-medium';
+                activeReqId = `${activeReqId}_r1`;
+                this._activeLocalCliRequestId = activeReqId;
+                replyText = '';
+                console.warn(
+                    `[GenaiService] AI Agent cục bộ gặp lỗi tạm thời (${cliRes?.error}), tự động thử lại bằng model ${retryModel}...`
+                );
+                cliRes = await runCliOnce(activeReqId, retryModel);
+            }
 
             if (!cliRes || cliRes.success !== true) {
                 throw new Error(cliRes?.error || 'AI Agent cục bộ (AGY/Claude CLI) xử lý thất bại.');
@@ -3030,8 +3088,9 @@ export class GenaiService {
                 }
             }
 
-            // KIỂM CHỨNG SỬA ẢNH qua AI Agent
-            if (isImageEditAgent && imageBase64) {
+            // KIỂM CHỨNG SỬA ẢNH qua AI Agent (bỏ qua nếu caller cho phép đổi nền/bố cục tự do và người dùng xem trước song song)
+            const skipSimilarityCheck = (params.config as any)?.skipSimilarityCheck === true;
+            if (isImageEditAgent && imageBase64 && !skipSimilarityCheck) {
                 let origB64: string | null = null;
                 try {
                     const contentsArrCk: any[] = Array.isArray(params.contents) ? params.contents : [params.contents];
@@ -3119,7 +3178,7 @@ export class GenaiService {
             if (unsubscribeStream) {
                 try { unsubscribeStream(); } catch (_) {}
             }
-            if (this._activeLocalCliRequestId === requestId) {
+            if (this._activeLocalCliRequestId === activeReqId) {
                 this._activeLocalCliRequestId = undefined;
             }
         }
@@ -3920,13 +3979,22 @@ export class GenaiService {
         let promptText = '';
         
         const isImageEdit = (params.config as any)?.isImageEdit === true;
-        const bypassModelOverride = (params.config as any)?.bypassModelOverride === true || isImageEdit;
+        const skipSimilarityCheck = (params.config as any)?.skipSimilarityCheck === true;
+        const allowImageToImageFallback = (params.config as any)?.allowImageToImageFallback === true;
+        const bypassModelOverride = (params.config as any)?.bypassModelOverride === true;
         let overrideModel = params.model;
-        if (!isImageEdit && (overrideModel === 'gemini-3-pro-image' || overrideModel === 'imagen-3.0-generate-002' || overrideModel === 'agent')) {
+        if (
+            overrideModel === 'gemini-3-pro-image' ||
+            overrideModel === 'imagen-3.0-generate-002' ||
+            overrideModel === 'agent' ||
+            (overrideModel && overrideModel.includes('gemini-') && !overrideModel.includes('image'))
+        ) {
             overrideModel = null;
         }
-        // [PATCH 2026-10-17] SỬA ẢNH: tôn trọng model do editor chỉ định (bypassModelOverride) — không đè bằng model text-to-image của proxy
-        let model = (bypassModelOverride && overrideModel) ? overrideModel : (this._umodelverseImageModel || overrideModel || 'dall-e-3');
+        // Tôn trọng model do editor chỉ định khi có bypassModelOverride; ngược lại ưu tiên model hình ảnh người dùng đã cấu hình cho Mì Tôm AI
+        let model = (bypassModelOverride && overrideModel)
+            ? overrideModel
+            : (this._umodelverseImageModel || overrideModel || (isImageEdit ? 'gemini-3.1-flash-image-preview' : 'dall-e-3'));
         let referenceBase64: string | null = null;
         if (params.contents && (params.contents as any).length > 0) {
             const firstContent = params.contents[0];
@@ -4051,7 +4119,7 @@ export class GenaiService {
                 if (geminiResponse.ok && geminiData.candidates && geminiData.candidates.length > 0) {
                     console.log(`[UModelverse Image] Tạo ảnh thành công bằng Gemini Compatible Interface!`);
                     // [PATCH 2026-10-17] KIỂM CHỨNG SỬA ẢNH: chặn proxy trả về ảnh vẽ mới hoàn toàn dù HTTP 200
-                    if (isImageEdit && referenceBase64 && geminiData.candidates?.[0]?.content?.parts) {
+                    if (isImageEdit && !skipSimilarityCheck && referenceBase64 && geminiData.candidates?.[0]?.content?.parts) {
                         const rPart = geminiData.candidates[0].content.parts.find((pp: any) => pp.inlineData && pp.inlineData.data);
                         if (rPart) {
                             const ok = await this.verifyImageEditSimilarity(referenceBase64, rPart.inlineData.data);
@@ -4065,7 +4133,7 @@ export class GenaiService {
                 } else {
                     const errMsg = geminiData?.error?.message || geminiResponseText;
                     console.warn(`[UModelverse Image] Gemini Compatible Interface thất bại (mã ${geminiResponse.status}):`, errMsg);
-                    if (isImageEdit) {
+                    if (isImageEdit && !(allowImageToImageFallback && this._umodelverseImageModel && this._umodelverseImageModel !== activeModel)) {
                         // Với tác vụ chỉnh sửa ảnh trực tiếp, nếu proxy không thực hiện được qua Gemini Compatible Interface thì ném lỗi ngay
                         // để hệ thống tự động fallback sang Tầng 3 (Gemini Studio API Key trực tiếp của Google) với inlineData gốc,
                         // TUYỆT ĐỐI KHÔNG fallback sang OpenAI text-to-image /images/generations vì sẽ làm mất ảnh gốc và sinh ra người/nội dung mới hoàn toàn!
@@ -4080,7 +4148,7 @@ export class GenaiService {
                 }
             } catch (e: any) {
                 console.warn(`[UModelverse Image] Lỗi khi gọi Gemini Interface:`, e.message);
-                if (isImageEdit) {
+                if (isImageEdit && !(allowImageToImageFallback && this._umodelverseImageModel && this._umodelverseImageModel !== activeModel)) {
                     // Ném lỗi để fallback sang Gemini Studio trực tiếp bảo đảm giữ nguyên ảnh gốc
                     throw e;
                 }
@@ -4242,10 +4310,12 @@ export class GenaiService {
                     }
                     if (b64) {
                         // [PATCH 2026-10-17] KIỂM CHỨNG SỬA ẢNH: chặn proxy trả HTTP 200 nhưng vẽ ảnh mới bỏ qua file gốc
-                        const ok = await this.verifyImageEditSimilarity(firstImg.inlineData.data, b64);
-                        if (!ok) {
-                            console.warn(`[UModelverse Image] TỪ CHỐI kết quả /images/edits: ảnh trả về KHÔNG còn giữ bố cục ảnh gốc. Ném lỗi để generateContent chuyển tầng dự phòng.`);
-                            throw new Error('Sửa ảnh qua /images/edits bị từ chối: kết quả không còn giống ảnh gốc (mất bố cục).');
+                        if (!skipSimilarityCheck) {
+                            const ok = await this.verifyImageEditSimilarity(firstImg.inlineData.data, b64);
+                            if (!ok) {
+                                console.warn(`[UModelverse Image] TỪ CHỐI kết quả /images/edits: ảnh trả về KHÔNG còn giữ bố cục ảnh gốc. Ném lỗi để generateContent chuyển tầng dự phòng.`);
+                                throw new Error('Sửa ảnh qua /images/edits bị từ chối: kết quả không còn giống ảnh gốc (mất bố cục).');
+                            }
                         }
                         return {
                             candidates: [{ content: { parts: [{ inlineData: { mimeType: 'image/png', data: b64 } }], role: 'model' } }]
@@ -4262,11 +4332,9 @@ export class GenaiService {
             }
         }
 
-        // [PATCH 2026-10-16] SỬA ẢNH (isImageEdit): TUYỆT ĐỐI KHÔNG được rơi vào vòng /images/generations.
-        // generations là text-to-image thuần: proxy bỏ qua các trường image/ref_image không chuẩn
-        // và vẽ ảnh MỚI hoàn toàn từ prompt => mất ảnh gốc (triệu chứng: "chỉnh sửa" nhưng ra ảnh chả liên quan).
-        // /images/edits đã thất bại ở trên => ném lỗi để GenaiService chuyển tầng dự phòng (AI Agent / Google trực tiếp) vốn giữ nguyên ảnh gốc.
-        if (isImageEdit) {
+        // [PATCH 2026-10-16] SỬA ẢNH (isImageEdit): mặc định không rơi vào vòng /images/generations text-to-image thuần.
+        // Chỉ cho phép thử các payload Image-to-Image có đính kèm image/ref_image khi allowImageToImageFallback=true (VD: Seedream / Flux-Kontext / Qwen trên Mì Tôm AI).
+        if (isImageEdit && !(allowImageToImageFallback && b64DataUris.length > 0)) {
             throw new Error(`Sửa ảnh thất bại trên proxy Mì Tôm AI (/images/edits): ${lastErrorMsg || 'không rõ nguyên nhân'}. Hệ thống sẽ chuyển sang tầng dự phòng giữ nguyên ảnh gốc.`);
         }
 

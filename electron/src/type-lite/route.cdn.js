@@ -126,23 +126,46 @@ const createCDNRouter = ({ dataPath }) => {
   });
 
   // google trả kết quả tìm kiếm
-  CDNRouter.post("/google/search", (req, res) => {
-    const searchAPIKey = req.body.searchAPIKey;
-    const query = req.body.query;
-    const CX = searchAPIKey[req.body.index].split(":")[0];
-    const API_KEY = searchAPIKey[req.body.index].split(":")[1];
-    const searchType = req.body.searchType;
+  CDNRouter.post("/google/search", async (req, res) => {
+    try {
+      const rawKeys = req.body.searchAPIKey;
+      const keys = Array.isArray(rawKeys)
+        ? rawKeys.map((k) => String(k || "").trim()).filter((k) => k.includes(":"))
+        : typeof rawKeys === "string"
+          ? rawKeys.split(";").map((k) => k.trim()).filter((k) => k.includes(":"))
+          : [];
+      const query = String(req.body.query || "").trim();
+      if (!query || keys.length === 0) {
+        return res.send([]);
+      }
+      const searchType = req.body.searchType;
+      const start = Math.max(1, Math.min(91, Number(req.body.start) || 1));
+      const num = Math.max(1, Math.min(10, Number(req.body.num) || 10));
+      const startIndex = Math.max(0, Math.min(keys.length - 1, Number(req.body.index) || 0));
 
-    const url = `https://www.googleapis.com/customsearch/v1?q=${encodeURIComponent(query)}&key=${API_KEY}&cx=${CX}${searchType ? "&searchType=" + searchType : ""}`;
-    axios
-      .get(url)
-      .then((response) => {
-        const items = response.data.items;
-        res.send(items);
-      })
-      .catch((error) => {
-        res.send([]);
-      });
+      for (let offset = 0; offset < keys.length; offset++) {
+        const pair = keys[(startIndex + offset) % keys.length];
+        const sepIdx = pair.indexOf(":");
+        if (sepIdx <= 0) continue;
+        const CX = pair.slice(0, sepIdx).trim();
+        const API_KEY = pair.slice(sepIdx + 1).trim();
+        if (!CX || !API_KEY) continue;
+
+        const url = `https://www.googleapis.com/customsearch/v1?q=${encodeURIComponent(query)}&key=${encodeURIComponent(API_KEY)}&cx=${encodeURIComponent(CX)}&num=${num}&start=${start}${searchType ? "&searchType=" + encodeURIComponent(searchType) : ""}`;
+        try {
+          const response = await axios.get(url, { timeout: 10000 });
+          const items = response?.data?.items;
+          if (Array.isArray(items)) {
+            return res.send(items);
+          }
+        } catch (err) {
+          continue;
+        }
+      }
+      return res.send([]);
+    } catch (error) {
+      return res.send([]);
+    }
   });
 
   // duyệt files trong thư mục nhất định và sắp xếp theo ngày tháng

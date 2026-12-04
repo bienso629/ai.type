@@ -1702,19 +1702,65 @@
 .design-preset-list {
     max-height: 320px;
     overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
 
     .design-preset-item {
-        border: none;
+        border: 1px solid transparent;
         background: transparent;
-
-        &--active {
-            background: rgba(13, 148, 136, 0.08);
-        }
+        transition: background-color 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
 
         &:hover {
+            background: rgba(15, 23, 42, 0.045);
+
             .mat-mdc-icon-button .mat-mdc-button-touch-target {
                 opacity: 1;
             }
+        }
+
+        &--active {
+            background: rgba(13, 148, 136, 0.13);
+            border-color: rgba(13, 148, 136, 0.45);
+            box-shadow: 0 1px 4px rgba(13, 148, 136, 0.12);
+
+            &:hover {
+                background: rgba(13, 148, 136, 0.18);
+            }
+
+            .design-preset-thumb {
+                border-color: rgba(13, 148, 136, 0.28);
+            }
+
+            .design-preset-name {
+                color: #0f766e;
+                font-weight: 700;
+            }
+
+            .design-preset-desc {
+                color: #115e59;
+            }
+        }
+
+        &--loading {
+            opacity: 0.85;
+        }
+    }
+
+    .design-preset-active-badge {
+        display: inline-flex;
+        align-items: center;
+        padding: 1px 6px;
+        border-radius: 4px;
+        background: #0d9488;
+        color: #ffffff;
+        font-size: 10px;
+        font-weight: 700;
+        line-height: 1.4;
+        letter-spacing: 0.01em;
+
+        &--loading {
+            background: #d97706;
         }
     }
 
@@ -1724,8 +1770,40 @@
     }
 
     .design-preset-thumb {
+        border: 1px solid transparent;
+        transition: border-color 0.15s ease;
+
         img {
             object-fit: cover;
+        }
+    }
+
+    :host-context(.dark) & {
+        .design-preset-item {
+            &:hover {
+                background: rgba(255, 255, 255, 0.05);
+            }
+
+            &--active {
+                background: rgba(20, 184, 166, 0.18);
+                border-color: rgba(45, 212, 191, 0.48);
+
+                &:hover {
+                    background: rgba(20, 184, 166, 0.24);
+                }
+
+                .design-preset-thumb {
+                    border-color: rgba(45, 212, 191, 0.32);
+                }
+
+                .design-preset-name {
+                    color: #5eead4;
+                }
+
+                .design-preset-desc {
+                    color: #99f6e4;
+                }
+            }
         }
     }
 

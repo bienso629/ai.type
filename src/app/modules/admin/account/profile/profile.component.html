@@ -62,20 +62,21 @@
         <div class="sidebar-body">
             <!-- ACCORDION MENU -->
             <div class="sidebar-accordion">
-                <!-- MẪU THIẾT KẾ 3D CỦA TÔI -->
+                <!-- DANH SÁCH SCENE 3D -->
                 <details class="sidebar-panel" open>
                     <summary class="sidebar-panel-header">
                         <span class="sidebar-panel-label"
-                            >CỦA TÔI ({{ designPresets.length }})</span
+                            >SCENE ({{ designPresets.length }})</span
                         >
                         <button
                             type="button"
                             class="props-reset-btn"
-                            matTooltip="Lưu cảnh hiện tại thành mẫu thiết kế"
-                            (click)="openDesignSaveForm(); $event.preventDefault()"
+                            [disabled]="savingDesign"
+                            [matTooltip]="activeDesignPresetName ? 'Lưu nhanh scene ' + activeDesignPresetName + ' (Ctrl+S)' : 'Lưu cảnh hiện tại thành scene mới (Ctrl+S)'"
+                            (click)="saveActiveDesignPresetOrOpenForm(); $event.preventDefault(); $event.stopPropagation()"
                         >
                             <mat-icon>save</mat-icon>
-                            <span>Lưu</span>
+                            <span>{{ savingDesign ? 'Đang lưu...' : 'Lưu' }}</span>
                         </button>
                         <mat-icon class="sidebar-panel-arrow"
                             >expand_more</mat-icon
@@ -155,8 +156,10 @@
                     <div class="design-preset-list px-2 py-1.5">
                         @for (preset of filteredDesignPresets; track preset.id) {
                             <div
-                                class="design-preset-item flex items-center gap-2 px-1.5 py-1.5 cursor-pointer rounded"
+                                class="design-preset-item flex items-center gap-2 px-2 py-1.5 cursor-pointer rounded-md"
                                 [class.design-preset-item--active]="activeDesignPresetId === preset.id"
+                                [class.design-preset-item--loading]="loadingDesignPresetId === preset.id"
+                                [attr.aria-current]="activeDesignPresetId === preset.id ? 'true' : null"
                                 (click)="applyDesignPreset(preset)"
                             >
                                 <!-- Thumbnail -->
@@ -179,14 +182,25 @@
                                 <!-- Thông tin (tối đa 2 dòng: tên và mô tả) -->
                                 <div class="min-w-0 flex-1 flex flex-col gap-0.5">
                                     <div
-                                        class="text-sm font-medium leading-tight truncate"
+                                        class="design-preset-name text-sm font-medium leading-tight truncate flex items-center gap-1.5"
                                         [title]="preset.name"
                                     >
-                                        {{ preset.name }}
+                                        <span class="truncate">{{ preset.name }}</span>
+                                        @if (loadingDesignPresetId === preset.id) {
+                                            <span class="design-preset-active-badge design-preset-active-badge--loading shrink-0">Đang nạp...</span>
+                                        } @else if (activeDesignPresetId === preset.id) {
+                                            <span class="design-preset-active-badge shrink-0">Đang dùng</span>
+                                        }
+                                        @if (isSceneSyncedToStorefront(preset.id)) {
+                                            <span
+                                                class="w-2 h-2 rounded-full bg-emerald-500 shrink-0"
+                                                matTooltip="Đã đồng bộ lên s.type.vn"
+                                            ></span>
+                                        }
                                     </div>
                                     @if (preset.description) {
                                         <div
-                                            class="text-xs text-gray-500 leading-tight truncate"
+                                            class="design-preset-desc text-xs text-gray-500 leading-tight truncate"
                                             [title]="preset.description"
                                         >
                                             {{ preset.description }}
@@ -208,11 +222,22 @@
                                     <button
                                         type="button"
                                         mat-menu-item
-                                        (click)="updateDesignPreset(preset)"
+                                        (click)="openStorefrontSceneSyncDialog(preset)"
                                     >
-                                        <mat-icon>sync</mat-icon>
-                                        <span>Cập nhật theo cảnh hiện tại</span>
+                                        <mat-icon>cloud_upload</mat-icon>
+                                        <span>{{ isSceneSyncedToStorefront(preset.id) ? 'Cập nhật trên s.type.vn' : 'Đồng bộ lên s.type.vn' }}</span>
                                     </button>
+                                    @if (getSceneStorefrontUrl(preset.id); as sfSceneUrl) {
+                                        <button
+                                            type="button"
+                                            mat-menu-item
+                                            (click)="openStorefrontExternal(sfSceneUrl)"
+                                        >
+                                            <mat-icon>open_in_new</mat-icon>
+                                            <span>Xem trên s.type.vn</span>
+                                        </button>
+                                    }
+                                    <mat-divider></mat-divider>
                                     <button
                                         type="button"
                                         mat-menu-item
@@ -232,7 +257,7 @@
                                         (click)="deleteDesignPreset(preset, $event)"
                                     >
                                         <mat-icon color="warn">delete</mat-icon>
-                                        <span>Xóa mẫu</span>
+                                        <span>Xóa scene</span>
                                     </button>
                                 </mat-menu>
                             </div>
@@ -1209,7 +1234,7 @@
                                         Mẫu: {{ activeDesignPresetName }}
                                     </div>
                                 } @else {
-                                    <div class="ai-video-3d__preset-tag ai-video-3d__preset-tag--draft" title="Chọn 1 mẫu ở CỦA TÔI hoặc bấm Lưu để gắn dữ liệu đường máy riêng cho từng mẫu">
+                                    <div class="ai-video-3d__preset-tag ai-video-3d__preset-tag--draft" title="Chọn 1 scene ở mục SCENE hoặc bấm Lưu để gắn dữ liệu đường máy riêng cho từng scene">
                                         Bản nháp (chưa gắn mẫu)
                                     </div>
                                 }
@@ -1958,6 +1983,10 @@
                                     <button type="button" class="prop-texture-studio__btn-direct" (click)="openAiVideoExportsFolder()">
                                         <mat-icon>folder_open</mat-icon>
                                         <span>Mở thư mục</span>
+                                    </button>
+                                    <button type="button" class="prop-texture-studio__btn-direct" (click)="openStorefrontSceneSyncDialog(null)">
+                                        <mat-icon>cloud_upload</mat-icon>
+                                        <span>Đăng s.type.vn</span>
                                     </button>
                                 </div>
                             </div>
@@ -5607,6 +5636,225 @@
                         Lưu thay đổi
                     </button>
                 </div>
+            </div>
+        </div>
+    </div>
+}
+
+<!-- MODAL ĐỒNG BỘ KẾT QUẢ SCENE 3D & SẢN PHẨM AFFILIATE LÊN s.type.vn -->
+@if (showStorefrontSyncModal) {
+    <div
+        class="fixed inset-0 z-[1200] bg-black/50 backdrop-blur-xs flex items-center justify-center p-4"
+        (click)="closeStorefrontSyncModal()"
+    >
+        <div
+            class="w-full max-w-2xl max-h-[88vh] bg-white dark:bg-slate-900 rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-700 flex flex-col overflow-hidden"
+            (click)="$event.stopPropagation()"
+        >
+            <!-- Header -->
+            <div class="flex items-center justify-between px-5 py-4 border-b border-slate-200 dark:border-slate-800 shrink-0">
+                <div>
+                    <h3 class="text-lg font-bold m-0 text-slate-900 dark:text-white">
+                        Đồng bộ kết quả Scene lên s.type.vn
+                    </h3>
+                    <p class="text-xs text-slate-500 m-0 mt-0.5">
+                        Đẩy ảnh bìa, video cảnh 3D và gắn kèm sản phẩm Affiliate lên gian hàng bán hàng s.type.vn
+                    </p>
+                </div>
+                <button
+                    type="button"
+                    mat-icon-button
+                    [disabled]="storefrontSyncSubmitting"
+                    (click)="closeStorefrontSyncModal()"
+                >
+                    <mat-icon>close</mat-icon>
+                </button>
+            </div>
+
+            <!-- Body -->
+            <div class="flex-1 overflow-y-auto px-5 py-4 space-y-4">
+                <!-- Preview & metadata -->
+                <div class="flex flex-col sm:flex-row gap-4">
+                    <div class="w-full sm:w-44 h-32 rounded-xl overflow-hidden bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 shrink-0 flex items-center justify-center relative">
+                        @if (storefrontSceneThumbPreview) {
+                            <img
+                                [src]="storefrontSceneThumbPreview"
+                                alt="Thumbnail cảnh 3D"
+                                class="w-full h-full object-cover"
+                            />
+                        } @else {
+                            <mat-icon class="text-slate-400">view_in_ar</mat-icon>
+                        }
+                        <span
+                            class="absolute bottom-1.5 left-1.5 px-2 py-0.5 rounded-full text-[11px] font-semibold"
+                            [ngClass]="storefrontSceneHasVideo ? 'bg-indigo-600 text-white' : 'bg-slate-900/75 text-white'"
+                        >
+                            {{ storefrontSceneHasVideo ? storefrontSceneVideoCount + ' video sẵn sàng' : 'Chỉ ảnh bìa 3D' }}
+                        </span>
+                    </div>
+
+                    <div class="flex-1 min-w-0 space-y-2.5">
+                        <mat-form-field class="w-full fuse-mat-dense" [subscriptSizing]="'dynamic'">
+                            <mat-label>Tiêu đề hiển thị trên s.type.vn</mat-label>
+                            <input
+                                matInput
+                                [(ngModel)]="storefrontSceneTitle"
+                                [disabled]="storefrontSyncSubmitting"
+                                placeholder="VD: Review giày thể thao cảnh 3D"
+                            />
+                        </mat-form-field>
+                        <mat-form-field class="w-full fuse-mat-dense" [subscriptSizing]="'dynamic'">
+                            <mat-label>Mô tả ngắn (tùy chọn)</mat-label>
+                            <input
+                                matInput
+                                [(ngModel)]="storefrontSceneDesc"
+                                [disabled]="storefrontSyncSubmitting"
+                                placeholder="Mô tả nổi bật về sản phẩm và video..."
+                            />
+                        </mat-form-field>
+                        @if (storefrontSceneVideoCount > 1) {
+                            <label class="flex items-center gap-2 text-xs text-slate-600 dark:text-slate-300 cursor-pointer select-none">
+                                <input
+                                    type="checkbox"
+                                    [(ngModel)]="storefrontIncludeAllVideos"
+                                    [disabled]="storefrontSyncSubmitting"
+                                    class="accent-indigo-600"
+                                />
+                                <span>Đẩy kèm toàn bộ {{ storefrontSceneVideoCount }} video lịch sử của cảnh này (tối đa 6)</span>
+                            </label>
+                        }
+                    </div>
+                </div>
+
+                <!-- Chọn sản phẩm Affiliate gắn vào Scene -->
+                <div class="border border-slate-200 dark:border-slate-700 rounded-xl overflow-hidden">
+                    <div class="px-3.5 py-2.5 bg-slate-50 dark:bg-slate-800/60 border-b border-slate-200 dark:border-slate-700 flex flex-wrap items-center justify-between gap-2">
+                        <div class="text-sm font-semibold text-slate-800 dark:text-slate-100">
+                            Gắn sản phẩm Affiliate ({{ storefrontSelectedProductIds.size }} đã chọn)
+                        </div>
+                        <input
+                            type="text"
+                            [(ngModel)]="storefrontProductSearch"
+                            placeholder="Tìm sản phẩm Shopee / TikTok..."
+                            class="px-2.5 py-1 text-xs rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 w-56 outline-none focus:border-indigo-500"
+                        />
+                    </div>
+
+                    <div class="max-h-56 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800">
+                        @if (storefrontSyncLoadingProducts) {
+                            <div class="py-6 text-center text-xs text-slate-500">
+                                Đang tải kho sản phẩm Affiliate...
+                            </div>
+                        } @else if (filteredStorefrontProducts.length === 0) {
+                            <div class="py-6 px-4 text-center text-xs text-slate-500">
+                                Chưa tìm thấy sản phẩm Affiliate nào. Bạn vẫn có thể đồng bộ Scene ngay bây giờ, hoặc thêm sản phẩm trong mục <strong>Cài đặt &gt; Affiliate</strong>.
+                            </div>
+                        } @else {
+                            @for (prod of filteredStorefrontProducts; track prod.id) {
+                                <div
+                                    class="flex items-center gap-3 px-3.5 py-2 cursor-pointer hover:bg-slate-50 dark:hover:bg-slate-800/50 transition-colors"
+                                    [class.bg-indigo-50/70]="storefrontSelectedProductIds.has(prod.id)"
+                                    (click)="toggleStorefrontProduct(prod.id)"
+                                >
+                                    <input
+                                        type="checkbox"
+                                        [checked]="storefrontSelectedProductIds.has(prod.id)"
+                                        (click)="$event.stopPropagation(); toggleStorefrontProduct(prod.id)"
+                                        class="w-4 h-4 accent-indigo-600 shrink-0 cursor-pointer"
+                                    />
+                                    <img
+                                        [src]="prod.image_url || './assets/images/logo/favicon.svg'"
+                                        [alt]="prod.product_name"
+                                        referrerpolicy="no-referrer"
+                                        class="w-10 h-10 rounded-lg object-cover bg-slate-100 shrink-0"
+                                    />
+                                    <div class="min-w-0 flex-1">
+                                        <div class="text-xs font-semibold text-slate-800 dark:text-slate-100 truncate">
+                                            {{ prod.product_name }}
+                                        </div>
+                                        <div class="flex items-center gap-2 text-[11px] text-slate-500 mt-0.5">
+                                            <span
+                                                class="px-1.5 py-0.2 rounded font-semibold text-white"
+                                                [style.background-color]="prod.platform === 'tiktok' ? '#111827' : '#ee4d2d'"
+                                            >
+                                                {{ prod.platform === 'tiktok' ? 'TikTok' : 'Shopee' }}
+                                            </span>
+                                            <span class="font-bold text-red-600">{{ formatStorefrontPrice(prod.price) }}</span>
+                                            @if (prod.synced) {
+                                                <span class="text-emerald-600 font-medium">Đã có trên s.type.vn</span>
+                                            } @else {
+                                                <span class="text-indigo-600">Sẽ tự đồng bộ kèm</span>
+                                            }
+                                        </div>
+                                    </div>
+                                </div>
+                            }
+                        }
+                    </div>
+                </div>
+
+                <!-- Trạng thái / Lỗi / Kết quả -->
+                @if (storefrontSyncStatusMsg) {
+                    <div class="px-3.5 py-2.5 rounded-lg bg-indigo-50 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300 text-xs font-medium">
+                        {{ storefrontSyncStatusMsg }}
+                    </div>
+                }
+                @if (storefrontSyncError) {
+                    <div class="px-3.5 py-2.5 rounded-lg bg-red-50 dark:bg-red-950/40 text-red-600 dark:text-red-300 text-xs font-medium">
+                        {{ storefrontSyncError }}
+                    </div>
+                }
+                @if (storefrontSyncResultUrl) {
+                    <div class="px-3.5 py-3 rounded-xl bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800 flex flex-wrap items-center justify-between gap-2">
+                        <div class="min-w-0 flex-1">
+                            <div class="text-xs font-bold text-emerald-700 dark:text-emerald-300">
+                                Đồng bộ lên s.type.vn thành công
+                            </div>
+                            <div class="text-xs font-mono text-emerald-800 dark:text-emerald-200 truncate mt-0.5">
+                                {{ storefrontSyncResultUrl }}
+                            </div>
+                        </div>
+                        <div class="flex items-center gap-1.5 shrink-0">
+                            <button
+                                type="button"
+                                mat-stroked-button
+                                (click)="copyStorefrontLink(storefrontSyncResultUrl)"
+                            >
+                                Sao chép
+                            </button>
+                            <button
+                                type="button"
+                                mat-flat-button
+                                color="primary"
+                                (click)="openStorefrontExternal(storefrontSyncResultUrl)"
+                            >
+                                Mở trang
+                            </button>
+                        </div>
+                    </div>
+                }
+            </div>
+
+            <!-- Footer -->
+            <div class="flex items-center justify-end gap-2 px-5 py-3.5 border-t border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 shrink-0">
+                <button
+                    type="button"
+                    mat-button
+                    [disabled]="storefrontSyncSubmitting"
+                    (click)="closeStorefrontSyncModal()"
+                >
+                    Đóng
+                </button>
+                <button
+                    type="button"
+                    mat-flat-button
+                    color="primary"
+                    [disabled]="storefrontSyncSubmitting"
+                    (click)="confirmSyncSceneToStorefront()"
+                >
+                    <mat-icon class="mr-1.5">{{ storefrontSyncSubmitting ? 'hourglass_top' : 'cloud_upload' }}</mat-icon>
+                    <span>{{ storefrontSyncSubmitting ? 'Đang đồng bộ...' : 'Đồng bộ lên s.type.vn' }}</span>
+                </button>
             </div>
         </div>
     </div>

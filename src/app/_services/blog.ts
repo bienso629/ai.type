@@ -270,21 +270,33 @@ export class BlogService {
 
         // 2. Dự phòng cho iPad, Tablet, Web hoặc khi Desktop puppeteer không phản hồi: Gọi trực tiếp Google Custom Search API
         try {
-            const searchAPIKey = dataForm.searchAPIKey;
-            const query = dataForm.query;
-            const idx = dataForm.index || 0;
+            const rawKeys = dataForm.searchAPIKey;
+            const keys: string[] = Array.isArray(rawKeys)
+                ? rawKeys.map((k: any) => String(k || '').trim()).filter((k: string) => k.includes(':'))
+                : typeof rawKeys === 'string'
+                    ? rawKeys.split(';').map((k: string) => k.trim()).filter((k: string) => k.includes(':'))
+                    : [];
+            const query = String(dataForm.query || '').trim();
+            const startIdx = Math.max(0, Number(dataForm.index) || 0);
             const searchType = dataForm.searchType;
+            const start = Math.max(1, Math.min(91, Number(dataForm.start) || 1));
+            const num = Math.max(1, Math.min(10, Number(dataForm.num) || 10));
 
-            if (searchAPIKey && Array.isArray(searchAPIKey) && searchAPIKey[idx]) {
-                const parts = searchAPIKey[idx].split(':');
-                if (parts.length >= 2) {
-                    const CX = parts[0];
-                    const API_KEY = parts[1];
-                    const googleUrl = `https://www.googleapis.com/customsearch/v1?q=${encodeURIComponent(query)}&key=${API_KEY}&cx=${CX}${searchType ? '&searchType=' + searchType : ''}`;
-                    const res = await firstValueFrom(this.http.get<any>(googleUrl));
-                    if (res && res.items) {
-                        return res.items;
-                    }
+            if (query && keys.length > 0) {
+                for (let offset = 0; offset < keys.length; offset++) {
+                    const pair = keys[(startIdx + offset) % keys.length];
+                    const sepIdx = pair.indexOf(':');
+                    if (sepIdx <= 0) continue;
+                    const CX = pair.slice(0, sepIdx).trim();
+                    const API_KEY = pair.slice(sepIdx + 1).trim();
+                    if (!CX || !API_KEY) continue;
+                    try {
+                        const googleUrl = `https://www.googleapis.com/customsearch/v1?q=${encodeURIComponent(query)}&key=${encodeURIComponent(API_KEY)}&cx=${encodeURIComponent(CX)}&num=${num}&start=${start}${searchType ? '&searchType=' + encodeURIComponent(searchType) : ''}`;
+                        const res = await firstValueFrom(this.http.get<any>(googleUrl));
+                        if (res && Array.isArray(res.items) && res.items.length > 0) {
+                            return res.items;
+                        }
+                    } catch (_) {}
                 }
             }
         } catch (directErr) {

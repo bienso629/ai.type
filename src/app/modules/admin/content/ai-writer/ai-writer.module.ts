@@ -48,6 +48,8 @@ import { GeminiMatrixDialog } from 'app/modules/admin/content/ai-writer/tools/ge
 import { ChatGPTDataDialog } from 'app/modules/admin/content/ai-writer/tools/chatgpt-data-dialog';
 import { ChatGPTQuestionSheet } from 'app/modules/admin/content/ai-writer/tools/chatgpt-questions-sheet';
 import { KeywordGoogleDataDialog } from 'app/modules/admin/content/ai-writer/tools/keyword-google-data-dialog';
+import { GoogleImageSearchDialog } from 'app/modules/admin/content/ai-writer/tools/google-image-search-dialog';
+import { AiEditImageDialog } from 'app/modules/admin/content/ai-writer/tools/ai-edit-image-dialog';
 import { EditBeforeExportSheet } from 'app/modules/admin/content/ai-writer/tools/edit-before-export-sheet';
 import { ArticlePasswordDialog } from 'app/modules/admin/content/ai-writer/tools/article-password-dialog';
 import { ScriptDialog } from 'app/modules/admin/content/ai-writer/tools/script-dialog';
@@ -76,6 +78,8 @@ const Routes: Route[] = [{
         ChatGPTQuestionSheet,
         EditBeforeExportSheet,
         KeywordGoogleDataDialog,
+        GoogleImageSearchDialog,
+        AiEditImageDialog,
         CommentDialog,
         MediaDataDialog,
         GeminiMatrixDialog,
@@ -147,7 +151,7 @@ const Routes: Route[] = [{
         WordpressService,
         { provide: TimeagoIntl, useClass: ViTimeagoIntl }
     ],
-    exports: [CopyPasteDialog, GeminiImageDialog, WordDataDialog, CommentDialog, EditBeforeExportSheet, ChatGPTDataDialog, ChatGPTQuestionSheet, KeywordGoogleDataDialog, MediaDataDialog, ArticlePasswordDialog],
+    exports: [CopyPasteDialog, GeminiImageDialog, WordDataDialog, CommentDialog, EditBeforeExportSheet, ChatGPTDataDialog, ChatGPTQuestionSheet, KeywordGoogleDataDialog, GoogleImageSearchDialog, AiEditImageDialog, MediaDataDialog, ArticlePasswordDialog],
     schemas: [CUSTOM_ELEMENTS_SCHEMA],
 })
 export class AIWriterModule {
