@@ -11,15 +11,15 @@ import { Title } from '@angular/platform-browser';
 })
 export class PaymentPolicyComponent implements OnInit {
     readonly sections = [
-        { id: 'ordering-process', title: 'Quy trình đặt mua gói' },
-        { id: 'payment-methods', title: '1. Phương thức thanh toán' },
+        { id: 'ordering-process', title: 'Quy trình mua gói' },
+        { id: 'payment-methods', title: '1. Thanh toán duy nhất' },
         { id: 'payment-confirmation', title: '2. Kích hoạt & Xác nhận' },
-        { id: 'payment-conditions', title: '3. Điều kiện thanh toán' },
-        { id: 'support-contact', title: '4. Hỗ trợ thanh toán' },
+        { id: 'payment-conditions', title: '3. Điều kiện & Trách nhiệm' },
+        { id: 'support-contact', title: '4. Kênh hỗ trợ' },
     ];
 
     constructor(private titleService: Title) {
-        this.titleService.setTitle(`Chính sách thanh toán | AI.TYPE`);
+        this.titleService.setTitle(`Chính sách thanh toán | AI Type`);
     }
 
     ngOnInit(): void {}

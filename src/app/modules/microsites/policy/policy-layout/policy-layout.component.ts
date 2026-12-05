@@ -23,9 +23,9 @@ export class PolicyLayoutComponent implements OnInit {
     @Input() badgeText: string = 'Cam kết bảo vệ & Chính sách';
     @Input() title: string = '';
     @Input() description: string = '';
-    @Input() lastUpdated: string = '21 tháng 08, 2026';
-    @Input() version: string = '1.2.3';
-    @Input() scope: string = 'Desktop App (Win/Mac/Linux) & Web Platform';
+    @Input() lastUpdated: string = '05 tháng 12, 2026';
+    @Input() version: string = '1.3.18';
+    @Input() scope: string = 'Desktop App AI Type (Win/Mac/Linux)';
     @Input() sidebarBadgeIcon: string = 'feather:lock';
     @Input() sidebarBadgeText: string = '';
     @Input() sections: PolicySection[] = [];

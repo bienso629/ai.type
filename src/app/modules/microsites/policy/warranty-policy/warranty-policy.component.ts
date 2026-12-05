@@ -11,14 +11,14 @@ import { Title } from '@angular/platform-browser';
 })
 export class WarrantyPolicyComponent implements OnInit {
     readonly sections = [
-        { id: 'warranty-duration', title: '1. Thời hạn bảo hành dịch vụ' },
-        { id: 'warranty-method', title: '2. Quy tắc bảo hành & Hoàn tiền' },
-        { id: 'warranty-exceptions', title: '3. Trường hợp từ chối bảo hành' },
-        { id: 'support-contact', title: '4. Kênh tiếp nhận bảo hành' },
+        { id: 'warranty-duration', title: '1. Thời hạn bảo hành' },
+        { id: 'warranty-method', title: '2. Bảo hành & Hoàn tiền' },
+        { id: 'warranty-exceptions', title: '3. Từ chối bảo hành' },
+        { id: 'support-contact', title: '4. Kênh tiếp nhận' },
     ];
 
     constructor(private titleService: Title) {
-        this.titleService.setTitle(`Chính sách bảo hành | AI.TYPE`);
+        this.titleService.setTitle(`Chính sách bảo hành | AI Type`);
     }
 
     ngOnInit(): void {}
