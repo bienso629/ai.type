@@ -66,13 +66,15 @@ export class AuthSignInComponent implements OnInit, OnDestroy, AfterViewInit {
     };
     signInForm: UntypedFormGroup;
     showAlert: boolean = false;
+    isGoogleSigningIn: boolean = false;
 
     private _unsubscribeAll: Subject<any> = new Subject<any>();
 
     openTelegramDialog(): void {
         this._matDialog.open(TelegramSupportDialogComponent, {
             autoFocus: false,
-            panelClass: 'dark-theme-dialog',
+            width: '500px',
+            maxWidth: '94vw',
         });
     }
 
@@ -141,6 +143,99 @@ export class AuthSignInComponent implements OnInit, OnDestroy, AfterViewInit {
                     this.showAlert = true;
                 },
             );
+        }
+    }
+
+    /**
+     * Quick Sign in with Google via type.vn OAuth
+     */
+    async signInWithGoogle(): Promise<void> {
+        if (this.isGoogleSigningIn || this.signInForm?.disabled) {
+            return;
+        }
+
+        const electronApi = (window as any)?.electron;
+        const invokeGoogleLogin =
+            electronApi?.typevnGoogleLogin
+                ? () => electronApi.typevnGoogleLogin()
+                : electronApi?.invoke
+                  ? () => electronApi.invoke('typevn-google-login')
+                  : null;
+
+        if (!invokeGoogleLogin) {
+            this.alert = {
+                type: 'error',
+                message: 'Tính năng Truy cập nhanh bằng Google chỉ hỗ trợ trên ứng dụng Desktop AI Type.',
+            };
+            this.showAlert = true;
+            return;
+        }
+
+        this.isGoogleSigningIn = true;
+        this.signInForm.disable();
+        this.showAlert = false;
+        this._changeDetectorRef.markForCheck();
+
+        try {
+            const res: any = await invokeGoogleLogin();
+
+            if (res?.success && res?.user?.uid) {
+                const gUser = res.user;
+                const rawPic = gUser.picture ? String(gUser.picture).trim() : '';
+                const avatar = rawPic
+                    ? /^https?:\/\//i.test(rawPic)
+                        ? rawPic
+                        : `https://type.vn${rawPic.startsWith('/') ? '' : '/'}${rawPic}`
+                    : null;
+
+                const user = {
+                    id: gUser.uid,
+                    name: gUser.username,
+                    email: gUser.email || `${gUser.username}@type.vn`,
+                    server: 'vn.s3',
+                    postcount: gUser.postcount || 0,
+                    reputation: gUser.reputation || 0,
+                    avatar,
+                    status: gUser.status || 'online',
+                    groups: [],
+                };
+
+                await this.checkAccount(user);
+            } else if (res?.canceled) {
+                this._ngZone.run(() => {
+                    this.signInForm.enable();
+                    this._changeDetectorRef.markForCheck();
+                });
+            } else {
+                this._ngZone.run(() => {
+                    this.signInForm.enable();
+                    this.alert = {
+                        type: 'error',
+                        message:
+                            res?.error ||
+                            'Không thể đăng nhập bằng Google. Vui lòng thử lại.',
+                    };
+                    this.showAlert = true;
+                    this._changeDetectorRef.markForCheck();
+                });
+            }
+        } catch (err: any) {
+            this._ngZone.run(() => {
+                this.signInForm.enable();
+                this.alert = {
+                    type: 'error',
+                    message:
+                        err?.message ||
+                        'Đã xảy ra lỗi khi đăng nhập nhanh bằng Google.',
+                };
+                this.showAlert = true;
+                this._changeDetectorRef.markForCheck();
+            });
+        } finally {
+            this._ngZone.run(() => {
+                this.isGoogleSigningIn = false;
+                this._changeDetectorRef.markForCheck();
+            });
         }
     }
 

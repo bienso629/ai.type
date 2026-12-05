@@ -9764,6 +9764,362 @@ app.whenReady().then(async () => {
         return await launchStealthLogin(loginUrl, null);
     });
 
+    // =====================================================================
+    // IPC HANDLER: TRUY CẬP NHANH BẰNG GOOGLE QUA TYPE.VN (/auth/google)
+    // =====================================================================
+    let isTypevnGoogleLoginRunning = false;
+
+    const getFreeLocalPort = () => new Promise((resolve, reject) => {
+        const nodeNet = require("net");
+        const srv = nodeNet.createServer();
+        srv.unref();
+        srv.on("error", reject);
+        srv.listen(0, "127.0.0.1", () => {
+            const addr = srv.address();
+            const port = addr && typeof addr === "object" ? addr.port : 9239;
+            srv.close(() => resolve(port));
+        });
+    });
+
+    const getSystemBrowserForGoogleAuth = () => {
+        const chromePath = getChromePath();
+        if (chromePath) return chromePath;
+
+        const platform = process.platform;
+        let extraPaths = [];
+        if (platform === "win32") {
+            extraPaths = [
+                process.env["PROGRAMFILES(X86)"] + "\\Microsoft\\Edge\\Application\\msedge.exe",
+                process.env.PROGRAMFILES + "\\Microsoft\\Edge\\Application\\msedge.exe",
+                process.env.LOCALAPPDATA + "\\Microsoft\\Edge\\Application\\msedge.exe",
+                "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe",
+                "C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe",
+                process.env.PROGRAMFILES + "\\BraveSoftware\\Brave-Browser\\Application\\brave.exe",
+                process.env.LOCALAPPDATA + "\\BraveSoftware\\Brave-Browser\\Application\\brave.exe",
+            ];
+        } else if (platform === "darwin") {
+            extraPaths = [
+                "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
+                "/Applications/Brave Browser.app/Contents/MacOS/Brave Browser",
+                "/Applications/Chromium.app/Contents/MacOS/Chromium",
+            ];
+        } else {
+            extraPaths = [
+                "/usr/bin/microsoft-edge",
+                "/usr/bin/microsoft-edge-stable",
+                "/usr/bin/brave-browser",
+                "/usr/bin/brave-browser-stable",
+            ];
+        }
+
+        for (const p of extraPaths) {
+            if (p && fs.existsSync(p)) return p;
+        }
+        return null;
+    };
+
+    const TYPEVN_EXTRACT_USER_JS = `(async () => {
+        try {
+            const cfgRes = await fetch('/api/config', { credentials: 'include', headers: { Accept: 'application/json' } });
+            if (!cfgRes.ok) return null;
+            const cfg = await cfgRes.json();
+            if (!cfg || !cfg.loggedIn || !cfg.uid || Number(cfg.uid) <= 0) return null;
+
+            let v3User = null;
+            try {
+                const v3Res = await fetch('/api/v3/users/' + encodeURIComponent(String(cfg.uid)), {
+                    credentials: 'include',
+                    headers: { Accept: 'application/json' }
+                });
+                if (v3Res.ok) {
+                    const v3Json = await v3Res.json();
+                    v3User = (v3Json && v3Json.response) ? v3Json.response : v3Json;
+                }
+            } catch (_) {}
+
+            let meSlug = (v3User && v3User.userslug) ? String(v3User.userslug) : '';
+            if (!meSlug) {
+                try {
+                    const meRes = await fetch('/api/me', { credentials: 'include', headers: { Accept: 'application/json' } });
+                    if (meRes.ok) {
+                        const meText = await meRes.text();
+                        try {
+                            const parsed = JSON.parse(meText);
+                            if (typeof parsed === 'string') {
+                                meSlug = parsed.replace(/^\\/user\\//, '').trim();
+                            } else if (parsed && parsed.userslug) {
+                                meSlug = String(parsed.userslug).trim();
+                            }
+                        } catch (_) {
+                            meSlug = meText.replace(/^["']|["']$/g, '').replace(/^\\/user\\//, '').trim();
+                        }
+                    }
+                } catch (_) {}
+            }
+
+            let profile = null;
+            if (meSlug) {
+                try {
+                    const pRes = await fetch('/api/user/' + encodeURIComponent(meSlug), {
+                        credentials: 'include',
+                        headers: { Accept: 'application/json' }
+                    });
+                    if (pRes.ok) profile = await pRes.json();
+                } catch (_) {}
+            }
+
+            let email = (v3User && v3User.email) || (profile && profile.email) || '';
+            if (!email && meSlug) {
+                try {
+                    const editRes = await fetch('/api/user/' + encodeURIComponent(meSlug) + '/edit', {
+                        credentials: 'include',
+                        headers: { Accept: 'application/json' }
+                    });
+                    if (editRes.ok) {
+                        const editData = await editRes.json();
+                        email = (editData && (editData.email || (editData.user && editData.user.email))) || '';
+                    }
+                } catch (_) {}
+            }
+
+            const username = (v3User && v3User.username) || (profile && profile.username) || meSlug || ('user_' + cfg.uid);
+            const picture = (v3User && v3User.picture) || (profile && profile.picture) || null;
+            return {
+                uid: Number(cfg.uid),
+                username: String(username),
+                userslug: meSlug || String(username),
+                email: email ? String(email).trim() : '',
+                picture: picture ? String(picture) : null,
+                postcount: Number((v3User && v3User.postcount) ?? (profile && profile.postcount) ?? 0) || 0,
+                reputation: Number((v3User && v3User.reputation) ?? (profile && profile.reputation) ?? 0) || 0,
+                status: String((v3User && v3User.status) || (profile && profile.status) || 'online')
+            };
+        } catch (_) {
+            return null;
+        }
+    })()`;
+
+    const isTypevnReadyUrl = (rawUrl) => {
+        if (!rawUrl || typeof rawUrl !== "string") return false;
+        try {
+            const parsed = new URL(rawUrl);
+            const host = parsed.hostname.toLowerCase();
+            if (host !== "type.vn" && host !== "www.type.vn") return false;
+            const pathname = (parsed.pathname || "/").toLowerCase();
+            if (
+                pathname.startsWith("/auth/") ||
+                pathname.startsWith("/login") ||
+                pathname.startsWith("/register")
+            ) {
+                return false;
+            }
+            return true;
+        } catch (_) {
+            return false;
+        }
+    };
+
+    const runTypevnGoogleLoginViaElectronWindow = () => new Promise((resolve) => {
+        let settled = false;
+        const finish = (result) => {
+            if (settled) return;
+            settled = true;
+            try {
+                if (authWin && !authWin.isDestroyed()) authWin.close();
+            } catch (_) {}
+            try {
+                if (mainWindow && !mainWindow.isDestroyed()) mainWindow.focus();
+            } catch (_) {}
+            resolve(result);
+        };
+
+        const authSess = session.fromPartition("persist:typevn-google-auth");
+        const authWin = new BrowserWindow({
+            width: 540,
+            height: 740,
+            parent: mainWindow && !mainWindow.isDestroyed() ? mainWindow : undefined,
+            title: "Đăng nhập nhanh bằng Google - AI Type",
+            autoHideMenuBar: true,
+            webPreferences: {
+                session: authSess,
+                nodeIntegration: false,
+                contextIsolation: true
+            }
+        });
+
+        try {
+            if (trueAgent) authWin.webContents.setUserAgent(trueAgent);
+        } catch (_) {}
+
+        const checkLoggedIn = async () => {
+            if (settled || authWin.isDestroyed()) return;
+            const curUrl = authWin.webContents.getURL();
+            if (!isTypevnReadyUrl(curUrl)) return;
+            try {
+                const user = await authWin.webContents.executeJavaScript(TYPEVN_EXTRACT_USER_JS, true);
+                if (user && user.uid) {
+                    finish({ success: true, user });
+                }
+            } catch (_) {}
+        };
+
+        authWin.webContents.on("did-finish-load", checkLoggedIn);
+        authWin.webContents.on("did-navigate", checkLoggedIn);
+        authWin.on("closed", () => finish({ success: false, canceled: true }));
+
+        (async () => {
+            try {
+                const existing = await authSess.cookies.get({ domain: "type.vn" });
+                for (const c of existing) {
+                    const cUrl = `http${c.secure ? "s" : ""}://${String(c.domain || "type.vn").replace(/^\./, "")}${c.path || "/"}`;
+                    await authSess.cookies.remove(cUrl, c.name).catch(() => {});
+                }
+            } catch (_) {}
+            if (!authWin.isDestroyed()) {
+                authWin.loadURL("https://type.vn/auth/google").catch((err) => {
+                    finish({ success: false, error: err?.message || "Không thể mở trang đăng nhập Google." });
+                });
+            }
+        })();
+    });
+
+    ipcMain.handle("typevn-google-login", async () => {
+        if (isTypevnGoogleLoginRunning) {
+            return { success: false, error: "Cửa sổ đăng nhập Google đang được mở. Vui lòng hoàn tất hoặc đóng cửa sổ cũ." };
+        }
+        isTypevnGoogleLoginRunning = true;
+
+        let browserInstance = null;
+        let browserProcess = null;
+
+        try {
+            const browserPath = getSystemBrowserForGoogleAuth();
+            if (!browserPath) {
+                return await runTypevnGoogleLoginViaElectronWindow();
+            }
+
+            const debugPort = await getFreeLocalPort();
+            const profileDir = path.join(app.getPath("userData"), "typevn-google-auth-profile");
+            if (!fs.existsSync(profileDir)) {
+                fs.mkdirSync(profileDir, { recursive: true });
+            }
+
+            const browserArgs = [
+                `--remote-debugging-port=${debugPort}`,
+                `--user-data-dir=${profileDir}`,
+                "--no-first-run",
+                "--no-default-browser-check",
+                "--disable-sync",
+                "--disable-features=ChromeSigninInterceptEnabled,DialMediaRouteProvider",
+                "--disable-infobars",
+                "--window-size=540,740",
+                "about:blank"
+            ];
+
+            let processExited = false;
+            browserProcess = require("child_process").spawn(browserPath, browserArgs, {
+                detached: false,
+                stdio: "ignore"
+            });
+            browserProcess.on("exit", () => {
+                processExited = true;
+            });
+
+            // Chờ CDP endpoint sẵn sàng (tối đa ~10 giây)
+            for (let attempt = 0; attempt < 25; attempt++) {
+                if (processExited) break;
+                await new Promise((r) => setTimeout(r, 400));
+                try {
+                    browserInstance = await puppeteer.connect({
+                        browserURL: `http://127.0.0.1:${debugPort}`,
+                        defaultViewport: null
+                    });
+                    break;
+                } catch (_) {}
+            }
+
+            if (!browserInstance) {
+                try { if (browserProcess) browserProcess.kill(); } catch (_) {}
+                browserProcess = null;
+                return await runTypevnGoogleLoginViaElectronWindow();
+            }
+
+            const pages = await browserInstance.pages();
+            const loginPage = pages.find((p) => !p.isClosed()) || (await browserInstance.newPage());
+
+            // Xóa phiên cookie cũ trên type.vn (giữ nguyên cookie Google để chọn tài khoản 1 chạm)
+            try {
+                const cdp = await loginPage.createCDPSession();
+                const { cookies } = await cdp.send("Network.getAllCookies");
+                for (const c of cookies || []) {
+                    const d = String(c.domain || "").toLowerCase();
+                    if (d === "type.vn" || d === ".type.vn" || d.endsWith(".type.vn")) {
+                        await cdp.send("Network.deleteCookies", {
+                            name: c.name,
+                            domain: c.domain,
+                            path: c.path || "/"
+                        }).catch(() => {});
+                    }
+                }
+                await cdp.detach().catch(() => {});
+            } catch (_) {}
+
+            try { await loginPage.bringToFront(); } catch (_) {}
+            await loginPage.goto("https://type.vn/auth/google", {
+                waitUntil: "domcontentloaded",
+                timeout: 30000
+            }).catch(() => {});
+
+            let authenticatedUser = null;
+            const maxChecks = 420; // ~5 phút (700ms * 420)
+            for (let i = 0; i < maxChecks; i++) {
+                if (processExited || !browserInstance.isConnected()) break;
+                await new Promise((r) => setTimeout(r, 700));
+
+                let activePages = [];
+                try {
+                    activePages = (await browserInstance.pages()).filter((p) => !p.isClosed());
+                } catch (_) {
+                    break;
+                }
+                if (activePages.length === 0) break;
+
+                for (const p of activePages) {
+                    let curUrl = "";
+                    try { curUrl = p.url(); } catch (_) { continue; }
+                    if (!isTypevnReadyUrl(curUrl)) continue;
+
+                    try {
+                        const user = await p.evaluate(TYPEVN_EXTRACT_USER_JS);
+                        if (user && user.uid) {
+                            authenticatedUser = user;
+                            break;
+                        }
+                    } catch (_) {}
+                }
+
+                if (authenticatedUser) break;
+            }
+
+            try { if (browserInstance) await browserInstance.close(); } catch (_) {}
+            try { if (browserProcess && !browserProcess.killed) browserProcess.kill(); } catch (_) {}
+            try {
+                if (mainWindow && !mainWindow.isDestroyed()) mainWindow.focus();
+            } catch (_) {}
+
+            if (authenticatedUser && authenticatedUser.uid) {
+                return { success: true, user: authenticatedUser };
+            }
+            return { success: false, canceled: true };
+        } catch (err) {
+            try { if (browserInstance) await browserInstance.close(); } catch (_) {}
+            try { if (browserProcess && !browserProcess.killed) browserProcess.kill(); } catch (_) {}
+            return { success: false, error: err?.message || "Lỗi khi đăng nhập nhanh bằng Google." };
+        } finally {
+            isTypevnGoogleLoginRunning = false;
+        }
+    });
+
     const launchChromeAppTool = async (payload) => {
         try {
             const rawUrl = typeof payload === "string" ? payload : (payload && payload.url ? payload.url : "");

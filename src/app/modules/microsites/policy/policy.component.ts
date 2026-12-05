@@ -11,16 +11,16 @@ import { Title } from '@angular/platform-browser';
 })
 export class PolicyComponent implements OnInit {
     readonly sections = [
-        { id: 'purpose', title: '1. Mục đích thu thập thông tin' },
-        { id: 'scope', title: '2. Phạm vi thu thập thông tin' },
-        { id: 'retention', title: '3. Thời gian lưu trữ dữ liệu' },
-        { id: 'authorized-parties', title: '4. Tiếp cận và chia sẻ dữ liệu' },
-        { id: 'user-access', title: '5. Quản lý & Chỉnh sửa dữ liệu' },
-        { id: 'complaint-mechanism', title: '6. Bảo mật & Giải quyết khiếu nại' },
+        { id: 'purpose', title: '1. Mục đích xử lý thông tin' },
+        { id: 'scope', title: '2. Phạm vi thông tin' },
+        { id: 'retention', title: '3. Lưu trữ cục bộ & Dữ liệu' },
+        { id: 'content-responsibility', title: '4. Trách nhiệm nội dung' },
+        { id: 'user-access', title: '5. Quản lý & Sao lưu dữ liệu' },
+        { id: 'complaint-mechanism', title: '6. Giới hạn trách nhiệm & Hỗ trợ' },
     ];
 
     constructor(private titleService: Title) {
-        this.titleService.setTitle(`Chính sách bảo mật | AI.TYPE`);
+        this.titleService.setTitle(`Chính sách bảo mật | AI Type`);
     }
 
     ngOnInit(): void {}

@@ -1,101 +1,111 @@
 <policy-layout
     [badgeIcon]="'feather:lock'"
-    [badgeText]="'Cam kết bảo vệ & An toàn thông tin'"
+    [badgeText]="'Quy định lưu trữ cục bộ & Miễn trừ trách nhiệm'"
     [title]="'CHÍNH SÁCH BẢO MẬT'"
-    [description]="'Chính sách bảo mật này quy định cách thức phần mềm AI.TYPE thu thập, lưu trữ, sử dụng và bảo vệ thông tin người dùng khi sử dụng các dịch vụ tạo nội dung tự động, tạo ảnh AI, chuyển văn bản thành giọng nói và quản lý công việc trên nền tảng.'"
-    [lastUpdated]="'21 tháng 08, 2026'"
-    [version]="'1.2.3'"
-    [scope]="'Desktop App (Win/Mac/Linux) & Web Platform AI.TYPE'"
-    [sidebarBadgeIcon]="'feather:lock'"
-    [sidebarBadgeText]="'Bảo mật dữ liệu tuyệt đối'"
+    [description]="'Chính sách này quy định rõ nguyên tắc lưu trữ dữ liệu cục bộ trên máy tính cá nhân của người dùng, phạm vi cung cấp công cụ của phần mềm AI Type và giới hạn miễn trừ trách nhiệm của nhà sản xuất phần mềm.'"
+    [lastUpdated]="'05 tháng 12, 2026'"
+    [version]="'1.3.18'"
+    [scope]="'Desktop App AI Type (Win/Mac/Linux)'"
+    [sidebarBadgeIcon]="'feather:hard-drive'"
+    [sidebarBadgeText]="'Dữ liệu lưu cục bộ trên máy cá nhân'"
     [sections]="sections">
 
     <!-- Section 1 -->
-    <section id="purpose" class="bg-white dark:bg-gray-900 p-4 sm:p-6">
-        <h2 class="text-2xl font-bold text-gray-900 dark:text-white mb-4 pb-2 flex items-center gap-2">
-            <span class="text-blue-600 dark:text-blue-400">1.</span> Mục đích thu thập thông tin cá nhân
+    <section id="purpose" class="bg-white dark:bg-gray-900 px-4 py-3 sm:px-5 sm:py-3.5">
+        <h2 class="text-[21px] font-bold text-gray-900 dark:text-white mb-3 flex items-center gap-2">
+            <span class="text-blue-600 dark:text-blue-400">1.</span> Mục đích xử lý thông tin
         </h2>
-        <div class="space-y-4 text-base leading-relaxed text-gray-600 dark:text-gray-300">
-            <p>Mục đích của việc thu thập thông tin người dùng nhằm phục vụ việc vận hành và cung cấp dịch vụ phần mềm AI.TYPE, bao gồm:</p>
-            <ul class="space-y-2 pl-2">
-                <li>- <strong>Hỗ trợ tài khoản:</strong> Đăng ký, đăng nhập, kích hoạt License Key bản quyền phần mềm, thanh toán gói dịch vụ và gói XU.</li>
-                <li>- <strong>Cung cấp dịch vụ công nghệ:</strong> Xử lý các tác vụ AI theo yêu cầu như tạo văn bản tự động, sinh hình ảnh, chuyển đổi văn bản thành giọng nói (Text-to-Speech), đồng bộ bài viết và dữ liệu làm việc giữa máy tính cá nhân và hệ thống máy chủ.</li>
-                <li>- <strong>Cập nhật & Hỗ trợ kỹ thuật:</strong> Gửi thông báo về các bản cập nhật phần mềm, tính năng AI mới và hỗ trợ giải quyết sự cố kỹ thuật trong quá trình sử dụng.</li>
-                <li>- <strong>Bảo mật & Phòng chống gian lận:</strong> Bảo vệ tài khoản người dùng, ngăn chặn các hành vi spam API, lạm dụng hệ thống hoặc vi phạm điều khoản dịch vụ.</li>
+        <div class="space-y-3 text-[16px] leading-[1.75] text-gray-600 dark:text-gray-300">
+            <p><strong>AI Type chỉ cung cấp công cụ phần mềm</strong> phục vụ hỗ trợ thao tác sáng tạo nội dung, tạo ảnh, chuyển văn bản thành giọng nói và dựng video trên thiết bị của người dùng. Hệ thống chỉ xử lý các thông tin tài khoản tối thiểu nhằm phục vụ:</p>
+            <ul class="space-y-2.5 pl-2">
+                <li>- <strong>Xác thực tài khoản & bản quyền:</strong> Mọi tài khoản sử dụng ứng dụng AI Type đều được đăng ký qua <a href="https://type.vn" target="_blank" class="font-semibold text-blue-600 dark:text-blue-400 underline">type.vn</a>; hệ thống xử lý đăng nhập, kích hoạt License Key bản quyền phần mềm và đối soát thanh toán gói bản quyền.</li>
+                <li>- <strong>Cập nhật & Hỗ trợ kỹ thuật:</strong> Cung cấp bản cập nhật phần mềm và tiếp nhận yêu cầu hỗ trợ kỹ thuật liên quan đến vận hành ứng dụng.</li>
+                <li>- <strong>Phòng chống gian lận hệ thống:</strong> Bảo vệ hạ tầng kích hoạt bản quyền, ngăn chặn hành vi giả mạo giao dịch, bẻ khóa phần mềm hoặc lạm dụng hệ thống.</li>
             </ul>
         </div>
     </section>
 
     <!-- Section 2 -->
-    <section id="scope" class="bg-white dark:bg-gray-900 p-4 sm:p-6">
-        <h2 class="text-2xl font-bold text-gray-900 dark:text-white mb-4 pb-2 flex items-center gap-2">
-            <span class="text-blue-600 dark:text-blue-400">2.</span> Phạm vi thu thập thông tin
+    <section id="scope" class="bg-white dark:bg-gray-900 px-4 py-3 sm:px-5 sm:py-3.5">
+        <h2 class="text-[21px] font-bold text-gray-900 dark:text-white mb-3 flex items-center gap-2">
+            <span class="text-blue-600 dark:text-blue-400">2.</span> Phạm vi thông tin
         </h2>
-        <div class="space-y-4 text-base leading-relaxed text-gray-600 dark:text-gray-300">
-            <p>Chúng tôi chỉ thu thập các thông tin cần thiết phục vụ cho việc sử dụng phần mềm, bao gồm:</p>
-            <ul class="space-y-2 pl-2">
-                <li>- <strong>Thông tin định danh:</strong> Họ tên, Địa chỉ email, Mật khẩu đã được mã hóa an toàn.</li>
-                <li>- <strong>Thông tin sử dụng dịch vụ:</strong> Lịch sử tạo tác vụ AI, số dư XU/Credits, trạng thái gói dịch vụ đang hoạt động.</li>
-                <li>- <strong>Thông tin giao dịch:</strong> Mã đơn hàng, thời gian thanh toán, gói dịch vụ đã mua (AI.TYPE không lưu trữ thông tin thẻ tín dụng hay mật khẩu ngân hàng của quý khách).</li>
+        <div class="space-y-3 text-[16px] leading-[1.75] text-gray-600 dark:text-gray-300">
+            <p>Hệ thống bản quyền chỉ ghi nhận các thông tin hành chính tối thiểu để kích hoạt gói dịch vụ, bao gồm:</p>
+            <ul class="space-y-2.5 pl-2">
+                <li>- <strong>Thông tin tài khoản:</strong> Tên hiển thị, địa chỉ email, mật khẩu đã mã hóa và trạng thái License Key/gói dịch vụ đang hoạt động.</li>
+                <li>- <strong>Thông tin giao dịch:</strong> Mã đơn hàng, thời gian thanh toán, gói bản quyền đã mua (AI Type không lưu trữ thông tin thẻ tín dụng hay mật khẩu ngân hàng của quý khách).</li>
+                <li>- <strong>Cấu hình tài khoản:</strong> Các thiết lập cấu hình tài khoản (ngôn ngữ, tùy chọn ứng dụng, cài đặt kết nối và khóa API cá nhân do người dùng tự khai báo) được đồng bộ theo tài khoản trên máy chủ hệ thống để duy trì thiết lập khi đăng nhập.</li>
+                <li>- <strong>Dữ liệu làm việc mặc định lưu cục bộ:</strong> Ở chế độ mặc định (bật <strong>Lưu cục bộ</strong>), toàn bộ bài viết, bộ sưu tập, danh sách tên miền, lịch đăng bài, lịch sử chat AI, hình ảnh, âm thanh, video và tệp dự án được <strong>lưu trực tiếp dưới máy tính cá nhân của người dùng</strong>, không lưu lên máy chủ hệ thống.</li>
             </ul>
         </div>
     </section>
 
     <!-- Section 3 -->
-    <section id="retention" class="bg-white dark:bg-gray-900 p-4 sm:p-6">
-        <h2 class="text-2xl font-bold text-gray-900 dark:text-white mb-4 pb-2 flex items-center gap-2">
-            <span class="text-blue-600 dark:text-blue-400">3.</span> Thời gian lưu trữ dữ liệu
+    <section id="retention" class="bg-white dark:bg-gray-900 px-4 py-3 sm:px-5 sm:py-3.5">
+        <h2 class="text-[21px] font-bold text-gray-900 dark:text-white mb-3 flex items-center gap-2">
+            <span class="text-blue-600 dark:text-blue-400">3.</span> Lưu trữ cục bộ & Dữ liệu
         </h2>
-        <div class="space-y-4 text-base leading-relaxed text-gray-600 dark:text-gray-300">
+        <div class="space-y-3 text-[16px] leading-[1.75] text-gray-600 dark:text-gray-300">
+            <div class="p-4 sm:p-5 rounded-xl bg-amber-50/80 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800/40 text-amber-950 dark:text-amber-100 space-y-3">
+                <p>
+                    <strong>Chế độ Lưu cục bộ (mặc định) và Đồng bộ máy chủ khi tắt Lưu cục bộ:</strong> Mặc định toàn bộ dữ liệu làm việc của người dùng (bài viết, kịch bản, bộ sưu tập, danh sách tên miền, lịch đăng bài, lịch sử chat AI, hình ảnh, giọng nói, video và tệp dự án) được <strong>lưu hoàn toàn dưới máy tính cá nhân của người dùng</strong>. Trường hợp <strong>người dùng chủ động tắt/bỏ chế độ Lưu cục bộ</strong> trong Cài đặt tài khoản, các dữ liệu làm việc dạng bản ghi (bài viết, bộ sưu tập, tên miền, lịch đăng bài, lịch sử chat, dữ liệu thu thập...) sẽ chuyển sang lưu trữ và đồng bộ trên <strong>máy chủ hệ thống AI Type</strong> thay vì cơ sở dữ liệu cục bộ (các tệp media xuất về máy vẫn nằm trên thiết bị cá nhân; việc bật/tắt không tự động di chuyển dữ liệu cũ giữa hai chế độ).
+                </p>
+                <p>
+                    <strong>Miễn trừ trách nhiệm khi mất mát hoặc lộ dữ liệu:</strong> Dù ở chế độ Lưu cục bộ trên máy tính cá nhân hay khi người dùng tắt Lưu cục bộ để lưu trên máy chủ hệ thống, nhà sản xuất phần mềm <strong>không chịu trách nhiệm</strong> dưới bất kỳ hình thức nào khi dữ liệu của người dùng bị mất mát, hư hỏng, xóa nhầm (do lỗi ổ cứng, cài đặt lại hệ điều hành, hỏng thiết bị, sự cố đường truyền/máy chủ, chuyển đổi chế độ lưu hoặc thao tác của người dùng) hoặc <strong>bị lộ dữ liệu cá nhân</strong>, bị đánh cắp, truy cập trái phép (do virus, mã độc, lỗ hổng bảo mật trên máy cá nhân, lộ mật khẩu tài khoản/khóa API, chia sẻ thiết bị hoặc bất kỳ sự cố nào từ phía người dùng và bên thứ ba).
+                </p>
+            </div>
             <p>
-                Dữ liệu cá nhân và lịch sử tác vụ của người dùng được lưu trữ an toàn trên máy chủ của&nbsp;<a href="https://ai.type.vn" target="_blank" class="font-semibold text-blue-600 dark:text-blue-400 underline">ai.type.vn</a>&nbsp;trong suốt thời gian tài khoản hoạt động. Dữ liệu sẽ được lưu giữ cho đến khi người dùng tự thực hiện thao tác xóa dữ liệu trên ứng dụng hoặc có yêu cầu hủy bỏ tài khoản gửi đến bộ phận hỗ trợ.
+                Thông tin định danh tài khoản và bản quyền cơ bản (được đăng ký sử dụng qua <a href="https://type.vn" target="_blank" class="font-semibold text-blue-600 dark:text-blue-400 underline">type.vn</a>) chỉ được lưu phục vụ xác thực tài khoản và bản quyền cho đến khi người dùng yêu cầu xóa tài khoản.
             </p>
         </div>
     </section>
 
     <!-- Section 4 -->
-    <section id="authorized-parties" class="bg-white dark:bg-gray-900 p-4 sm:p-6">
-        <h2 class="text-2xl font-bold text-gray-900 dark:text-white mb-4 pb-2 flex items-center gap-2">
-            <span class="text-blue-600 dark:text-blue-400">4.</span> Tiếp cận và chia sẻ dữ liệu
+    <section id="content-responsibility" class="bg-white dark:bg-gray-900 px-4 py-3 sm:px-5 sm:py-3.5">
+        <h2 class="text-[21px] font-bold text-gray-900 dark:text-white mb-3 flex items-center gap-2">
+            <span class="text-blue-600 dark:text-blue-400">4.</span> Trách nhiệm nội dung
         </h2>
-        <div class="space-y-3 text-base leading-relaxed text-gray-600 dark:text-gray-300">
-            <p>– <strong>Nhân viên kỹ thuật & hỗ trợ khách hàng:</strong> Chỉ các bộ phận chuyên trách mới có quyền tiếp cận để hỗ trợ kích hoạt bản quyền, xử lý lỗi tác vụ AI hoặc giải đáp thắc mắc của người dùng.</p>
-            <p>– <strong>Đối tác cổng thanh toán:</strong> Phục vụ mục đích đối soát giao dịch và kích hoạt tự động gói dịch vụ cho khách hàng.</p>
-            <p>– <strong>Nhà cung cấp hạ tầng AI:</strong> Dữ liệu prompt/yêu cầu được gửi qua kết nối API bảo mật đến các mô hình AI để xử lý kết quả, tuyệt đối không dùng để chia sẻ hay bán cho bên thứ ba vì mục đích quảng cáo.</p>
-            <p>– <strong>Yêu cầu pháp lý:</strong> Chúng tôi chỉ cung cấp thông tin người dùng khi có yêu cầu hợp pháp bằng văn bản từ các cơ quan pháp luật có thẩm quyền theo quy định của pháp luật Việt Nam.</p>
+        <div class="space-y-3 text-[16px] leading-[1.75] text-gray-600 dark:text-gray-300">
+            <p>– <strong>Phần mềm chỉ cung cấp công cụ:</strong> AI Type là công cụ kỹ thuật độc lập, không kiểm soát, không biên tập và <strong>không chịu trách nhiệm đối với bất kỳ nội dung nào do người dùng tạo ra</strong>, chỉnh sửa, lưu trữ hoặc đăng tải.</p>
+            <p>– <strong>Người mua và sử dụng tự chịu trách nhiệm:</strong> Người mua và người sử dụng phần mềm <strong>tự chịu hoàn toàn trách nhiệm</strong> đối với mọi nội dung mình tạo ra cũng như mục đích sử dụng các nội dung đó.</p>
+            <p>– <strong>Vi phạm Pháp luật Việt Nam hiện hành:</strong> Mọi hành vi vi phạm <strong>Pháp luật Việt Nam hiện hành</strong> (bao gồm nhưng không giới hạn ở Luật An ninh mạng, Luật Sở hữu trí tuệ, quyền riêng tư, thông tin sai sự thật, lừa đảo hoặc nội dung cấm) do quá trình sử dụng phần mềm hoặc phát tán nội dung gây ra đều do <strong>người mua và người sử dụng tự chịu hoàn toàn trách nhiệm trước pháp luật</strong>.</p>
+            <p>– <strong>Kết nối dịch vụ bên thứ ba & Yêu cầu pháp lý:</strong> Khi người dùng tự cấu hình và kết nối công cụ với các nền tảng hoặc API AI của bên thứ ba, việc truyền tải và xử lý dữ liệu tuân theo chính sách của bên thứ ba đó và do người dùng tự quyết định. AI Type chỉ cung cấp thông tin định danh tài khoản/giao dịch tối thiểu khi có yêu cầu hợp pháp bằng văn bản từ cơ quan nhà nước có thẩm quyền theo quy định của Pháp luật Việt Nam.</p>
         </div>
     </section>
 
     <!-- Section 5 -->
-    <section id="user-access" class="bg-white dark:bg-gray-900 p-4 sm:p-6">
-        <h2 class="text-2xl font-bold text-gray-900 dark:text-white mb-4 pb-2 flex items-center gap-2">
-            <span class="text-blue-600 dark:text-blue-400">5.</span> Quản lý & Chỉnh sửa dữ liệu cá nhân
+    <section id="user-access" class="bg-white dark:bg-gray-900 px-4 py-3 sm:px-5 sm:py-3.5">
+        <h2 class="text-[21px] font-bold text-gray-900 dark:text-white mb-3 flex items-center gap-2">
+            <span class="text-blue-600 dark:text-blue-400">5.</span> Quản lý & Sao lưu dữ liệu
         </h2>
-        <div class="space-y-4 text-base leading-relaxed text-gray-600 dark:text-gray-300">
+        <div class="space-y-3 text-[16px] leading-[1.75] text-gray-600 dark:text-gray-300">
             <p>
-                Người dùng có toàn quyền kiểm tra, cập nhật, điều chỉnh hoặc yêu cầu xóa thông tin cá nhân của mình bất kỳ lúc nào bằng cách đăng nhập vào mục Cài đặt tài khoản trên ứng dụng <a href="https://ai.type.vn" target="_blank" class="font-semibold text-blue-600 dark:text-blue-400 underline">ai.type.vn</a> hoặc gửi yêu cầu về email:&nbsp;<a [href]="'mailto:typevn@gmail.com'" class="font-semibold text-blue-600 dark:text-blue-400 underline">typevn&#64;gmail.com</a>.
+                Vì dữ liệu làm việc mặc định được lưu trực tiếp trên máy tính cá nhân (hoặc đồng bộ lên máy chủ hệ thống nếu người dùng chủ động tắt chế độ Lưu cục bộ), người dùng có toàn quyền và trách nhiệm chủ động quản lý, sao lưu định kỳ (backup), bảo vệ thiết bị/tài khoản và tự xóa dữ liệu bất kỳ lúc nào.
+            </p>
+            <p>
+                Đối với thông tin định danh tài khoản đăng ký tại <a href="https://type.vn" target="_blank" class="font-semibold text-blue-600 dark:text-blue-400 underline">type.vn</a>, người dùng có thể tự cập nhật tại mục Cài đặt tài khoản hoặc gửi yêu cầu chỉnh sửa/xóa tài khoản về email: <a [href]="'mailto:typevn@gmail.com'" class="font-semibold text-blue-600 dark:text-blue-400 underline">typevn&#64;gmail.com</a>.
             </p>
         </div>
     </section>
 
     <!-- Section 6 -->
-    <section id="complaint-mechanism" class="bg-white dark:bg-gray-900 p-4 sm:p-6">
-        <h2 class="text-2xl font-bold text-gray-900 dark:text-white mb-4 pb-2 flex items-center gap-2">
-            <span class="text-blue-600 dark:text-blue-400">6.</span> Bảo mật & Giải quyết khiếu nại
+    <section id="complaint-mechanism" class="bg-white dark:bg-gray-900 px-4 py-3 sm:px-5 sm:py-3.5">
+        <h2 class="text-[21px] font-bold text-gray-900 dark:text-white mb-3 flex items-center gap-2">
+            <span class="text-blue-600 dark:text-blue-400">6.</span> Giới hạn trách nhiệm & Hỗ trợ
         </h2>
-        <div class="space-y-4 text-base leading-relaxed text-gray-600 dark:text-gray-300">
+        <div class="space-y-3 text-[16px] leading-[1.75] text-gray-600 dark:text-gray-300">
             <p>
-                Tại <a href="https://ai.type.vn" target="_blank" class="font-semibold text-blue-600 dark:text-blue-400 underline">ai.type.vn</a>, việc bảo vệ thông tin và dữ liệu sáng tạo của bạn là ưu tiên hàng đầu. Chúng tôi cam kết không bán, chia sẻ hay trao đổi thông tin khách hàng cho bất kỳ bên thứ ba nào vì mục đích thương mại trái phép.
+                Nhà sản xuất phần mềm AI Type cam kết không mua bán, trao đổi thông tin định danh tài khoản cơ bản của khách hàng vì mục đích thương mại trái phép. Tuy nhiên, nhà sản xuất phần mềm được miễn trừ hoàn toàn trách nhiệm đối với dữ liệu người dùng (mất mát, hư hỏng hoặc lộ dữ liệu cá nhân ở cả chế độ lưu cục bộ lẫn đồng bộ máy chủ) và mọi nội dung, hành vi sử dụng của người mua và người sử dụng.
             </p>
             <p>
-                Mọi khiếu nại liên quan đến bảo mật thông tin cá nhân hoặc nghi ngờ tài khoản bị xâm phạm sẽ được tiếp nhận và xử lý trong vòng 3 ngày làm việc kể từ thời điểm nhận được phản ánh. Quý khách vui lòng liên hệ trực tiếp:
+                Mọi yêu cầu hỗ trợ kỹ thuật liên quan đến tài khoản bản quyền hoặc thanh toán, quý khách vui lòng liên hệ:
             </p>
-            <div class="p-4 sm:p-5 rounded-xl bg-blue-50/70 dark:bg-blue-900/20 border border-blue-100 dark:border-blue-800/40 text-blue-900 dark:text-blue-200">
-                <ul class="space-y-2 text-base">
+            <div class="p-3.5 sm:p-4 rounded-xl bg-blue-50/70 dark:bg-blue-900/20 border border-blue-100 dark:border-blue-800/40 text-blue-900 dark:text-blue-200">
+                <ul class="space-y-2 text-[15px]">
                     <li>• <strong>Email hỗ trợ:</strong>&nbsp;<a [href]="'mailto:typevn@gmail.com'" class="font-semibold text-blue-600 dark:text-blue-400 underline">typevn&#64;gmail.com</a></li>
-                    <li>• <strong>Trang chủ:</strong>&nbsp;<a href="https://ai.type.vn" target="_blank" class="font-semibold underline">https://ai.type.vn</a></li>
-                    <li>• <strong>Cộng đồng:</strong>&nbsp;<a href="https://type.vn" target="_blank" class="font-semibold underline">https://type.vn</a></li>
-                    <li>• <strong>Thời gian làm việc hỗ trợ:</strong>&nbsp;08:00 - 22:00 (Thứ 2 - Thứ 5)</li>
+                    <li>• <strong>Trang chủ & Đăng ký tài khoản:</strong>&nbsp;<a href="https://type.vn" target="_blank" class="font-semibold underline">https://type.vn</a></li>
+                    <li>• <strong>Thời gian làm việc hỗ trợ:</strong> 08:00 - 22:00 (Thứ 2 - Thứ 5)</li>
                 </ul>
             </div>
         </div>
