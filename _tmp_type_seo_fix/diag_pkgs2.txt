@@ -1,0 +1,10 @@
+HAS: cheerio
+HAS: jsdom
+HAS: htmlparser2
+HAS: sanitize-html
+NO: dompurify
+/home/yenai/projects/type/src/sitemap.js:59:	const data = await plugins.hooks.fire('filter:sitemap.getPages', { urls: urls });
+/home/yenai/projects/type/src/sitemap.js:87:	const data = await plugins.hooks.fire('filter:sitemap.getCategories', {
+/home/yenai/projects/type/src/sitemap.js:93:sitemap.getCategories = async function () {
+/home/yenai/projects/type/src/sitemap.js:139:	const data = await plugins.hooks.fire('filter:sitemap.getTopics', {
+/home/yenai/projects/type/src/categories/data.js:23:	slug: '../world',

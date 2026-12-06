@@ -1,0 +1,73 @@
+{
+  "success": true,
+  "errors": [],
+  "messages": [],
+  "result": {
+    "tunnel_id": "e53bc49f-f99c-4a8a-a690-db1aa0027335",
+    "version": 35,
+    "config": {
+      "ingress": [
+        {
+          "service": "http://127.0.0.1:4567",
+          "hostname": "type.vn",
+          "originRequest": {
+            "noTLSVerify": true,
+            "connectTimeout": 60
+          }
+        },
+        {
+          "service": "http://127.0.0.1:3333",
+          "hostname": "cdn1.type.vn",
+          "originRequest": {
+            "noTLSVerify": true,
+            "connectTimeout": 60
+          }
+        },
+        {
+          "service": "http://127.0.0.1:5678",
+          "hostname": "n8n.type.vn",
+          "originRequest": {
+            "noTLSVerify": true,
+            "connectTimeout": 60
+          }
+        },
+        {
+          "service": "http://127.0.0.1:8002",
+          "hostname": "bot.type.vn",
+          "originRequest": {
+            "noTLSVerify": true,
+            "connectTimeout": 60
+          }
+        },
+        {
+          "service": "http://127.0.0.1:4567",
+          "hostname": "type.vn"
+        },
+        {
+          "service": "http://localhost:1122",
+          "hostname": "apiv3.type.vn"
+        },
+        {
+          "service": "http://localhost:30000",
+          "hostname": "s.type.vn"
+        },
+        {
+          "service": "http://localhost:8765",
+          "hostname": "vx.type.vn"
+        },
+        {
+          "service": "http_status:404",
+          "originRequest": {
+            "noTLSVerify": true,
+            "connectTimeout": 60
+          }
+        }
+      ],
+      "warp-routing": {
+        "enabled": false
+      }
+    },
+    "source": "cloudflare",
+    "created_at": "2026-11-25T01:55:21.680056Z"
+  }
+}

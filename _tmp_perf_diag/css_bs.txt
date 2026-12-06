@@ -1,0 +1,114 @@
+46-			source,
+47-			'@import "jquery-ui";',
+48-		].join('\n');
+49-	},
+50-};
+51-
+52-function boostrapImport(themeData) {
+53-	// see https://getbootstrap.com/docs/5.0/customize/sass/#variable-defaults
+54:	// for an explanation of this order and https://bootswatch.com/help/
+55:	const { bootswatchSkin, bsVariables, isCustomSkin } = themeData;
+56-	const skinOverrides = ['quartz'];
+57-	function bsvariables() {
+58:		if (bootswatchSkin) {
+59-			if (isCustomSkin) {
+60-				return `
+61-					${bsVariables}
+62-					${themeData._variables || ''}
+63-				`;
+64-			}
+65-			return `
+66-				${bsVariables}
+67:				${skinOverrides.includes(bootswatchSkin) ? `@import "skins/${bootswatchSkin}";` : ''}
+68:				@import "bootswatch/dist/${bootswatchSkin}/variables";
+69-			`;
+70-		}
+71-		return bsVariables;
+72-	}
+73-
+74-	return [
+75-		bsvariables(),
+76-		'@import "bootstrap/scss/mixins/banner";',
+--
+133-
+134-		'@import "fontawesome/loader";',
+135-		getFontawesomeStyle(),
+136-
+137-		'@import "mixins";', // core mixins
+138-		'@import "generics";',
+139-		'@import "client";', // core page styles
+140-		'@import "./theme";', // rest of the theme scss
+141:		bootswatchSkin && !isCustomSkin ? `@import "bootswatch/dist/${bootswatchSkin}/bootswatch";` : '',
+142-	].join('\n');
+143-}
+144-
+145-
+146-function getFontawesomeStyle() {
+147-	const styles = utils.getFontawesomeStyles();
+148-	return styles.map(style => `@import "fontawesome/style-${style}";`).join('\n');
+149-}
+--
+247-		const themeId = (themeData['theme:id'] || 'nodebb-theme-harmony');
+248-		const baseThemePath = path.join(
+249-			nconf.get('themes_path'),
+250-			(themeData['theme:type'] && themeData['theme:type'] === 'local' ? themeId : 'nodebb-theme-harmony')
+251-		);
+252-		paths.unshift(baseThemePath);
+253-		paths.unshift(`${baseThemePath}/node_modules`);
+254-		themeData.bsVariables = parseInt(themeData.useBSVariables, 10) === 1 ? (themeData.bsVariables || '') : '';
+255:		themeData.bootswatchSkin = skin;
+256-		themeData.isCustomSkin = isCustomSkin;
+257-		const customSkin = isCustomSkin ? await CSS.getCustomSkin(skin) : null;
+258-		themeData._variables = customSkin && customSkin._variables;
+259-	}
+260-
+261-	const [scssImports, cssImports, acpScssImports] = await Promise.all([
+262-		filterGetImports(plugins.scssFiles, '.scss'),
+263-		filterGetImports(plugins.cssFiles, '.css'),
+--
+278-CSS.getSkinSwitcherOptions = async function (uid) {
+279-	const user = require('../user');
+280-	const meta = require('./index');
+281-	const [userSettings, customSkins] = await Promise.all([
+282-		user.getSettings(uid),
+283-		CSS.getCustomSkins(),
+284-	]);
+285-
+286:	const foundCustom = customSkins.find(skin => skin.value === meta.config.bootswatchSkin);
+287-	const defaultSkin = foundCustom ?
+288-		foundCustom.name :
+289:		_.capitalize(meta.config.bootswatchSkin) || '[[user:no-skin]]';
+290-
+291-	const defaultSkins = [
+292:		{ name: `[[user:default, ${defaultSkin}]]`, value: '', selected: userSettings.bootswatchSkin === '' },
+293:		{ name: '[[user:no-skin]]', value: 'noskin', selected: userSettings.bootswatchSkin === 'noskin' },
+294-	];
+295-	const lightSkins = [
+296-		'brite', 'cerulean', 'cosmo', 'flatly', 'journal', 'litera',
+297-		'lumen', 'lux', 'materia', 'minty', 'morph', 'pulse', 'sandstone',
+298-		'simplex', 'sketchy', 'spacelab', 'united', 'yeti', 'zephyr',
+299-	];
+300-	const darkSkins = [
+301-		'cyborg', 'darkly', 'quartz', 'slate', 'solar', 'superhero', 'vapor',
+302-	];
+303-	function parseSkins(skins) {
+304-		skins = skins.map(skin => ({
+305-			name: _.capitalize(skin),
+306-			value: skin,
+307-		}));
+308-		skins.forEach((skin) => {
+309:			skin.selected = skin.value === userSettings.bootswatchSkin;
+310-		});
+311-		return skins;
+312-	}
+313-	return await plugins.hooks.fire('filter:meta.css.getSkinSwitcherOptions', {
+314-		default: defaultSkins,
+315:		custom: customSkins.map(s => ({ ...s, selected: s.value === userSettings.bootswatchSkin })),
+316-		light: parseSkins(lightSkins),
+317-		dark: parseSkins(darkSkins),
+318-	});
+319-};
+320-
+321-CSS.getCustomSkins = async function (opts = {}) {
+322-	const meta = require('./index');
+323-	const slugify = require('../slugify');

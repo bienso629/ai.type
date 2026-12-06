@@ -1,0 +1,99 @@
+total 1272
+drwxr-xr-x   7 yenai yenai   4096 Dec  6 15:08 .
+drwxr-xr-x   7 yenai yenai   4096 Dec  3 14:16 ..
+-rw-rw-r--   1 yenai yenai     44 Aug 11 20:03 README.md
+drwxr-xr-x  15 yenai yenai   4096 Nov  5 11:39 assets
+-rw-r--r--   1 yenai yenai 841800 Dec  2 16:36 debug.log
+-rw-rw-r--   1 yenai yenai  15406 Aug 11 20:03 favicon.ico
+-rw-rw-r--   1 yenai yenai    649 Aug 11 20:03 gemini-keys.json
+drwxrwxr-x 447 yenai yenai  20480 Aug 18 13:30 node_modules
+-rw-rw-r--   1 yenai yenai 329313 Aug 18 13:29 package-lock.json
+-rw-rw-r--   1 yenai yenai   1176 Aug 18 13:30 package.json
+-rw-rw-r--   1 yenai yenai  20032 Aug 18 14:06 server.js
+-rw-rw-r--   1 yenai yenai    249 Aug 11 20:03 start.js
+drwxr-xr-x   2 yenai yenai  20480 Dec  6 15:17 uploads
+drwxrwxr-x   2 yenai yenai  12288 Dec  6 15:17 uploads_backup_seo_20261206
+drwxrwxr-x   2 yenai yenai   4096 Aug 11 20:03 views
+head: cannot open '/home/yenai/projects/apps/cdn/index.js' for reading: No such file or directory
+==> /home/yenai/projects/apps/cdn/server.js <==
+// === BEGIN server.js (fonts fixed: CORS + CSS url() rewrite + minify + pull-through) ===
+const express = require('express');
+const app = express();
+const port = 3333;
+
+const url = require('url');
+const path = require('path');
+const fs = require('fs');
+const multer = require('multer');
+const mime = require('mime-types');
+const helmet = require('helmet');
+
+// ===== SECURITY CONFIGURATION =====
+const SECRET_API_KEY = process.env.API_KEY;
+const ALLOWED_DOMAINS = ['yenai.vn', 'ai.type.vn', 'nguoitroly.com', 'tanngoctax.vn', 'plugin.type.vn', 'plugins.type.vn', 'hopthu.vn'];
+const ALLOWED_EXTS = ['.jpg', '.jpeg', '.png', '.gif', '.webp', '.svg', '.css', '.js', '.woff', '.woff2', '.ttf', '.eot', '.json', '.xml', '.txt', '.pdf'];
+// ==================================
+
+// (Các import “gen ai …” của bạn nếu cần, để nguyên như bản cũ)
+
+// — Minifiers —
+const Terser = require('terser'); // JS
+const csso = require('csso');   // CSS
+
+// ===== Global CORS (an toàn cho API); riêng /assets sẽ override thành wildcard =====
+app.use(express.json({ limit: '50mb' }));
+app.use(express.urlencoded({ extended: true, limit: '50mb' }));
+app.use((req, res, next) => {
+  const origin = req.get('origin');
+  res.header('Access-Control-Allow-Origin', origin || '*');
+  res.header('Vary', 'Origin');
+  res.header('Access-Control-Allow-Credentials', 'true');
+  res.header('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS, PATCH, HEAD');
+  res.header('Access-Control-Allow-Headers', 'Content-Type, Authorization, Accept, X-Requested-With, Referer, Range, x-api-key');
+  if (req.method === 'OPTIONS') return res.status(200).send({ ok: true });
+  next();
+});
+
+app.use((req, res, next) => { // No-cache cho route động
+  res.setHeader('Cache-Control', 'no-store');
+  next();
+});
+
+app.get('/', (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  res.sendFile(path.join(__dirname, 'views', 'homepage.html'));
+});
+
+// ===== /assets =====
+const ASSETS_ROOT = path.join(__dirname, 'assets');
+
+// Helpers
+function ensureDirSync(dirPath) { try { fs.mkdirSync(dirPath, { recursive: true }); } catch (_) { } }
+
+function safeNormalizeUrl(rawUrl) {
+  if (!rawUrl) return rawUrl;
+  try {
+    return new URL(rawUrl).href;
+  } catch (e) {
+    try {
+      return new URL(encodeURI(rawUrl)).href;
+    } catch (_) {
+      return rawUrl;
+    }
+  }
+}
+
+function parseCdnTargetToLocalPath(targetUrl) {
+  try {
+    const u = new URL(safeNormalizeUrl(targetUrl));
+    let p = decodeURIComponent(u.pathname || '');
+    p = p.replace(/^\//, ''); // Remove leading slash
+
+    // BẢO MẬT: Chống Path Traversal
+    if (p.includes('..') || p.includes('\0')) return null;
+
+    // BẢO MẬT: Chống upload file thực thi (PHP, HTML, EXE, SH...)
+    const ext = path.extname(p).toLowerCase();
+    if (ext && !ALLOWED_EXTS.includes(ext)) {
+      console.warn(`[SECURITY] Blocked unsupported file extension: ${ext}`);
+head: cannot open '/home/yenai/projects/apps/cdn/app.js' for reading: No such file or directory

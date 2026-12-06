@@ -1,0 +1,128 @@
+=== CONFIG RELEVANT TO SEO/INDEXING ===
+  sitemapTopics: 500
+  privateUploads: 0
+  allowGuestHandles: 1
+  disableChat: 1
+  homePageRoute: "recent"
+  homePageCustom: ""
+  minimumTitleLength: 3
+  minimumPostLength: 8
+  topicsPerPage: 20
+  postsPerPage: 20
+  feeds:disableRSS: 1
+  description: "Diễn Đàn CNTT AI 2026 là nơi chia sẻ những thông tin, bài viết hướng dẫn mới nhất về AI"
+
+=== TOPICS STATS ===
+Total topic docs in DB: 226, max tid: 309, purged gaps (~maxTid - total): 83
+Active topics: 226, Soft-deleted topics: 0
+
+=== CATEGORIES & GUEST READ PRIVILEGES ===
+  cid=undefined (undefined) | disabled=0 | activeTopics=0 | guest find=false read=false topics:read=false
+  cid=1 (Cafe buổi sáng) | disabled=0 | activeTopics=87 | guest find=true read=true topics:read=true
+  cid=3 (Phim 2026) | disabled=0 | activeTopics=23 | guest find=true read=true topics:read=true
+  cid=4 (Chợ phần mềm) | disabled=0 | activeTopics=15 | guest find=true read=true topics:read=true
+  cid=5 (AI Viết + Code) | disabled=0 | activeTopics=18 | guest find=true read=true topics:read=true
+  cid=6 (AI Video) | disabled=0 | activeTopics=10 | guest find=true read=true topics:read=true
+  cid=7 (AI Hình ảnh) | disabled=0 | activeTopics=7 | guest find=true read=true topics:read=true
+  cid=8 (AI Âm nhạc) | disabled=0 | activeTopics=1 | guest find=true read=true topics:read=true
+  cid=10 (Lập trình Python) | disabled=0 | activeTopics=7 | guest find=true read=true topics:read=true
+  cid=12 (Bí Kíp Viết) | disabled=0 | activeTopics=5 | guest find=true read=true topics:read=true
+  cid=13 (Content SEO) | disabled=0 | activeTopics=12 | guest find=true read=true topics:read=true
+  cid=15 (Chuyện đời) | disabled=0 | activeTopics=16 | guest find=true read=true topics:read=true
+  cid=24 (Học làm Video) | disabled=0 | activeTopics=7 | guest find=true read=true topics:read=true
+  cid=25 (Truyện Hay Phết) | disabled=0 | activeTopics=4 | guest find=true read=true topics:read=true
+  cid=27 (Radio Chill Phết) | disabled=0 | activeTopics=5 | guest find=true read=true topics:read=true
+  cid=28 (Game 2026) | disabled=0 | activeTopics=6 | guest find=true read=true topics:read=true
+  cid=29 (AI Thiết kế) | disabled=0 | activeTopics=1 | guest find=true read=true topics:read=true
+  cid=30 (Học làm 3D) | disabled=0 | activeTopics=1 | guest find=true read=true topics:read=true
+
+=== GLOBAL GUEST PRIVILEGES ===
+  Guest global privileges: [ 'search:content' ]
+
+=== ACTIVE TOPIC CONTENT DEPTH (REAL TEXT WORDS) ===
+{
+  '0-20 words (ultra-thin)': 19,
+  '21-50 words (very thin)': 11,
+  '51-100 words (thin)': 15,
+  '101-250 words (short)': 36,
+  '251-500 words (medium)': 66,
+  '500+ words (substantial)': 79
+}
+Has video/embed: 67/226
+Has image: 72/226
+Zero replies (postcount <= 1): 160/226
+
+Sample thin topics (<=30 words):
+  {"tid":14,"words":11,"postcount":4,"hasVid":false,"hasImg":true,"title":"Chơi thử AI Art Generator miễn phí tại OpenDream.ai"}
+  {"tid":15,"words":23,"postcount":3,"hasVid":false,"hasImg":false,"title":"ChatGPT nó cũng chỉ là công cụ hỏi nhanh đáp lẹ thôi, không thể kiếm t"}
+  {"tid":159,"words":7,"postcount":1,"hasVid":true,"hasImg":false,"title":"Đem nghệ thuật vào trong nghệ thuật"}
+  {"tid":16,"words":18,"postcount":2,"hasVid":true,"hasImg":false,"title":"Kết quả bóc background bằng Runaway. Khá mĩ"}
+  {"tid":160,"words":10,"postcount":1,"hasVid":true,"hasImg":false,"title":"Quả video này làm bằng Capcut, AI clone ..."}
+  {"tid":161,"words":12,"postcount":1,"hasVid":false,"hasImg":true,"title":"6 quả AI này các bạn đã  thử con nào chư..."}
+  {"tid":162,"words":14,"postcount":1,"hasVid":true,"hasImg":false,"title":"Paramount rất ít khi ra phim, nhưng ra ..."}
+  {"tid":163,"words":24,"postcount":1,"hasVid":false,"hasImg":false,"title":"Chỉ sau 24 giờ, teaser đầu tiên của Hộ L..."}
+  {"tid":164,"words":11,"postcount":1,"hasVid":true,"hasImg":false,"title":"Chia sẻ trạng thái mới"}
+  {"tid":166,"words":5,"postcount":1,"hasVid":false,"hasImg":true,"title":"Ổng có bộ râu"}
+
+Sample rich topics (>=300 words):
+  {"tid":10,"words":406,"postcount":3,"title":"Bài 1: Xài Python 3 như thế nào?"}
+  {"tid":102,"words":395,"postcount":1,"title":"Tạo hình ảnh bằng ChatGPT trong 1 nốt nhạc"}
+  {"tid":103,"words":580,"postcount":3,"title":"AI.TYPE - Công cụ viết bài dành cho Blogger, Bán hàng hoặc Review"}
+  {"tid":104,"words":650,"postcount":2,"title":"Dương Quá cầm Huyền Thiết Trọng Kiếm đấu với \"Tứ Tuyệt\""}
+  {"tid":105,"words":836,"postcount":2,"title":"\"Squid Game\" mùa 2 với nhiều diễn biến bất ngờ"}
+
+Duplicate titles count: 1 [
+  [
+    'khung cảnh thiên nhiên kỳ vĩ của thung lũng các vị thần (valley of the gods) tại tiểu bang utah',
+    2
+  ]
+]
+
+=== TOPIC CREATION BY MONTH ===
+  2023-04: 36
+  2023-05: 22
+  2023-06: 10
+  2023-07: 6
+  2023-10: 1
+  2023-11: 3
+  2023-12: 1
+  2024-02: 1
+  2024-03: 1
+  2024-12: 10
+  2025-01: 11
+  2025-02: 5
+  2025-03: 5
+  2025-06: 3
+  2025-11: 3
+  2025-12: 2
+  2026-01: 1
+  2026-02: 6
+  2026-03: 5
+  2026-04: 22
+  2026-05: 5
+  2026-06: 4
+  2026-07: 8
+  2026-08: 5
+  2026-09: 5
+  2026-10: 15
+  2026-11: 15
+  2026-12: 15
+
+=== OTHER NODEBB ENTITIES (URL MULTIPLIERS) ===
+Total posts (each has /post/:pid redirect!): 381
+Total users (each has /user/:slug + subpages): 352
+Total groups (non-privilege): 22
+Total tags (/tags/:tag): 351
+Topics with replies (>1 post): 66
+
+=== ACTIVE PLUGINS ===
+[
+  'nodebb-rewards-essentials',
+  'nodebb-plugin-dbsearch',
+  'nodebb-plugin-adsense',
+  'nodebb-plugin-sso-google',
+  'nodebb-widget-essentials',
+  'nodebb-plugin-markdown',
+  'nodebb-plugin-composer-default',
+  'nodebb-theme-weibo'
+]

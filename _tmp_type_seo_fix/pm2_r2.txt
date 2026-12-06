@@ -1,0 +1,33 @@
+Use --update-env to update environment variables
+[PM2] Applying action restartProcessId on app [tab6-nodebb](ids: [ 8 ])
+[PM2] [tab6-nodebb](8) ✓
+┌────┬─────────────────────┬─────────────┬─────────┬─────────┬──────────┬────────┬──────┬───────────┬──────────┬──────────┬──────────┬──────────┐
+│ id │ name                │ namespace   │ version │ mode    │ pid      │ uptime │ ↺    │ status    │ cpu      │ mem      │ user     │ watching │
+├────┼─────────────────────┼─────────────┼─────────┼─────────┼──────────┼────────┼──────┼───────────┼──────────┼──────────┼──────────┼──────────┤
+│ 7  │ 100tiktok-linux     │ default     │ N/A     │ fork    │ 2732     │ 11D    │ 0    │ online    │ 0%       │ 1.9mb    │ yenai    │ disabled │
+│ 5  │ ai_agent            │ default     │ N/A     │ fork    │ 2713     │ 11D    │ 0    │ online    │ 0%       │ 1.8mb    │ yenai    │ disabled │
+│ 6  │ colab_agent         │ default     │ N/A     │ fork    │ 2729     │ 11D    │ 0    │ online    │ 0%       │ 1.8mb    │ yenai    │ disabled │
+│ 12 │ s.type.vn           │ default     │ 1.0.0   │ fork    │ 3837318  │ 25h    │ 107  │ online    │ 0.6%     │ 103.1mb  │ yenai    │ disabled │
+│ 0  │ tab1-chatbot        │ default     │ N/A     │ fork    │ 2663     │ 11D    │ 0    │ online    │ 0%       │ 4.6mb    │ yenai    │ disabled │
+│ 1  │ tab2-cdn            │ default     │ 1.1     │ fork    │ 2676     │ 11D    │ 0    │ online    │ 0.6%     │ 148.2mb  │ yenai    │ disabled │
+│ 4  │ tab3-apiv1          │ default     │ 0.0.0   │ cluster │ 3766380  │ 29h    │ 23   │ online    │ 0.6%     │ 362.8mb  │ yenai    │ disabled │
+│ 2  │ tab3-n8n            │ default     │ 0.40.4  │ fork    │ 2685     │ 11D    │ 0    │ online    │ 0.6%     │ 417.9mb  │ yenai    │ disabled │
+│ 8  │ tab6-nodebb         │ default     │ 4.16.9  │ fork    │ 44651    │ 0s     │ 21   │ online    │ 0%       │ 20.5mb   │ yenai    │ disabled │
+│ 3  │ tab7-cloudflared    │ default     │ N/A     │ fork    │ 22403    │ 65m    │ 1    │ online    │ 0%       │ 45.3mb   │ yenai    │ disabled │
+│ 9  │ vinh-xuan-quyen     │ default     │ 0.0.1   │ fork    │ 2792     │ 11D    │ 0    │ online    │ 0.6%     │ 73.7mb   │ yenai    │ disabled │
+└────┴─────────────────────┴─────────────┴─────────┴─────────┴──────────┴────────┴──────┴───────────┴──────────┴──────────┴──────────┴──────────┘
+┌────┬─────────────────────┬─────────────┬─────────┬─────────┬──────────┬────────┬──────┬───────────┬──────────┬──────────┬──────────┬──────────┐
+│ id │ name                │ namespace   │ version │ mode    │ pid      │ uptime │ ↺    │ status    │ cpu      │ mem      │ user     │ watching │
+├────┼─────────────────────┼─────────────┼─────────┼─────────┼──────────┼────────┼──────┼───────────┼──────────┼──────────┼──────────┼──────────┤
+│ 7  │ 100tiktok-linux     │ default     │ N/A     │ fork    │ 2732     │ 11D    │ 0    │ online    │ 0%       │ 1.9mb    │ yenai    │ disabled │
+│ 5  │ ai_agent            │ default     │ N/A     │ fork    │ 2713     │ 11D    │ 0    │ online    │ 0%       │ 1.8mb    │ yenai    │ disabled │
+│ 6  │ colab_agent         │ default     │ N/A     │ fork    │ 2729     │ 11D    │ 0    │ online    │ 0%       │ 1.8mb    │ yenai    │ disabled │
+│ 12 │ s.type.vn           │ default     │ 1.0.0   │ fork    │ 3837318  │ 25h    │ 107  │ online    │ 0%       │ 103.1mb  │ yenai    │ disabled │
+│ 0  │ tab1-chatbot        │ default     │ N/A     │ fork    │ 2663     │ 11D    │ 0    │ online    │ 0%       │ 4.6mb    │ yenai    │ disabled │
+│ 1  │ tab2-cdn            │ default     │ 1.1     │ fork    │ 2676     │ 11D    │ 0    │ online    │ 0%       │ 148.2mb  │ yenai    │ disabled │
+│ 4  │ tab3-apiv1          │ default     │ 0.0.0   │ cluster │ 3766380  │ 29h    │ 23   │ online    │ 0%       │ 362.8mb  │ yenai    │ disabled │
+│ 2  │ tab3-n8n            │ default     │ 0.40.4  │ fork    │ 2685     │ 11D    │ 0    │ online    │ 0%       │ 417.9mb  │ yenai    │ disabled │
+│ 8  │ tab6-nodebb         │ default     │ 4.16.9  │ fork    │ 44651    │ 4s     │ 21   │ online    │ 0%       │ 76.6mb   │ yenai    │ disabled │
+│ 3  │ tab7-cloudflared    │ default     │ N/A     │ fork    │ 22403    │ 66m    │ 1    │ online    │ 0%       │ 45.3mb   │ yenai    │ disabled │
+│ 9  │ vinh-xuan-quyen     │ default     │ 0.0.1   │ fork    │ 2792     │ 11D    │ 0    │ online    │ 0%       │ 73.7mb   │ yenai    │ disabled │
+└────┴─────────────────────┴─────────────┴─────────┴─────────┴──────────┴────────┴──────┴───────────┴──────────┴──────────┴──────────┴──────────┘

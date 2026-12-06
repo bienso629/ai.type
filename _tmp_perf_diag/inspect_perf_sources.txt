@@ -1,0 +1,164 @@
+=== customHTML ===
+<meta name="google-site-verification" content="thEoh_vueHQ-P8_Yzs05JgmIv4Omd0d9DvjJTcI43Ks" />
+<script async src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=ca-pub-8995663168648457" crossorigin="anonymous"></script>
+<meta name="zalo-platform-site-verification" content="NyxYTjpnQL8ixBzKofimN36Lc6JTuqquD3Op" />
+<meta name="author" content="Diễn Đàn CNTT AI 2026" />
+<link rel="preload" href="https://type.vn/assets/uploads/simplelightbox.min.css" as="style" onload="this.onload=null;this.rel='stylesheet'" />
+<noscript><link rel="stylesheet" href="https://type.vn/assets/uploads/simplelightbox.min.css" /></noscript>
+<script defer src="https://type.vn/assets/uploads/masonry.pkgd.min.js"></script>
+<script defer src="https://type.vn/assets/uploads/imagesloaded.pkgd.min.js"></script>
+<script defer src="https://type.vn/assets/uploads/simplelightbox.min.js"></script>
+<!-- Google tag (gtag.js) -->
+<script async src="https://www.googletagmanager.com/gtag/js?id=G-0N5LBP7PHM"></script>
+<script>
+  window.dataLayer = window.dataLayer || [];
+  function gtag(){dataLayer.push(arguments);}
+  gtag('js', new Date());
+  gtag('config', 'G-0N5LBP7PHM');
+</script>
+
+=== customJS ===
+"use strict";
+
+$(function () {
+    $(window).on('action:ajaxify.end', function (event, data) {
+        // Nếu là slide hình ảnh
+        var lis = $('.posts .card-body li, .posts-list .card-body li, .posts .content li, .posts-list .content li');
+        if (lis.length >= 2) {
+            $.when(
+                lis.each(function (event) {
+                    if ($(this).find('img').length) {
+                        $(this).closest('ul').addClass('images-slide');
+                    }
+                })
+            ).done(function () {
+                // multiple elements
+                var posts = document.querySelectorAll('.images-slide');
+                
+                imagesLoaded(posts, function () {
+                    posts.forEach((post) => {
+                        new Masonry(post, {
+                            width: 200,
+                            itemSelector: 'li',
+                            gutter: 10,
+                            isResizable: true,
+                        });
+                    });
+                    
+                    // using plain js
+                    new SimpleLightbox({elements: '.images-slide a'});
+                });
+            });
+        }
+    });
+});
+
+=== customCSS ===
+/* Nhắm trực tiếp vào tất cả các class card của cấu trúc theme Harmony NodeBB v4 */
+html body .card,
+html body [class*="card-"],
+html body .card-body,
+html body .card-header,
+html body .card-footer,
+html body .recent-card {
+    background-color: #000 !important;
+}
+
+[component="category/topic"] .card-body {
+    background: var(--bs-body-bg);
+}
+
+[component="post/footer"] {
+    border-bottom: none !important;
+    padding: 0 !important;
+}
+
+/* Triệt tiêu border, padding, background cho hình ảnh; bổ sung rounded 8px */
+[component="post/content"] img:not(.emoji):not(.avatar):not(.grid-img-wrap img),
+[component="post"] .content img:not(.emoji):not(.avatar):not(.grid-img-wrap img),
+[component="chat/message/body"] img:not(.emoji):not(.avatar),
+.post-content img:not(.emoji):not(.avatar):not(.grid-img-wrap img),
+.weibo-post img:not(.emoji):not(.avatar):not(.grid-img-wrap img),
+.topic-main-thumbnail img,
+.weibo-post-thumbnail img,
+.img-markdown,
+img.img-markdown,
+img.img-fluid {
+    border: none !important;
+    padding: 0 !important;
+    background: transparent !important;
+    background-color: transparent !important;
+    border-radius: 8px !important;
+    box-shadow: none !important;
+}
+
+/* Gallery vẫn cần rounded và gap */
+.weibo-img-grid {
+    gap: 8px !important;
+}
+.weibo-img-grid .grid-img-wrap,
+.weibo-img-grid img {
+    border-radius: 8px !important;
+}
+
+
+=== gaId / analytics keys ===
+  allowProfileImageUploads: 1
+  privateUploads: 0
+  homePageCustom: 
+  customCSS: /* Nhắm trực tiếp vào tất cả các class card của cấu trúc theme Harmony NodeBB v4 */
+html body .card,
+html body [class*="card-"],
+html body .card-body,
+html body .card-header,
+html body .card-footer,
+h
+  customHTML: <meta name="google-site-verification" content="thEoh_vueHQ-P8_Yzs05JgmIv4Omd0d9DvjJTcI43Ks" />
+<script async src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=ca-pub-899566316
+  customJS: "use strict";
+
+$(function () {
+    $(window).on('action:ajaxify.end', function (event, data) {
+        // Nếu là slide hình ảnh
+        var lis = $('.posts .card-body li, .posts-list .card-body li, .p
+  renderedCustomCSS: @charset "UTF-8";
+/* Nhắm trực tiếp vào tất cả các class card của cấu trúc theme Harmony NodeBB v4 */
+html body .card,
+html body [class*=card-],
+html body .card-body,
+html body .card-header,
+html body
+  useCustomCSS: 1
+  useCustomHTML: 1
+  useCustomJS: 1
+  email:custom:welcome: 
+  disableCustomUserSkins: 1
+  access-control-allow-headers: Content-Type,Authorization,X-Requested-With,Accept,Origin,DNT,User-Agent,X-API-Key,x-csrf-token
+  analytics:maxCache: 500
+  preserveOrphanedUploads: 0
+  privateUploadsExtensions: xls, doc, docx
+  composer:customHelpText: 
+  email:custom:verify-email: 
+  email:custom:test: <!DOCTYPE html>
+<html lang="en" xmlns="http://www.w3.org/1999/xhtml" xmlns:v="urn:schemas-microsoft-com:vml" xmlns:o="urn:schemas-microsoft-com:office:office">
+<head>
+    <meta charset="utf-8"> <!-- u
+  email:custom:reset_notify: 
+  email:custom:reset: 
+  email:custom:registration_accepted: 
+  email:custom:partials/header: <!DOCTYPE html>
+<html lang="en" xmlns="http://www.w3.org/1999/xhtml" xmlns:v="urn:schemas-microsoft-com:vml" xmlns:o="urn:schemas-microsoft-com:office:office">
+<head>
+    <meta charset="utf-8"> <!-- u
+  email:custom:notification: 
+  email:custom:invitation: 
+  email:custom:digest: 
+  email:custom:banned: 
+  email:custom:partials/footer: 
+  showPostUploadsAsThumbnails: 0
+  email:custom:partials\footer: 
+  email:custom:partials\header: 
+  email:custom:partials\post-queue-body: 
+  customCSS:enabled: 1
+
+=== settings:adsense === null

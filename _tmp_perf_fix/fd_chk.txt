@@ -1,0 +1,7 @@
+/home/yenai/projects/type/build/public/fontawesome/scss/_variables.scss:52:$font-display          : block !default;
+/home/yenai/projects/type/build/public/fontawesome/scss/regular.scss:23:  font-display: v.$font-display;
+/home/yenai/projects/type/build/public/fontawesome/scss/solid.scss:23:  font-display: v.$font-display;
+/home/yenai/projects/type/build/public/fontawesome/scss/brands.scss:19:  font-display: v.$font-display;
+/home/yenai/projects/type/public/scss/fontawesome/nodebb-shims.scss:9:    font-display: fa-v.$font-display;
+/home/yenai/projects/type/public/scss/fontawesome/nodebb-shims.scss:19:    font-display: fa-v.$font-display;
+/home/yenai/projects/type/public/scss/fontawesome/nodebb-shims.scss:29:  font-display: fa-v.$font-display;

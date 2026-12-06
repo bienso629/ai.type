@@ -1,0 +1,68 @@
+=== /llms.txt: status=200, len=7647 ===
+# Diễn Đàn CNTT AI 2026
+
+> Diễn Đàn CNTT AI 2026 là nơi chia sẻ những thông tin, bài viết hướng dẫn mới nhất về AI
+
+- Website: https://type.vn/
+- Sitemap: https://type.vn/sitemap.xml
+- Language: vi-VN
+
+## Chuyên mục chính
+
+- [Học làm Video](https://type.vn/category/24/học-làm-video): Hướng dẫn Học làm Video từ quay dựng, biên tập đến ứng dụng AI tăng tốc sản xuất nội dung đa nền tảng.
+- [AI Âm nhạc](https://type.vn/category/8/ai-âm-nhạc): Khám phá công cụ tạo nhạc bằng AI, sáng tác và xử lý âm thanh AI Âm nhạc cùng cộng đồng CNTT AI 2026.
+=== WEIBO FONT CHECK: status=200 ===
+=== HTML: Homepage / (status=200, ttfb=746ms) ===
+  canonical=https://type.vn/
+  description=Diễn Đàn CNTT AI 2026 là nơi chia sẻ những thông tin, bài viết hướng dẫn mới nhất về AI
+  h1_count=1 h1=['Diễn Đàn CNTT AI 2026 - Chia sẻ kiến thức AI, Công nghệ thông tin và Lập trình'] | h2_count=0
+  og:image[0]=https://type.vn/assets/uploads/system/og-image.png
+  twitter:card=summary_large_image | twitter:image=https://type.vn/assets/uploads/system/og-image.png
+  json_ld=[{"graph": ["WebSite", "Organization"]}]
+=== HTML: Recent /recent (status=200, ttfb=626ms) ===
+  canonical=https://type.vn/
+  description=Diễn Đàn CNTT AI 2026 là nơi chia sẻ những thông tin, bài viết hướng dẫn mới nhất về AI
+  h1_count=1 h1=['Diễn Đàn CNTT AI 2026 - Chia sẻ kiến thức AI, Công nghệ thông tin và Lập trình'] | h2_count=0
+  og:image[0]=https://type.vn/assets/uploads/system/og-image.png
+  twitter:card=summary_large_image | twitter:image=https://type.vn/assets/uploads/system/og-image.png
+  json_ld=[{"graph": ["WebSite", "Organization"]}]
+=== HTML: Category 1 (status=200, ttfb=613ms) ===
+  canonical=https://type.vn/category/1/cafe-buổi-sáng
+  description=Góc trò chuyện Cafe buổi sáng tại Diễn Đàn CNTT AI 2026: điểm tin công nghệ, AI, sách hay 
+  h1_count=1 h1=['Cafe buổi sáng'] | h2_count=0
+  og:image[0]=https://type.vn/assets/uploads/system/og-image.png
+  twitter:card=summary_large_image | twitter:image=https://type.vn/assets/uploads/system/og-image.png
+  json_ld=[{"@type": "BreadcrumbList", "headline": "", "text_len": 0, "url": null, "has_author": false, "images": 0}]
+=== HTML: Topic 302 (status=200, ttfb=567ms) ===
+  canonical=https://type.vn/topic/302/proxy-api-key-ai-là-gì-giải-pháp-tối-ưu-chi-phí-và-kết-nối-ổn-định-cho-lập-trình-viên-việt-nam
+  description=Trong làn sóng tích hợp trí tuệ nhân tạo vào sản phẩm số, việc gọi trực tiếp API từ các ôn
+  h1_count=1 h1=['Proxy API Key AI là gì? Giải pháp tối ưu chi phí và kết nối ổn định cho lập trình viên Việt Nam'] | h2_count=12
+  og:image[0]=https://type.vn/assets/uploads/files/1796377923993-29529105976711142.jpg
+  twitter:card=summary_large_image | twitter:image=https://type.vn/assets/uploads/files/1796377923993-29529105976711142.jpg
+  json_ld=[{"@type": "DiscussionForumPosting", "headline": "Proxy API Key AI là gì? Giải pháp tối ưu chi phí v", "text_len": 4999, "url": "https://type.vn/topic/302/proxy-api-key-ai-là-gì-giải-pháp-tối-ưu-chi-phí-và-kết-nối-ổn-định-cho-lập-trình-viên-việt-nam", "has_author": true, "images": 2}, {"@type": "BreadcrumbList", "headline": "", "text_len": 0, "url": null, "has_author": false, "images": 0}]
+  microdata: headline='Proxy API Key AI là gì? Giải pháp tối ưu chi ', text_len=499, url='https://type.vn/topic/302/proxy-api-key-ai-l%C3%A0-g%C3%AC-gi%E1%BA%A3i-ph%C3%A1p-t%E1%BB%91i-%C6%B0u-chi-ph%C3%AD-v%C3%A0-k%E1%BA%BFt-n%E1%BB%91i-%E1%BB%95n-%C4%91%E1%BB%8Bnh-cho-l%E1%BA%ADp-tr%C3%ACnh-vi%C3%AAn-vi%E1%BB%87t-nam'
+=== HTML: Topic 294 (Plato CDN) (status=200, ttfb=495ms) ===
+  canonical=https://type.vn/topic/294/chân-lý-từ-lăng-kính-của-plato
+  description=Nếu nghe đến những thuật ngữ như &quot;Triết học Plato&quot;, chắc hẳn nhiều người trong c
+  h1_count=1 h1=['chân lý từ lăng kính của Plato'] | h2_count=0
+  og:image[0]=https://cdn1.type.vn/public/1796089785252.png
+  twitter:card=summary_large_image | twitter:image=https://cdn1.type.vn/public/1796089785252.png
+  json_ld=[{"@type": "DiscussionForumPosting", "headline": "chân lý từ lăng kính của Plato", "text_len": 1858, "url": "https://type.vn/topic/294/chân-lý-từ-lăng-kính-của-plato", "has_author": true, "images": 1}, {"@type": "BreadcrumbList", "headline": "", "text_len": 0, "url": null, "has_author": false, "images": 0}]
+  microdata: headline='chân lý từ lăng kính của Plato', text_len=520, url='https://type.vn/topic/294/ch%C3%A2n-l%C3%BD-t%E1%BB%AB-l%C4%83ng-k%C3%ADnh-c%E1%BB%A7a-plato'
+=== HTML: Topic 307 (24 Gio) (status=200, ttfb=475ms) ===
+  canonical=https://type.vn/topic/307/24-giờ-ở-nơi-hoang-dã-thì-ta-cần-làm-g...
+  description=&quot;24 GIỜ Ở NƠI HOANG DÃ&quot; thì ta cần làm gì??? Một quyển sách khá hay hướng dẫn về
+  h1_count=1 h1=['&quot;24 GIỜ Ở NƠI HOANG DÃ&quot; thì ta cần làm g...'] | h2_count=0
+  og:image[0]=https://type.vn/assets/uploads/files/1796360088160-902000188_1795434815272828_1217359182349381066_n.jpg
+  twitter:card=summary_large_image | twitter:image=https://type.vn/assets/uploads/files/1796360088160-902000188_1795434815272828_1217359182349381066_n.jpg
+  json_ld=[{"@type": "DiscussionForumPosting", "headline": "\"24 GIỜ Ở NƠI HOANG DÃ\" thì ta cần làm g...", "text_len": 381, "url": "https://type.vn/topic/307/24-giờ-ở-nơi-hoang-dã-thì-ta-cần-làm-g...", "has_author": true, "images": 2}, {"@type": "BreadcrumbList", "headline": "", "text_len": 0, "url": null, "has_author": false, "images": 0}]
+  microdata: headline='&quot;24 GIỜ Ở NƠI HOANG DÃ&quot; thì ta cần ', text_len=391, url='https://type.vn/topic/307/24-gi%E1%BB%9D-%E1%BB%9F-n%C6%A1i-hoang-d%C3%A3-th%C3%AC-ta-c%E1%BA%A7n-l%C3%A0m-g...'
+=== CWV MOBILE: Homepage / ===
+  {"ttfb_ms": 277, "fcp_ms": 916, "lcp_ms": 2560, "cls": 0.0086, "tbt_ms": 8, "renderedLoginToView": 0, "blockingHeadJs": [], "hasSimpleLightbox": true, "horizOverflowPx": 0}
+  network: {"requests": 76, "totalKB": 3287.2, "font404": 0, "failedCount": 0, "failedSample": []}
+=== CWV MOBILE: Topic 302 ===
+  {"ttfb_ms": 212, "fcp_ms": 824, "lcp_ms": 2176, "cls": 0.0001, "tbt_ms": 1, "renderedLoginToView": 0, "blockingHeadJs": [], "hasSimpleLightbox": true, "horizOverflowPx": 0}
+  network: {"requests": 78, "totalKB": 2501.1, "font404": 0, "failedCount": 0, "failedSample": []}
+=== CWV MOBILE: Topic 307 ===
+  {"ttfb_ms": 269, "fcp_ms": 812, "lcp_ms": 812, "cls": 0.0731, "tbt_ms": 0, "renderedLoginToView": 0, "blockingHeadJs": [], "hasSimpleLightbox": true, "horizOverflowPx": 0}
+  network: {"requests": 77, "totalKB": 2762.1, "font404": 0, "failedCount": 0, "failedSample": []}

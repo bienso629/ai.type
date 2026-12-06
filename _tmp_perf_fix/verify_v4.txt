@@ -1,0 +1,16 @@
+
+=== MOBILE_4G_4X ===
+FCP=708ms | LCP=1312ms (https://type.vn/assets/uploads/feed-thumbs/topic-309-v.webp?1796567101) | TBT=455ms | CLS=0.0425 [ { t: 2843, v: 0.0425 } ]
+hasCritCss=true | adsOrGaLoadedBeforeInteract=false | total=50 reqs, 889.4 KB
+Hosts: { 'type.vn': 879.1, 'static.cloudflareinsights.com': 10.2 }
+
+=== DESKTOP_CLS_CHECK ===
+FCP=328ms | LCP=364ms (https://type.vn/assets/uploads/feed-thumbs/topic-309-v.webp?1796567101) | TBT=0ms | CLS=0.3449 [
+  { t: 430, v: 0.1689 },
+  { t: 430, v: 0.1689 },
+  { t: 506, v: 0.0036 },
+  { t: 506, v: 0.0036 }
+]
+hasCritCss=true | adsOrGaLoadedBeforeInteract=false | total=62 reqs, 1.0 KB
+Hosts: { 'type.vn': 1, 'static.cloudflareinsights.com': 0 }
+After REAL trusted interaction: {"gaLoaded":true,"adsLoaded":true,"slLoaded":true}

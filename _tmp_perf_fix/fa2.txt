@@ -1,0 +1,3 @@
+/home/yenai/projects/type/public/scss/fontawesome/nodebb-shims.scss:9:    font-display: fa-v.$font-display;
+/home/yenai/projects/type/public/scss/fontawesome/nodebb-shims.scss:19:    font-display: fa-v.$font-display;
+/home/yenai/projects/type/public/scss/fontawesome/nodebb-shims.scss:29:  font-display: fa-v.$font-display;

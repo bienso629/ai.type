@@ -1,0 +1,84 @@
+================ 1. FORENSIC HTML & IMAGES ================
+=== 1. PRELOAD TAGS IN <head> ===
+  <link rel="preload" as="image" href="https://type.vn/assets/uploads/video-thumbs/topic-309.jpg?1796565785" fetchpriority="high" />
+  <link rel="preload" href="https://type.vn/assets/uploads/simplelightbox.min.css" as="style" onload="this.onload=null;this.rel='stylesheet'" />
+
+=== 2. FIRST 8 CONTENT IMAGES IN <ul> FEED ===
+Total content <img> in feed <ul>: 22
+  [ 0] sz=   42.6KB lazy=False fpHigh=True  w/h=True  cc=public, max-age=5184000      | https://type.vn/assets/uploads/video-thumbs/topic-309.jpg?1796565785
+  [ 1] sz=   43.9KB lazy=True  fpHigh=False w/h=True  cc=public, max-age=5184000      | https://type.vn/assets/uploads/video-thumbs/topic-308.jpg?1796552715
+  [ 2] sz=  212.3KB lazy=True  fpHigh=False w/h=True  cc=public, max-age=5184000      | https://type.vn/assets/uploads/files/1796360088160-902000188_17954348152
+  [ 3] sz=  126.2KB lazy=True  fpHigh=False w/h=True  cc=public, max-age=5184000      | https://type.vn/assets/uploads/files/1796351504830-938757945_14715038817
+  [ 4] sz=   52.5KB lazy=True  fpHigh=False w/h=True  cc=public, max-age=5184000      | https://type.vn/assets/uploads/video-thumbs/topic-303.jpg?1796565785
+  [ 5] sz=   78.9KB lazy=True  fpHigh=False w/h=True  cc=public, max-age=5184000      | https://type.vn/assets/uploads/files/1796377923993-29529105976711142.jpg
+  [ 6] sz=  226.2KB lazy=True  fpHigh=False w/h=True  cc=public, max-age=31536000, im | https://cdn1.type.vn/public/1796284433859.png?1796565776
+  [ 7] sz=  111.5KB lazy=True  fpHigh=False w/h=True  cc=public, max-age=5184000      | https://type.vn/assets/uploads/files/1796292390369-29519855947636145.jpg
+  [ 8] sz=  311.3KB lazy=True  fpHigh=False w/h=True  cc=public, max-age=31536000, im | https://cdn1.type.vn/public/1796276601134.png?1796565776
+  [ 9] sz=   98.3KB lazy=True  fpHigh=False w/h=True  cc=public, max-age=31536000, im | https://cdn1.type.vn/public/1796267339213.jpg?1796565776
+  [10] sz=        ? lazy=True  fpHigh=False w/h=True  cc=                             | https://type.vn/assets/uploads/files/1796267326902-1795146624120_1217208
+  [11] sz=        ? lazy=True  fpHigh=False w/h=True  cc=                             | https://type.vn/assets/uploads/video-thumbs/topic-296.jpg?1796565785
+
+=== 3. REMAINING IFRAMES IN FEED <ul> ===
+Remaining <iframe> in feed <ul>: 0
+
+=== 4. CHECK ROCKET LOADER STILL ACTIVE? ===
+rocket-loader occurrences: 0
+
+=== 5. CHECK FIRST TOPIC CARD FULL HTML (Card #0) ===
+
+<link itemprop="url" content="/topic/309/tổ-chức-trò-chơi-vận-động-cùng-con-tại-nhà-giúp-rèn-luyện-phản-xạ-và-gắn-kết-gia-đình" />
+<div class="card-body" style="background-color: transparent !important;">
+<div class="d-flex mb-2 align-items-center weibo-post-author" style="padding-left: 20px; padding-right: 20px;">
+
+<span class="me-3 d-inline-block">
+<img title="admin" data-uid="1" class="avatar  avatar-rounded" alt="admin" loading="lazy" component="avatar/picture" src="/assets/uploads/profile/uid-1/1-profileavatar-1736344301967.png?1796564219" style="--avatar-size: 40px;" onError="this.remove()" /><span title="admin" data-uid="1" class="avatar  avatar-rounded" component="avatar/icon" style="--avatar-size: 40px; background-color: #e91e63">A</span>
+</span>
+<div>
+<h5 class="m-0"><span class="text-reset">admin</span></h5>
+<small class="text-muted d-block" style="min-height: 1.25rem; line-height: 1.25rem;"><a href="/topic/309/tổ-chức-trò-chơi-vận-động-cùng-con-tại-nhà-giúp-rèn-luyện-phản-xạ-và-gắn-kết-gia-đình" class="text-reset text-decoration-none timeago" title="2026-12-05T14:55:04.700Z"></a></small>
+</div>
+
+</div>
+
+<div class="post-content mb-3" style="font-size: 1.1rem; line-height: 1.5; color: var(--bs-body-color); padding-left: 20px; padding-right: 20px;">
+<!-- Fallback to title if no content available -->
+
+<div class="my-2 weibo-fb-embed fb-vertical weibo-media-float"><div class="weibo-video-facade" role="button" tabindex="0" aria-label="Phát video: Tổ chức trò chơi vận động cùng con tại nhà giúp rèn luyện phản xạ và gắn kết gia đình" data-iframe-src="https://www.facebook.com/plugins/video.php?href=https%3A%2F%2Fwww.facebook.com%2Freel%2F1177725054735726&amp;show_text=false" data-video-provider="fb"><img class="weibo-facade-img" src="https://type.vn/assets/uploads/
+
+================ 2. FULL 12-SECOND MOBILE 4G + 4x CPU TRACE ================
+=== 12-SECOND FULL MOBILE 4G + 4x CPU TRACE ===
+FCP: 1708 ms | TBT: 522 ms | CLS: 0.0000
+LCP timeline: [{"t":1708,"tag":"IMG.weibo-facade-img","url":"https://type.vn/assets/uploads/video-thumbs/topic-309.jpg?1796565785","size":156735}]
+CLS entries: [{"t":3317,"v":0},{"t":5445,"v":0}]
+LongTasks: [{"s":1467,"d":80},{"s":5760,"d":228},{"s":6436,"d":140},{"s":6604,"d":201},{"s":6826,"d":123}]
+Total network (12s): 53 reqs, 1184.6 KB
+  type.vn                                  | reqs= 52 |  1174.4 KB
+  static.cloudflareinsights.com            | reqs=  1 |    10.2 KB
+
+================ 3. TOP 15 HEAVIEST REQUESTS ================
+Total requests: 54, Total KB: 1211.4
+=== TOP 25 BIGGEST REQUESTS ON https://type.vn/ (Mobile 412px) ===
+    213.2 KB | t=+  572ms | Image      | https://type.vn/assets/uploads/files/1796360088160-902000188_1795434815272828_1217359182349381066_n.
+    150.7 KB | t=+  556ms | Script     | https://type.vn/assets/nodebb.min.js?v=6eb09b73266
+    117.6 KB | t=+  500ms | Font       | https://type.vn/assets/fontawesome/webfonts/fa-solid-900.woff2
+    113.6 KB | t=+  508ms | Font       | https://type.vn/assets/fontawesome/webfonts/fa-brands-400.woff2
+     95.2 KB | t=+  292ms | Stylesheet | https://type.vn/assets/client-darkly.css?v=6eb09b73266
+     49.5 KB | t=+    0ms | Document   | https://type.vn/
+     44.8 KB | t=+  566ms | Image      | https://type.vn/assets/uploads/video-thumbs/topic-308.jpg?1796552715
+     43.5 KB | t=+  309ms | Image      | https://type.vn/assets/uploads/video-thumbs/topic-309.jpg?1796565785
+     36.3 KB | t=+  506ms | Font       | https://type.vn/assets/plugins/nodebb-theme-weibo/inter/inter-latin-ext-700-normal.woff2
+     36.1 KB | t=+  495ms | Font       | https://type.vn/assets/plugins/nodebb-theme-weibo/inter/inter-latin-ext-500-normal.woff2
+     35.1 KB | t=+  503ms | Font       | https://type.vn/assets/plugins/nodebb-theme-weibo/inter/inter-latin-ext-400-normal.woff2
+     31.1 KB | t=+  403ms | Script     | https://type.vn/assets/language/en-US/client.min.js?v=6eb09b73266
+     24.7 KB | t=+  422ms | Font       | https://type.vn/assets/plugins/nodebb-theme-weibo/inter/inter-latin-700-normal.woff2
+     24.6 KB | t=+  435ms | Font       | https://type.vn/assets/plugins/nodebb-theme-weibo/inter/inter-latin-500-normal.woff2
+     24.0 KB | t=+  421ms | Font       | https://type.vn/assets/plugins/nodebb-theme-weibo/inter/inter-latin-400-normal.woff2
+     20.0 KB | t=+  452ms | Font       | https://type.vn/assets/fontawesome/webfonts/fa-regular-400.woff2
+     17.6 KB | t=+  728ms | Script     | https://type.vn/cdn-cgi/challenge-platform/h/g/scripts/jsd/8eb8d769d22a/main.js?ray=a65bd82d1d065dcf
+     12.4 KB | t=+  563ms | Image      | https://type.vn/assets/uploads/profile/uid-1/1-profileavatar-1736344301967.png?1796564219
+
+================ 4. CLICK FACADE + PIP + INTERACTION TEST ================
+TEST RESULT: {"hasJQ":true,"clickNs":["weiboLightbox:[component=\"post/content\"] img:not(.emoji):not(.avatar):not(.weibo-facade-img):not([alt=\"😎\"]), .topic-main-thumbnail img:not(.emoji):not(.avatar)","weiboFacade:.weibo-video-facade"],"facadeFound":true,"dataSrc":"https://www.facebook.com/plugins/video.php?href=https%3A%2F%2Fwww.facebook.com%2Freel%2F1177725054735726&show_text=false","iframeCreated":true,"iframeSrc":"https://www.facebook.com/plugins/video.php?href=https%3A%2F%2Fwww.facebook.com%2Freel%2F1177725054735726&show_text=false&autoplay=true","floating":1,"pipVisible":true}
+CONSOLE ERRORS: [{"method":"Console.messageAdded","params":{"message":{"source":"console-api","level":"info","text":"ServiceWorker registration succeeded.","url":"https://type.vn/assets/nodebb.min.js?v=6eb09b73266","line":8,"column":3720}}},{"method":"Console.messageAdded","params":{"message":{"source":"console-api","level":"debug","text":"[hooks] Registered action:ajaxify.start ()=>{g.temporary.forEach(l=>{g.unregister(l.hookName,l.method),g.temporary.delete(l)})}","url":"https://type.vn/assets/nodebb.min.js?v=6eb09b73266","line":23,"column":1012}}},{"method":"Console.messageAdded","params":{"message":{"source":"console-api","level":"debug","text":"[hooks] Registered action:ajaxify.end function(){document.body.removeEventListener(\"click\",l),p.forEach(function(s){s.click()}),p=[]}","url":"https://type.v
+-rw-rw-r-- 1 yenai yenai 440K Dec  6 21:05 /home/yenai/Documents/Projects/Typing/ai.type/_tmp_perf_fix/after_v2_desktop.png
+-rw-rw-r-- 1 yenai yenai 256K Dec  6 21:05 /home/yenai/Documents/Projects/Typing/ai.type/_tmp_perf_fix/after_v2_mobile.png

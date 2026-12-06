@@ -1,0 +1,18 @@
+=== AFTER OPTIMIZATION: MOBILE 4G + 4x CPU ===
+Navigation: { ttfb: 315, dcl: 2001, load: 0 }
+FCP (ms): 1640
+LCP (ms): 1720 | El: IMG.weibo-facade-img | Src: https://type.vn/assets/uploads/video-thumbs/topic-309.jpg?1796552715
+TBT (ms): 14 | LongTasks: 1 [ { start: 1484, dur: 64 } ]
+CLS: 0.0000
+Preload LCP image: [
+  'https://type.vn/assets/uploads/video-thumbs/topic-309.jpg?1796552715'
+]
+Video facades: 7 | Initial iframes: 2
+Total network (initial): 24 reqs, 533.8 KB wire
+
+=== NETWORK BY HOST (INITIAL) ===
+  type.vn                                    | reqs= 23 |   523.5 KB | {"Other":2,"Stylesheet":3,"Document":1,"Manifest":1,"Script":5,"Image":3,"Font":8}
+  static.cloudflareinsights.com              | reqs=  1 |    10.2 KB | {"Script":1}
+
+=== INTERACTION TEST (CLICK PLAY + SCROLL PIP + DELAYED GA4/ADSENSE) ===
+{"iframeCreated":false,"iframeSrc":"","floatingCount":0,"pipVisible":false,"gaLoadedAfterInteract":true,"adsLoadedAfterInteract":true}

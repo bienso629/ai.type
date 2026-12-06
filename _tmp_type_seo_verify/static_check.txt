@@ -1,0 +1,19 @@
+src/meta/js.js:86:	plugins.staticDirs['core/inter'] = path.join(basePath, 'node_modules//@fontsource/inter/files');
+src/meta/js.js:87:	plugins.staticDirs['core/poppins'] = path.join(basePath, 'node_modules//@fontsource/poppins/files');
+src/meta/js.js:89:	await Promise.all(Object.keys(plugins.staticDirs).map(async (mappedPath) => {
+src/meta/js.js:90:		const sourceDir = plugins.staticDirs[mappedPath];
+src/plugins/load.js:19:			staticDirs: function (next) {
+src/plugins/load.js:56:		Object.assign(Plugins.staticDirs, results.staticDirs || {});
+src/plugins/load.js:73:			'plugin static dirs': ['staticDirs'],
+src/plugins/load.js:98:			// do nothing for modules and staticDirs
+src/plugins/index.js:33:Plugins.staticDirs = {};
+src/plugins/index.js:97:	Plugins.staticDirs = {};
+src/plugins/data.js:93:	if (!pluginData.staticDirs) {
+src/plugins/data.js:97:	const dirs = Object.keys(pluginData.staticDirs);
+src/plugins/data.js:102:	const staticDirs = {};
+src/plugins/data.js:110:		const dirPath = await resolveModulePath(pluginData.path, pluginData.staticDirs[route]);
+src/plugins/data.js:113:				route} => ${pluginData.staticDirs[route]}`);
+src/plugins/data.js:124:			staticDirs[`${pluginData.id}/${route}`] = dirPath;
+src/plugins/data.js:136:	winston.verbose(`[plugins] found ${Object.keys(staticDirs).length} static directories for ${pluginData.id}`);
+src/plugins/data.js:137:	return staticDirs;
+=== BUILD TARGETS ===

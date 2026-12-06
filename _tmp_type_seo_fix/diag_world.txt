@@ -1,0 +1,7 @@
+/home/yenai/projects/type/src/sitemap.js:87:	const data = await plugins.hooks.fire('filter:sitemap.getCategories', {
+/home/yenai/projects/type/src/sitemap.js:93:sitemap.getCategories = async function () {
+/home/yenai/projects/type/src/controllers/category.js:29:		return helpers.redirect(res, `${res.locals.isAPI ? '/api' : ''}/world?${qs.stringify(req.query)}`);
+/home/yenai/projects/type/src/controllers/sitemap.js:23:	await sendSitemap(sitemap.getCategories, res, next);
+/home/yenai/projects/type/src/controllers/activitypub/topics.js:18:		return helpers.redirect(res, '/world?local=1', false);
+/home/yenai/projects/type/src/routes/activitypub.js:6:	helpers.setupPageRoute(app, '/world', [
+/home/yenai/projects/type/src/routes/meta.js:7:	app.get('/sitemap/categories.xml', routeHelpers.tryRoute(controllers.sitemap.getCategories));

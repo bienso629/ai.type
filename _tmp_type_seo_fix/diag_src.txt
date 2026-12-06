@@ -1,0 +1,15 @@
+/home/yenai/projects/type/src/controllers/index.js:264:	if (meta.config['robots:txt']) {
+/home/yenai/projects/type/src/controllers/index.js:265:		res.send(meta.config['robots:txt']);
+/home/yenai/projects/type/src/upgrades/1.6.0/robots-config-change.js:6:	name: 'Fix incorrect robots.txt schema',
+/home/yenai/projects/type/src/upgrades/1.6.0/robots-config-change.js:12:			if (config.robots && config.robots.txt) {
+/home/yenai/projects/type/src/upgrades/1.6.0/robots-config-change.js:13:				await db.setObjectField('config', 'robots:txt', config.robots.txt);
+/home/yenai/projects/type/src/upgrades/1.6.0/robots-config-change.js:14:			} else if (typeof config['robots.txt'] === 'string' && config['robots.txt']) {
+/home/yenai/projects/type/src/upgrades/1.6.0/robots-config-change.js:15:				await db.setObjectField('config', 'robots:txt', config['robots.txt']);
+/home/yenai/projects/type/src/upgrades/1.6.0/robots-config-change.js:18:			await db.deleteObjectField('config', 'robots.txt');
+/home/yenai/projects/type/src/routes/meta.js:6:	app.get('/sitemap/pages.xml', routeHelpers.tryRoute(controllers.sitemap.getPages));
+/home/yenai/projects/type/src/routes/meta.js:7:	app.get('/sitemap/categories.xml', routeHelpers.tryRoute(controllers.sitemap.getCategories));
+/home/yenai/projects/type/src/routes/meta.js:9:	app.get('/robots.txt', routeHelpers.tryRoute(controllers.robots));
+/home/yenai/projects/type/src/views/sitemap.tpl:5:        <loc>{url}/sitemap/pages.xml</loc>
+/home/yenai/projects/type/src/views/sitemap.tpl:10:        <loc>{url}/sitemap/categories.xml</loc>
+/home/yenai/projects/type/src/views/admin/settings/web-crawler.tpl:9:					<label class="form-label">{{tx("admin/settings/web-crawler:robots-txt")}}</label>
+/home/yenai/projects/type/src/views/admin/settings/web-crawler.tpl:10:					<textarea class="form-control" data-field="robots:txt"></textarea>

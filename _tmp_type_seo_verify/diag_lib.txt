@@ -1,0 +1,61 @@
+    if (typeof hookData === 'string') {
+        hookData = encodeSpacedAudioUrls(hookData);
+        return normalizeAudioTags(hookData);
+    } else if (hookData && hookData.hasOwnProperty('input')) {
+        hookData.input = encodeSpacedAudioUrls(hookData.input);
+        hookData.input = normalizeAudioTags(hookData.input);
+    }
+    return hookData;
+};
+
+// Priority 100: Chạy SAU markdown-it (priority 5)
+// Chuyển <a> links audio/video → embedded waveform/iframe
+plugin.parsePost = async function (hookData) {
+    if (hookData && hookData.postData && hookData.postData.content) {
+        hookData.postData.content = embedVideos(hookData.postData.content);
+    }
+    return hookData;
+};
+
+plugin.parseRaw = async function (hookData) {
+    if (typeof hookData === 'string') {
+        return embedVideos(hookData);
+    } else if (hookData && hookData.hasOwnProperty('input')) {
+        hookData.input = embedVideos(hookData.input);
+    }
+    return hookData;
+};
+
+plugin.filterTopicsGet = async function (hookData) {
+    if (!hookData || !hookData.topics || !hookData.topics.length) {
+        return hookData;
+    }
+
+    const mainPids = hookData.topics.map(t => t.mainPid);
+    const postData = await posts.getPostsFields(mainPids, ['content', 'uid', 'timestamp', 'deleted']);
+
+    for (let i = 0; i < hookData.topics.length; i++) {
+        if (postData[i] && postData[i].content) {
+            const parsed = await plugins.hooks.fire('filter:parse.raw', postData[i].content);
+            const rawHtml = typeof parsed === 'string' ? parsed : (parsed.html || parsed);
+            const htmlContent = optimizeFeedHtml(rawHtml, hookData.topics[i].title, i);
+            hookData.topics[i].weiboContent = htmlContent;
+
+            // Kiểm tra xem trong nội dung bài viết đã có hình ảnh hay chưa (tránh hiển thị trùng lặp với thumbnail)
+            const imgMatches = htmlContent.match(/<img[^>]+src="([^">]+)"[^>]*>/gi);
+            hookData.topics[i].hasInlineImage = !!(imgMatches && imgMatches.some(m => !m.includes('emoji') && !m.includes('avatar')));
+        }
+    }
+
+    return hookData;
+};
+
+// Xử lý và kiểm tra khi đăng ký: Hỗ trợ đăng ký bằng Username, Email & Mật khẩu
+plugin.checkRegistration = async function (hookData) {
+    if (hookData && hookData.userData) {
+        if (!hookData.userData.email && hookData.req?.body?.email) {
+            hookData.userData.email = String(hookData.req.body.email).trim();
+        }
+        if (!hookData.userData.email) {
+            throw new Error('Vui lòng nhập địa chỉ email hợp lệ.');
+        }

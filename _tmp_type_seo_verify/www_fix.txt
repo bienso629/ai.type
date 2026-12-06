@@ -1,0 +1,95 @@
+=== 1. RESTART NODEBB & TEST LOCAL WWW 301 ===
+Use --update-env to update environment variables
+[PM2] Applying action restartProcessId on app [tab6-nodebb](ids: [ 8 ])
+[PM2] [tab6-nodebb](8) ✓
+┌────┬─────────────────────┬─────────────┬─────────┬─────────┬──────────┬────────┬──────┬───────────┬──────────┬──────────┬──────────┬──────────┐
+│ id │ name                │ namespace   │ version │ mode    │ pid      │ uptime │ ↺    │ status    │ cpu      │ mem      │ user     │ watching │
+├────┼─────────────────────┼─────────────┼─────────┼─────────┼──────────┼────────┼──────┼───────────┼──────────┼──────────┼──────────┼──────────┤
+│ 7  │ 100tiktok-linux     │ default     │ N/A     │ fork    │ 2732     │ 11D    │ 0    │ online    │ 0%       │ 1.9mb    │ yenai    │ disabled │
+│ 5  │ ai_agent            │ default     │ N/A     │ fork    │ 2713     │ 11D    │ 0    │ online    │ 0%       │ 1.8mb    │ yenai    │ disabled │
+│ 6  │ colab_agent         │ default     │ N/A     │ fork    │ 2729     │ 11D    │ 0    │ online    │ 0%       │ 1.8mb    │ yenai    │ disabled │
+│ 12 │ s.type.vn           │ default     │ 1.0.0   │ fork    │ 3837318  │ 24h    │ 107  │ online    │ 0%       │ 102.7mb  │ yenai    │ disabled │
+│ 0  │ tab1-chatbot        │ default     │ N/A     │ fork    │ 2663     │ 11D    │ 0    │ online    │ 0%       │ 4.6mb    │ yenai    │ disabled │
+│ 1  │ tab2-cdn            │ default     │ 1.1     │ fork    │ 2676     │ 11D    │ 0    │ online    │ 0%       │ 148.2mb  │ yenai    │ disabled │
+│ 4  │ tab3-apiv1          │ default     │ 0.0.0   │ cluster │ 3766380  │ 28h    │ 23   │ online    │ 1.7%     │ 378.8mb  │ yenai    │ disabled │
+│ 2  │ tab3-n8n            │ default     │ 0.40.4  │ fork    │ 2685     │ 11D    │ 0    │ online    │ 0%       │ 417.9mb  │ yenai    │ disabled │
+│ 8  │ tab6-nodebb         │ default     │ 4.16.9  │ fork    │ 22288    │ 0s     │ 19   │ online    │ 0%       │ 20.8mb   │ yenai    │ disabled │
+│ 3  │ tab7-cloudflared    │ default     │ N/A     │ fork    │ 2705     │ 11D    │ 0    │ online    │ 0%       │ 42.3mb   │ yenai    │ disabled │
+│ 9  │ vinh-xuan-quyen     │ default     │ 0.0.1   │ fork    │ 2792     │ 11D    │ 0    │ online    │ 0%       │ 73.7mb   │ yenai    │ disabled │
+└────┴─────────────────────┴─────────────┴─────────┴─────────┴──────────┴────────┴──────┴───────────┴──────────┴──────────┴──────────┴──────────┘
+LOCAL_TYPE_HTTP=200 after 5s
+--- TEST Host: www.type.vn / ---
+HTTP/1.1 301 Moved Permanently
+Cross-Origin-Opener-Policy: same-origin
+Cross-Origin-Resource-Policy: cross-origin
+Origin-Agent-Cluster: ?1
+Referrer-Policy: strict-origin-when-cross-origin
+Strict-Transport-Security: max-age=31536000; includeSubDomains; preload
+X-Content-Type-Options: nosniff
+X-DNS-Prefetch-Control: off
+X-Download-Options: noopen
+X-Frame-Options: SAMEORIGIN
+X-Permitted-Cross-Domain-Policies: none
+X-XSS-Protection: 0
+X-Powered-By: AI%20Type
+Access-Control-Allow-Methods: GET,POST,PUT,DELETE,OPTIONS,PATCH
+Access-Control-Allow-Headers: Content-Type,Authorization,X-Requested-With,Accept,Origin,DNT,User-Agent,X-API-Key,x-csrf-token
+Content-Security-Policy: frame-ancestors 'self'
+Access-Control-Allow-Credentials: true
+Location: https://type.vn/
+Vary: Accept, Accept-Encoding
+Content-Type: text/plain; charset=utf-8
+Content-Length: 50
+Date: Sun, 06 Dec 2026 08:47:59 GMT
+Connection: keep-alive
+Keep-Alive: timeout=5
+
+--- TEST Host: www.type.vn /topic/302 ---
+HTTP/1.1 301 Moved Permanently
+Location: https://type.vn/topic/302
+=== 2. UPDATE CLOUDFLARED CONFIG.YML ===
+ADDED www.type.vn to config.yml
+11:  - hostname: type.vn
+12-    service: http://127.0.0.1:4567
+--
+14:  - hostname: www.type.vn
+15-    service: http://127.0.0.1:4567
+--
+17:  - hostname: cdn1.type.vn
+18-    service: http://127.0.0.1:3333
+--
+20:  - hostname: n8n.type.vn
+21-    service: http://127.0.0.1:5678
+--
+23:  - hostname: sst.type.vn
+24-    service: http://127.0.0.1:8181
+--
+26:  - hostname: tiktok.type.vn
+27-    service: http://127.0.0.1:8000
+--
+29:  - hostname: bot.type.vn
+30-    service: http://127.0.0.1:8002
+--
+32:  - hostname: apiv3.type.vn
+33-    service: http://127.0.0.1:1122
+Use --update-env to update environment variables
+[PM2] Applying action restartProcessId on app [tab7-cloudflared](ids: [ 3 ])
+[PM2] [tab7-cloudflared](3) ✓
+┌────┬─────────────────────┬─────────────┬─────────┬─────────┬──────────┬────────┬──────┬───────────┬──────────┬──────────┬──────────┬──────────┐
+│ id │ name                │ namespace   │ version │ mode    │ pid      │ uptime │ ↺    │ status    │ cpu      │ mem      │ user     │ watching │
+├────┼─────────────────────┼─────────────┼─────────┼─────────┼──────────┼────────┼──────┼───────────┼──────────┼──────────┼──────────┼──────────┤
+│ 7  │ 100tiktok-linux     │ default     │ N/A     │ fork    │ 2732     │ 11D    │ 0    │ online    │ 0%       │ 1.9mb    │ yenai    │ disabled │
+│ 5  │ ai_agent            │ default     │ N/A     │ fork    │ 2713     │ 11D    │ 0    │ online    │ 0%       │ 1.8mb    │ yenai    │ disabled │
+│ 6  │ colab_agent         │ default     │ N/A     │ fork    │ 2729     │ 11D    │ 0    │ online    │ 0%       │ 1.8mb    │ yenai    │ disabled │
+│ 12 │ s.type.vn           │ default     │ 1.0.0   │ fork    │ 3837318  │ 24h    │ 107  │ online    │ 0%       │ 102.7mb  │ yenai    │ disabled │
+│ 0  │ tab1-chatbot        │ default     │ N/A     │ fork    │ 2663     │ 11D    │ 0    │ online    │ 0%       │ 4.6mb    │ yenai    │ disabled │
+│ 1  │ tab2-cdn            │ default     │ 1.1     │ fork    │ 2676     │ 11D    │ 0    │ online    │ 2.4%     │ 148.2mb  │ yenai    │ disabled │
+│ 4  │ tab3-apiv1          │ default     │ 0.0.0   │ cluster │ 3766380  │ 28h    │ 23   │ online    │ 0%       │ 378.8mb  │ yenai    │ disabled │
+│ 2  │ tab3-n8n            │ default     │ 0.40.4  │ fork    │ 2685     │ 11D    │ 0    │ online    │ 0%       │ 417.9mb  │ yenai    │ disabled │
+│ 8  │ tab6-nodebb         │ default     │ 4.16.9  │ fork    │ 22288    │ 7s     │ 19   │ online    │ 0%       │ 76.6mb   │ yenai    │ disabled │
+│ 3  │ tab7-cloudflared    │ default     │ N/A     │ fork    │ 22403    │ 0s     │ 1    │ online    │ 0%       │ 27.0mb   │ yenai    │ disabled │
+│ 9  │ vinh-xuan-quyen     │ default     │ 0.0.1   │ fork    │ 2792     │ 11D    │ 0    │ online    │ 0%       │ 73.7mb   │ yenai    │ disabled │
+└────┴─────────────────────┴─────────────┴─────────┴─────────┴──────────┴────────┴──────┴───────────┴──────────┴──────────┴──────────┴──────────┘
+=== 3. ROUTE DNS www.type.vn TO TUNNEL ===
+2026-12-06T08:48:05Z INF Added CNAME www.type.vn which will route to this tunnel tunnelID=e53bc49f-f99c-4a8a-a690-db1aa0027335
+ROUTE_RC=0

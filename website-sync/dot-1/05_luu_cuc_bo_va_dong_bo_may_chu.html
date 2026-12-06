@@ -1,0 +1,116 @@
+<!-- wp:quote -->
+<blockquote class="wp-block-quote"><p><strong>Áp dụng từ phiên bản:</strong> AI Type v1.3.18 / v1.3.19 trở lên (ứng dụng Desktop Windows, macOS, Linux)<br><strong>Đường dẫn trong ứng dụng:</strong> <strong>Cài đặt -&gt; Tài khoản -&gt; Tab Cá nhân</strong> (công tắc <strong>Lưu cục bộ</strong>) &amp; <strong>Tab Sao lưu</strong></p></blockquote>
+<!-- /wp:quote -->
+
+<!-- wp:heading -->
+<h2 class="wp-block-heading">1. Tại sao cần hiểu rõ hai chế độ lưu trữ của AI Type?</h2>
+<!-- /wp:heading -->
+
+<!-- wp:paragraph -->
+<p>Khác với các công cụ web thuần lưu toàn bộ tài liệu lên đám mây, ứng dụng Desktop <strong>AI Type</strong> được thiết kế theo triết lý <strong>ưu tiên lưu dữ liệu cục bộ ngay trên máy tính cá nhân của người dùng</strong> để đạt tốc độ truy xuất tức thì (SQLite local), không bị gián đoạn khi mạng yếu và đảm bảo quyền kiểm soát dữ liệu tuyệt đối. Tuy nhiên, nếu không hiểu rõ ranh giới giữa <strong>Lưu cục bộ</strong> và <strong>Đồng bộ máy chủ</strong>, bạn rất dễ hoang mang khi đổi máy tính hoặc tắt nhầm công tắc mà thấy bài viết cũ "biến mất".</p>
+<!-- /wp:paragraph -->
+
+<!-- wp:heading -->
+<h2 class="wp-block-heading">2. So sánh chế độ Lưu cục bộ (mặc định) và Đồng bộ máy chủ</h2>
+<!-- /wp:heading -->
+
+<!-- wp:table -->
+<figure class="wp-block-table"><table><thead><tr><th>Tiêu chí</th><th>Chế độ Lưu cục bộ (BẬT — Mặc định)</th><th>Chế độ Đồng bộ máy chủ (TẮT Lưu cục bộ)</th></tr></thead><tbody><tr><td><strong>Nơi lưu dữ liệu làm việc</strong> (bài viết, kịch bản, bộ sưu tập, danh sách tên miền, lịch đăng bài, lịch sử chat AI, dữ liệu thu thập...)</td><td>Lưu hoàn toàn dưới ổ đĩa máy tính cá nhân trong cơ sở dữ liệu SQLite riêng theo tài khoản.</td><td>Các bản ghi văn bản/dự án được lưu trữ và đồng bộ trên máy chủ hệ thống AI Type.</td></tr><tr><td><strong>Nơi lưu tệp media nặng</strong> (hình ảnh, giọng đọc MP3, video xuất ra, cảnh 3D)</td><td>Lưu trực tiếp trên ổ cứng máy tính cá nhân.</td><td>Tệp media xuất về máy vẫn nằm trên thiết bị cá nhân.</td></tr><tr><td><strong>Cấu hình tài khoản</strong> (ngôn ngữ, tùy chọn ứng dụng, cài đặt kết nối, khóa API cá nhân)</td><td><strong>Luôn đồng bộ theo tài khoản trên máy chủ</strong> để giữ nguyên cấu hình khi đăng nhập lại.</td><td><strong>Luôn đồng bộ theo tài khoản trên máy chủ</strong>.</td></tr><tr><td><strong>Tốc độ &amp; Độ riêng tư</strong></td><td>Nhanh nhất, đọc ghi tức thì trên ổ đĩa, không đẩy nội dung bài viết lên máy chủ.</td><td>Phụ thuộc tốc độ Internet, tiện khi cần xem lại bản ghi bài viết trên nhiều máy khác nhau.</td></tr><tr><td><strong>Chuyển đổi giữa 2 chế độ</strong></td><td colspan="2"><strong>Quan trọng:</strong> Việc bật hoặc tắt công tắc <strong>Lưu cục bộ</strong> <em>không tự động di chuyển dữ liệu cũ</em> giữa máy cá nhân và máy chủ. Dữ liệu tạo ở chế độ nào sẽ nằm nguyên ở chế độ đó.</td></tr></tbody></table></figure>
+<!-- /wp:table -->
+
+<!-- wp:heading -->
+<h2 class="wp-block-heading">3. Vị trí lưu trữ thực tế trên ổ cứng máy tính</h2>
+<!-- /wp:heading -->
+
+<!-- wp:paragraph -->
+<p>Trên phiên bản Desktop (Windows, macOS, Ubuntu), toàn bộ dữ liệu làm việc cục bộ của AI Type nằm gọn trong thư mục <code>Documents/ai.type/</code> của người dùng:</p>
+<!-- /wp:paragraph -->
+
+<!-- wp:list -->
+<ul class="wp-block-list"><!-- wp:list-item -->
+<li><strong>Cơ sở dữ liệu bài viết theo từng tài khoản:</strong> <code>Documents/ai.type/data/articles_&lt;tên_tài_khoản&gt;.sqlite</code> (tài khoản mặc định là <code>articles_admin.sqlite</code> hoặc <code>articles.sqlite</code>). Khi bạn đăng nhập nhiều tài khoản trên cùng máy, dữ liệu được tách riêng hoàn toàn theo từng tệp <code>.sqlite</code>.</li>
+<!-- /wp:list-item --><!-- wp:list-item -->
+<li><strong>Thư mục sao lưu cơ sở dữ liệu:</strong> <code>Documents/ai.type/data/backup/</code>.</li>
+<!-- /wp:list-item --><!-- wp:list-item -->
+<li><strong>Tài nguyên cảnh 3D / Profile:</strong> <code>Documents/ai.type/data/profiles/&lt;tên_tài_khoản&gt;/</code>.</li>
+<!-- /wp:list-item --></ul>
+<!-- /wp:list -->
+
+<!-- wp:heading -->
+<h2 class="wp-block-heading">4. Cách bật/tắt Lưu cục bộ và tải dữ liệu từ máy chủ về máy</h2>
+<!-- /wp:heading -->
+
+<!-- wp:heading {"level":3} -->
+<h3 class="wp-block-heading">4.1. Kiểm tra hoặc thay đổi chế độ Lưu cục bộ</h3>
+<!-- /wp:heading -->
+
+<!-- wp:list {"ordered":true} -->
+<ol class="wp-block-list"><!-- wp:list-item -->
+<li>Mở ứng dụng AI Type, vào <strong>Cài đặt -&gt; Tài khoản -&gt; Tab Cá nhân</strong>.</li>
+<!-- /wp:list-item --><!-- wp:list-item -->
+<li>Kiểm tra 2 công tắc quan trọng:
+<ul><li><strong>Tự động lưu bài viết:</strong> Nên luôn bật để tránh mất nội dung đang soạn thảo nếu cúp điện hoặc đóng nhầm cửa sổ.</li><li><strong>Lưu cục bộ</strong> <em>(tự động sao lưu .md &amp; .json xuống ổ đĩa máy tính)</em>: Giữ <strong>BẬT</strong> nếu bạn muốn toàn bộ dữ liệu nằm dưới máy cá nhân; chỉ <strong>TẮT</strong> khi bạn chủ động muốn lưu bản ghi lên máy chủ AI Type.</li></ul></li>
+<!-- /wp:list-item --><!-- wp:list-item -->
+<li>Bấm <strong>Lưu cấu hình</strong> ở góc dưới bên phải để áp dụng thay đổi.</li>
+<!-- /wp:list-item --></ol>
+<!-- /wp:list -->
+
+<!-- wp:heading {"level":3} -->
+<h3 class="wp-block-heading">4.2. Kéo toàn bộ dữ liệu từ máy chủ về Database cục bộ (Tab Sao lưu)</h3>
+<!-- /wp:heading -->
+
+<!-- wp:paragraph -->
+<p>Nếu trước đây bạn từng lưu bài viết trên máy chủ và bây giờ muốn đưa tất cả về máy tính cá nhân để làm việc ở chế độ <strong>Lưu cục bộ</strong>:</p>
+<!-- /wp:paragraph -->
+
+<!-- wp:list {"ordered":true} -->
+<ol class="wp-block-list"><!-- wp:list-item -->
+<li>Vào <strong>Cài đặt -&gt; Tài khoản -&gt; Tab Sao lưu</strong>.</li>
+<!-- /wp:list-item --><!-- wp:list-item -->
+<li>Tại mục <strong>Sao lưu Dữ liệu về Máy tính</strong> (đường dẫn đích <code>Documents/ai.type/data/backup</code>), bấm nút <strong>Sao lưu về máy</strong>.</li>
+<!-- /wp:list-item --><!-- wp:list-item -->
+<li>Chờ ứng dụng tải toàn bộ cơ sở dữ liệu từ máy chủ, tự động đồng bộ vào tệp <code>articles.sqlite</code> cục bộ và tự khởi động lại ứng dụng để nhận dữ liệu mới.</li>
+<!-- /wp:list-item --></ol>
+<!-- /wp:list -->
+
+<!-- wp:heading -->
+<h2 class="wp-block-heading">5. Quy trình sao lưu an toàn trước khi cài lại máy hoặc đổi thiết bị</h2>
+<!-- /wp:heading -->
+
+<!-- wp:quote -->
+<blockquote class="wp-block-quote"><p><strong>Lưu ý theo Chính sách bảo mật AI Type (cập nhật 05/12/2026):</strong> Nhà sản xuất phần mềm <strong>không chịu trách nhiệm</strong> khi dữ liệu người dùng bị mất mát, hư hỏng, xóa nhầm (do lỗi ổ cứng, cài lại hệ điều hành, hỏng máy, chuyển chế độ lưu) hoặc bị lộ dữ liệu cá nhân do mã độc/lộ mật khẩu. Người dùng có toàn quyền và trách nhiệm chủ động sao lưu định kỳ.</p></blockquote>
+<!-- /wp:quote -->
+
+<!-- wp:paragraph -->
+<p>Để không bao giờ mất công sức viết lách hay kịch bản video, bạn nên áp dụng thói quen 3 bước sau:</p>
+<!-- /wp:paragraph -->
+
+<!-- wp:list {"ordered":true} -->
+<ol class="wp-block-list"><!-- wp:list-item -->
+<li><strong>Đóng hoàn toàn ứng dụng AI Type</strong> trước khi copy để tệp cơ sở dữ liệu <code>.sqlite</code> không đang bị ghi dở.</li>
+<!-- /wp:list-item --><!-- wp:list-item -->
+<li><strong>Sao chép định kỳ toàn bộ thư mục <code>Documents/ai.type/data</code></strong> (tuần 1 lần hoặc trước khi cài lại Windows/macOS) sang ổ cứng ngoài, USB hoặc Google Drive/OneDrive cá nhân của bạn.</li>
+<!-- /wp:list-item --><!-- wp:list-item -->
+<li>Khi chuyển sang máy tính mới: cài AI Type, đăng nhập đúng tài khoản <code>type.vn</code>, bấm <strong>Khôi phục tài khoản</strong> để lấy lại bản quyền, đóng app rồi dán thư mục <code>Documents/ai.type/data</code> cũ vào đúng vị trí cũ là mọi dữ liệu trở lại nguyên vẹn.</li>
+<!-- /wp:list-item --></ol>
+<!-- /wp:list -->
+
+<!-- wp:heading -->
+<h2 class="wp-block-heading">6. Lỗi thường gặp và cách xử lý nhanh</h2>
+<!-- /wp:heading -->
+
+<!-- wp:table -->
+<figure class="wp-block-table"><table><thead><tr><th>Dấu hiệu</th><th>Nguyên nhân</th><th>Cách khắc phục</th></tr></thead><tbody><tr><td>Vừa gạt bật/tắt <strong>Lưu cục bộ</strong> xong thì kho bài viết trống trơn</td><td>Hai chế độ đọc từ 2 nguồn khác nhau (ổ cứng local vs máy chủ); gạt công tắc không tự di chuyển bài cũ</td><td>Gạt công tắc về lại trạng thái cũ để thấy lại bài viết. Nếu muốn kéo dữ liệu từ server về local, dùng nút <strong>Sao lưu về máy</strong> trong <strong>Tab Sao lưu</strong>.</td></tr><tr><td>Cài AI Type lên máy mới không thấy bài viết đã soạn trên máy cũ</td><td>Máy cũ bật chế độ <strong>Lưu cục bộ</strong> nên bài chỉ nằm trên ổ cứng máy cũ</td><td>Copy thư mục <code>Documents/ai.type/data</code> từ máy cũ dán sang máy mới (sau khi đã tắt hẳn app AI Type).</td></tr><tr><td>Không thấy công tắc <strong>Lưu cục bộ</strong> trong <strong>Tab Cá nhân</strong></td><td>Bạn đang mở giao diện trên trình duyệt web thay vì ứng dụng Desktop</td><td>Cài đặt và mở ứng dụng Desktop AI Type để sử dụng lưu trữ SQLite cục bộ.</td></tr></tbody></table></figure>
+<!-- /wp:table -->
+
+<!-- wp:heading -->
+<h2 class="wp-block-heading">7. Xem tiếp trong bộ tài liệu nền tảng</h2>
+<!-- /wp:heading -->
+
+<!-- wp:list -->
+<ul class="wp-block-list"><!-- wp:list-item -->
+<li><strong>Bài trước:</strong> <a href="https://ai.type.vn/hieu-dung-3-tang-ai-trong-ai-type-mi-tom-ai-ai-agent-gemini.html">Hiểu đúng 3 tầng AI trong AI Type: Mì Tôm AI, AI Agent Sơn Tinh và Gemini Studio đa API Key</a></li>
+<!-- /wp:list-item --><!-- wp:list-item -->
+<li><strong>Bài tiếp theo:</strong> <a href="https://ai.type.vn/he-thong-phan-quyen-nhom-tinh-nang-tren-ai-type.html">Hệ thống phân quyền nhóm tính năng trên AI Type: Giải thích chi tiết từng nhóm quyền</a></li>
+<!-- /wp:list-item --></ul>
+<!-- /wp:list -->

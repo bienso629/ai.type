@@ -1,0 +1,100 @@
+<!-- wp:quote -->
+<blockquote class="wp-block-quote"><p><strong>Áp dụng từ phiên bản:</strong> AI Type v1.3.19 trở lên | <strong>Nhóm quyền:</strong> Tầng 1 &amp; Tầng 3 dành cho mọi tài khoản đã kích hoạt; Tầng 2 (AI Agent Plugin) yêu cầu nhóm <code>nhóm-sử-dụng-plugins</code><br><strong>Đường dẫn trong ứng dụng:</strong> Công tắc <strong>Mì Tôm AI</strong> trên thanh tiêu đề | <strong>Cài đặt -&gt; Tài khoản -&gt; Tab AI</strong> | <strong>Cài đặt -&gt; Plugins -&gt; AI Agent System</strong></p></blockquote>
+<!-- /wp:quote -->
+
+<!-- wp:heading -->
+<h2 class="wp-block-heading">1. Tại sao AI Type sử dụng kiến trúc điều phối 3 tầng AI?</h2>
+<!-- /wp:heading -->
+
+<!-- wp:paragraph -->
+<p>Khi viết bài dài, chỉnh sửa hình ảnh hoặc dựng video AI liên tục, việc phụ thuộc vào một API Key duy nhất rất dễ gặp lỗi nghẽn mạng, hết hạn ngạch hoặc bị giới hạn tần suất (HTTP 429). Để công việc không bị đứt quãng, <strong>AI Type v1.3.19</strong> vận hành theo <strong>cơ chế điều phối 3 tầng ưu tiên có dự phòng tự động (Fallback)</strong>: nếu tầng ưu tiên cao nhất bị tắt hoặc gặp sự cố, hệ thống tự động chuyển tiếp xuống tầng kế tiếp.</p>
+<!-- /wp:paragraph -->
+
+<!-- wp:table -->
+<figure class="wp-block-table"><table><thead><tr><th>Thứ tự</th><th>Tên tầng AI</th><th>Điều kiện kích hoạt</th><th>Vị trí cấu hình</th><th>Xử lý khi gặp lỗi</th></tr></thead><tbody><tr><td><strong>Tầng 1 (Cao nhất)</strong></td><td><strong>Mì Tôm AI</strong> (UModelverse / OpenAI-compatible)</td><td>Bật công tắc <strong>Mì Tôm AI</strong> và có URL endpoint hợp lệ</td><td>Thanh tiêu đề (nút gạt nhanh) &amp; <strong>Cài đặt -&gt; Tài khoản -&gt; Tab AI</strong></td><td>Tự chuyển xuống Tầng 2</td></tr><tr><td><strong>Tầng 2 (Dự phòng 1)</strong></td><td><strong>AI Agent</strong> (Sơn Tinh / Opera CDP / <code>agent.type.vn</code>)</td><td>Tầng 1 tắt hoặc lỗi, đồng thời bật <strong>AI Agent System</strong></td><td><strong>Cài đặt -&gt; Plugins -&gt; AI Agent System</strong></td><td>Tự chuyển xuống Tầng 3</td></tr><tr><td><strong>Tầng 3 (Mặc định)</strong></td><td><strong>Gemini Studio</strong> (Google GenAI trực tiếp)</td><td>Mặc định khi Tầng 1 và Tầng 2 không chạy</td><td><strong>Cài đặt -&gt; Tài khoản -&gt; Tab AI -&gt; Cấu hình của AI</strong></td><td>Hiển thị cảnh báo lỗi trên giao diện</td></tr></tbody></table></figure>
+<!-- /wp:table -->
+
+<!-- wp:heading -->
+<h2 class="wp-block-heading">2. Tầng 1: Mì Tôm AI (UModelverse / OpenAI-compatible API)</h2>
+<!-- /wp:heading -->
+
+<!-- wp:paragraph -->
+<p>Đây là tầng AI đa năng nhất, cho phép kết nối tới cổng <strong>Mì Tôm AI</strong> (hoặc bất kỳ endpoint tương thích chuẩn OpenAI nào) để khai thác đồng thời nhiều mô hình Văn bản, Hình ảnh và Video mới nhất mà không bị bó buộc vào một nhà cung cấp.</p>
+<!-- /wp:paragraph -->
+
+<!-- wp:list {"ordered":true} -->
+<ol class="wp-block-list"><!-- wp:list-item -->
+<li>Vào <strong>Cài đặt -&gt; Tài khoản -&gt; Tab AI</strong>, mở mục <strong>Cấu hình AI nâng cao (Mì tôm AI)</strong>.</li>
+<!-- /wp:list-item --><!-- wp:list-item -->
+<li>Nhập đầy đủ các thông số:
+<ul><li><strong>Base URL Mì Tôm AI:</strong> Đường dẫn API chuẩn OpenAI (ví dụ: <code>https://api.mitom.ai/v1</code>).</li><li><strong>API Key (UModelverse):</strong> Khóa xác thực tài khoản Mì Tôm AI của bạn.</li><li><strong>Model văn bản (Tùy chọn):</strong> Chọn từ danh sách gợi ý như <code>gpt-4o</code>, <code>deepseek-v3</code>, <code>kimi</code>... (để trống sẽ dùng mặc định <code>gpt-4o</code>).</li><li><strong>Model tạo ảnh (Tùy chọn):</strong> Ví dụ <code>flux</code>, <code>seedream</code>, <code>qwen-image</code>...</li><li><strong>Model tạo video (Tùy chọn):</strong> Ví dụ <code>kling-v3</code>, <code>wan2.7-i2v</code>, <code>magi-2</code>, <code>MiniMax-H3</code>, <code>doubao-seedance</code>...</li></ul></li>
+<!-- /wp:list-item --><!-- wp:list-item -->
+<li>Bấm <strong>Lưu cấu hình</strong>. Khi muốn bật/tắt nhanh chế độ này trong lúc làm việc, bạn chỉ cần gạt công tắc <strong>Mì Tôm AI</strong> ngay trên thanh tiêu đề trên cùng của ứng dụng (tắt công tắc sẽ quay về mô hình gốc).</li>
+<!-- /wp:list-item --></ol>
+<!-- /wp:list -->
+
+<!-- wp:paragraph -->
+<p><strong>Lưu ý về chỉnh sửa ảnh:</strong> Khi bật Mì Tôm AI, các tác vụ sửa ảnh (AI Image Editor) sẽ truyền trực tiếp ảnh gốc kèm prompt chỉnh sửa để AI biến đổi ngay trên nền ảnh gốc, giữ nguyên bố cục và tỷ lệ khung hình thay vì vẽ lại một ảnh hoàn toàn tách rời.</p>
+<!-- /wp:paragraph -->
+
+<!-- wp:heading -->
+<h2 class="wp-block-heading">3. Tầng 2: AI Agent (Sơn Tinh cục bộ, Opera Browser Agent CDP và agent.type.vn)</h2>
+<!-- /wp:heading -->
+
+<!-- wp:paragraph -->
+<p>Tầng 2 dành cho tài khoản thuộc nhóm <code>nhóm-sử-dụng-plugins</code>. Khi Mì Tôm AI tắt hoặc gặp lỗi, hệ thống sẽ gọi tới <strong>AI Agent System</strong> (cấu hình tại <strong>Cài đặt -&gt; Plugins -&gt; AI Agent System</strong>):</p>
+<!-- /wp:paragraph -->
+
+<!-- wp:list -->
+<ul class="wp-block-list"><!-- wp:list-item -->
+<li><strong>AI Agent trực tuyến (<code>https://agent.type.vn</code>):</strong> Xử lý các yêu cầu trợ lý thông minh, hỏi đáp tài liệu FAISS và lập kịch bản tự động qua API Key cấu hình sẵn.</li>
+<!-- /wp:list-item --><!-- wp:list-item -->
+<li><strong>Sơn Tinh AI Agent cục bộ (cổng mặc định <code>54321</code>):</strong> Chạy máy chủ FastAPI ngay trên máy cá nhân, hỗ trợ điều khiển tự động hóa hệ điều hành, trò chuyện streaming, sinh ảnh và quản lý dữ liệu cảnh 3D.</li>
+<!-- /wp:list-item --><!-- wp:list-item -->
+<li><strong>Opera Browser Agent (CDP cổng <code>54987</code>):</strong> Module mở rộng bên trong Sơn Tinh cho phép kết nối trực tiếp vào tab <code>https://gemini.google.com/app</code> trên trình duyệt Opera thông qua Chrome DevTools Protocol. Nhờ đó bạn có thể gửi câu hỏi và đính kèm file cục bộ (PDF, DOCX, ảnh, mã nguồn) thẳng vào Gemini Web mà không lo chạm giới hạn hạn ngạch (Quota 429) của API Key.</li>
+<!-- /wp:list-item --></ul>
+<!-- /wp:list -->
+
+<!-- wp:heading -->
+<h2 class="wp-block-heading">4. Tầng 3: Gemini Studio mặc định với cơ chế đa API Key cân bằng tải</h2>
+<!-- /wp:heading -->
+
+<!-- wp:paragraph -->
+<p>Nếu bạn không bật Mì Tôm AI và không dùng AI Agent, toàn bộ tác vụ sẽ chạy trực tiếp qua <strong>Google Gemini Studio SDK</strong>:</p>
+<!-- /wp:paragraph -->
+
+<!-- wp:list {"ordered":true} -->
+<ol class="wp-block-list"><!-- wp:list-item -->
+<li>Lấy API Key từ Google AI Studio tại <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer">https://aistudio.google.com/apikey</a> (xem thêm bài <a href="https://ai.type.vn/tich-hop-gemini-vao-ai-type-nhu-the-nao.html">hướng dẫn lấy Google AI API Key</a>).</li>
+<!-- /wp:list-item --><!-- wp:list-item -->
+<li>Vào <strong>Cài đặt -&gt; Tài khoản -&gt; Tab AI -&gt; Cấu hình của AI</strong> và dán khóa vào ô <strong>Nhập Secret Key</strong>.</li>
+<!-- /wp:list-item --><!-- wp:list-item -->
+<li><strong>Mẹo chống lỗi 429 bằng đa API Key:</strong> Tài khoản thuộc nhóm <code>nhóm-đã-mua-ai-type</code> có thể bấm nút <strong>Thêm Key</strong> để nhập nhiều Gemini API Key cùng lúc (hệ thống tự ghép cách nhau bằng dấu <code>;</code> và xáo trộn ngẫu nhiên cho từng yêu cầu để cân bằng tải).</li>
+<!-- /wp:list-item --><!-- wp:list-item -->
+<li>Tại ô <strong>Model văn bản Gemini (Tùy chọn)</strong>, bạn có thể để trống để dùng mặc định <code>gemini-3.8-flash</code> hoặc điền tên model khác mà tài khoản Google hỗ trợ (bao gồm cả model đã tinh chỉnh <code>tunedModels/...</code>). Bấm <strong>Lưu cấu hình</strong> để áp dụng.</li>
+<!-- /wp:list-item --></ol>
+<!-- /wp:list -->
+
+<!-- wp:paragraph -->
+<p><em>Lưu ý từ Google:</em> Từ các dòng model <code>gemini-2.0</code> trở lên, tài khoản Google AI Studio của bạn cần bật liên kết thanh toán (Billing) để đảm bảo hạn mức gọi API ổn định.</p>
+<!-- /wp:paragraph -->
+
+<!-- wp:heading -->
+<h2 class="wp-block-heading">5. Lỗi thường gặp và cách xử lý nhanh</h2>
+<!-- /wp:heading -->
+
+<!-- wp:table -->
+<figure class="wp-block-table"><table><thead><tr><th>Dấu hiệu lỗi</th><th>Nguyên nhân</th><th>Cách khắc phục</th></tr></thead><tbody><tr><td>Bật Mì Tôm AI nhưng AI vẫn trả lời bằng Gemini</td><td>Chưa điền đủ <strong>Base URL</strong> / <strong>API Key</strong> hoặc quên bấm <strong>Lưu cấu hình</strong>, khiến Tầng 1 lỗi và rơi xuống Tầng 3</td><td>Vào <strong>Cài đặt -&gt; Tài khoản -&gt; Tab AI</strong> kiểm tra lại Base URL (dạng <code>https://api.mitom.ai/v1</code>), API Key còn số dư rồi bấm <strong>Lưu cấu hình</strong>.</td></tr><tr><td>Báo lỗi <code>429 Too Many Requests</code> khi chạy Gemini Studio</td><td>Một API Key miễn phí chạm giới hạn số lượt gọi trên phút/ngày</td><td>Bấm <strong>Thêm Key</strong> để thêm nhiều Gemini API Key xoay vòng, liên kết Billing trên Google AI Studio, hoặc bật <strong>Mì Tôm AI</strong> / <strong>Opera Browser Agent</strong>.</td></tr><tr><td>Không thấy nút <strong>Thêm Key</strong> hoặc không thấy mục <strong>Plugins</strong></td><td>Tài khoản chưa thuộc nhóm quyền tương ứng</td><td>Nút <strong>Thêm Key</strong> yêu cầu <code>nhóm-đã-mua-ai-type</code>; mục <strong>Plugins</strong> yêu cầu <code>nhóm-sử-dụng-plugins</code>. Xem chi tiết tại bài phân quyền bên dưới.</td></tr><tr><td>Opera Browser Agent báo lỗi kết nối cổng <code>54987</code></td><td>Trình duyệt Opera chưa được khởi chạy kèm cờ <code>--remote-debugging-port=54987</code> hoặc chưa mở tab <code>gemini.google.com/app</code></td><td>Đóng toàn bộ cửa sổ Opera cũ, khởi chạy lại Opera kèm cờ <code>--remote-debugging-port=54987</code> và đăng nhập sẵn tại <code>https://gemini.google.com/app</code>.</td></tr></tbody></table></figure>
+<!-- /wp:table -->
+
+<!-- wp:heading -->
+<h2 class="wp-block-heading">6. Xem tiếp trong bộ tài liệu nền tảng</h2>
+<!-- /wp:heading -->
+
+<!-- wp:list -->
+<ul class="wp-block-list"><!-- wp:list-item -->
+<li><strong>Bài tiếp theo:</strong> <a href="https://ai.type.vn/che-do-luu-cuc-bo-va-dong-bo-may-chu-trong-ai-type.html">Chế độ Lưu cục bộ và Đồng bộ máy chủ trong AI Type: Khác nhau gì và cách sao lưu dữ liệu an toàn</a></li>
+<!-- /wp:list-item --><!-- wp:list-item -->
+<li><strong>Bài liên quan:</strong> <a href="https://ai.type.vn/he-thong-phan-quyen-nhom-tinh-nang-tren-ai-type.html">Hệ thống phân quyền nhóm tính năng trên AI Type: Giải thích chi tiết từng nhóm quyền</a></li>
+<!-- /wp:list-item --></ul>
+<!-- /wp:list -->

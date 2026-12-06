@@ -1,0 +1,1 @@
+/home/yenai/projects/type/custom-themes/nodebb-theme-weibo/templates/partials/topics_list.tpl:59:                        <span class="reply-count">{humanReadableNumber(./postcount, 0)}</span> Đọc bài

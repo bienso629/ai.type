@@ -1,0 +1,78 @@
+HTTP/1.1 200 OK
+Cross-Origin-Opener-Policy: same-origin
+Cross-Origin-Resource-Policy: cross-origin
+Origin-Agent-Cluster: ?1
+Referrer-Policy: strict-origin-when-cross-origin
+Strict-Transport-Security: max-age=31536000; includeSubDomains; preload
+X-Content-Type-Options: nosniff
+X-DNS-Prefetch-Control: off
+X-Download-Options: noopen
+X-Frame-Options: SAMEORIGIN
+X-Permitted-Cross-Domain-Policies: none
+X-XSS-Protection: 0
+X-Powered-By: AI%20Type
+Access-Control-Allow-Methods: GET,POST,PUT,DELETE,OPTIONS,PATCH
+Access-Control-Allow-Headers: Content-Type,Authorization,X-Requested-With,Accept,Origin,DNT,User-Agent,X-API-Key,x-csrf-token
+Content-Security-Policy: frame-ancestors 'self'
+Access-Control-Allow-Credentials: true
+Content-Type: text/plain; charset=utf-8
+Content-Length: 320
+ETag: W/"140-zhcWGp9pP0njBbipUYYlr5NsYgA"
+Vary: Accept-Encoding
+Date: Sun, 06 Dec 2026 09:52:31 GMT
+Connection: keep-alive
+Keep-Alive: timeout=5
+
+User-agent: *
+Disallow: /admin/
+Disallow: /reset
+Disallow: /compose
+Disallow: /api/
+Disallow: /user/
+Disallow: /users
+Disallow: /groups
+Disallow: /tags
+Disallow: /search
+Disallow: /login
+Disallow: /register
+Disallow: /unread
+Disallow: /flags
+Disallow: /notifications
+Disallow: /world
+Sitemap: https://type.vn/sitemap.xml=== CTRL ===
+		}
+
+		throw e;
+	}
+};
+
+Controllers.robots = function (req, res) {
+	res.set('Content-Type', 'text/plain');
+
+	if (meta.config['robots:txt']) {
+		res.send(meta.config['robots:txt']);
+	} else {
+		res.send(`${'User-agent: *\n' +
+			'Disallow: '}${nconf.get('relative_path')}/admin/\n` +
+			`Disallow: ${nconf.get('relative_path')}/reset/\n` +
+			`Disallow: ${nconf.get('relative_path')}/compose\n` +
+			`Sitemap: ${nconf.get('url')}/sitemap.xml`);
+	}
+};
+
+Controllers.manifest = async function (req, res) {
+	const manifest = {
+		name: meta.config.title || 'NodeBB',
+		short_name: meta.config['title:short'] || meta.config.title || 'NodeBB',
+		...(meta.config.description && { description: meta.config.description }),
+		start_url: nconf.get('url'),
+		display: 'standalone',
+		orientation: 'portrait',
+		theme_color: meta.config.themeColor || '#ffffff',
+		background_color: meta.config.backgroundColor || '#ffffff',
+		icons: [],
+	};
+
+	if (meta.config['brand:screenshot']) {
+		const width = meta.config['brand:screenshot:width'];
+		const height = meta.config['brand:screenshot:height'];

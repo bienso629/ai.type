@@ -1,0 +1,1 @@
+/home/yenai/projects/type/node_modules/nodebb-theme-harmony/templates/partials/mobile-nav.tpl:2:	<div class="bottombar-nav-left d-flex gap-3 align-items-center">

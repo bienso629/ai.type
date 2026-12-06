@@ -1,0 +1,11 @@
+=== CDN ERR ===
+[PULL 404] Not found on origin: https://hopthu.vn/wp-content/uploads/2026/12/thumbnail.png
+[PULL ERROR] Failed pulling https://tanngoctax.vn/wp-content/uploads/2026/05/: Download failed: 403
+[PULL 404] Not found on origin: https://yenai.vn/wp-content/uploads/2026/06/image-105.webp?v=1792822118
+[PULL 404] Not found on origin: https://yenai.vn/wp-content/uploads/2026/06/image-105.webp?v=1792822118
+[PULL 404] Not found on origin: https://yenai.vn/wp-content/uploads/2026/07/744661990_1666396942159995_8818111372113003842_n-1024x683.webp?v=1792822118
+[PULL 404] Not found on origin: https://tanngoctax.vn/wp-content/uploads/2026/03/edited_1773240366997.webp?v=1793159519
+[PULL 404] Not found on origin: https://yenai.vn/wp-content/uploads/2026/06/image-105.webp?v=1792822118
+[PULL 404] Not found on origin: https://yenai.vn/wp-content/uploads/2026/06/revenant-online-class-watch.webp?v=1792822118
+[PULL 404] Not found on origin: https://yenai.vn/wp-content/uploads/2026/10/Accountant_watching_software_ins
+[baseline-browser-mapping] The data in this module is over two months old.  To ensure accurate Baseline data, please update: `npm i baseline-browser-mapping@latest -D`

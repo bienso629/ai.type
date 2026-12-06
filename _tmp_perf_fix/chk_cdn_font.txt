@@ -1,0 +1,86 @@
+257-    // LƯU Ý: Không minify font/image, ghi trực tiếp!
+258-    fs.writeFileSync(localAbs, buf);
+259-
+260-    const fileName = path.basename(localAbs);
+261-    const immutable = /\.[0-9a-f]{8,}\./i.test(fileName);
+262:    res.setHeader('Cache-Control', immutable ? 'public, max-age=31536000, immutable' : 'public, max-age=86400');
+263-    return res.sendFile(localAbs);
+264-  } catch (e) {
+265-    const targetUrl = e.url || originUrl || req.originalUrl;
+266-    if (e.status === 404) {
+267-      console.warn(`[PULL 404] Not found on origin: ${targetUrl}`);
+--
+297-    // 1) Nếu file đã tồn tại trên đĩa local (do đã Đồng bộ qua API Key hợp lệ) -> Serve luôn không cần quan tâm ALLOWED_DOMAINS
+298-    if (fs.existsSync(localAbs) && fs.statSync(localAbs).isFile()) {
+299-      try {
+300-        const fileName = path.basename(localAbs);
+301-        const immutable = /\.[0-9a-f]{8,}\./i.test(fileName);
+302:        res.setHeader('Cache-Control', immutable ? 'public, max-age=31536000, immutable' : 'public, max-age=86400');
+303-        return res.sendFile(localAbs);
+304-      } catch (e) {
+305-        return next();
+306-      }
+307-    }
+--
+333-
+334-    const ctype = mime.lookup(localAbs) || 'application/octet-stream';
+335-    res.setHeader('Content-Type', ctype);
+336-    const fileName = path.basename(localAbs);
+337-    const immutable = /\.[0-9a-f]{8,}\./i.test(fileName);
+338:    res.setHeader('Cache-Control', immutable ? 'public, max-age=31536000, immutable' : 'public, max-age=86400');
+339-    return res.sendFile(localAbs);
+340-  } catch (e) {
+341-    const targetUrl = e.url || originUrl || req.originalUrl;
+342-    if (e.status === 404) {
+343-      console.warn(`[PULL 404] Not found on origin: ${targetUrl}`);
+--
+358-    res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
+359-    res.setHeader('Timing-Allow-Origin', '*');
+360-
+361-    const fileName = path.basename(filePath);
+362-    const immutable = /\.[0-9a-f]{8,}\./i.test(fileName);
+363:    res.setHeader('Cache-Control', immutable ? 'public, max-age=31536000, immutable' : 'public, max-age=86400');
+364-  }
+365-}));
+366-
+367:// ===== /public (serve uploaded files) =====
+368-const UPLOADS_ROOT = path.join(__dirname, 'uploads');
+369-ensureDirSync(UPLOADS_ROOT);
+370-
+371:app.use('/public', (req, res, next) => {
+372-  res.setHeader('Access-Control-Allow-Origin', '*');
+373-  res.removeHeader('Access-Control-Allow-Credentials');
+374-  res.setHeader('Access-Control-Allow-Methods', 'GET, HEAD, OPTIONS');
+375-  res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
+376-  if (req.method === 'OPTIONS') return res.sendStatus(204);
+377-  next();
+378-});
+379-
+380:app.use('/public', express.static(UPLOADS_ROOT, {
+381-  setHeaders: (res, filePath) => {
+382:    res.setHeader('Cache-Control', 'public, max-age=86400');
+383-    // MIME chuẩn cho ảnh
+384-    const ext = path.extname(filePath).toLowerCase();
+385-    if (ext === '.jpg' || ext === '.jpeg') res.setHeader('Content-Type', 'image/jpeg');
+386-    else if (ext === '.png') res.setHeader('Content-Type', 'image/png');
+387-    else if (ext === '.webp') res.setHeader('Content-Type', 'image/webp');
+--
+446-    }
+447-
+448-    // Multipart files (giữ logic cũ)
+449-    if (!req.files || req.files.length === 0) return res.status(200).send({ error: { message: 'No file uploaded' } });
+450-    const files = req.files.map(f => ({
+451:      url: `${req.headers.origin}/public/${f.filename}`,
+452-      filename: f.filename
+453-    }));
+454-    return res.status(200).send(files.length === 1 ? files[0] : { files });
+455-  } catch (err) {
+456-    return res.status(500).send({ error: { message: `Multer uploading error: ${err.message}` } });
+=== FONT-FACE ===
+=== FONT-FACE WITH DISPLAY ===
+@font-face{font-family:"FontAwesome";font-style:normal;font-weight:400;font-display:block;src:url("./fontawesome/webfonts/fa-solid-900.woff2");src:url("./fontawesome/webfonts/fa-solid-900.woff2") format("woff2"),url("./fontawesome/webfonts/fa-solid-900.ttf") format("truetype")}
+@font-face{font-family:"FontAwesome";font-style:normal;font-weight:400;font-display:block;src:url("./fontawesome/webfonts/fa-brands-400.woff2");src:url("./fontawesome/webfonts/fa-brands-400.woff2") format("woff2"),url("./fontawesome/webfonts/fa-brands-400.ttf") format("truetype")}
+@font-face{font-family:"FontAwesome";font-style:normal;font-weight:400;font-display:block;src:url("./fontawesome/webfonts/fa-regular-400.woff2");src:url("./fontawesome/webfonts/fa-regular-400.woff2") format("woff2"),url("./fontawesome/webfonts/fa-regular-400.ttf") format("truetype")}
+@font-face{font-family:"Font Awesome 7 Free";font-style:normal;font-weight:900;font-display:block;src:url("./fontawesome/webfonts/fa-solid-900.woff2")}
+@font-face{font-family:"Font Awesome 7 Brands";font-style:normal;font-weight:400;font-display:block;src:url("./fontawesome/webfonts/fa-brands-400.woff2")}
+@font-face{font-family:"Font Awesome 7 Free";font-style:normal;font-weight:400;font-display:block;src:url("./fontawesome/webfonts/fa-regular-400.woff2")}

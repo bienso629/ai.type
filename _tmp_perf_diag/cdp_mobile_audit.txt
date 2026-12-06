@@ -1,0 +1,35 @@
+=== MOBILE 4G + 4x CPU EMULATED PROFILE (https://type.vn/) ===
+Navigation: { ttfb: 442, dcl: 3349, load: 0 }
+FCP (ms): 2776
+LCP (ms): 8392 | El: IMG.avatar  avatar-rounded | Src/Txt: https://type.vn/assets/uploads/profile/uid-1/1-profileavatar-1736344301967.png
+TBT (ms): 741 | LongTasks: 7 [
+  { start: 2175, dur: 312 },
+  { start: 3197, dur: 61 },
+  { start: 3331, dur: 53 },
+  { start: 7238, dur: 127 },
+  { start: 10452, dur: 182 },
+  { start: 10637, dur: 191 },
+  { start: 11095, dur: 165 }
+]
+CLS: 0.0000
+DOM nodes: 1112
+Total network: 37 reqs, 1556.4 KB wire
+
+=== NETWORK BY HOST (TOP 15) ===
+  type.vn                                    | reqs= 26 |  1075.2 KB | {"Document":1,"Stylesheet":3,"Script":6,"Manifest":1,"Other":2,"Image":3,"Font":10}
+  pagead2.googlesyndication.com              | reqs=  3 |   255.7 KB | {"Script":2,"Image":1}
+  www.googletagmanager.com                   | reqs=  1 |   196.4 KB | {"Script":1}
+  www.youtube.com                            | reqs=  2 |    16.6 KB | {"Script":2}
+  static.cloudflareinsights.com              | reqs=  1 |    10.2 KB | {"Script":1}
+  fonts.googleapis.com                       | reqs=  1 |     0.9 KB | {"Stylesheet":1}
+  stats.g.doubleclick.net                    | reqs=  1 |     0.5 KB | {"Ping":1}
+  analytics.google.com                       | reqs=  1 |     0.5 KB | {"Fetch":1}
+  www.google.com.vn                          | reqs=  1 |     0.4 KB | {"Image":1}
+
+=== TOP IFRAMES ON PAGE ===
+  {"src":"https://www.facebook.com/plugins/video.php?href=https%3A%2F%2Fwww.facebook.com%2Freel%2F11","w":320,"h":568.875,"top":167}
+  {"src":"https://www.facebook.com/plugins/video.php?href=https%3A%2F%2Fwww.facebook.com%2Freel%2F11","w":320,"h":568.875,"top":824}
+  {"src":"https://www.facebook.com/plugins/video.php?href=https%3A%2F%2Fwww.facebook.com%2Fwatch%3Fv","w":396,"h":222.75,"top":2627}
+  {"src":"https://www.facebook.com/plugins/video.php?href=https%3A%2F%2Fwww.facebook.com%2Freel%2F10","w":320,"h":568.875,"top":5943}
+  {"src":"https://www.facebook.com/plugins/video.php?href=https%3A%2F%2Fwww.facebook.com%2Fwatch%3Fv","w":396,"h":222.75,"top":7529}
+  {"src":"https://www.facebook.com/plugins/video.php?href=https%3A%2F%2Fwww.facebook.com%2Freel%2F12","w":320,"h":568.875,"top":8166}
