@@ -1,0 +1,51 @@
+/home/yenai/projects/type/custom-themes/nodebb-theme-weibo/templates/:
+total 120
+drwxrwxr-x 5 yenai yenai 4096 Dec  6 15:24 .
+drwxrwxr-x 6 yenai yenai 4096 Dec  6 15:24 ..
+drwxr-xr-x 2 yenai yenai 4096 Oct 11 15:09 account
+-rw-r--r-- 1 yenai yenai  944 Sep 14 11:18 categories.tpl
+-rw-r--r-- 1 yenai yenai 3940 Nov  3 13:32 category.tpl
+-rw-rw-r-- 1 yenai yenai 3248 Dec  6 15:24 header.tpl
+-rw-rw-r-- 1 yenai yenai 3201 Dec  6 15:24 header.tpl.bak_seo_20261206
+-rw-r--r-- 1 yenai yenai 4849 Nov 30 14:47 login.tpl
+-rw-r--r-- 1 yenai yenai 5347 Nov 30 14:46 login.tpl.bak_login_google_20261130
+drwxrwxr-x 6 yenai yenai 4096 Dec  6 15:24 partials
+-rw-r--r-- 1 yenai yenai  953 Aug 18 10:30 popular.tpl
+-rw-rw-r-- 1 yenai yenai 2818 Dec  6 15:24 recent.tpl
+-rw-rw-r-- 1 yenai yenai 2648 Dec  6 15:24 recent.tpl.bak_seo_20261206
+-rw-r--r-- 1 yenai yenai 5775 Sep 18 19:59 register.tpl
+-rw-r--r-- 1 yenai yenai 1916 Aug 27 10:21 registerComplete.tpl
+-rw-r--r-- 1 yenai yenai 1811 Sep 14 10:37 reset.tpl
+-rw-r--r-- 1 yenai yenai 2834 Sep 14 10:37 reset_code.tpl
+-rw-r--r-- 1 yenai yenai 2847 Aug 18 19:14 search.tpl
+-rw-rw-r-- 1 yenai yenai 8034 Dec  6 15:24 topic.tpl
+-rw-rw-r-- 1 yenai yenai 7532 Dec  4 09:56 topic.tpl.bak_ainote_20261204
+-rw-rw-r-- 1 yenai yenai 7846 Dec  6 15:24 topic.tpl.bak_seo_20261206
+-rw-r--r-- 1 yenai yenai 1042 Aug 18 10:30 unread.tpl
+drwxrwxr-x 2 yenai yenai 4096 Apr 16  2026 widgets
+-rw-rw-r-- 1 yenai yenai 2241 Aug 27 09:28 world.tpl
+
+/home/yenai/projects/type/custom-themes/nodebb-theme-weibo/templates/partials/:
+total 64
+drwxrwxr-x 6 yenai yenai 4096 Dec  6 15:24 .
+drwxrwxr-x 5 yenai yenai 4096 Dec  6 15:24 ..
+drwxrwxr-x 2 yenai yenai 4096 Oct 11 14:09 account
+drwxrwxr-x 2 yenai yenai 4096 Apr 16  2026 header
+-rw-rw-r-- 1 yenai yenai  740 Oct 17 13:28 post_bar.tpl
+drwxr-xr-x 2 yenai yenai 4096 Aug 18 10:38 sidebar
+-rw-rw-r-- 1 yenai yenai 2230 Oct 10 14:49 sidebar-left.tpl
+-rw-rw-r-- 1 yenai yenai  206 Aug 18 10:38 sidebar-right.tpl
+drwxrwxr-x 2 yenai yenai 4096 Apr 16  2026 topic
+-rw-r--r-- 1 yenai yenai 4815 Aug 18 10:54 topic-list-bar.tpl
+-rw-r--r-- 1 yenai yenai 4815 Nov  4 10:30 topic-list-bar.tpl.bak_fab_20261104_103028
+-rw-rw-r-- 1 yenai yenai 3870 Dec  6 15:24 topics_list.tpl
+-rw-rw-r-- 1 yenai yenai 3807 Dec  1 09:28 topics_list.tpl.bak_docbai_20261201
+-rw-rw-r-- 1 yenai yenai 3806 Dec  6 15:24 topics_list.tpl.bak_seo_20261206
+
+/home/yenai/projects/type/custom-themes/nodebb-theme-weibo/templates/partials/topic/:
+total 28
+drwxrwxr-x 2 yenai yenai 4096 Apr 16  2026 .
+drwxrwxr-x 6 yenai yenai 4096 Dec  6 15:24 ..
+-rw-rw-r-- 1 yenai yenai   86 Apr 16  2026 navigator-mobile.tpl
+-rw-rw-r-- 1 yenai yenai 8657 Aug 27 09:28 post.tpl
+-rw-rw-r-- 1 yenai yenai   94 Apr 16  2026 thumbs.tpl

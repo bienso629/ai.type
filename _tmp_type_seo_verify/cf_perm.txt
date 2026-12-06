@@ -1,0 +1,12 @@
+=== TUNNEL LIST ===
+You can obtain more detailed information for each tunnel with `cloudflared tunnel info <name/uuid>`
+ID                                   NAME             CREATED              CONNECTIONS               
+1f419a6e-0ced-4b2a-8c64-38f7dfbe8df8 server001-tunnel 2026-07-03T06:51:12Z 1xsin06, 1xsin08, 2xsin24 
+e53bc49f-f99c-4a8a-a690-db1aa0027335 server003-tunnel 2026-01-29T09:30:00Z 1xhkg11, 1xsin14, 2xsin16 
+2026-12-06T08:45:02Z WRN Your version 2026.5.0 is outdated. We recommend upgrading it to 2026.12.0
+=== ZONE API CHECK ===
+zone_info HTTP 200 success= True
+  zone: type.vn
+dns_www HTTP 200 success= True
+  dns: [('A', 'www.type.vn', '103.154.177.135', True)]
+hsts_setting HTTP 403 {"success":false,"errors":[{"code":9109,"message":"Unauthorized to access requested resource"}],"messages":[],"result":null}

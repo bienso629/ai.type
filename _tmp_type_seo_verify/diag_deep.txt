@@ -1,0 +1,56 @@
+=== 1. SITEMAP/PAGES.XML & CATEGORIES.XML ===
+--- /sitemap/pages.xml (200) ---
+<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:news="http://www.google.com/schemas/sitemap-news/0.9" xmlns:xhtml="http://www.w3.org/1999/xhtml" xmlns:image="http://www.google.com/schemas/sitemap-image/1.1" xmlns:video="http://www.google.com/schemas/sitemap-video/1.1"><url><loc>https://type.vn/</loc><changefreq>weekly</changefreq><priority>0.6</priority></url><url><loc>https://type.vn/recent</loc><changefreq>daily</changefreq><priority>0.4</priority></url><url><loc>https://type.vn/users</loc><changefreq>daily</changefreq><priority>0.4</priority></url><url><loc>https://type.vn/groups</loc><changefreq>daily</changefreq><priority>0.4</priority></url></urlset>
+--- /sitemap/categories.xml (200) ---
+<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:news="http://www.google.com/schemas/sitemap-news/0.9" xmlns:xhtml="http://www.w3.org/1999/xhtml" xmlns:image="http://www.google.com/schemas/sitemap-image/1.1" xmlns:video="http://www.google.com/schemas/sitemap-video/1.1"><url><loc>https://type.vn/world</loc><changefreq>weekly</changefreq><priority>0.4</priority></url><url><loc>https://type.vn/category/24/h%E1%BB%8Dc-l%C3%A0m-video</loc><changefreq>weekly</changefreq><priority>0.4</priority></url><url><loc>https://type.vn/category/8/ai-%C3%A2m-nh%E1%BA%A1c</loc><changefreq>weekly</changefreq><priority>0.4</priority></url><url><loc>https://type.vn/category/13/content-seo</loc><changefreq>weekly</changefreq><priority>0.4</priority></url><url><loc>https://type.vn/category/7/ai-h%C3%ACnh-%E1%BA%A3nh</loc><changefreq>weekly</changefreq><priority>0.4</priority></url><url><loc>https://type.vn/category/30/h%E1%BB%8Dc-l%C3%A0m-3d</loc><changefreq>weekly</changefreq><priority>0.4</priority></url><url><loc>https://type.vn/category/29/ai-thi%E1%BA%BFt-k%E1%BA%BF</loc><changefreq>weekly</changefreq><priority>0.4</priority></url><url><loc>https://type.vn/category/28/game-2026</loc><changefreq>weekly</changefreq><priority>0.4</priority></url><url><loc>https://type.vn/category/27/radio-chill-ph%E1%BA%BFt</loc><changefreq>weekly</changefreq><priority>0.4</priority></url><url><loc>https://type.vn/category/25/truy%E1%BB%87n-hay-ph%E1%BA%BFt</loc><changefreq>weekly</changefreq><priority>0.4</priority></url><url><loc>https://type.vn/category/15/chuy%E1%BB%87n-%C4%91%E1%BB%9Di</loc><changefreq>weekly</changefreq><priority>0.4</priority></url><url><loc>https://type.vn/category/12/b%C3%AD-k%C3%ADp-vi%E1%BA%BFt</loc><changefreq>weekly</changefreq><priority>0.4</priority></url><url><loc>https://type.vn/category/6/ai-video</loc><changefreq>weekly</changefreq><priority>0.4</priority></url><url><loc>https://type.vn/category/10/l%E1%BA%ADp-tr%C3%ACnh-python</loc><changefreq>weekly</changefreq><priority>0.4</priority></url><url><loc>https://type.vn/category/5/ai-vi%E1%BA%BFt-code</loc><changefreq>weekly</changefreq><priority>0.4</priority></url><url><loc>https://type.vn/category/1/cafe-bu%E1%BB%95i-s%C3%A1ng</loc><changefreq>weekly</changefreq><priority>0.4</priority></url><url><loc>https://type.vn/category/4/ch%E1%BB%A3-ph%E1%BA%A7n-m%E1%BB%81m</loc><changefreq>weekly</changefreq><priority>0.4</priority></url><url><loc>https://type.vn/category/3/phim-2026</loc><changefreq>weekly</changefreq><priority>0.4</priority></url></urlset>
+=== 2. CHECK SAMPLE TOPIC & CATEGORY WITH GOOGLEBOT ===
+First 3 sitemap topic URLs: ['https://type.vn/topic/1/gi%E1%BB%9Bi-thi%E1%BB%87u-v%E1%BB%81-chatgpt', 'https://type.vn/topic/2/notion-ai-l%C3%A0-g%C3%AC', 'https://type.vn/topic/3/openai-cho-ra-m%E1%BA%AFt-gpt-4']
+Last 3 sitemap topic URLs: ['https://type.vn/topic/307/24-gi%E1%BB%9D-%E1%BB%9F-n%C6%A1i-hoang-d%C3%A3-th%C3%AC-ta-c%E1%BA%A7n-l%C3%A0m-g...', 'https://type.vn/topic/308/v%C4%83n-h%E1%BB%8Dc-ch%E1%BB%AFa-l%C3%A0nhng%C3%B4i-l%C3%A0ng-nh%E1%BB%8F-%E1%BB%9F-v%C3%B9n...', 'https://type.vn/topic/309/t%E1%BB%95-ch%E1%BB%A9c-tr%C3%B2-ch%C6%A1i-v%E1%BA%ADn-%C4%91%E1%BB%99ng-c%C3%B9ng-con-t%E1%BA%A1i-nh%C3%A0-gi%C3%BAp-r%C3%A8n-luy%E1%BB%87n-ph%E1%BA%A3n-x%E1%BA%A1-v%C3%A0-g%E1%BA%AFn-k%E1%BA%BFt-gia-%C4%91%C3%ACnh']
+/topic/309/t%E1%BB%95-ch%E1%BB%A9c-tr%C3%B2-ch%C6%A1i-v -> 200 | loc= | canon=['https://type.vn/topic/309/tổ-chức-trò-chơi-vận-động-cùng-con-tại-nhà-giúp-rèn-luyện-phản-xạ-và-gắn-kết-gia-đình'] | xrob= mrob=[]
+/topic/309/t%E1%BB%95-ch%E1%BB%A9c-tr%C3%B2-ch%C6%A1i-v -> 200 | loc= | canon=['https://type.vn/topic/309/tổ-chức-trò-chơi-vận-động-cùng-con-tại-nhà-giúp-rèn-luyện-phản-xạ-và-gắn-kết-gia-đình'] | xrob= mrob=[]
+/topic/309/t%E1%BB%95-ch%E1%BB%A9c-tr%C3%B2-ch%C6%A1i-v -> 200 | loc= | canon=['https://type.vn/topic/309/tổ-chức-trò-chơi-vận-động-cùng-con-tại-nhà-giúp-rèn-luyện-phản-xạ-và-gắn-kết-gia-đình'] | xrob= mrob=[]
+/api/topic/309/t%E1%BB%95-ch%E1%BB%A9c-tr%C3%B2-ch%C6%A -> 200 | loc= | canon=[] | xrob= mrob=[]
+/category/1/cafe-bu%E1%BB%95i-s%C3%A1ng                 -> 200 | loc= | canon=['https://type.vn/category/1/cafe-buổi-sáng'] | xrob= mrob=[]
+/category/1/cafe-bu%E1%BB%95i-s%C3%A1ng?page=2          -> 200 | loc= | canon=['https://type.vn/category/1/cafe-buổi-sáng?page&#x3D;2'] | xrob= mrob=[]
+/recent?page=2                                          -> 200 | loc= | canon=['https://type.vn/recent?page&#x3D;2'] | xrob= mrob=[]
+/compose?cid=1                                          -> 403 | loc= | canon=[] | xrob= mrob=['noindex']
+/topic/1.rss                                            -> 404 | loc= | canon=[] | xrob= mrob=[]
+/category/1.rss                                         -> 404 | loc= | canon=[] | xrob= mrob=[]
+/topic/999999                                           -> 404 | loc= | canon=[] | xrob= mrob=[]
+
+=== 3. ALL INTERNAL LINKS ON A TOPIC PAGE & CATEGORY PAGE ===
+--- TOPIC (200) interesting hrefs ---
+  /user/admin                                            :   7  ex: /user/admin
+  /login                                                 :   4  ex: /login
+  /register                                              :   3  ex: /register
+  /post/:N                                               :   2  ex: /post/491
+  /user/bcn                                              :   2  ex: /user/bcn
+  https://type.vn/user/admin                             :   1  ex: https://type.vn/user/admin
+  /tags/tr%C:N%B:N%:Nch%C:N%A:Ni%:Nv%E:N%BA%ADn%:N%C:N%:N:   1  ex: /tags/tr%C3%B2%20ch%C6%A1i%20v%E1%BA%ADn%20%C4%91%E1%BB%99ng%20c%C3%B9
+  /compose?tid                                           :   1  ex: /compose?tid=309
+  rel=alternate tags: []
+--- CATEGORY (200) interesting hrefs ---
+  /user/admin                                            :  28  ex: /user/admin
+  /user/bcn                                              :  10  ex: /user/bcn
+  /login                                                 :   3  ex: /login
+  /register                                              :   2  ex: /register
+  /user/congcuonline                                     :   2  ex: /user/congcuonline
+  rel=alternate tags: []
+
+=== 4. FEED CONTENT LENGTH VS FULL TOPIC CONTENT LENGTH ===
+Homepage weibo-post-content blocks found: 0
+Sample topic (/topic/309/t%E1%BB%95-ch%E1%BB%A9c-tr%C3) body chars: 0, words: 0
+First 250 chars of topic present verbatim on Homepage /: False
+Last 200 chars of topic present verbatim on Homepage /: False
+Homepage total HTML size: 322655 bytes
+
+=== 5. CHECK IF OLD WORDPRESS/PHP OR OTHER PATHS REDIRECT/404 ===
+  /compose                  -> 307 loc=/
+  /reset                    -> 200 loc=
+  /reset/                   -> 200 loc=
+  /admin                    -> 403 loc=
+  /admin/                   -> 403 loc=
+  /user/admin/posts         -> 403 loc=
+  /user/admin/topics        -> 403 loc=
+  /groups/administrators    -> 403 loc=
+  /tags/ai                  -> 403 loc=

@@ -1,0 +1,96 @@
+=== 1. ROBOTS.TXT ===
+Status: 200
+User-agent: *
+Disallow: /admin/
+Disallow: /reset/
+Disallow: /compose
+Sitemap: https://type.vn/sitemap.xml
+=== 2. SITEMAPS ===
+/sitemap.xml status=200
+<?xml version="1.0" encoding="UTF-8"?>
+<sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+
+<sitemap>
+<loc>https://type.vn/sitemap/pages.xml</loc>
+</sitemap>
+
+
+<sitemap>
+<loc>https://type.vn/sitemap/categories.xml</loc>
+</sitemap>
+
+
+<sitemap>
+<loc>https://type.vn/sitemap/topics.1.xml</loc>
+</sitemap>
+
+</sitemapindex>
+  https://type.vn/sitemap/pages.xml: status=200, urls=4, sample_lastmod=[]
+  https://type.vn/sitemap/categories.xml: status=200, urls=18, sample_lastmod=[]
+  https://type.vn/sitemap/topics.1.xml: status=200, urls=226, sample_lastmod=['2023-04-08T08:38:45.566Z', '2023-04-06T08:12:05.369Z']
+Total sitemap URLs: 248
+
+=== 3. PROBE NODEBB ROUTES (Normal UA vs Googlebot UA) ===
+/                      | norm=200 gbot=200 | loc= | xrob= | mrob=[] | canon=['<link rel="canonical" href="https://type.vn/" />']
+/recent                | norm=200 gbot=200 | loc= | xrob= | mrob=[] | canon=['<link rel="canonical" href="https://type.vn/" />']
+/categories            | norm=200 gbot=200 | loc= | xrob= | mrob=[] | canon=['<link rel="canonical" href="https://type.vn/categories" />']
+/popular               | norm=200 gbot=200 | loc= | xrob= | mrob=[] | canon=['<link rel="canonical" href="https://type.vn/popular" />']
+/top                   | norm=200 gbot=200 | loc= | xrob= | mrob=[] | canon=['<link rel="canonical" href="https://type.vn/top" />']
+/unread                | norm=302 gbot=403 | loc=/login | xrob= | mrob=[] | canon=[]
+/users                 | norm=302 gbot=403 | loc=/login | xrob= | mrob=[] | canon=[]
+/groups                | norm=302 gbot=403 | loc=/login | xrob= | mrob=[] | canon=[]
+/tags                  | norm=302 gbot=403 | loc=/login | xrob= | mrob=[] | canon=[]
+/search                | norm=200 gbot=403 | loc= | xrob= | mrob=[] | canon=[]
+/login                 | norm=200 gbot=200 | loc= | xrob= | mrob=[] | canon=[]
+/register              | norm=200 gbot=200 | loc= | xrob= | mrob=[] | canon=[]
+/world                 | norm=404 gbot=404 | loc= | xrob= | mrob=[] | canon=[]
+/composer              | norm=404 gbot=404 | loc= | xrob= | mrob=[] | canon=[]
+/compose               | norm=307 gbot=307 | loc=/ | xrob= | mrob=[] | canon=[]
+/flags                 | norm=302 gbot=403 | loc=/login | xrob= | mrob=[] | canon=[]
+/notifications         | norm=302 gbot=403 | loc=/login | xrob= | mrob=[] | canon=[]
+/api/                  | norm=200 gbot=200 | loc= | xrob= | mrob=[] | canon=[]
+/api/recent            | norm=200 gbot=200 | loc= | xrob= | mrob=[] | canon=[]
+/api/config            | norm=200 gbot=200 | loc= | xrob= | mrob=[] | canon=[]
+/api/users             | norm=401 gbot=403 | loc= | xrob= | mrob=[] | canon=[]
+/api/groups            | norm=401 gbot=403 | loc= | xrob= | mrob=[] | canon=[]
+/recent.rss            | norm=404 gbot=404 | loc= | xrob= | mrob=[] | canon=[]
+/categories.rss        | norm=404 gbot=404 | loc= | xrob= | mrob=[] | canon=[]
+/popular.rss           | norm=404 gbot=404 | loc= | xrob= | mrob=[] | canon=[]
+/top.rss               | norm=404 gbot=404 | loc= | xrob= | mrob=[] | canon=[]
+/topic/307             | norm=307 gbot=307 | loc=/topic/307/24-gi%E1%BB%9D-%E1%BB%9F-n%C6%A1i- | xrob= | mrob=[] | canon=[]
+/topic/1               | norm=307 gbot=307 | loc=/topic/1/gi%E1%BB%9Bi-thi%E1%BB%87u-v%E1%BB%8 | xrob= | mrob=[] | canon=[]
+/topic/2               | norm=307 gbot=307 | loc=/topic/2/notion-ai-l%C3%A0-g%C3%AC/1?lang=vi | xrob= | mrob=[] | canon=[]
+/topic/3               | norm=307 gbot=307 | loc=/topic/3/openai-cho-ra-m%E1%BA%AFt-gpt-4/1?la | xrob= | mrob=[] | canon=[]
+/topic/10              | norm=307 gbot=307 | loc=/topic/10/b%C3%A0i-1-x%C3%A0i-python-3-nh%C6% | xrob= | mrob=[] | canon=[]
+/post/1                | norm=307 gbot=307 | loc=/topic/1/gi%E1%BB%9Bi-thi%E1%BB%87u-v%E1%BB%8 | xrob= | mrob=[] | canon=[]
+/post/100              | norm=307 gbot=307 | loc=/topic/38/elon-musk-c%C5%A9ng-n%E1%BB%91i-%C4 | xrob= | mrob=[] | canon=[]
+/post/300              | norm=307 gbot=307 | loc=/topic/140/t%E1%BA%BFt-2026-m%C3%A0-nh%E1%BB% | xrob= | mrob=[] | canon=[]
+/post/500              | norm=404 gbot=404 | loc= | xrob= | mrob=[] | canon=[]
+/category/1            | norm=308 gbot=308 | loc=/category/1/cafe-bu%E1%BB%95i-s%C3%A1ng?lang= | xrob= | mrob=[] | canon=[]
+/category/2            | norm=404 gbot=404 | loc= | xrob= | mrob=[] | canon=[]
+
+=== 4. INSPECT LINKS ON HOMEPAGE / ===
+  /user                    :   40  ex: ['/user/admin', '/user/admin']
+  /topic                   :   40  ex: ['/topic/309/tổ-chức-trò-chơi-vận-động-cùng-con-tại-nhà-giúp-rèn-luyện-phản-xạ-và-gắn-kết-gia-đình', '/topic/309/tổ-chức-trò-chơi-vận-động-cùng-con-tại-nhà-giúp-rèn-luyện-phản-xạ-và-gắn-kết-gia-đình']
+  /category                :   17  ex: ['/category/1/cafe-buổi-sáng', '/category/3/phim-2026']
+  EXTERNAL                 :   16  ex: ['https://ai.type.vn', 'https://tadu.cloud']
+  /assets                  :   12  ex: ['/assets/client-darkly.css?v&#x3D;227f179a2e5', '/assets/uploads/system/favicon.ico']
+  /                        :    3  ex: ['https://type.vn/', '/']
+  /login                   :    2  ex: ['/login', '/login']
+  /register                :    2  ex: ['/register', '/register']
+  /manifest.webmanifest    :    1  ex: ['/manifest.webmanifest']
+  /osd.xml                 :    1  ex: ['/osd.xml']
+  /recent?page&#x3D;2      :    1  ex: ['https://type.vn/recent?page&#x3D;2']
+  /#content                :    1  ex: ['#content']
+  /mailto:congtyabc.sales@gmail.com:    1  ex: ['mailto:congtyabc.sales@gmail.com']
+  /mailto:lienhe@tencongty.vn:    1  ex: ['mailto:lienhe@tencongty.vn']
+  /mailto:ketoan.congtyabc@gmail.com:    1  ex: ['mailto:ketoan.congtyabc@gmail.com']
+  /#                       :    1  ex: ['#']
+
+=== 5. TEST SAMPLE USER/GROUP/TAG/POST LINKS FROM HOMEPAGE ===
+  /user/admin                                             -> 403 loc= canon=[] rob=[]
+  /topic/309/tổ-chức-trò-chơi-vận-động-cùng-con-tại-nhà-g -> -1 loc= canon=[] rob=[]
+  /category/1/cafe-buổi-sáng                              -> -1 loc= canon=[] rob=[]
+  /category/3/phim-2026                                   -> 200 loc= canon=['https://type.vn/category/3/phim-2026'] rob=[]
+  /login                                                  -> 200 loc= canon=[] rob=[]
+  /register                                               -> 200 loc= canon=[] rob=[]

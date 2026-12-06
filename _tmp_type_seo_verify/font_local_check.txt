@@ -1,0 +1,4 @@
+inter/inter-latin-400-normal.woff2 -> 200
+inter/inter-latin-700-normal.woff2 -> 200
+inter/inter-vietnamese-400-normal.woff2 -> 200
+poppins/poppins-latin-400-normal.woff2 -> 200

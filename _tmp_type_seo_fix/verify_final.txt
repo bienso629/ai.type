@@ -1,0 +1,53 @@
+=== 1. ROBOTS.TXT ===
+Status: 200
+User-agent: *
+Disallow: /admin/
+Disallow: /reset/
+Disallow: /compose
+Sitemap: https://type.vn/sitemap.xml
+=== 2. SITEMAPS ===
+/sitemap/pages.xml: status=200, count=1
+   https://type.vn/
+/sitemap/categories.xml: status=200, count=17
+   https://type.vn/category/24/h%E1%BB%8Dc-l%C3%A0m-video
+   https://type.vn/category/8/ai-%C3%A2m-nh%E1%BA%A1c
+   https://type.vn/category/13/content-seo
+   https://type.vn/category/7/ai-h%C3%ACnh-%E1%BA%A3nh
+   https://type.vn/category/30/h%E1%BB%8Dc-l%C3%A0m-3d
+   https://type.vn/category/29/ai-thi%E1%BA%BFt-k%E1%BA%BF
+   https://type.vn/category/28/game-2026
+   https://type.vn/category/27/radio-chill-ph%E1%BA%BFt
+   https://type.vn/category/25/truy%E1%BB%87n-hay-ph%E1%BA%BFt
+   https://type.vn/category/15/chuy%E1%BB%87n-%C4%91%E1%BB%9Di
+   https://type.vn/category/12/b%C3%AD-k%C3%ADp-vi%E1%BA%BFt
+   https://type.vn/category/6/ai-video
+   https://type.vn/category/10/l%E1%BA%ADp-tr%C3%ACnh-python
+   https://type.vn/category/5/ai-vi%E1%BA%BFt-code
+   https://type.vn/category/1/cafe-bu%E1%BB%95i-s%C3%A1ng
+   https://type.vn/category/4/ch%E1%BB%A3-ph%E1%BA%A7n-m%E1%BB%81m
+   https://type.vn/category/3/phim-2026
+/sitemap/topics.1.xml: status=200, count=202
+  Thin tids STILL in sitemap (expect []): []
+  Rich/reply tids in sitemap (expect all): ['309', '307', '105', '93', '14', '15', '22']
+
+=== 3. META ROBOTS & X-ROBOTS-TAG CHECKS ===
+/                                                | 200 | xrob=                   | meta=[] | canon=['https://type.vn/']
+/recent                                          | 200 | xrob=                   | meta=[] | canon=['https://type.vn/']
+/recent?page=2                                   | 200 | xrob=                   | meta=['noindex, follow'] | canon=['https://type.vn/recent?page&#x3D;2']
+/category/1/cafe-bu%E1%BB%95i-s%C3%A1ng          | 200 | xrob=                   | meta=[] | canon=['https://type.vn/category/1/cafe-buổ']
+/category/1/cafe-bu%E1%BB%95i-s%C3%A1ng?page=2   | 200 | xrob=                   | meta=['noindex, follow'] | canon=['https://type.vn/category/1/cafe-buổ']
+/popular                                         | 200 | xrob=                   | meta=['noindex, follow'] | canon=['https://type.vn/popular']
+/top                                             | 200 | xrob=                   | meta=['noindex, follow'] | canon=['https://type.vn/top']
+/login                                           | 200 | xrob=noindex, nofollow  | meta=['noindex, nofollow'] | canon=[]
+/register                                        | 200 | xrob=noindex, nofollow  | meta=['noindex, nofollow'] | canon=[]
+/api/recent                                      | 200 | xrob=noindex, nofollow  | meta=[] | canon=[]
+/api/config                                      | 200 | xrob=noindex, nofollow  | meta=[] | canon=[]
+/topic/309/t%E1%BB%95-ch%E1%BB%A9c-tr%C3%B2-ch%C | 200 | xrob=                   | meta=[] | canon=['https://type.vn/topic/309/tổ-chức-t']
+/topic/93/b%C3%A0i-7-th%E1%BB%B1c-h%C3%A0nh-v%E1 | 200 | xrob=                   | meta=[] | canon=['https://type.vn/topic/93/bài-7-thực']
+/topic/166/%E1%BB%95ng-c%C3%B3-b%E1%BB%99-r%C3%A | 200 | xrob=                   | meta=['noindex, follow'] | canon=['https://type.vn/topic/166/ổng-có-bộ']
+/topic/303/b%E1%BA%A1n-n%C3%A0y-%C4%91%E1%BA%BFn | 200 | xrob=                   | meta=['noindex, follow'] | canon=['https://type.vn/topic/303/bạn-này-đ']
+
+=== 4. 403 /USER/ LINK ELIMINATION & FEED EXCERPT CHECK ===
+HOME   | status=200 | bytes=228389 | /user/ hrefs=0 | jsonld /user/=0 | /post/ nofollow=0 | excerptMore=32 | fb=14 yt=2 imgs=55 fpHigh=1
+CAT1   | status=200 | bytes=219407 | /user/ hrefs=0 | jsonld /user/=0 | /post/ nofollow=0 | excerptMore=28 | fb=16 yt=2 imgs=46 fpHigh=1
+TOPIC  | status=200 | bytes= 83884 | /user/ hrefs=0 | jsonld /user/=0 | /post/ nofollow=1 | excerptMore=5 | fb=7 yt=0 imgs=17 fpHigh=1

@@ -1,0 +1,35 @@
+/home/yenai/projects/type/public/uploads/profile/uid-1/:
+total 1472
+drwxrwxr-x  2 yenai yenai   4096 Jan 29  2026 .
+drwxrwxr-x 11 yenai yenai   4096 Oct 16 17:47 ..
+-rw-rw-r--  1 yenai yenai  99719 Jan 29  2026 1-profileavatar-1698547378602.png
+-rw-rw-r--  1 yenai yenai  10021 Jan 29  2026 1-profileavatar-1710735798850.jpeg
+-rw-rw-r--  1 yenai yenai  99255 Jan 29  2026 1-profileavatar-1736344301967.png
+-rw-rw-r--  1 yenai yenai 302055 Jan 29  2026 1-profilecover-1702350120685.jpeg
+-rw-rw-r--  1 yenai yenai 411663 Jan 29  2026 1-profilecover-1710569925888.jpeg
+-rw-rw-r--  1 yenai yenai  18897 Jan 29  2026 1-profilecover-1712669224086.png
+-rw-rw-r--  1 yenai yenai 161985 Jan 29  2026 1-profilecover-1712669416002.jpeg
+-rw-rw-r--  1 yenai yenai 377452 Jan 29  2026 1-profilecover-1713324241887.jpeg
+
+/home/yenai/projects/type/public/uploads/system/:
+total 900
+drwxrwxr-x  2 yenai yenai   4096 Jan 29  2026 .
+drwxrwxr-x 13 yenai yenai   4096 Dec  6 17:25 ..
+-rw-rw-r--  1 yenai yenai      1 Jan 29  2026 .gitignore
+-rw-rw-r--  1 yenai yenai 162050 Jan 29  2026 avatar-default.png
+-rw-rw-r--  1 yenai yenai   9031 Jan 29  2026 avatar-default.svg
+-rw-rw-r--  1 yenai yenai  49958 Jul  8 21:17 favicon.ico
+-rw-rw-r--  1 yenai yenai 120986 Jul  8 21:16 maskableicon-orig.png
+-rw-rw-r--  1 yenai yenai 120986 Jul  8 21:17 og-image.png
+-rw-rw-r--  1 yenai yenai  21825 Jan 29  2026 og-image.svg
+-rw-rw-r--  1 yenai yenai   4261 Jul  8 21:16 site-logo-x50.png
+-rw-rw-r--  1 yenai yenai 120986 Jul  8 21:16 site-logo.png
+-rw-rw-r--  1 yenai yenai  21825 Jan 29  2026 site-logo.svg
+-rw-rw-r--  1 yenai yenai  14378 Jul  8 21:16 touchicon-144.png
+-rw-rw-r--  1 yenai yenai  19613 Jul  8 21:16 touchicon-192.png
+-rw-rw-r--  1 yenai yenai   2747 Jul  8 21:16 touchicon-36.png
+-rw-rw-r--  1 yenai yenai   3996 Jul  8 21:16 touchicon-48.png
+-rw-rw-r--  1 yenai yenai  61553 Jul  8 21:16 touchicon-512.png
+-rw-rw-r--  1 yenai yenai   6455 Jul  8 21:16 touchicon-72.png
+-rw-rw-r--  1 yenai yenai   9195 Jul  8 21:16 touchicon-96.png
+-rw-rw-r--  1 yenai yenai 120986 Jul  8 21:16 touchicon-orig.png

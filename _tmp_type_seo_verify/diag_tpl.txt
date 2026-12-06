@@ -1,0 +1,8 @@
+/home/yenai/projects/type/custom-themes/nodebb-theme-weibo/templates/partials/topics_list.tpl:7:                <a href="{config.relative_path}/user/{./user.userslug}" class="text-decoration-none me-3">
+/home/yenai/projects/type/custom-themes/nodebb-theme-weibo/templates/partials/topics_list.tpl:11:                    <h5 class="m-0"><a href="{config.relative_path}/user/{./user.userslug}" class="text-reset text-decoration-none">{./user.displayname}</a></h5>
+/home/yenai/projects/type/custom-themes/nodebb-theme-weibo/templates/partials/topics_list.tpl:36:                {{{ if ./weiboContent }}}
+/home/yenai/projects/type/custom-themes/nodebb-theme-weibo/templates/partials/topics_list.tpl:37:                    {{./weiboContent}}
+/home/yenai/projects/type/custom-themes/nodebb-theme-weibo/templates/topic.tpl:21:		{{{ if author.userslug }}}<meta itemprop="url" content="{{{ if seoSiteUrl }}}{seoSiteUrl}{{{ end }}}{config.relative_path}/user/{author.userslug}">{{{ end }}}
+/home/yenai/projects/type/custom-themes/nodebb-theme-weibo/library.js:407:                ...(pageData.author.userslug ? { url: siteUrl + '/user/' + pageData.author.userslug } : {}),
+/home/yenai/projects/type/custom-themes/nodebb-theme-weibo/library.js:456:                        ...(p.user && p.user.userslug ? { url: siteUrl + '/user/' + p.user.userslug } : {}),
+/home/yenai/projects/type/custom-themes/nodebb-theme-weibo/library.js:596:            hookData.topics[i].weiboContent = htmlContent;

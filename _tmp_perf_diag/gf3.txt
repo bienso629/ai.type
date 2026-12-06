@@ -1,0 +1,2 @@
+/home/yenai/projects/type/build/public/client-darkly.css: */@import"https://fonts.googleapis.com/css2?family=Lato:ital,wght@0,400;0,700;1,400&display=swap";html[data-dir=rtl] .breadcrumb-item+.bre
+/home/yenai/projects/type/node_modules/bootswatch/dist/darkly/_bootswatch.scss:$web-font-path: "https://fonts.googleapis.com/css2?family=Lato:ital,wght@0,400;0,700;1,400&display=swap" !default;

@@ -1,0 +1,3 @@
+[TAILING] Tailing last 30 lines for [tab6-nodebb] process (change the value with --lines option)
+/home/yenai/.pm2/logs/tab6-nodebb-out.log last 30 lines:
+/home/yenai/.pm2/logs/tab6-nodebb-error.log last 30 lines:

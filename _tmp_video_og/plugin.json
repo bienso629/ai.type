@@ -1,0 +1,112 @@
+{
+    "id": "nodebb-theme-weibo",
+    "library": "./library.js",
+    "hooks": [
+        {
+            "hook": "static:app.load",
+            "method": "init"
+        },
+        {
+            "hook": "filter:admin.header.build",
+            "method": "addAdminNavigation"
+        },
+        {
+            "hook": "filter:widgets.getAreas",
+            "method": "defineWidgetAreas"
+        },
+        {
+            "hook": "filter:config.get",
+            "method": "getThemeConfig"
+        },
+        {
+            "hook": "filter:settings.get",
+            "method": "getAdminSettings"
+        },
+        {
+            "hook": "filter:user.saveSettings",
+            "method": "saveUserSettings"
+        },
+        {
+            "hook": "filter:user.profileMenu",
+            "method": "addProfileItem"
+        },
+        {
+            "hook": "filter:middleware.renderHeader",
+            "method": "filterMiddlewareRenderHeader"
+        },
+        {
+            "hook": "filter:topic.build",
+            "method": "filterTopicBuild"
+        },
+        {
+            "hook": "filter:topics.get",
+            "method": "filterTopicsGet"
+        },
+        {
+            "hook": "filter:sitemap.getPages",
+            "method": "filterSitemapPages",
+            "priority": 100
+        },
+        {
+            "hook": "filter:sitemap.getCategories",
+            "method": "filterSitemapCategories",
+            "priority": 100
+        },
+        {
+            "hook": "filter:sitemap.getTopics",
+            "method": "filterSitemapTopics",
+            "priority": 100
+        },
+        {
+            "hook": "action:topic.post",
+            "method": "onTopicPost"
+        },
+        {
+            "hook": "action:post.edit",
+            "method": "onPostEdit"
+        },
+        {
+            "hook": "filter:parse.post",
+            "method": "preParsePost",
+            "priority": 1
+        },
+        {
+            "hook": "filter:parse.raw",
+            "method": "preParseRaw",
+            "priority": 1
+        },
+        {
+            "hook": "filter:parse.post",
+            "method": "parsePost",
+            "priority": 100
+        },
+        {
+            "hook": "filter:parse.raw",
+            "method": "parseRaw",
+            "priority": 100
+        },
+        {
+            "hook": "filter:register.check",
+            "method": "checkRegistration"
+        },
+        {
+            "hook": "filter:username.check",
+            "method": "checkUsername"
+        }
+    ],
+    "scripts": [
+        "../nodebb-theme-harmony/public/harmony.js",
+        "public/weibo.js"
+    ],
+    "scss": [
+        "scss/weibo.scss"
+    ],
+    "modules": {
+        "../admin/plugins/harmony.js": "../nodebb-theme-harmony/public/admin.js",
+        "../client/account/theme.js": "../nodebb-theme-harmony/public/settings.js"
+    },
+    "staticDirs": {
+        "inter": "fonts/inter",
+        "poppins": "fonts/poppins"
+    }
+}

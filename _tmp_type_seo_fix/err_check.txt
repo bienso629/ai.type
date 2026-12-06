@@ -1,0 +1,18 @@
+=== ORIGIN ROBOTS ===
+User-agent: *
+Disallow: /admin/
+Disallow: /reset
+Disallow: /compose
+Disallow: /api/
+Disallow: /user/
+Disallow: /users
+Disallow: /groups
+Disallow: /tags
+Disallow: /search
+Disallow: /login
+Disallow: /register
+Disallow: /unread
+Disallow: /flags
+Disallow: /notifications
+Disallow: /world
+Sitemap: https://type.vn/sitemap.xml

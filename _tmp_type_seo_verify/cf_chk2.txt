@@ -1,0 +1,5 @@
+=== ENV ===
+=== WRANGLER ===
+=== DOTENVS (max 3 deep, no node_modules) ===
+=== CERT_PEM ===
+cert.pem keys: ['zoneID', 'accountID', 'apiToken'] zoneID: 06e947ec568b73b281f5eb131230c65e hasToken: True

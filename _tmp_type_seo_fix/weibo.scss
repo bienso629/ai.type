@@ -1,0 +1,2206 @@
+.weibo-composer {
+    border-radius: 8px;
+    border: none;
+    background-color: var(--bs-body-bg);
+
+    textarea {
+        resize: none;
+        font-size: 1.1rem;
+        background-color: transparent !important;
+        color: var(--bs-body-color) !important;
+
+        /* Viền bắt mắt và hiệu ứng nhịp thở (breathe/blink) gợi ý người dùng viết */
+        border: 1px solid rgba(var(--bs-primary-rgb, 13, 110, 253), 0.3) !important;
+        transition: border-color .15s ease-in-out, box-shadow .15s ease-in-out;
+        animation: composeBreathe 2.5s infinite ease-in-out;
+
+        &:focus {
+            animation: none;
+            border-color: var(--bs-primary, #86b7fe) !important;
+            outline: 0 !important;
+            box-shadow: 0 0 0 0.25rem rgba(var(--bs-primary-rgb, 13, 110, 253), 0.25) !important;
+        }
+    }
+}
+
+@keyframes composeBreathe {
+    0%, 100% {
+        border-color: rgba(var(--bs-primary-rgb, 13, 110, 253), 0.2) !important;
+        box-shadow: 0 0 0 rgba(var(--bs-primary-rgb, 13, 110, 253), 0) !important;
+    }
+    50% {
+        border-color: rgba(var(--bs-primary-rgb, 13, 110, 253), 0.7) !important;
+        box-shadow: 0 0 8px rgba(var(--bs-primary-rgb, 13, 110, 253), 0.4) !important;
+    }
+}
+
+.weibo-post {
+    border-radius: 8px;
+    border: none;
+    background-color: transparent !important;
+    transition: background-color 0.2s;
+
+    .card-body > .d-flex.mb-2.align-items-center,
+    .weibo-post-author {
+        padding-left: 20px !important;
+        padding-right: 20px !important;
+    }
+
+    .post-content {
+        padding-left: 20px !important;
+        padding-right: 20px !important;
+
+        &:not(.see-more-expanded):not(.see-more-released) {
+            max-height: 60vh;
+            overflow: hidden;
+            position: relative;
+        }
+
+        &.see-more-expanded {
+            max-height: 9999px;
+            transition: max-height 0.3s ease;
+        }
+
+        &.see-more-released {
+            max-height: none;
+            overflow: visible;
+        }
+    }
+
+    .post-actions {
+        padding-left: 20px !important;
+        padding-right: 20px !important;
+        font-size: 0.9rem;
+
+        a,
+        span {
+            transition: color 0.2s;
+            cursor: pointer;
+
+            &:hover {
+                color: var(--bs-primary) !important;
+            }
+        }
+    }
+}
+
+/* =========================================================
+   GIẢI QUYẾT LỖI GIẬT MÀN HÌNH (FOUC) KHI TẢI ẢNH GRID TRÊN FEED
+   Ẩn trước các hình nằm chơi vơi trong mảng Markdown trên feed,
+   chỉ hiện lên khi JS đã đóng đai vào weibo-img-grid.
+   ========================================================= */
+.weibo-post .post-content {
+    /* Ẩn sạch các hình ảnh thô lúc mới load (trừ mặt cười) để layout feed không bị giật/đẩy dòng */
+    p>img:not(.emoji):not(.avatar):not([alt="😎"]) {
+        display: none !important;
+    }
+
+    /* Hiển thị mượt mà kèm hiệu ứng khi Weibo.js đã dàn Grid xong */
+    .weibo-img-grid {
+        img {
+            display: block !important;
+            animation: imgFadeIn 0.3s ease-out forwards;
+        }
+    }
+}
+
+/* =========================================================
+   TEXT PADDING 20PX VÀ MEDIA (HÌNH ẢNH, VIDEO) FULL-WIDTH
+   Đồng bộ cho cả Feed (.weibo-post) và Chi tiết bài viết ([component="post"])
+   ========================================================= */
+
+/* 1. Tiêu đề, thông tin tác giả và thanh nút tương tác */
+.topic .topic-header,
+.topic [component="post/header"],
+[component="post"] .post-header,
+[component="post"] [component="post/footer"] {
+    padding-left: 20px !important;
+    padding-right: 20px !important;
+}
+
+/* 2. Ảnh đại diện đầu bài viết (Topic thumbnail) */
+.topic-main-thumbnail,
+.weibo-post-thumbnail {
+    width: 100% !important;
+    margin-left: 0 !important;
+    margin-right: 0 !important;
+
+    img {
+        width: 100% !important;
+        max-width: 100% !important;
+        height: auto !important;
+        max-height: none !important;
+        border-radius: 8px !important;
+        border: none !important;
+        padding: 0 !important;
+        background: transparent !important;
+        background-color: transparent !important;
+        box-shadow: none !important;
+        display: block !important;
+    }
+}
+
+/* 3. Khối nội dung bài viết: text đệm 20px, media tràn full-width */
+.post-content,
+[component="post/content"] {
+    word-break: break-word;
+    overflow-wrap: break-word;
+    padding-left: 20px !important;
+    padding-right: 20px !important;
+
+    /* Ghi đè triệt để giới hạn max-height 500px của theme harmony, xóa hoàn toàn border, padding, background, giữ rounded 8px */
+    &.img-fluid,
+    .img-fluid {
+        max-height: none !important;
+        border: none !important;
+        box-shadow: none !important;
+        padding: 0 !important;
+        background: transparent !important;
+        background-color: transparent !important;
+        border-radius: 8px !important;
+    }
+
+    /* Mọi phần tử Media (Video, Iframe, Embed, Grid đơn) tràn full-width (trừ media đã gắn class float 1/2) */
+    > .weibo-img-grid.grid-1:not(.weibo-media-float),
+    > .ratio:not(.weibo-media-float),
+    > .video-container:not(.weibo-media-float):not(.weibo-video-floating),
+    > .iframe-container:not(.weibo-media-float):not(.weibo-video-floating),
+    > iframe:not(.weibo-media-float):not(.weibo-video-floating),
+    > video:not(.weibo-media-float):not(.weibo-video-floating),
+    > .embed-wrapper:not(.weibo-media-float),
+    > .embed-responsive:not(.weibo-media-float),
+    > .iframely-link:not(.weibo-media-float),
+    > .weibo-yt-embed:not(.weibo-media-float):not(.weibo-video-floating),
+    > .weibo-fb-embed:not(.fb-vertical):not(.weibo-media-float):not(.weibo-video-floating),
+    > p:not(.weibo-media-float):has(> .weibo-img-grid.grid-1:not(.weibo-media-float)),
+    > p:not(.weibo-media-float):has(> .ratio:not(.weibo-media-float)),
+    > p:not(.weibo-media-float):has(> .video-container:not(.weibo-media-float)),
+    > p:not(.weibo-media-float):has(> .iframe-container:not(.weibo-media-float)),
+    > p:not(.weibo-media-float):has(> iframe:not(.weibo-media-float)),
+    > p:not(.weibo-media-float):has(> video:not(.weibo-media-float)),
+    > p:not(.weibo-media-float):has(> .embed-wrapper:not(.weibo-media-float)),
+    > p:not(.weibo-media-float):has(> .embed-responsive:not(.weibo-media-float)),
+    > p:not(.weibo-media-float):has(.iframely-link:not(.weibo-media-float)) {
+        margin-left: -20px !important;
+        margin-right: -20px !important;
+        width: calc(100% + 40px) !important;
+        max-width: calc(100% + 40px) !important;
+        margin-bottom: 12px;
+    }
+
+    /* Hình ảnh tràn full-width: bổ sung rounded 8px, bỏ border, padding, background */
+    img:not(.emoji):not(.avatar):not(.grid-img-wrap img):not(.weibo-img-grid img):not(.weibo-media-float):not(.weibo-media-float img) {
+        display: block !important;
+        margin-left: -20px !important;
+        margin-right: -20px !important;
+        width: calc(100% + 40px) !important;
+        max-width: calc(100% + 40px) !important;
+        height: auto !important;
+        max-height: none !important;
+        margin-top: 12px !important;
+        margin-bottom: 12px !important;
+        border: none !important;
+        padding: 0 !important;
+        background: transparent !important;
+        background-color: transparent !important;
+        border-radius: 8px !important;
+        box-shadow: none !important;
+    }
+
+    /* Thẻ <p> chỉ chứa duy nhất ảnh */
+    p:has(> img:only-child:not(.emoji):not(.avatar)):not(.weibo-media-float) {
+        margin-left: -20px !important;
+        margin-right: -20px !important;
+        width: calc(100% + 40px) !important;
+        max-width: calc(100% + 40px) !important;
+        margin-bottom: 12px;
+
+        img:not(.emoji):not(.avatar) {
+            margin-left: 0 !important;
+            margin-right: 0 !important;
+            width: 100% !important;
+            max-width: 100% !important;
+            border: none !important;
+            padding: 0 !important;
+            background: transparent !important;
+            background-color: transparent !important;
+            border-radius: 8px !important;
+            box-shadow: none !important;
+        }
+    }
+
+    /* Thẻ <a> bọc ảnh (loại trừ grid-img-wrap của weibo-img-grid để tránh wrap tràn double-expansion làm mất bo góc) */
+    a:has(> img:not(.emoji):not(.avatar)):not(.grid-img-wrap):not(.weibo-media-float):not(.weibo-media-float a) {
+        display: block !important;
+        margin-left: -20px !important;
+        margin-right: -20px !important;
+        width: calc(100% + 40px) !important;
+        max-width: calc(100% + 40px) !important;
+        margin-top: 12px !important;
+        margin-bottom: 12px !important;
+        border: none !important;
+        padding: 0 !important;
+        background: transparent !important;
+        background-color: transparent !important;
+        border-radius: 8px !important;
+        box-shadow: none !important;
+
+        img:not(.emoji):not(.avatar) {
+            display: block !important;
+            margin-left: 0 !important;
+            margin-right: 0 !important;
+            margin-top: 0 !important;
+            margin-bottom: 0 !important;
+            width: 100% !important;
+            max-width: 100% !important;
+            height: auto !important;
+            max-height: none !important;
+            border: none !important;
+            padding: 0 !important;
+            background: transparent !important;
+            background-color: transparent !important;
+            border-radius: 8px !important;
+            box-shadow: none !important;
+        }
+    }
+
+    /* Thẻ <p> chỉ chứa thẻ <a> bọc ảnh */
+    p:has(> a:only-child > img:not(.emoji):not(.avatar)):not(.weibo-media-float) {
+        margin-left: -20px !important;
+        margin-right: -20px !important;
+        width: calc(100% + 40px) !important;
+        max-width: calc(100% + 40px) !important;
+        margin-bottom: 12px;
+
+        a {
+            display: block !important;
+            margin-left: 0 !important;
+            margin-right: 0 !important;
+            width: 100% !important;
+            max-width: 100% !important;
+        }
+    }
+}
+
+@keyframes imgFadeIn {
+    0% {
+        opacity: 0;
+        transform: scale(0.96);
+    }
+
+    100% {
+        opacity: 1;
+        transform: scale(1);
+    }
+}
+
+/* Hide breadcrumbs on feed */
+.breadcrumb {
+    display: none !important;
+}
+
+/* Hide forum standard category lists */
+.category-item {
+    border: none !important;
+}
+
+.avatar {
+    border-radius: 50% / 60% 60% 40% 40% !important;
+    height: auto;
+}
+
+/* =========================================================
+   WEIBO IMAGE GRID SYSTEM
+   Hiển thị ảnh dưới dạng Lưới cực kỳ tối ưu
+   ========================================================= */
+
+#weibo-quick-post-content {
+    min-height: 100px !important;
+    background-color: var(--bs-body-bg) !important;
+    color: var(--bs-body-color) !important;
+}
+
+.weibo-img-grid {
+    display: grid !important;
+    gap: 8px !important;
+    margin-top: 10px;
+    margin-bottom: 12px;
+
+    @media (max-width: 767.98px) {
+        gap: 6px !important;
+    }
+
+    &.grid-1 {
+        grid-template-columns: 1fr !important;
+        max-width: 100% !important;
+
+        .grid-img-wrap {
+            position: relative !important;
+            display: block !important;
+            width: 100% !important;
+            max-width: 100% !important;
+            aspect-ratio: auto;
+            border: none !important;
+            max-height: none;
+            border-radius: 8px !important;
+            overflow: hidden !important;
+        }
+
+        img {
+            width: 100% !important;
+            height: auto !important;
+            max-width: 100% !important;
+            max-height: none !important;
+            object-fit: contain !important;
+            border-radius: 8px !important;
+            border: none !important;
+            padding: 0 !important;
+            margin: 0 !important;
+            background: transparent !important;
+            background-color: transparent !important;
+            box-shadow: none !important;
+        }
+    }
+
+    &:not(.grid-1) {
+        margin-left: 0 !important;
+        margin-right: 0 !important;
+        width: 100% !important;
+        max-width: 100% !important;
+
+        &.grid-2 {
+            grid-template-columns: repeat(2, 1fr) !important;
+        }
+
+        &.grid-3 {
+            grid-template-columns: repeat(3, 1fr) !important;
+        }
+
+        .grid-img-wrap {
+            position: relative !important;
+            aspect-ratio: 1/1 !important;
+            overflow: hidden !important;
+            border-radius: 8px !important;
+            cursor: pointer;
+            margin: 0 !important;
+            width: 100% !important;
+            max-width: 100% !important;
+        }
+
+        img {
+            display: block !important;
+            width: 100% !important;
+            height: 100% !important;
+            max-width: 100% !important;
+            max-height: 100% !important;
+            object-fit: cover !important;
+            border-radius: 8px !important;
+            border: none !important;
+            padding: 0 !important;
+            margin: 0 !important;
+            background: transparent !important;
+            background-color: transparent !important;
+            box-shadow: none !important;
+        }
+    }
+}
+
+.more-images-overlay {
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    background: rgba(var(--bs-body-color-rgb), 0.5);
+    color: var(--bs-body-bg);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 2rem;
+    font-weight: bold;
+    pointer-events: none;
+    text-decoration: none;
+}
+
+.weibo-post.card {
+    position: relative;
+    border-radius: 0px !important;
+    box-shadow: none !important;
+    border: none !important;
+
+    /* Phân cách nghệ thuật: Đường kẻ ngang bị đắt đoạn bởi dấu chấm tròn */
+    &:not(:first-child) {
+        margin-top: 30px !important;
+        /* Nới rộng khoảng cách */
+        overflow: visible;
+        /* Cho phép dấu chấm vươn ra ngoài thẻ */
+
+        /* Đường gạch ngang mờ */
+        &::before {
+            content: '';
+            position: absolute;
+            top: -15px;
+            /* Kéo lên chính giữa margin */
+            left: 0;
+            width: 100%;
+            height: 1px;
+            background-color: rgba(var(--bs-body-color-rgb), 0.08);
+            /* Viền mờ */
+            pointer-events: none;
+            z-index: 1;
+        }
+
+        /* Dấu chấm tròn nằm đè lên kèm vầng sáng che cắt đứt đường kẻ */
+        &::after {
+            content: '';
+            position: absolute;
+            top: -15px;
+            left: 50%;
+            margin-left: -10px;
+            margin-top: -10px;
+            width: 20px;
+            /* 4px + 8px spread x2 */
+            height: 20px;
+            border: 8px solid var(--bs-body-bg);
+            /* Thay thế box-shadow để tránh lỗi vệt đen render trên Mac OS */
+            border-radius: 50%;
+            background-color: rgba(var(--bs-body-color-rgb), 0.25);
+            background-clip: padding-box;
+            pointer-events: none;
+            z-index: 2;
+        }
+    }
+
+    .card-body {
+        padding: 0px !important;
+    }
+}
+
+.weibo-composer.quick-reply {
+    box-shadow: none !important;
+    border-radius: 0px !important;
+    background-color: transparent !important;
+    padding-bottom: 20px;
+}
+
+.sidebar .nav-link.active {
+    background-color: var(--bs-dark);
+    border-radius: 10px;
+}
+
+[component="post"]:last-child {
+    padding-bottom: 0rem;
+}
+
+[data-widget-area="sidebar"] {
+    [component="categories/category"] {
+        &:hover {
+            .content {
+                background: var(--bs-dark);
+                border-radius: 4px;
+            }
+        }
+
+        .content {
+            padding: 10px;
+        }
+
+        hr {
+            display: none;
+        }
+    }
+}
+
+[component="chat/message/body"] img:not(.emoji),
+[component="chat/message/body"] .img-fluid {
+    border: none !important;
+    box-shadow: none !important;
+    padding: 0 !important;
+    background: transparent !important;
+    background-color: transparent !important;
+    border-radius: 8px !important;
+}
+[component="post/content"] img:not(.emoji),
+[component="post/content"] .img-fluid,
+[component="post/content"] .img-markdown,
+.post-content img:not(.emoji),
+.post-content .img-fluid,
+.post-content .img-markdown {
+    border: none !important;
+    box-shadow: none !important;
+    padding: 0 !important;
+    background: transparent !important;
+    background-color: transparent !important;
+    border-radius: 8px !important;
+    max-height: none !important;
+}
+
+[component="brand/wrapper"]:hover {
+    background-color: transparent;
+}
+
+/* Xóa khoảng trống margin-top 4 (mt-4) do cấu trúc Container HTML của Widget Bài Viết Liên Quan từ Backend sinh ra */
+[data-widget-area="footer"] .mt-4,
+[data-widget-area="footer"].mt-4 {
+    margin-top: 0 !important;
+}
+
+/* =========================================================
+   DARK THEME FIXES: HR, TEXTAREA, TIMELINE, BADGES & NAVIGATOR
+   ========================================================= */
+
+hr {
+    border-color: rgba(var(--bs-body-color-rgb), 0.1) !important;
+}
+
+textarea {
+    background-color: transparent !important;
+    color: var(--bs-body-color) !important;
+
+    &:not(:focus) {
+        border: 1px solid rgba(var(--bs-body-color-rgb), 0.15) !important;
+    }
+}
+
+.timeline {
+
+    >[component="post"],
+    .timeline-event,
+    >[component="post/placeholder"] {
+        border-left-color: rgba(var(--bs-body-color-rgb), 0.15) !important;
+    }
+
+    >[component="post"]:last-child::after {
+        background-color: rgba(var(--bs-body-color-rgb), 0.15) !important;
+    }
+
+    [component="topic/event"].timeline-event .timeline-badge,
+    [component="topic/necro-post"].timeline-event .timeline-badge {
+        border-color: rgba(var(--bs-body-color-rgb), 0.15) !important;
+        background-color: var(--bs-body-bg) !important;
+        color: rgba(var(--bs-body-color-rgb), 0.7) !important;
+    }
+}
+
+/* Badges (Lượt xem, người đăng, tags...) có nền trong suốt và viền trắng quá sáng */
+.badge.border.border-gray-300,
+.badge.border-gray-300 {
+    border-color: rgba(var(--bs-body-color-rgb), 0.15) !important;
+}
+
+/* =========================================================
+   TOPIC SCROLLER / NAVIGATOR STYLING
+   Khôi phục đầy đủ style cho thanh trượt Navigator / Scroller
+   khi chuyển sang Sidebar bên phải (chiều cao 275px, track, thumb, unread)
+   ========================================================= */
+.pagination-block {
+    display: block;
+
+    .scroller-content {
+        min-width: 170px;
+    }
+
+    .scroller-container {
+        left: 16px !important;
+        height: 275px !important;
+        border-left: 2px solid rgba(var(--bs-body-color-rgb), 0.15) !important;
+        position: relative !important;
+
+        .scroller-thumb {
+            left: -5px !important;
+            height: 40px !important;
+            cursor: grab;
+            position: relative;
+
+            &:not(.active) {
+                transition: top 100ms linear;
+            }
+
+            &.active {
+                cursor: grabbing;
+            }
+
+            .scroller-thumb-icon {
+                width: 9px !important;
+                height: 40px !important;
+                background-color: var(--bs-primary) !important;
+                border-radius: 4px !important;
+            }
+
+            .thumb-text {
+                font-size: 0.875rem;
+                font-weight: 600;
+                color: var(--bs-body-color);
+                margin-bottom: 0;
+            }
+
+            .thumb-timestamp {
+                font-size: 0.75rem;
+                color: var(--bs-secondary-color);
+                margin-bottom: 0;
+            }
+        }
+
+        .unread {
+            width: 2px !important;
+            height: 0;
+            bottom: 0;
+            background: var(--bs-primary) !important;
+            transition: all 0.2s ease-in-out;
+            left: -2px !important;
+
+            .meta {
+                left: 5px;
+                font-size: 13px;
+            }
+        }
+    }
+
+    .pagetop,
+    .pagebottom {
+        color: var(--bs-body-color);
+        font-size: 0.85rem;
+        padding: 4px 8px;
+        border-radius: 4px;
+
+        &:hover {
+            color: var(--bs-primary);
+            background-color: rgba(var(--bs-body-color-rgb), 0.05);
+        }
+    }
+}
+
+[component="category/topic"] .card-body {
+    background: transparent !important;
+}
+
+.rounded-md {
+    border-radius: 0.375rem !important;
+}
+
+.brand-container {
+    margin-top: 10px;
+}
+
+// Ẩn logo và thương hiệu trên thanh Sidebar
+.sidebar {
+    .brand-container,
+    [component="brand/wrapper"],
+    [component="brand/anchor"],
+    [component="brand/logo"] {
+        display: none !important;
+    }
+}
+
+// Thanh điều hướng Sidebar bên trái luôn căn giữa màn hình theo trục dọc
+.sidebar.sidebar-left {
+    justify-content: center !important;
+
+    #main-nav {
+        margin-top: auto !important;
+        margin-bottom: auto !important;
+        flex-grow: 0 !important;
+    }
+
+    .sidebar-toggle-container {
+        position: absolute !important;
+        bottom: 0 !important;
+        left: 0 !important;
+    }
+}
+
+// Logo nằm bên trái chữ "Thế giới" trên thanh tab trên cùng
+.weibo-top-tabs {
+    .weibo-top-logo-link {
+        margin-bottom: 8px !important; /* Cân bằng trục dọc hoàn hảo với tab Thế giới */
+        display: inline-flex !important;
+        align-items: center !important;
+        line-height: 1 !important;
+        position: static !important;
+        transform: none !important;
+        left: auto !important;
+        top: auto !important;
+
+        .weibo-header-logo,
+        img[component="brand/logo"] {
+            max-height: 26px !important;
+            max-width: 26px !important;
+            height: 26px !important;
+            width: 26px !important;
+            border-radius: 6px !important;
+            object-fit: cover !important;
+            position: static !important;
+            display: inline-block !important;
+            transform: none !important;
+            left: auto !important;
+            top: auto !important;
+            margin: 0 !important;
+            box-shadow: none !important;
+            transition: transform 0.2s ease;
+
+            &:hover {
+                transform: scale(1.08);
+            }
+        }
+    }
+}
+
+
+/* Tooltip thanh Sidebar luôn nằm căn giữa hoàn hảo, không bị ngắt dòng cụt */
+.tooltip {
+    .tooltip-inner {
+        max-width: 350px !important;
+        white-space: nowrap !important;
+        text-align: center !important;
+        padding: 6px 12px !important;
+    }
+}
+
+[component="post/footer"] {
+    border-bottom: none !important;
+    padding: 0 !important;
+}
+
+/* =========================================================
+   FACEBOOK STYLE MEDIA SKELETON LOADING
+   Hiệu ứng Loading (bóng mờ) cho hình ảnh / video khi đang tải
+   Phù hợp với Dark Theme
+   ========================================================= */
+@keyframes fbSkeletonShimmer {
+    0% { background-position: -200% 0; }
+    100% { background-position: 200% 0; }
+}
+
+.fb-skeleton-loading {
+    background: linear-gradient(90deg, 
+        rgba(var(--bs-body-color-rgb), 0.04) 25%, 
+        rgba(var(--bs-body-color-rgb), 0.08) 50%, 
+        rgba(var(--bs-body-color-rgb), 0.04) 75%
+    ) !important;
+    background-color: rgba(var(--bs-body-color-rgb), 0.05) !important; /* Phù hợp cả Light & Dark Theme */
+    background-size: 200% 100% !important;
+    animation: fbSkeletonShimmer 1.5s infinite linear !important;
+}
+
+/* =========================================================
+   FACEBOOK EMBED ASPECT RATIOS (HORIZONTAL & VERTICAL)
+   ========================================================= */
+.weibo-fb-embed {
+    width: 100%;
+    border-radius: 8px;
+    overflow: hidden;
+
+    iframe {
+        width: 100%;
+        display: block;
+        border: none;
+    }
+
+    &.fb-horizontal {
+        background: #bfffff;
+        max-width: 100%;
+        iframe:not([style*="height"]) {
+            aspect-ratio: 16 / 9;
+        }
+    }
+
+    &.fb-vertical {
+        iframe {
+            aspect-ratio: 9 / 16;
+            height: auto;
+        }
+    }
+}
+
+/* =========================================================
+   FLOAT MEDIA 1/2 (.weibo-media-float)
+   Áp dụng cho ảnh vuông tỉ lệ 1:1 và video Facebook Reels 9:16:
+   Media chiếm 1/2 bên trái, nội dung chữ hiển thị 1/2 bên cạnh
+   ========================================================= */
+.post-content,
+[component="post/content"] {
+    &::after {
+        content: "";
+        display: table;
+        clear: both;
+    }
+
+    p:empty {
+        display: none !important;
+    }
+
+    .weibo-media-float,
+    > .weibo-img-grid.grid-1.weibo-media-float,
+    > .weibo-fb-embed.fb-vertical,
+    > .weibo-fb-embed.weibo-media-float,
+    p.weibo-media-float {
+        float: left !important;
+        clear: left !important;
+        width: calc(50% - 10px) !important;
+        max-width: calc(50% - 10px) !important;
+        margin-top: 4px !important;
+        margin-right: 20px !important;
+        margin-bottom: 12px !important;
+        margin-left: 0 !important;
+        box-sizing: border-box !important;
+        border-radius: 8px !important;
+
+        &.weibo-img-grid.grid-1 {
+            display: block !important;
+
+            .grid-img-wrap {
+                width: 100% !important;
+                max-width: 100% !important;
+                margin: 0 !important;
+            }
+        }
+
+        img:not(.emoji):not(.avatar),
+        a:has(> img:not(.emoji):not(.avatar)) {
+            display: block !important;
+            width: 100% !important;
+            max-width: 100% !important;
+            height: auto !important;
+            margin: 0 !important;
+            border-radius: 8px !important;
+        }
+
+        &.weibo-fb-embed {
+            overflow: hidden !important;
+
+            iframe {
+                width: 100% !important;
+                aspect-ratio: 9 / 16 !important;
+                height: auto !important;
+                display: block !important;
+                border: none !important;
+                border-radius: 8px !important;
+            }
+        }
+
+        @media (max-width: 575.98px) {
+            float: none !important;
+            clear: none !important;
+            width: 100% !important;
+            max-width: 100% !important;
+            margin-left: 0 !important;
+            margin-right: 0 !important;
+
+            &.weibo-fb-embed.fb-vertical {
+                max-width: 320px !important;
+                margin-left: auto !important;
+                margin-right: auto !important;
+            }
+        }
+    }
+}
+
+/* =========================================================
+   3-COLUMN WEIBO/FEED LAYOUT (Exact Center Benchmark)
+   - Cột ở giữa (Body Content / Feed: 650px) nằm chính xác 100% tại tâm màn hình
+   - Cột bên trái (Sidebar left: Logo, tools, avatar, nav) cố định bên trái, auto width tự nhiên
+   - Cột bên phải (Categories Sidebar / Widgets: 320px) nằm bên phải của Feed
+   ========================================================= */
+html {
+    height: auto !important;
+    min-height: 100% !important;
+    overflow-x: clip !important;
+    overflow-y: auto !important;
+    max-width: 100vw !important;
+}
+
+body {
+    height: auto !important;
+    min-height: 100% !important;
+    overflow-x: clip !important;
+    overflow-y: visible !important;
+    max-width: 100vw !important;
+}
+
+.layout-container {
+    width: 100% !important;
+    max-width: 100% !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    position: relative !important;
+    overflow-x: clip !important;
+    overflow-y: visible !important;
+}
+
+#panel {
+    width: 100% !important;
+    min-width: 0 !important;
+    max-width: 100% !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    display: flex !important;
+    flex-direction: column !important;
+    align-items: center !important;
+}
+
+#content {
+    width: 100% !important;
+    max-width: 100% !important;
+    min-width: 0 !important;
+    margin: 0 auto !important;
+    padding-left: 0.5rem !important;
+    padding-right: 0.5rem !important;
+    display: flex !important;
+    flex-direction: column !important;
+    align-items: center !important;
+    box-sizing: border-box !important;
+}
+
+/* Khung Header Chuyên mục và Footer Widgets (Bài liên quan) căn giữa thẳng hàng với Feed (650px) */
+.category-header,
+[data-widget-area="header"],
+[data-widget-area="footer"] {
+    width: 100% !important;
+    max-width: 650px !important;
+    margin-left: auto !important;
+    margin-right: auto !important;
+    box-sizing: border-box !important;
+    min-width: 0 !important;
+}
+
+/* Đảm bảo khối Bài liên quan trong Footer chuẩn kích thước và đồng bộ padding với Body Content */
+[data-widget-area="footer"] {
+    > .px-4 {
+        padding-left: 0 !important;
+        padding-right: 0 !important;
+    }
+
+    > h3.px-4 {
+        padding-left: 20px !important;
+        padding-right: 20px !important;
+    }
+
+    .category {
+        width: 100% !important;
+        max-width: 650px !important;
+        margin: 0 auto !important;
+        padding: 0 !important;
+        box-sizing: border-box !important;
+        min-width: 0 !important;
+    }
+}
+
+@media (min-width: 992px) {
+    #content {
+        padding-left: 0 !important;
+        padding-right: 0 !important;
+    }
+
+    /* Sidebar trái: Nằm sát cạnh trái của Cột mốc Feed ở giữa */
+    .sidebar.sidebar-left {
+        position: fixed !important;
+        top: 0 !important;
+        left: auto !important;
+        right: calc(50vw + 335px) !important;
+        max-width: calc(50vw - 340px) !important;
+        height: 100vh !important;
+        z-index: 1020 !important;
+        width: auto !important;
+        min-width: unset !important;
+    }
+
+    @media (max-width: 1199.98px) {
+        .sidebar.sidebar-left {
+            right: auto !important;
+            left: 0 !important;
+            max-width: 240px !important;
+        }
+    }
+
+    /* Cột mốc CSS Grid: 3 Cột (minmax(0, 1fr) | min(650px, 100%) | minmax(0, 1fr)) đảm bảo Feed luôn nằm đúng TÂM 50vw màn hình */
+    .row.flex-fill {
+        display: grid !important;
+        grid-template-columns: minmax(0, 1fr) min(650px, 100%) minmax(0, 1fr) !important;
+        width: 100% !important;
+        max-width: 100% !important;
+        margin: 0 !important;
+        padding: 0 !important;
+        box-sizing: border-box !important;
+    }
+
+    [data-widget-area="header"],
+    [data-widget-area="footer"] {
+        width: 100% !important;
+        max-width: 650px !important;
+        padding: 0 10px !important;
+        margin-left: auto !important;
+        margin-right: auto !important;
+        box-sizing: border-box !important;
+    }
+
+    /* Cột 2 (CHÍNH GIỮA): Body Content / Feed - 650px */
+    .row.flex-fill > div:first-child,
+    .world,
+    .category,
+    .recent,
+    .unread,
+    .popular,
+    .topic,
+    .search,
+    .categories {
+        &.col-lg-8,
+        &.col-lg-9,
+        &.col-lg-12,
+        &.col-sm-12 {
+            grid-column: 2 !important;
+            width: 100% !important;
+            max-width: 650px !important;
+            padding: 0 10px !important;
+            margin: 0 auto !important;
+            box-sizing: border-box !important;
+            min-width: 0 !important;
+        }
+    }
+
+    .topic {
+        .posts-container,
+        .posts {
+            width: 100% !important;
+            max-width: 100% !important;
+            min-width: 0 !important;
+        }
+    }
+
+    /* Cột 3 (BÊN PHẢI): Categories Sidebar / Widgets - 320px với 2-Way Smart Scroll */
+    [data-widget-area="sidebar"].col-lg-4,
+    [data-widget-area="sidebar"].col-lg-3 {
+        grid-column: 3 !important;
+        width: 320px !important;
+        max-width: 100% !important;
+        margin-left: 20px !important;
+        padding: 0 10px !important;
+        position: sticky !important;
+        top: 20px;
+        align-self: start !important;
+        overflow: visible !important;
+        scrollbar-width: none !important;
+        -ms-overflow-style: none !important;
+        box-sizing: border-box !important;
+
+        &::-webkit-scrollbar {
+            display: none !important;
+            width: 0 !important;
+            height: 0 !important;
+        }
+    }
+
+    /* Cột Category bên phải: Cố định theo màn hình và luôn căn giữa trục dọc (đồng bộ với Sidebar trái) */
+    [data-widget-area="sidebar"].col-lg-4:not(.hidden):has(.categories-list),
+    [data-widget-area="sidebar"].col-lg-3:not(.hidden):has(.categories-list) {
+        position: fixed !important;
+        top: 0 !important;
+        left: calc(50% + 345px) !important;
+        width: 320px !important;
+        max-width: calc(50% - 350px) !important;
+        height: 100vh !important;
+        height: 100dvh !important;
+        margin-left: 0 !important;
+        padding: 0 10px !important;
+        display: flex !important;
+        flex-direction: column !important;
+        overflow-y: auto !important;
+        overflow-x: hidden !important;
+        overscroll-behavior: contain;
+        z-index: 100 !important;
+
+        > :first-child {
+            margin-top: auto !important;
+            padding-top: 20px !important;
+        }
+
+        > :last-child {
+            margin-bottom: auto !important;
+            padding-bottom: 20px !important;
+        }
+
+        .categories-list {
+            flex-shrink: 0 !important;
+        }
+    }
+
+    /* Khung soạn thảo / Chỉnh sửa bài viết (Composer / Edit Post Bottom Sheet) luôn Full Width 100% */
+    html.composing .composer,
+    .composer {
+        left: 0 !important;
+        right: 0 !important;
+        width: 100% !important;
+        max-width: 100% !important;
+        transform: none !important;
+        margin: 0 !important;
+        z-index: 1050 !important;
+
+        .composer-container {
+            width: 100% !important;
+            max-width: 100% !important;
+        }
+    }
+
+    /* =========================================================
+       TRANG COMPOSE STANDALONE (/compose): Thu nho dung bang Body Content 650px
+       (ke thua tu rule full-width o tren, danh cho body.page-compose
+       vi composer o day la position: static, khong phai bottom-sheet)
+       ========================================================= */
+    body.page-compose .composer,
+    html body.page-compose .composer {
+        left: auto !important;
+        right: auto !important;
+        width: 100% !important;
+        max-width: 650px !important;
+        margin: 0 auto !important;
+        z-index: auto !important;
+        box-sizing: border-box !important;
+
+        .composer-container {
+            width: 100% !important;
+            max-width: 650px !important;
+        }
+    }
+
+    /* =========================================================
+       FIX PAGE-COMPOSE: textarea qua thap + toolbar tran scroll ngang
+       - Vung soan noi dung cao toi thieu 400px (ngang tam bottom-sheet goc)
+       - Thanh cong cu cho phep wrap xuong dong thay vi overflow-x
+       ========================================================= */
+    body.page-compose .composer {
+        min-height: 480px !important;
+    }
+
+    body.page-compose .write-preview-container {
+        min-height: 420px !important;
+    }
+
+    body.page-compose textarea.write {
+        min-height: 400px !important;
+        height: 100% !important;
+        resize: vertical !important;
+        box-sizing: border-box !important;
+    }
+
+    body.page-compose .preview-container .preview {
+        min-height: 400px !important;
+    }
+
+    body.page-compose .formatting-bar {
+        flex-wrap: wrap !important;
+    }
+
+    body.page-compose .formatting-bar .formatting-group {
+        flex-wrap: wrap !important;
+        overflow: visible !important;
+        overflow-x: visible !important;
+        white-space: normal !important;
+    }
+}
+
+@media (max-width: 991.98px) {
+    .row.flex-fill {
+        display: flex !important;
+        flex-direction: column !important;
+        width: 100% !important;
+        max-width: 100% !important;
+        margin: 0 !important;
+        padding: 0 !important;
+    }
+
+    .row.flex-fill > div,
+    .world,
+    .category,
+    .recent,
+    .unread,
+    .popular,
+    .topic,
+    .search,
+    .categories {
+        width: 100% !important;
+        max-width: 100% !important;
+        padding: 0 !important;
+        margin: 0 !important;
+        min-width: 0 !important;
+    }
+
+    [data-widget-area="sidebar"] {
+        width: 100% !important;
+        max-width: 100% !important;
+        margin-left: 0 !important;
+        margin-top: 1.5rem !important;
+    }
+}
+
+/* =========================================================
+   ĐIỀU CHỈNH FONT SIZE TIÊU ĐỀ TRANG CHỦ
+   ========================================================= */
+/* Tên chuyên mục (Categories) */
+[component="categories/category"] h2.title {
+    font-size: 1.15rem !important;
+}
+
+/* Tên người đăng bài (Recent topics) */
+[component="category/topic"] h5 {
+    font-size: 1.05rem !important;
+}
+
+/* =========================================================
+   ĐIỀU CHỈNH FONT SIZE HEADING TRONG NỘI DUNG BÀI VIẾT
+   Giảm kích thước các thẻ h1 -> h6 do người dùng tạo từ Markdown
+   ========================================================= */
+.post-content,
+[component="post/content"] {
+    h1 { font-size: 1.5rem !important; margin-top: 1.5rem; margin-bottom: 1rem; font-weight: 600; }
+    h2 { font-size: 1.35rem !important; margin-top: 1.25rem; margin-bottom: 0.875rem; font-weight: 600; }
+    h3 { font-size: 1.2rem !important; margin-top: 1rem; margin-bottom: 0.75rem; font-weight: 600; }
+    h4 { font-size: 1.1rem !important; margin-top: 1rem; margin-bottom: 0.5rem; font-weight: 600; }
+    h5 { font-size: 1.05rem !important; margin-top: 1rem; margin-bottom: 0.5rem; font-weight: 600; }
+    h6 { font-size: 1rem !important; margin-top: 1rem; margin-bottom: 0.5rem; font-weight: 600; }
+}
+/* =========================================================
+/* =========================================================
+   ĐIỀU CHỈNH BOTTOM BAR TRÊN MOBILE CHO DARK MODE
+   ========================================================= */
+.weibo-topic .post-container {
+    background-color: transparent !important;
+    border-radius: 8px;
+}
+.bottombar-nav.bg-light {
+    background-color: var(--bs-body-bg) !important;
+    border: none !important;
+    border-top: none !important;
+    border-bottom: none !important;
+}
+.bottombar-nav.text-dark {
+    color: var(--bs-body-color) !important;
+    
+    a, i, span {
+        color: var(--bs-body-color) !important;
+    }
+}
+
+/* =========================================================
+   BỎ BORDER & PADDING CHO THANH CÔNG CỤ CATEGORY
+   ========================================================= */
+.topic-list-header,
+.topic-list-header > div {
+    border: none !important;
+    padding: 0 !important;
+    background: transparent !important;
+    box-shadow: none !important;
+}
+
+/* =========================================================
+   WEIBO SEARCH PAGE STYLES
+   ========================================================= */
+.search {
+    .weibo-search-form {
+        background: transparent !important;
+        border: none !important;
+        box-shadow: none !important;
+        padding: 0 !important;
+
+        .input-group-text {
+            border-color: rgba(var(--bs-body-color-rgb), 0.15) !important;
+            background: transparent !important;
+        }
+
+        #search-input {
+            border-color: rgba(var(--bs-body-color-rgb), 0.15) !important;
+            background-color: transparent !important;
+            color: var(--bs-body-color);
+            &:focus {
+                border-color: var(--bs-primary) !important;
+                box-shadow: none;
+            }
+        }
+
+        .form-select {
+            border-color: rgba(var(--bs-body-color-rgb), 0.15) !important;
+            background-color: transparent !important;
+            color: var(--bs-body-color);
+        }
+    }
+
+    [component="search/filters"] {
+        .btn-light,
+        .btn.border {
+            background-color: var(--bs-body-bg) !important;
+            border-color: rgba(var(--bs-body-color-rgb), 0.15) !important;
+            color: var(--bs-body-color) !important;
+        }
+    }
+
+    .search-results {
+        .posts-list-item,
+        .topic-row {
+            background-color: transparent;
+            border-radius: 8px;
+        }
+    }
+}
+
+/* =========================================================
+   FIX CHAT PAGE & MESSAGE BODY LAYOUT
+   Khắc phục lỗi vỡ layout trên trang Chat (/user/:user/chats/:room)
+   - Layout full height 100% không bị tràn
+   - Sidebar trái cố định bên trái tự nhiên, không bay vào giữa màn hình
+   - Ẩn tabs "Thế giới / Những người bạn" trên trang chat
+   - Tối ưu hóa kích thước hình ảnh, code, pre, bảng biểu và text trong tin nhắn
+   ========================================================= */
+html:has(body.page-user-chats),
+html:has(body.template-chats),
+html:has(body.page-chats),
+html:has(body[class*="page-user-chats"]),
+html:has(body[class*="page-user-"][class*="-chats"]) {
+    height: 100vh !important;
+    height: 100dvh !important;
+    overflow: hidden !important;
+}
+
+body.page-user-chats,
+body.template-chats,
+body.page-chats,
+body[class*="page-user-chats"],
+body[class*="page-user-"][class*="-chats"] {
+    height: 100vh !important;
+    height: 100dvh !important;
+    overflow: hidden !important;
+
+    .layout-container {
+        display: flex !important;
+        flex-direction: row !important;
+        height: 100% !important;
+        height: 100dvh !important;
+        width: 100% !important;
+        max-width: 100% !important;
+        overflow: hidden !important;
+        padding: 0 !important;
+        margin: 0 !important;
+    }
+
+    .sidebar.sidebar-left {
+        position: relative !important;
+        top: auto !important;
+        left: auto !important;
+        right: auto !important;
+        height: 100% !important;
+        height: 100dvh !important;
+        flex-shrink: 0 !important;
+        z-index: 1000 !important;
+        width: auto !important;
+        min-width: unset !important;
+        max-width: unset !important;
+    }
+
+    #panel {
+        display: flex !important;
+        flex-direction: column !important;
+        align-items: stretch !important;
+        flex-grow: 1 !important;
+        width: 0 !important;
+        min-width: 0 !important;
+        height: 100% !important;
+        height: 100dvh !important;
+        max-height: 100dvh !important;
+        overflow: hidden !important;
+        padding: 0 !important;
+        margin: 0 !important;
+    }
+
+    .weibo-top-tabs {
+        display: none !important;
+    }
+
+    #content {
+        display: flex !important;
+        flex-direction: column !important;
+        align-items: stretch !important;
+        flex-grow: 1 !important;
+        width: 100% !important;
+        max-width: 100% !important;
+        min-width: 0 !important;
+        height: 100% !important;
+        max-height: 100% !important;
+        overflow: hidden !important;
+        padding: 0 1rem !important;
+        margin: 0 !important;
+        gap: 0 !important;
+    }
+
+    .row.flex-fill,
+    .row.h-100 {
+        display: flex !important;
+        grid-template-columns: none !important;
+        width: 100% !important;
+        max-width: 100% !important;
+        min-width: 0 !important;
+        min-height: 0 !important;
+        margin: 0 !important;
+        flex-grow: 1 !important;
+        height: 100% !important;
+    }
+
+    .chats-full {
+        width: 100% !important;
+        max-width: 100% !important;
+        min-width: 0 !important;
+        min-height: 0 !important;
+        height: 100% !important;
+        overflow: hidden !important;
+    }
+
+    [component="chat/nav-wrapper"] {
+        min-width: 260px;
+        max-width: 300px;
+        width: 300px;
+        flex-shrink: 0 !important;
+    }
+
+    [component="chat/main-wrapper"] {
+        flex-grow: 1 !important;
+        min-width: 0 !important;
+        max-width: 100% !important;
+        min-height: 0 !important;
+        height: 100% !important;
+        overflow: hidden !important;
+    }
+
+    [component="chat/message/window"] {
+        min-width: 0 !important;
+        min-height: 0 !important;
+        height: 100% !important;
+        overflow: hidden !important;
+    }
+
+    [component="chat/messages"],
+    .expanded-chat {
+        min-width: 0 !important;
+        min-height: 0 !important;
+        overflow: hidden !important;
+    }
+
+    .chat-content {
+        min-width: 0 !important;
+        overflow-x: hidden !important;
+        overflow-y: auto !important;
+    }
+
+    .chat-message {
+        min-width: 0 !important;
+        max-width: 100% !important;
+    }
+
+    .message-body-wrapper {
+        min-width: 0 !important;
+        max-width: 100% !important;
+    }
+}
+
+/* Chat message content styling & overflow safety */
+[component="chat/message/body"],
+.message-body {
+    min-width: 0 !important;
+    max-width: 100% !important;
+    word-break: break-word !important;
+    overflow-wrap: anywhere !important;
+
+    img, .img-fluid, .img-markdown {
+        max-width: 100% !important;
+        max-height: 450px !important;
+        height: auto !important;
+        width: auto !important;
+        object-fit: contain !important;
+        border-radius: 8px !important;
+        border: none !important;
+        padding: 0 !important;
+        background: transparent !important;
+        background-color: transparent !important;
+        box-shadow: none !important;
+        display: block !important;
+        margin: 0.5rem 0;
+    }
+
+    p {
+        max-width: 100% !important;
+        margin-bottom: 0.5rem;
+        &:last-child {
+            margin-bottom: 0;
+        }
+    }
+
+    pre, code {
+        max-width: 100% !important;
+        white-space: pre-wrap !important;
+        word-break: break-all !important;
+        overflow-x: auto !important;
+    }
+
+    iframe, video, embed, object {
+        max-width: 100% !important;
+        border-radius: 6px;
+    }
+
+    table {
+        max-width: 100% !important;
+        display: block;
+        overflow-x: auto;
+    }
+
+    a {
+        word-break: break-all !important;
+        overflow-wrap: anywhere !important;
+    }
+}
+
+/* =========================================================
+   AUTH PAGES (LOGIN / REGISTER / REGISTER-COMPLETE / RESET) - Minimal Borderless & Exact Center
+   ========================================================= */
+body.page-login,
+body.page-register,
+body.page-register-complete,
+body.page-registerComplete,
+body.page-reset,
+body.page-reset-code,
+body.template-login,
+body.template-register,
+body.template-registerComplete,
+body.template-reset,
+body.template-reset_code {
+    #panel {
+        width: 100% !important;
+        max-width: 100% !important;
+        margin: 0 !important;
+        padding: 0 !important;
+        display: flex !important;
+        align-items: center !important;
+        justify-content: center !important;
+    }
+
+    #content {
+        width: 100% !important;
+        max-width: 100% !important;
+        margin: 0 auto !important;
+        display: flex !important;
+        flex-direction: column !important;
+        align-items: center !important;
+        justify-content: center !important;
+        min-height: calc(100vh - 120px) !important;
+    }
+
+    .auth-wrapper {
+        width: 100% !important;
+        max-width: 100% !important;
+        display: flex !important;
+        justify-content: center !important;
+        align-items: center !important;
+        margin: 0 auto !important;
+        padding: 2rem 1rem !important;
+    }
+
+    .auth-card-box {
+        width: 100% !important;
+        max-width: 650px !important;
+        margin: 0 auto !important;
+    }
+
+    .login-block,
+    .register-block,
+    .register-complete-block,
+    .reset-block {
+        width: 100% !important;
+        background-color: var(--bs-body-bg);
+        border: none !important;
+        box-shadow: none !important;
+        border-radius: 6px !important;
+
+        .card {
+            border: none !important;
+            background: transparent !important;
+            box-shadow: none !important;
+            padding: 0 !important;
+        }
+
+        .card-body {
+            padding: 0 !important;
+            background: transparent !important;
+        }
+
+        .form-control, input.form-control, select.form-control, select.form-select {
+            height: 42px !important;
+            min-height: 42px !important;
+            font-size: 0.95rem !important;
+            border-radius: 4px !important;
+            padding: 0.5rem 0.85rem !important;
+            background-color: rgba(var(--bs-body-color-rgb, 255, 255, 255), 0.08) !important;
+            border: 1px solid rgba(var(--bs-body-color-rgb, 255, 255, 255), 0.12) !important;
+            box-shadow: none !important;
+            color: var(--bs-body-color, #fff) !important;
+
+            &::placeholder {
+                color: rgba(var(--bs-body-color-rgb, 255, 255, 255), 0.5) !important;
+                opacity: 1 !important;
+            }
+
+            &:focus {
+                background-color: rgba(var(--bs-body-color-rgb, 255, 255, 255), 0.12) !important;
+                border-color: var(--bs-primary) !important;
+                outline: none !important;
+                box-shadow: 0 0 0 0.15rem rgba(var(--bs-primary-rgb, 55, 90, 127), 0.25) !important;
+                color: var(--bs-body-color, #fff) !important;
+            }
+
+            &:-webkit-autofill,
+            &:-webkit-autofill:hover, 
+            &:-webkit-autofill:focus {
+                -webkit-text-fill-color: var(--bs-body-color, #fff) !important;
+                -webkit-box-shadow: 0 0 0px 1000px rgba(45, 45, 45, 1) inset !important;
+                transition: background-color 5000s ease-in-out 0s;
+            }
+        }
+
+        .btn-primary {
+            height: 42px !important;
+            min-height: 42px !important;
+            font-size: 0.95rem !important;
+            display: flex !important;
+            align-items: center !important;
+            justify-content: center !important;
+            border-radius: 4px !important;
+            padding: 0.5rem 0.85rem !important;
+            border: none !important;
+        }
+
+        .hide, .hidden {
+            display: none !important;
+        }
+    }
+}
+
+body.page-register-complete,
+body.page-registerComplete,
+body.template-registerComplete {
+    .auth-card-box {
+        width: 100% !important;
+        max-width: 650px !important;
+    }
+
+    .register-complete-block {
+        width: 100% !important;
+        max-width: 650px !important;
+    }
+}
+
+
+
+
+/* =====================================================================
+   TRANG ACCOUNT / PROFILE (trang cá nhân user): chặn Body Content ve 650px
+   Trang nay render tu theme cha (harmony) qua account/profile.tpl voi
+   wrapper .account.w-100.mx-auto (full-width) nen truoc do khong bi phu
+   ===================================================================== */
+body.page-user,
+body[class*="template-account"] {
+    /* Khung tong cua trang profile: 650px, can giua */
+    .account {
+        /* Neo position de cover absolute khong chay ra body full man hinh */
+        position: relative !important;
+        width: 100% !important;
+        max-width: 650px !important;
+        /* Reset margin-top 200/300px cua harmony: cover gio neo vao .account
+           nen chua cho cover bang padding-top thay vi margin-top */
+        margin: 0 auto !important;
+        padding-top: 200px !important;
+        box-sizing: border-box !important;
+    }
+
+    /* Man hinh md tro len: cover cao 300px nhu mac dinh NodeBB core */
+    @media (min-width: 768px) {
+        .account {
+            padding-top: 300px !important;
+        }
+    }
+
+    /* Noi dung ben trong khong duoc tran vuot khung 650px */
+    .account .account-content {
+        width: 100% !important;
+        max-width: 100% !important;
+        min-width: 0 !important;
+        overflow-x: hidden !important;
+        box-sizing: border-box !important;
+    }
+
+    /* Bootstrap .container ben trong profile khong tu mo rong */
+    .account .account-stats.container,
+    .account .container {
+        width: 100% !important;
+        max-width: 100% !important;
+        margin-left: 0 !important;
+        margin-right: 0 !important;
+        padding-left: 0 !important;
+        padding-right: 0 !important;
+        box-sizing: border-box !important;
+    }
+
+    /* Anh, iframe, bang, khoi code khong duoc keo gian layout */
+    .account img,
+    .account iframe,
+    .account table,
+    .account pre {
+        max-width: 100% !important;
+    }
+
+    /* Cover anh bia phai nam trong khung 650px, khong full man hinh */
+    .account .cover {
+        /* Neo cover vao dinh khung .account thay vi --panel-offset cua core */
+        top: 0 !important;
+        width: 100% !important;
+        max-width: 650px !important;
+        left: 0 !important;
+        right: 0 !important;
+        margin-left: auto !important;
+        margin-right: auto !important;
+        box-sizing: border-box !important;
+        /* Bo 4 goc deu, vua phai kieu card, khong dung radius "qua trung" cua avatar */
+        border-radius: 12px !important;
+        overflow: hidden !important;
+    }
+
+    /* Dong bo co chu va do dam cua tat ca nut trong sidebar dieu huong tai khoan */
+    .border-end-md .btn-ghost {
+        font-size: 0.875rem !important;
+        font-weight: 600 !important;
+    }
+
+    /* Bat buoc cac the thong so tai khoan va form cai dat/chinh sua chi hien thi 1 cot */
+    .account .account-stats .row > *,
+    .account .account-content .row > [class*="col-sm-"],
+    .account .account-content .row > [class*="col-md-"],
+    .account .account-content .row > [class*="col-xl-"] {
+        width: 100% !important;
+        flex: 0 0 100% !important;
+        max-width: 100% !important;
+    }
+}
+
+/* =====================================================================
+   TRANG GROUPS (chi tiet nhom, danh sach nhom, thanh vien nhom):
+   Dong bo chuan khung 650px can giua cua theme Weibo (giong Account/Profile),
+   tranh vo layout full-width va khong bi Sidebar trai de ngang noi dung
+   ===================================================================== */
+body.page-groups,
+body[class*="template-groups"] {
+    .groups.details,
+    .groups.list,
+    .users {
+        width: 100% !important;
+        max-width: 650px !important;
+        margin: 0 auto !important;
+        box-sizing: border-box !important;
+    }
+
+    .groups.details {
+        position: relative !important;
+        padding-top: 200px !important;
+
+        @media (min-width: 768px) {
+            padding-top: 300px !important;
+        }
+
+        .cover {
+            top: 0 !important;
+            left: 0 !important;
+            right: 0 !important;
+            width: 100% !important;
+            max-width: 650px !important;
+            margin-left: auto !important;
+            margin-right: auto !important;
+            box-sizing: border-box !important;
+            border-radius: 12px !important;
+            overflow: hidden !important;
+
+            > .container {
+                width: 100% !important;
+                max-width: 100% !important;
+                margin: 0 !important;
+                padding: 0 !important;
+            }
+        }
+
+        [data-widget-area="left"]:empty,
+        [data-widget-area="right"]:empty {
+            display: none !important;
+        }
+
+        .tab-content {
+            width: 100% !important;
+            max-width: 100% !important;
+            min-width: 0 !important;
+            overflow-x: hidden !important;
+            box-sizing: border-box !important;
+        }
+
+        > .d-flex > .flex-grow-1.ps-lg-5 {
+            @media (min-width: 768px) {
+                padding-left: 1.25rem !important;
+            }
+        }
+
+        .border-end-md {
+            border-color: rgba(var(--bs-body-color-rgb), 0.1) !important;
+
+            .btn-ghost {
+                font-size: 0.875rem !important;
+                font-weight: 600 !important;
+            }
+        }
+
+        .border-bottom {
+            border-color: rgba(var(--bs-body-color-rgb), 0.1) !important;
+        }
+
+        /* Đưa cụm nút Rời bỏ nhóm và Sửa xuống dòng dưới tiêu đề + mô tả */
+        > .border-bottom {
+            flex-direction: column !important;
+        }
+
+        > .border-bottom .badge.text-bg-light {
+            background-color: rgba(var(--bs-body-color-rgb), 0.1) !important;
+            color: var(--bs-body-color) !important;
+            border-color: rgba(var(--bs-body-color-rgb), 0.15) !important;
+        }
+
+        > .border-bottom .btn-light,
+        .owner-controls .btn-light {
+            background-color: rgba(var(--bs-body-color-rgb), 0.08) !important;
+            color: var(--bs-body-color) !important;
+            border-color: rgba(var(--bs-body-color-rgb), 0.15) !important;
+
+            &:hover {
+                background-color: rgba(var(--bs-body-color-rgb), 0.16) !important;
+            }
+        }
+
+        [component="post/content"] {
+            font-size: 1.1rem !important;
+            line-height: 1.5 !important;
+            padding-left: 0 !important;
+            padding-right: 0 !important;
+
+            img:not(.emoji):not(.avatar):not(.weibo-media-float),
+            p:has(> img:only-child:not(.emoji):not(.avatar)):not(.weibo-media-float),
+            a:has(> img:not(.emoji):not(.avatar)):not(.weibo-media-float),
+            > .weibo-img-grid.grid-1:not(.weibo-media-float),
+            > .ratio:not(.weibo-media-float),
+            > .video-container:not(.weibo-media-float):not(.weibo-video-floating),
+            > .iframe-container:not(.weibo-media-float):not(.weibo-video-floating),
+            > iframe:not(.weibo-media-float):not(.weibo-video-floating),
+            > video:not(.weibo-media-float):not(.weibo-video-floating),
+            > .weibo-yt-embed:not(.weibo-media-float):not(.weibo-video-floating),
+            > .weibo-fb-embed:not(.fb-vertical):not(.weibo-media-float):not(.weibo-video-floating) {
+                margin-left: 0 !important;
+                margin-right: 0 !important;
+                width: 100% !important;
+                max-width: 100% !important;
+            }
+        }
+
+        img:not(.emoji):not(.avatar) {
+            max-width: 100% !important;
+            height: auto !important;
+            border-radius: 8px !important;
+        }
+
+        iframe,
+        video,
+        table,
+        pre {
+            max-width: 100% !important;
+        }
+
+        #groups-admin .row > [class*="col-"] {
+            width: 100% !important;
+            flex: 0 0 100% !important;
+            max-width: 100% !important;
+        }
+    }
+
+    .groups.list {
+        #groups-list > [component="groups/summary"] {
+            @media (min-width: 576px) {
+                width: 50% !important;
+                flex: 0 0 50% !important;
+                max-width: 50% !important;
+            }
+        }
+    }
+}
+
+
+
+/* =========================================================
+   FAB "Chu de moi" - nut tron noi giua day man hinh
+   ========================================================= */
+#new_topic {
+	position: fixed;
+	bottom: 1.25rem;
+	left: 50%;
+	transform: translateX(-50%);
+	z-index: 1030; // duoi composer (1055) de khung soan bai luon de len FAB
+
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	width: 3.5rem;
+	height: 3.5rem;
+	padding: 0;
+	margin: 0;
+
+	font-size: 0; // an chu "Chu De Moi", giu text trong DOM cho screen reader
+	line-height: 1;
+	white-space: nowrap;
+	overflow: hidden;
+
+	border-radius: 50%;
+	box-shadow: 0 4px 12px rgba(0, 0, 0, 0.35);
+
+	transition: transform 0.15s ease, opacity 0.15s ease, box-shadow 0.15s ease;
+
+	&::before {
+		content: "\f067"; // fa-plus
+		font-family: "Font Awesome 7 Free";
+		font-weight: 900;
+		font-size: 1.25rem;
+		line-height: 1;
+	}
+
+	&:hover,
+	&:focus {
+		transform: translateX(-50%) scale(1.06);
+		box-shadow: 0 6px 16px rgba(0, 0, 0, 0.4);
+	}
+
+	&:active {
+		transform: translateX(-50%) scale(0.96);
+	}
+}
+
+// An FAB khi dang mo khung soan bai
+html.composing #new_topic {
+	opacity: 0;
+	pointer-events: none;
+}
+
+// Mobile: ne bottombar (fixed-bottom d-lg-none)
+@media (max-width: 991.98px) {
+	#new_topic {
+		bottom: 4.75rem;
+	}
+}
+
+// Dem day trang cho view co FAB, tranh che noi dung cuoi
+#content:has(#new_topic) {
+	padding-bottom: 6rem;
+}
+
+@media (max-width: 991.98px) {
+	#content:has(#new_topic) {
+		padding-bottom: 10rem;
+	}
+}
+
+/* =========================================================
+   SIMPLELIGHTBOX POLISH CHO ẢNH BÀI VIẾT
+   ========================================================= */
+[component="post/content"] img:not(.emoji):not(.avatar):not([alt="😎"]),
+.topic-main-thumbnail img:not(.emoji):not(.avatar) {
+	cursor: zoom-in;
+}
+
+.slbOverlay {
+	background-color: #000 !important;
+	opacity: 0.85 !important;
+	z-index: 2000 !important;
+}
+
+.slbWrapOuter {
+	z-index: 2010 !important;
+}
+
+.slbContentOuter {
+	z-index: 2020 !important;
+}
+
+.slbImageWrap::after {
+	background-color: transparent !important;
+	box-shadow: none !important;
+}
+
+.slbImage {
+	border-radius: 8px;
+}
+
+.slbCloseBtn,
+.slbArrow {
+	z-index: 2030 !important;
+	opacity: 0.85;
+
+	&:hover {
+		opacity: 1 !important;
+	}
+}
+
+/* =========================================================
+   STICKY FLOATING MINI VIDEO PLAYER (GÓC DƯỚI KHI SCROLL)
+   ========================================================= */
+.post-content .weibo-video-placeholder:not(.weibo-media-float),
+[component="post/content"] .weibo-video-placeholder:not(.weibo-media-float) {
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	margin-left: -20px;
+	margin-right: -20px;
+	width: calc(100% + 40px);
+	max-width: calc(100% + 40px);
+	border-radius: 8px;
+	background: rgba(var(--bs-body-color-rgb), 0.04);
+	border: 1px dashed rgba(var(--bs-body-color-rgb), 0.14);
+	color: rgba(var(--bs-body-color-rgb), 0.55);
+	font-size: 0.85rem;
+	box-sizing: border-box;
+}
+
+.post-content .weibo-video-placeholder.weibo-media-float,
+[component="post/content"] .weibo-video-placeholder.weibo-media-float {
+	display: flex !important;
+	align-items: center;
+	justify-content: center;
+	text-align: center;
+	padding: 12px;
+	background: rgba(var(--bs-body-color-rgb), 0.04);
+	border: 1px dashed rgba(var(--bs-body-color-rgb), 0.14);
+	color: rgba(var(--bs-body-color-rgb), 0.55);
+	font-size: 0.8rem;
+}
+
+body.page-groups .groups.details [component="post/content"] .weibo-video-placeholder:not(.weibo-media-float),
+body[class*="template-groups"] .groups.details [component="post/content"] .weibo-video-placeholder:not(.weibo-media-float) {
+	margin-left: 0;
+	margin-right: 0;
+	width: 100%;
+	max-width: 100%;
+}
+
+.weibo-video-floating,
+.post-content .weibo-video-floating,
+.post-content > .weibo-video-floating,
+.post-content > .weibo-fb-embed.weibo-video-floating,
+.post-content > .weibo-fb-embed.fb-vertical.weibo-video-floating,
+.post-content > .weibo-yt-embed.weibo-video-floating,
+[component="post/content"] .weibo-video-floating,
+[component="post/content"] > .weibo-video-floating,
+[component="post/content"] > .weibo-fb-embed.weibo-video-floating,
+[component="post/content"] > .weibo-fb-embed.fb-vertical.weibo-video-floating,
+[component="post/content"] > .weibo-yt-embed.weibo-video-floating,
+body.page-groups .groups.details [component="post/content"] .weibo-video-floating,
+body.page-groups .groups.details [component="post/content"] > .weibo-fb-embed.weibo-video-floating,
+body.page-groups .groups.details [component="post/content"] > .weibo-yt-embed.weibo-video-floating,
+body[class*="template-groups"] .groups.details [component="post/content"] .weibo-video-floating,
+body[class*="template-groups"] .groups.details [component="post/content"] > .weibo-fb-embed.weibo-video-floating,
+body[class*="template-groups"] .groups.details [component="post/content"] > .weibo-yt-embed.weibo-video-floating {
+	position: fixed !important;
+	right: 20px !important;
+	bottom: 20px !important;
+	left: auto !important;
+	top: auto !important;
+	float: none !important;
+	clear: none !important;
+	width: 360px !important;
+	max-width: calc(100vw - 32px) !important;
+	margin: 0 !important;
+	z-index: 1045 !important;
+	border-radius: 10px !important;
+	overflow: hidden !important;
+	background: #000 !important;
+	box-shadow: 0 12px 32px rgba(0, 0, 0, 0.65), 0 0 0 1px rgba(255, 255, 255, 0.14) !important;
+
+	&.fb-vertical {
+		width: 210px !important;
+		max-width: 55vw !important;
+
+		iframe {
+			width: 100% !important;
+			height: auto !important;
+			aspect-ratio: 9 / 16 !important;
+			display: block !important;
+		}
+	}
+
+	&.weibo-fb-embed.fb-horizontal {
+		height: auto !important;
+		aspect-ratio: auto !important;
+
+		iframe {
+			width: 100% !important;
+			height: auto !important;
+			aspect-ratio: 16 / 9 !important;
+			display: block !important;
+			border-radius: 10px !important;
+		}
+	}
+
+	&.weibo-yt-embed {
+		height: auto !important;
+
+		iframe {
+			border-radius: 10px !important;
+		}
+	}
+
+	@media (max-width: 767.98px) {
+		right: 12px !important;
+		bottom: 68px !important;
+		width: 240px !important;
+
+		&.fb-vertical {
+			width: 150px !important;
+		}
+	}
+}
+
+.weibo-pip-controls {
+	position: fixed;
+	z-index: 1046;
+	display: none;
+	align-items: center;
+	gap: 6px;
+
+	&.is-visible {
+		display: flex;
+	}
+
+	.weibo-pip-btn {
+		appearance: none;
+		border: 1px solid rgba(255, 255, 255, 0.18);
+		background: rgba(20, 20, 22, 0.92);
+		color: #fff;
+		border-radius: 999px;
+		font-size: 0.75rem;
+		line-height: 1;
+		padding: 6px 10px;
+		cursor: pointer;
+		display: inline-flex;
+		align-items: center;
+		gap: 5px;
+		box-shadow: 0 4px 12px rgba(0, 0, 0, 0.45);
+		transition: background-color 0.15s ease, opacity 0.15s ease;
+
+		&:hover {
+			background: rgba(45, 45, 50, 0.98);
+		}
+	}
+
+	.weibo-pip-close {
+		padding: 6px 8px;
+	}
+}

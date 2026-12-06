@@ -1,0 +1,60 @@
+SHARP: OK {
+  aom: '3.15.1',
+  archive: '3.8.9',
+  cairo: '1.18.6',
+  cgif: '0.5.4',
+  exif: '0.6.26',
+  expat: '2.8.5',
+  ffi: '3.8.0',
+  fontconfig: '2.18.3',
+  freetype: '2.14.3',
+  fribidi: '1.0.17',
+  glib: '2.90.0',
+  harfbuzz: '14.5.0',
+  heif: '1.23.5',
+  highway: '1.4.0',
+  imagequant: '2.4.1',
+  lcms: '2.19.1',
+  mozjpeg: '0826579',
+  pango: '1.58.2',
+  pixman: '0.46.4',
+  png: '1.6.58',
+  'proxy-libintl': '0.5',
+  rsvg: '2.63.2',
+  tiff: '4.7.2',
+  uhdr: '2.0.2',
+  vips: '8.18.7',
+  webp: '1.6.0',
+  xml2: '2.15.4',
+  'zlib-ng': '2.3.3',
+  sharp: '0.35.5'
+}
+FFMPEG: MISSING
+public/uploads exists: true
+build/public/uploads exists: false
+
+=== VIDEO TOPIC STATS === {
+  totalVideo: 63,
+  videoOnlyNoImg: 53,
+  yt: 18,
+  fb: 34,
+  mp4: 1,
+  otherIframe: 0
+}
+Video-only topics (first 15):
+  {"tid":110,"type":"fb","url":"https://www.facebook.com/watch/?v=1172350726581385](https://www.facebook.com/watch/?v=1172350726581385","title":"Nguyên lý hoạt động của Dolly Zoom"}
+  {"tid":138,"type":"yt","url":"L14H4LyyoKs","title":"Google Maps được tích hợp AI Gemini như một 'Phụ l"}
+  {"tid":145,"type":"fb","url":"https://www.facebook.com/watch/?v=1406808527117983","title":"\"Điều khiển\" Keanu Reeves trong John Wick game chứ"}
+  {"tid":146,"type":"yt","url":"sDpkV_iEnck","title":"AI định hình lại thị trường An Ninh Mạng toàn cầu "}
+  {"tid":154,"type":"yt","url":"GmNct7GbSto","title":"Anh em lấy note ra ghi lại nhé \"Supergirl bom tấn "}
+  {"tid":155,"type":"yt","url":"JIa3MCejaCw","title":"Mình rất thích em RedMagic 11 Air này nhé"}
+  {"tid":156,"type":"yt","url":"FKSdXH89jbo","title":"Jason Statham trở lại cực gắt trong siêu phẩm Muti"}
+  {"tid":159,"type":"fb","url":"https://www.facebook.com/watch/?v=962486096339680","title":"Đem nghệ thuật vào trong nghệ thuật"}
+  {"tid":16,"type":"yt","url":"iT7ejip4uUw","title":"Kết quả bóc background bằng Runaway. Khá mĩ"}
+  {"tid":160,"type":"fb","url":"https://www.facebook.com/watch/?v=842264184853605","title":"Quả video này làm bằng Capcut, AI clone ..."}
+  {"tid":162,"type":"yt","url":"KD18ddeFuyM","title":"Paramount rất ít khi ra phim, nhưng ra ..."}
+  {"tid":164,"type":"fb","url":"https://www.facebook.com/watch/?v=762431573520744","title":"Chia sẻ trạng thái mới"}
+  {"tid":167,"type":"fb","url":"https://www.facebook.com/watch/?v=955828974045035","title":"Teaser đầu tiên của Hộ Linh Tráng Sĩ chí..."}
+  {"tid":171,"type":"yt","url":"t_LBECIQQqs","title":"Mình vừa đọc xong thông tin về việc Clau..."}
+  {"tid":173,"type":"yt","url":"ZKlWRmUss_A","title":"Một bộ phim đang khá hot mấy ngày nay đâ..."}
+Total video-only needing OG thumb: 53

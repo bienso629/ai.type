@@ -83,6 +83,7 @@ export class WriteYoutubeArticleDialogComponent implements OnInit {
     transcriptLang: string = '';
     transcriptSource: string = '';
     frames: YoutubeVideoFrame[] = [];
+    removedFrames: YoutubeVideoFrame[] = [];
     frameSource: string = '';
     audioBase64: string = '';
     audioMimeType: string = '';
@@ -407,6 +408,122 @@ export class WriteYoutubeArticleDialogComponent implements OnInit {
         this._extractPromise = this.loadVideoContext(true);
     }
 
+    private _persistFramesToCache(): void {
+        const bridge = this._electronBridge;
+        if (!this.videoId || !bridge) return;
+        const payload = {
+            videoId: this.videoId,
+            frames: this.frames,
+        };
+        if (bridge.youtubeUpdateVideoContextFrames) {
+            bridge.youtubeUpdateVideoContextFrames(payload).catch(() => {});
+        } else if (bridge.invoke) {
+            bridge.invoke('youtube-update-video-context-frames', payload).catch(() => {});
+        }
+    }
+
+    removeFrame(index: number, event?: MouseEvent): void {
+        if (event) {
+            event.preventDefault();
+            event.stopPropagation();
+        }
+        if (this.isExtractingContext || this.isGeneratingAi || this.isPreparingVideo) return;
+        if (index < 0 || index >= this.frames.length) return;
+        const [removed] = this.frames.splice(index, 1);
+        if (removed) {
+            this.removedFrames = [...this.removedFrames, removed];
+        }
+        this.frames = [...this.frames];
+        if (this.frames.length === 0) {
+            this.includeVideoFrames = false;
+        }
+        this._persistFramesToCache();
+        this._cd.markForCheck();
+    }
+
+    restoreRemovedFrames(): void {
+        if (this.removedFrames.length === 0 || this.isExtractingContext || this.isGeneratingAi) {
+            return;
+        }
+        const merged = [...this.frames, ...this.removedFrames].sort(
+            (a, b) => Number(a.timestampSec ?? 0) - Number(b.timestampSec ?? 0),
+        );
+        this.frames = merged;
+        this.removedFrames = [];
+        if (this.frames.length > 0) {
+            this.includeVideoFrames = true;
+        }
+        this._persistFramesToCache();
+        this._cd.markForCheck();
+    }
+
+    private _pickFramesForAi(maxCount: number = 24): YoutubeVideoFrame[] {
+        const list = (this.frames || []).filter((f) => Boolean(f?.base64));
+        if (list.length <= maxCount) return list;
+        const selected: YoutubeVideoFrame[] = [];
+        const step = (list.length - 1) / (maxCount - 1);
+        const used = new Set<number>();
+        for (let i = 0; i < maxCount; i++) {
+            const idx = Math.min(list.length - 1, Math.round(i * step));
+            if (!used.has(idx)) {
+                used.add(idx);
+                selected.push(list[idx]);
+            }
+        }
+        return selected;
+    }
+
+    private async _prepareAiFrameInlineData(
+        frame: YoutubeVideoFrame,
+        maxDim: number = 1024,
+    ): Promise<{ mimeType: string; data: string }> {
+        const mimeType = frame.mimeType || 'image/jpeg';
+        const rawBase64 = frame.base64;
+        // Ảnh nhỏ sẵn (< 120KB base64) gửi trực tiếp không cần vẽ lại canvas
+        if (!rawBase64 || rawBase64.length < 160000 || typeof document === 'undefined') {
+            return { mimeType, data: rawBase64 };
+        }
+        return new Promise((resolve) => {
+            try {
+                const img = new Image();
+                img.onload = () => {
+                    try {
+                        const iw = img.naturalWidth || img.width;
+                        const ih = img.naturalHeight || img.height;
+                        const longest = Math.max(iw, ih);
+                        if (!iw || !ih || longest <= maxDim) {
+                            return resolve({ mimeType, data: rawBase64 });
+                        }
+                        const ratio = maxDim / longest;
+                        const cw = Math.max(1, Math.round(iw * ratio));
+                        const ch = Math.max(1, Math.round(ih * ratio));
+                        const canvas = document.createElement('canvas');
+                        canvas.width = cw;
+                        canvas.height = ch;
+                        const ctx = canvas.getContext('2d');
+                        if (!ctx) return resolve({ mimeType, data: rawBase64 });
+                        ctx.drawImage(img, 0, 0, cw, ch);
+                        const dataUrl = canvas.toDataURL('image/jpeg', 0.82);
+                        const commaIdx = dataUrl.indexOf(',');
+                        if (commaIdx > 0) {
+                            return resolve({
+                                mimeType: 'image/jpeg',
+                                data: dataUrl.slice(commaIdx + 1),
+                            });
+                        }
+                        resolve({ mimeType, data: rawBase64 });
+                    } catch (_) {
+                        resolve({ mimeType, data: rawBase64 });
+                    }
+                };
+                img.onerror = () => resolve({ mimeType, data: rawBase64 });
+                img.src = `data:${mimeType};base64,${rawBase64}`;
+            } catch (_) {
+                resolve({ mimeType, data: rawBase64 });
+            }
+        });
+    }
+
     async loadVideoContext(forceRefresh: boolean = false): Promise<void> {
         const bridge = this._electronBridge;
         if (!bridge?.youtubeExtractVideoContext || !this.videoId) {
@@ -422,7 +539,7 @@ export class WriteYoutubeArticleDialogComponent implements OnInit {
                 videoId: this.videoId,
                 customCookies: settings.customCookies || '',
                 includeFrames: true,
-                frameCount: 8,
+                autoFrameCount: true,
                 includeAudio: true,
                 forceRefresh,
                 clientId: String(settings.googleOAuthClientId || '').trim(),
@@ -449,6 +566,8 @@ export class WriteYoutubeArticleDialogComponent implements OnInit {
                 this.transcriptLang = res.transcriptLang || '';
                 this.transcriptSource = res.transcriptSource || '';
                 this.frames = Array.isArray(res.frames) ? res.frames : [];
+                this.removedFrames = [];
+                this.includeVideoFrames = this.frames.length > 0;
                 this.frameSource = res.frameSource || '';
                 this.audioBase64 = String(res.audioBase64 || '').trim();
                 this.audioMimeType = res.audioMimeType || (this.audioBase64 ? 'audio/mp3' : '');
@@ -503,9 +622,14 @@ export class WriteYoutubeArticleDialogComponent implements OnInit {
             }
             const attachFrames = this.includeVideoFrames && this.frames.length > 0;
             const attachAudio = this.includeAudio && Boolean(this.audioBase64);
-            if (attachFrames) {
+            const aiFramesSource = attachFrames ? this._pickFramesForAi(24) : [];
+            if (attachFrames && aiFramesSource.length > 0) {
+                const tsLabels = aiFramesSource
+                    .map((f) => f.label)
+                    .filter(Boolean)
+                    .join(', ');
                 modalityNotes.push(
-                    `- ${this.frames.length} khung hình thực tế trích xuất xuyên suốt từ đầu đến cuối video (hãy quan sát chi tiết cảnh quay, thao tác, chữ trên màn hình, biểu đồ hoặc động tác trong ảnh).`,
+                    `- ${aiFramesSource.length} khung hình thực tế đã chọn lọc xuyên suốt video${tsLabels ? ` (các mốc: ${tsLabels})` : ''} (hãy quan sát chi tiết cảnh quay, thao tác, chữ trên màn hình, biểu đồ hoặc động tác trong ảnh).`,
                 );
             }
             if (attachAudio) {
@@ -552,15 +676,21 @@ ${userInstruction}
   "articleMarkdown": "## Mở đầu / Tổng quan\\n\\nNội dung đoạn mở đầu...\\n\\n## Nội dung phân tích / Các bước chi tiết\\n\\n### Mục 1...\\n\\nNội dung chi tiết..."
 }`;
 
+            const preparedAiFrames = attachFrames
+                ? await Promise.all(
+                      aiFramesSource.map((frame) => this._prepareAiFrameInlineData(frame, 1024)),
+                  )
+                : [];
+
             const buildParts = (withAudio: boolean): any[] => {
                 const p: any[] = [{ text: promptText }];
                 if (attachFrames) {
-                    for (const frame of this.frames.slice(0, 8)) {
-                        if (frame.base64) {
+                    for (const imgData of preparedAiFrames) {
+                        if (imgData?.data) {
                             p.push({
                                 inlineData: {
-                                    mimeType: frame.mimeType || 'image/jpeg',
-                                    data: frame.base64,
+                                    mimeType: imgData.mimeType || 'image/jpeg',
+                                    data: imgData.data,
                                 },
                             });
                         }

@@ -1,0 +1,94 @@
+HTML: TTFB=542ms, Total=544ms, GzipBytes=54528, RawBytes=238650, CF=DYNAMIC
+
+Stylesheets (3):
+  <link rel="stylesheet" type="text/css" href="/assets/client-darkly.css?v&#x3D;3cb827526d3" />
+  <link rel="preload" href="https://type.vn/assets/uploads/simplelightbox.min.css" as="style" onload="this.onload=null;this.rel='stylesheet'" />
+  <link rel="stylesheet" href="https://type.vn/assets/uploads/simplelightbox.min.css" />
+
+External scripts (30):
+  <script async src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=ca-pub-8995663168648457" crossorigin="anonymous" type="9f1a14a6ab18b429cb99c06b-text/javasc
+  <script src="/cdn-cgi/scripts/7d0fa10a/cloudflare-static/rocket-loader.min.js" data-cf-settings="9f1a14a6ab18b429cb99c06b-|49">
+  <script defer src="https://type.vn/assets/uploads/masonry.pkgd.min.js" type="9f1a14a6ab18b429cb99c06b-text/javascript">
+  <script defer src="https://type.vn/assets/uploads/imagesloaded.pkgd.min.js" type="9f1a14a6ab18b429cb99c06b-text/javascript">
+  <script defer src="https://type.vn/assets/uploads/simplelightbox.min.js" type="9f1a14a6ab18b429cb99c06b-text/javascript">
+  <script async src="https://www.googletagmanager.com/gtag/js?id=G-0N5LBP7PHM" type="9f1a14a6ab18b429cb99c06b-text/javascript">
+  <script src="/cdn-cgi/scripts/7d0fa10a/cloudflare-static/rocket-loader.min.js" data-cf-settings="9f1a14a6ab18b429cb99c06b-|49">
+  <script src="/cdn-cgi/scripts/7d0fa10a/cloudflare-static/rocket-loader.min.js" data-cf-settings="9f1a14a6ab18b429cb99c06b-|49">
+  <script src="/cdn-cgi/scripts/7d0fa10a/cloudflare-static/rocket-loader.min.js" data-cf-settings="9f1a14a6ab18b429cb99c06b-|49">
+  <script src="/cdn-cgi/scripts/7d0fa10a/cloudflare-static/rocket-loader.min.js" data-cf-settings="9f1a14a6ab18b429cb99c06b-|49">
+  <script src="/cdn-cgi/scripts/7d0fa10a/cloudflare-static/rocket-loader.min.js" data-cf-settings="9f1a14a6ab18b429cb99c06b-|49">
+  <script src="/cdn-cgi/scripts/7d0fa10a/cloudflare-static/rocket-loader.min.js" data-cf-settings="9f1a14a6ab18b429cb99c06b-|49">
+  <script src="/cdn-cgi/scripts/7d0fa10a/cloudflare-static/rocket-loader.min.js" data-cf-settings="9f1a14a6ab18b429cb99c06b-|49">
+  <script src="/cdn-cgi/scripts/7d0fa10a/cloudflare-static/rocket-loader.min.js" data-cf-settings="9f1a14a6ab18b429cb99c06b-|49">
+  <script src="/cdn-cgi/scripts/7d0fa10a/cloudflare-static/rocket-loader.min.js" data-cf-settings="9f1a14a6ab18b429cb99c06b-|49">
+  <script src="/cdn-cgi/scripts/7d0fa10a/cloudflare-static/rocket-loader.min.js" data-cf-settings="9f1a14a6ab18b429cb99c06b-|49">
+  <script src="/cdn-cgi/scripts/7d0fa10a/cloudflare-static/rocket-loader.min.js" data-cf-settings="9f1a14a6ab18b429cb99c06b-|49">
+  <script src="/cdn-cgi/scripts/7d0fa10a/cloudflare-static/rocket-loader.min.js" data-cf-settings="9f1a14a6ab18b429cb99c06b-|49">
+  <script src="/cdn-cgi/scripts/7d0fa10a/cloudflare-static/rocket-loader.min.js" data-cf-settings="9f1a14a6ab18b429cb99c06b-|49">
+  <script src="/cdn-cgi/scripts/7d0fa10a/cloudflare-static/rocket-loader.min.js" data-cf-settings="9f1a14a6ab18b429cb99c06b-|49">
+  <script src="/cdn-cgi/scripts/7d0fa10a/cloudflare-static/rocket-loader.min.js" data-cf-settings="9f1a14a6ab18b429cb99c06b-|49">
+  <script src="/cdn-cgi/scripts/7d0fa10a/cloudflare-static/rocket-loader.min.js" data-cf-settings="9f1a14a6ab18b429cb99c06b-|49">
+  <script src="/cdn-cgi/scripts/7d0fa10a/cloudflare-static/rocket-loader.min.js" data-cf-settings="9f1a14a6ab18b429cb99c06b-|49">
+  <script src="/cdn-cgi/scripts/7d0fa10a/cloudflare-static/rocket-loader.min.js" data-cf-settings="9f1a14a6ab18b429cb99c06b-|49">
+  <script src="/cdn-cgi/scripts/7d0fa10a/cloudflare-static/rocket-loader.min.js" data-cf-settings="9f1a14a6ab18b429cb99c06b-|49">
+  <script src="/cdn-cgi/scripts/7d0fa10a/cloudflare-static/rocket-loader.min.js" data-cf-settings="9f1a14a6ab18b429cb99c06b-|49">
+  <script defer src="/assets/language/vi/client.min.js?v&#x3D;3cb827526d3" type="9f1a14a6ab18b429cb99c06b-text/javascript">
+  <script defer src="/assets/nodebb.min.js?v&#x3D;3cb827526d3" type="9f1a14a6ab18b429cb99c06b-text/javascript">
+  <script src="/cdn-cgi/scripts/7d0fa10a/cloudflare-static/rocket-loader.min.js" data-cf-settings="9f1a14a6ab18b429cb99c06b-|49" defer>
+  <script type="module" src="https://static.cloudflareinsights.com/beacon.min.js/vce701823e78c4301a35b7e07294d87301792088814092" integrity="sha512-UKNk8GbxkABxKcXYuLkO16EleLGUkcvJWtp
+
+Iframes in HTML (16):
+  [0] lazy=True src=https://www.facebook.com/plugins/video.php?href=https%3A%2F%2Fwww.facebook.com%2Freel%2F1177725054735726&amp;s
+  [1] lazy=True src=https://www.facebook.com/plugins/video.php?href=https%3A%2F%2Fwww.facebook.com%2Freel%2F1138688115585926&amp;s
+  [2] lazy=True src=https://www.facebook.com/plugins/video.php?href=https%3A%2F%2Fwww.facebook.com%2Fwatch%3Fv%3D2952910321761684&
+  [3] lazy=True src=https://www.facebook.com/plugins/video.php?href=https%3A%2F%2Fwww.facebook.com%2Freel%2F1051212071353545&show_
+  [4] lazy=True src=https://www.facebook.com/plugins/video.php?href=https%3A%2F%2Fwww.facebook.com%2Fwatch%3Fv%3D1174380024931728&
+  [5] lazy=True src=https://www.facebook.com/plugins/video.php?href=https%3A%2F%2Fwww.facebook.com%2Freel%2F1246975501086583&amp;s
+  [6] lazy=True src=https://www.youtube.com/embed/ZgZccxuj2RY?enablejsapi=1
+  [7] lazy=True src=https://www.facebook.com/plugins/video.php?href=https%3A%2F%2Fwww.facebook.com%2Freel%2F1773838860364431&amp;s
+  [8] lazy=False src=
+  [9] lazy=False src=
+  [10] lazy=False src=
+  [11] lazy=False src=
+  [12] lazy=False src=
+  [13] lazy=False src=
+  [14] lazy=False src=
+  [15] lazy=False src=
+
+=== MAIN ASSET TRANSFER SIZES ===
+  https://type.vn/assets/client-darkly.css?v=3cb827526d3                      |   427ms | wire= 108.3KB | raw= 954.3KB | cf=HIT
+  https://type.vn/assets/uploads/simplelightbox.min.css                       |   206ms | wire=   1.1KB | raw=   5.2KB | cf=HIT
+  https://type.vn/assets/uploads/simplelightbox.min.css                       |   177ms | wire=   1.1KB | raw=   5.2KB | cf=HIT
+  https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=ca-pu |   378ms | wire=  59.5KB | raw= 161.7KB | cf=None
+  https://type.vn/cdn-cgi/scripts/7d0fa10a/cloudflare-static/rocket-loader.mi |   163ms | wire=   3.8KB | raw=  12.0KB | cf=None
+  https://type.vn/assets/uploads/masonry.pkgd.min.js                          |   213ms | wire=   7.2KB | raw=  23.5KB | cf=HIT
+  https://type.vn/assets/uploads/imagesloaded.pkgd.min.js                     |   201ms | wire=   1.7KB | raw=   5.4KB | cf=HIT
+  https://type.vn/assets/uploads/simplelightbox.min.js                        |   214ms | wire=   2.3KB | raw=   6.6KB | cf=HIT
+  https://www.googletagmanager.com/gtag/js?id=G-0N5LBP7PHM                    |   613ms | wire= 195.6KB | raw= 599.5KB | cf=None
+  https://type.vn/cdn-cgi/scripts/7d0fa10a/cloudflare-static/rocket-loader.mi |   164ms | wire=   3.8KB | raw=  12.0KB | cf=None
+  https://type.vn/cdn-cgi/scripts/7d0fa10a/cloudflare-static/rocket-loader.mi |   187ms | wire=   3.8KB | raw=  12.0KB | cf=None
+  https://type.vn/cdn-cgi/scripts/7d0fa10a/cloudflare-static/rocket-loader.mi |   199ms | wire=   3.8KB | raw=  12.0KB | cf=None
+  https://type.vn/cdn-cgi/scripts/7d0fa10a/cloudflare-static/rocket-loader.mi |   144ms | wire=   3.8KB | raw=  12.0KB | cf=None
+  https://type.vn/cdn-cgi/scripts/7d0fa10a/cloudflare-static/rocket-loader.mi |   199ms | wire=   3.8KB | raw=  12.0KB | cf=None
+  https://type.vn/cdn-cgi/scripts/7d0fa10a/cloudflare-static/rocket-loader.mi |   177ms | wire=   3.8KB | raw=  12.0KB | cf=None
+  https://type.vn/cdn-cgi/scripts/7d0fa10a/cloudflare-static/rocket-loader.mi |   188ms | wire=   3.8KB | raw=  12.0KB | cf=None
+  https://type.vn/cdn-cgi/scripts/7d0fa10a/cloudflare-static/rocket-loader.mi |   199ms | wire=   3.8KB | raw=  12.0KB | cf=None
+  https://type.vn/cdn-cgi/scripts/7d0fa10a/cloudflare-static/rocket-loader.mi |   166ms | wire=   3.8KB | raw=  12.0KB | cf=None
+  https://type.vn/cdn-cgi/scripts/7d0fa10a/cloudflare-static/rocket-loader.mi |   187ms | wire=   3.8KB | raw=  12.0KB | cf=None
+  https://type.vn/cdn-cgi/scripts/7d0fa10a/cloudflare-static/rocket-loader.mi |   188ms | wire=   3.8KB | raw=  12.0KB | cf=None
+  https://type.vn/cdn-cgi/scripts/7d0fa10a/cloudflare-static/rocket-loader.mi |   188ms | wire=   3.8KB | raw=  12.0KB | cf=None
+  https://type.vn/cdn-cgi/scripts/7d0fa10a/cloudflare-static/rocket-loader.mi |   166ms | wire=   3.8KB | raw=  12.0KB | cf=None
+  https://type.vn/cdn-cgi/scripts/7d0fa10a/cloudflare-static/rocket-loader.mi |   133ms | wire=   3.8KB | raw=  12.0KB | cf=None
+  https://type.vn/cdn-cgi/scripts/7d0fa10a/cloudflare-static/rocket-loader.mi |   187ms | wire=   3.8KB | raw=  12.0KB | cf=None
+  https://type.vn/cdn-cgi/scripts/7d0fa10a/cloudflare-static/rocket-loader.mi |   180ms | wire=   3.8KB | raw=  12.0KB | cf=None
+  https://type.vn/cdn-cgi/scripts/7d0fa10a/cloudflare-static/rocket-loader.mi |   214ms | wire=   3.8KB | raw=  12.0KB | cf=None
+  https://type.vn/cdn-cgi/scripts/7d0fa10a/cloudflare-static/rocket-loader.mi |   184ms | wire=   3.8KB | raw=  12.0KB | cf=None
+  https://type.vn/cdn-cgi/scripts/7d0fa10a/cloudflare-static/rocket-loader.mi |   241ms | wire=   3.8KB | raw=  12.0KB | cf=None
+  https://type.vn/cdn-cgi/scripts/7d0fa10a/cloudflare-static/rocket-loader.mi |   168ms | wire=   3.8KB | raw=  12.0KB | cf=None
+  https://type.vn/assets/language/vi/client.min.js?v=3cb827526d3              |   193ms | wire=  34.2KB | raw= 131.0KB | cf=HIT
+  https://type.vn/assets/nodebb.min.js?v=3cb827526d3                          |   313ms | wire= 149.4KB | raw= 450.2KB | cf=HIT
+  https://type.vn/cdn-cgi/scripts/7d0fa10a/cloudflare-static/rocket-loader.mi |   178ms | wire=   3.8KB | raw=  12.0KB | cf=None
+  https://static.cloudflareinsights.com/beacon.min.js/vce701823e78c4301a35b7e |   229ms | wire=  10.0KB | raw=  31.1KB | cf=None
+
+=== GOOGLE PAGESPEED INSIGHTS API (MOBILE) ===
+PSI API error: HTTP Error 429: Too Many Requests

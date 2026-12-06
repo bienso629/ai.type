@@ -91,6 +91,19 @@
                         </span>
                     }
 
+                    @if (removedFrames.length > 0) {
+                        <button
+                            type="button"
+                            (click)="restoreRemovedFrames()"
+                            [disabled]="isExtractingContext || isGeneratingAi"
+                            class="yt-write-chip yt-write-chip--muted hover:border-amber-500 hover:text-amber-700 cursor-pointer"
+                            matTooltip="Khôi phục các khung hình bạn vừa xóa"
+                        >
+                            <mat-icon class="icon-size-3.5" [svgIcon]="'feather:rotate-ccw'"></mat-icon>
+                            Khôi phục ({{ removedFrames.length }})
+                        </button>
+                    }
+
                     @if (durationSec > 0) {
                         <span class="yt-write-chip yt-write-chip--muted">
                             Thời lượng: {{ formatDuration(durationSec) }}
@@ -147,6 +160,16 @@
                             alt="Frame"
                             class="yt-write-frame-img"
                         />
+                        <button
+                            type="button"
+                            (click)="removeFrame($index, $event)"
+                            [disabled]="isExtractingContext || isGeneratingAi || isPreparingVideo"
+                            class="yt-write-frame-delete"
+                            matTooltip="Xóa khung hình không liên quan này"
+                            aria-label="Xóa khung hình"
+                        >
+                            <mat-icon class="icon-size-3" [svgIcon]="'feather:x'"></mat-icon>
+                        </button>
                         @if (f.label) {
                             <span class="yt-write-frame-time">{{ f.label }}</span>
                         }

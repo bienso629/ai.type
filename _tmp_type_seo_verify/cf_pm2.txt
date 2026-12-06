@@ -1,0 +1,38 @@
+ Describing process with id 3 - name tab7-cloudflared 
+┌───────────────────┬──────────────────────────────────────────────────┐
+│ status            │ online                                           │
+│ name              │ tab7-cloudflared                                 │
+│ namespace         │ default                                          │
+│ version           │ N/A                                              │
+│ restarts          │ 0                                                │
+│ uptime            │ 11D                                              │
+│ script path       │ /usr/local/bin/cloudflared                       │
+│ script args       │ tunnel run                                       │
+│ error log path    │ /home/yenai/.pm2/logs/tab7-cloudflared-error.log │
+│ out log path      │ /home/yenai/.pm2/logs/tab7-cloudflared-out.log   │
+│ pid path          │ /home/yenai/.pm2/pids/tab7-cloudflared-3.pid     │
+│ interpreter       │ none                                             │
+│ interpreter args  │ N/A                                              │
+│ script id         │ 3                                                │
+│ exec cwd          │ /home/yenai/.cloudflared                         │
+│ exec mode         │ fork_mode                                        │
+│ node.js version   │ N/A                                              │
+│ node env          │ N/A                                              │
+│ watch & reload    │ ✘                                                │
+│ unstable restarts │ 0                                                │
+│ created at        │ 2026-07-03T10:40:16.919Z                         │
+└───────────────────┴──────────────────────────────────────────────────┘
+ Divergent env variables from local env 
+┌──────────────────┬───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┐
+│ PWD              │ /home/yenai/.cloudflared                                                                                                                                                                                                      │
+│ XDG_SESSION_TYPE │ wayland                                                                                                                                                                                                                       │
+│ LANG             │ en_US.UTF-8                                                                                                                                                                                                                   │
+│ XDG_DATA_DIRS    │ /usr/share/ubuntu:/usr/share/gnome:/usr/local/share/:/usr/share/:/var/lib/snapd/desktop                                                                                                                                       │
+│ PATH             │ /home/yenai/.local/bin:/home/yenai/.nvm/versions/node/v22.22.3/bin:/home/yenai/.local/bin:/home/yenai/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/usr/games:/usr/local/games:/snap/bin:/snap/bin │
+└──────────────────┴───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
+
+ Add your own code metrics: http://bit.ly/code-metrics
+ Use `pm2 logs tab7-cloudflared [--lines 1000]` to display logs
+ Use `pm2 env 3` to display environment variables
+ Use `pm2 monit` to monitor CPU and Memory usage tab7-cloudflared
+/usr/local/bin/cloudflared tunnel run 
