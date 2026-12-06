@@ -128,11 +128,11 @@ export class InitialDataResolver
                 const profile$ = this._userClientService.profile({ name: user.name }).pipe(
                     tap(result => {
                         (window as any)['profile_synced'] = true;
-                        if (result && result.success && result.data) {
+                        if (result && result.success && !result._isFallback && result.data && typeof result.data === 'object') {
                             if (result.data.styles && result.data.styles.length > 0) this._multiAccountService.setItem('styles', result.data.styles);
                             if (result.data.editor) this._multiAccountService.setItem('editor', result.data.editor);
                             if (result.data.following_users) this._multiAccountService.setItem('following_users', result.data.following_users);
-                            if (result.data.settings) {
+                            if (result.data.settings && typeof result.data.settings === 'object') {
                                 // [Refactor 2026-11-11] Settings chi nam tren server: cap nhat
                                 // cache RAM + appConfig, khong ghi ban sao local nua.
                                 updateUserSettingsCache(result.data.settings, user.name);

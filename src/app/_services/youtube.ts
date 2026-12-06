@@ -208,6 +208,13 @@ export class YoutubeService {
                         const videoId = item.snippet.resourceId.videoId;
                         const thumbs = item.snippet.thumbnails || {};
                         const fallbackThumb = { url: `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg` };
+                        const bestThumb =
+                            thumbs.maxres ||
+                            thumbs.standard ||
+                            thumbs.high ||
+                            thumbs.medium ||
+                            thumbs.default ||
+                            fallbackThumb;
                         return {
                             ...item,
                             id: {
@@ -218,7 +225,7 @@ export class YoutubeService {
                                 ...item.snippet,
                                 thumbnails: {
                                     ...thumbs,
-                                    high: thumbs.high || thumbs.medium || thumbs.default || fallbackThumb,
+                                    high: bestThumb,
                                 },
                             },
                             statistics: null,
@@ -361,6 +368,119 @@ export class YoutubeService {
                 // this.log('login');
             }),
             catchError(this.handleError('server', null))
+        );
+    }
+
+    public resolveChannelInfo(channel: string): Observable<{
+        channelId: string;
+        uploadsPlaylistId: string;
+        channelTitle: string;
+        thumbnailUrl: string;
+        customUrl?: string;
+    } | null> {
+        const rawInput = String(channel || '').trim();
+        if (!rawInput) return of(null);
+
+        const cleanUrl = rawInput.split('?')[0].replace(/\/+$/, '');
+        const listMatch = rawInput.match(/[?&]list=([a-zA-Z0-9_-]+)/);
+        if (
+            listMatch &&
+            listMatch[1] &&
+            !cleanUrl.includes('/@') &&
+            !cleanUrl.includes('/channel/') &&
+            !cleanUrl.includes('/user/')
+        ) {
+            return of({
+                channelId: '',
+                uploadsPlaylistId: listMatch[1],
+                channelTitle: '',
+                thumbnailUrl: '',
+            });
+        }
+
+        let queryParam = '';
+        let queryValue = '';
+        let fallbackChannelId = '';
+
+        if (/^UC[a-zA-Z0-9_-]+$/.test(cleanUrl)) {
+            queryParam = 'id';
+            queryValue = cleanUrl;
+            fallbackChannelId = cleanUrl;
+        } else if (cleanUrl.startsWith('@')) {
+            queryParam = 'forHandle';
+            queryValue = cleanUrl.split('/')[0];
+        } else {
+            const userSplit = cleanUrl.split('/user/');
+            if (userSplit.length > 1) {
+                queryParam = 'forUsername';
+                queryValue = userSplit.at(-1).split('/')[0];
+            }
+
+            const handleSplit = cleanUrl.split('/@');
+            if (handleSplit.length > 1) {
+                queryParam = 'forHandle';
+                queryValue = `@${handleSplit.at(-1).split('/')[0]}`;
+            }
+
+            const channelSplit = cleanUrl.split('/channel/');
+            if (channelSplit.length > 1) {
+                const chId = channelSplit.at(-1).split('/')[0];
+                queryParam = 'id';
+                queryValue = chId;
+                fallbackChannelId = chId;
+            }
+        }
+
+        if (!queryParam || !queryValue) {
+            return of(null);
+        }
+
+        const url = `https://www.googleapis.com/youtube/v3/channels?key=${this.apiKey}&${queryParam}=${encodeURIComponent(queryValue)}&part=id,snippet,contentDetails`;
+
+        return this.http.get<any>(url).pipe(
+            map((data) => {
+                const first = data?.items?.[0];
+                if (first) {
+                    const chId = String(first.id || fallbackChannelId || '').trim();
+                    const uploadsId =
+                        first.contentDetails?.relatedPlaylists?.uploads ||
+                        (chId.startsWith('UC') ? `UU${chId.slice(2)}` : chId);
+                    const thumbs = first.snippet?.thumbnails || {};
+                    const thumbUrl = thumbs.default?.url || thumbs.medium?.url || thumbs.high?.url || '';
+                    return {
+                        channelId: chId,
+                        uploadsPlaylistId: uploadsId,
+                        channelTitle: String(first.snippet?.title || '').trim(),
+                        thumbnailUrl: String(thumbUrl || '').trim(),
+                        customUrl: String(first.snippet?.customUrl || '').trim(),
+                    };
+                }
+                if (fallbackChannelId) {
+                    return {
+                        channelId: fallbackChannelId,
+                        uploadsPlaylistId: fallbackChannelId.startsWith('UC')
+                            ? `UU${fallbackChannelId.slice(2)}`
+                            : fallbackChannelId,
+                        channelTitle: '',
+                        thumbnailUrl: '',
+                    };
+                }
+                return null;
+            }),
+            catchError((err) => {
+                console.warn('[YoutubeService.resolveChannelInfo] Lỗi tra cứu kênh:', err);
+                if (fallbackChannelId) {
+                    return of({
+                        channelId: fallbackChannelId,
+                        uploadsPlaylistId: fallbackChannelId.startsWith('UC')
+                            ? `UU${fallbackChannelId.slice(2)}`
+                            : fallbackChannelId,
+                        channelTitle: '',
+                        thumbnailUrl: '',
+                    });
+                }
+                return of(null);
+            })
         );
     }
 

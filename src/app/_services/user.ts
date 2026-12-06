@@ -178,7 +178,8 @@ export class UserClientService {
 
         const activeUser = activeInfoObj['user'];
         const appToken = activeUser['appToken'];
-        const activeOwner = (activeUser['info'] && activeUser['info']['email']) || activeUser['email'] || activeUser['username'] || activeUser['name'];
+        const activeUsername = activeUser['username'] || (activeUser['info'] && activeUser['info']['username']);
+        const activeOwner = (activeUser['info'] && activeUser['info']['email']) || activeUser['email'] || activeUser['name'];
 
         dataForm = dataForm || {};
         dataForm.year = dataForm.year || this.year;
@@ -186,7 +187,9 @@ export class UserClientService {
         dataForm.appToken = appToken;
 
         const sessionUser: any = this.multiAccountService.getItem('user') || this.user;
-        const targetUsername = activeOwner || (dataForm && (dataForm.username || dataForm.name)) || sessionUser?.name;
+        // Đồng nhất với backend Profile (req.appInfo.username): ưu tiên username của license/session
+        // thay vì email owner để UpdateProfile và Profile luôn đọc/ghi trên cùng 1 document CouchDB.
+        const targetUsername = activeUsername || (dataForm && (dataForm.username || dataForm.name)) || sessionUser?.name || activeOwner;
         dataForm.username = targetUsername;
         dataForm.name = targetUsername;
 
@@ -217,7 +220,7 @@ export class UserClientService {
             catchError((err) => {
                 this.checkAndHandleTokenMismatch(err);
                 console.warn('Lưu lên server không thành công, lưu dữ liệu cục bộ:', err);
-                return of({ success: true, message: 'Đã lưu cấu hình người dùng cục bộ.', data: dataForm?.profile });
+                return of({ success: true, _isFallback: true, message: 'Đã lưu cấu hình người dùng cục bộ.', data: dataForm?.profile });
             })
         );
     }
@@ -234,6 +237,7 @@ export class UserClientService {
             const localUser = this.multiAccountService.getItem('user') || this.user || { name: sessionUserName };
             return of({
                 success: true,
+                _isFallback: true,
                 data: {
                     user: localUser,
                     settings: localSettings,
@@ -255,6 +259,7 @@ export class UserClientService {
             const localUser = this.multiAccountService.getItem('user') || this.user || { name: sessionUserName };
             return of({
                 success: true,
+                _isFallback: true,
                 data: {
                     user: localUser,
                     settings: localSettings,
@@ -267,7 +272,8 @@ export class UserClientService {
 
         const activeUser = activeInfoObj['user'];
         const appToken = activeUser['appToken'];
-        const activeOwner = (activeUser['info'] && activeUser['info']['email']) || activeUser['email'] || activeUser['username'] || activeUser['name'];
+        const activeUsername = activeUser['username'] || (activeUser['info'] && activeUser['info']['username']);
+        const activeOwner = (activeUser['info'] && activeUser['info']['email']) || activeUser['email'] || activeUser['name'];
 
         dataForm = dataForm || {};
         dataForm.year = dataForm.year || this.year;
@@ -275,7 +281,7 @@ export class UserClientService {
         dataForm.appToken = appToken;
 
         const sessionUser: any = this.multiAccountService.getItem('user') || this.user;
-        const targetUsername = activeOwner || (dataForm && (dataForm.name || dataForm.username)) || sessionUser?.name;
+        const targetUsername = activeUsername || (dataForm && (dataForm.name || dataForm.username)) || sessionUser?.name || activeOwner;
         dataForm.name = targetUsername;
         dataForm.username = targetUsername;
 
@@ -307,6 +313,7 @@ export class UserClientService {
                 const localUser = this.multiAccountService.getItem('user') || this.user || { name: sessionUserName };
                 return of({
                     success: true,
+                    _isFallback: true,
                     data: {
                         user: localUser,
                         settings: localSettings,

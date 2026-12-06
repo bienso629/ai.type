@@ -108,7 +108,14 @@ export class UserSettingsService {
     adoptFromServer(settings: any, username?: string): void {
         this._settings = (settings && typeof settings === 'object') ? { ...settings } : {};
         this._loaded = true;
-        this._writeAutoSaveLocalHint(this._settings?.autoSaveLocal !== false, username);
+        // Chỉ ghi đè hint autoSaveLocal khi server thực sự có cờ này hoặc chưa từng có hint trước đó,
+        // tránh trường hợp object rỗng/partial làm lật nhầm autoSaveLocal=false thành true.
+        if (
+            Object.prototype.hasOwnProperty.call(this._settings, 'autoSaveLocal') ||
+            this._readAutoSaveLocalHint(username) === null
+        ) {
+            this._writeAutoSaveLocalHint(this._settings?.autoSaveLocal !== false, username);
+        }
         this._settingsSubject.next(this._settings);
     }
 
@@ -125,8 +132,17 @@ export class UserSettingsService {
             this._userClientService.profile(body)
                 .subscribe({
                     next: (res: any) => {
-                        if (res && res.success && res.data && res.data.settings) {
-                            this.adoptFromServer(res.data.settings, username);
+                        if (res && res.success && !res._isFallback) {
+                            if (res.data && typeof res.data === 'object' && res.data.settings && typeof res.data.settings === 'object') {
+                                this.adoptFromServer(res.data.settings, username);
+                            } else if (typeof res.data === 'string') {
+                                // Tài khoản chưa có document profile trên CouchDB (404): giữ nguyên hint autoSaveLocal hiện tại
+                                const existingHint = this._readAutoSaveLocalHint(username);
+                                this.adoptFromServer(
+                                    existingHint !== null ? { autoSaveLocal: existingHint } : {},
+                                    username,
+                                );
+                            }
                         }
                         this._loading = null;
                         resolve(this._settings);
@@ -148,7 +164,7 @@ export class UserSettingsService {
             username: username
         }).pipe(
             tap((res: any) => {
-                if (res && res.success && res.data && res.data.settings) {
+                if (res && res.success && !res._isFallback && res.data && typeof res.data === 'object' && res.data.settings && typeof res.data.settings === 'object') {
                     this.adoptFromServer(res.data.settings, username);
                 }
             })
@@ -161,15 +177,23 @@ export class UserSettingsService {
             this.save({ ...(base || {}), ...(partial || {}) }, username)
                 .subscribe({
                     next: (res: any) => {
-                        if (!res || res.success === false) {
+                        if (!res || res.success === false || res._isFallback) {
                             console.warn('[UserSettingsService] Luu settings len server khong thanh cong.');
                         }
                     },
                     error: () => console.warn('[UserSettingsService] Khong the luu settings len server.')
                 });
         };
-        if (!this._settings || Object.keys(this._settings).length === 0) {
-            this.load(username).then(base => doSave(base));
+        if (!this._loaded) {
+            this.load(username).then((base) => {
+                // Nếu server không phản hồi được (offline/lỗi mạng), KHÔNG gửi partial đè lên server
+                // để tránh ghi đè mất các cấu hình khác của tài khoản.
+                if (!this._loaded) {
+                    console.warn('[UserSettingsService] Bo qua savePartial len server vi chua tai duoc settings goc.');
+                    return;
+                }
+                doSave(base);
+            });
         } else {
             doSave(this._settings);
         }

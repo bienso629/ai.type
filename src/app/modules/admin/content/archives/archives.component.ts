@@ -44,7 +44,11 @@ import {
     isMasterKey,
 } from 'app/core/auth/crypto.helper';
 
-import { getSettings, isAutoSaveLocalEnabled } from 'app/_services/user-settings.service';
+import {
+    UserSettingsService,
+    getSettings,
+    isAutoSaveLocalEnabled,
+} from 'app/_services/user-settings.service';
 
 @Component({
     selector: 'archives',
@@ -104,7 +108,7 @@ export class AIArchiveComponent implements OnInit, OnDestroy {
     uuids: any[] = [];
     page: Page = {
         pageNumber: 0,
-        size: 10,
+        size: 30,
         totalElements: 0,
         totalPages: 0,
     };
@@ -218,38 +222,274 @@ export class AIArchiveComponent implements OnInit, OnDestroy {
 
     permissionText2Voice: boolean = false;
 
-    /* Sticky: tập hợp uuid các bài viết được ghim (lưu bền theo username) */
+    /* Sticky: tập hợp uuid các bài viết được ghim (đồng bộ 3 lớp: localStorage + file dùng chung Electron + profile.settings trên server) */
     stickyUuids: Set<string> = new Set<string>();
     private _loadedStickyUsername: string = '';
+    private _stickyUpdatedAt: number = 0;
     private _stickyPreloadedForCurrentQuery: boolean = false;
+    private _migratedLocalStickyToServer: boolean = false;
+    private _loadedWithAutoSaveLocal: boolean | null = null;
+    private _preloadStickyInFlightKey: string = '';
 
-    private stickyStorageKey(): string {
-        return 'archives_sticky_' + this.getCurrentUsername();
+    private stickyStorageKey(username?: string): string {
+        return 'archives_sticky_' + (username || this.getCurrentUsername());
+    }
+
+    private stickyTimestampKey(username?: string): string {
+        return 'archives_sticky_ts_' + (username || this.getCurrentUsername());
+    }
+
+    private normalizeStickyList(raw: any): string[] {
+        if (!Array.isArray(raw)) return [];
+        const seen = new Set<string>();
+        const out: string[] = [];
+        for (const item of raw) {
+            if (typeof item === 'string') {
+                const clean = item.trim();
+                if (clean && !seen.has(clean)) {
+                    seen.add(clean);
+                    out.push(clean);
+                }
+            }
+        }
+        return out;
+    }
+
+    private saveStickyToLocalStorage(
+        stickyArr: string[],
+        updatedAt: number,
+        username?: string,
+    ): void {
+        try {
+            const uname = username || this.getCurrentUsername();
+            localStorage.setItem(
+                this.stickyStorageKey(uname),
+                JSON.stringify(stickyArr),
+            );
+            localStorage.setItem(
+                this.stickyTimestampKey(uname),
+                String(updatedAt || 0),
+            );
+        } catch (e) {
+            /* ignore quota errors */
+        }
+    }
+
+    private syncStickyToSharedDisk(
+        stickyArr: string[],
+        updatedAt: number,
+        username?: string,
+    ): void {
+        const electron = (window as any)?.electron;
+        if (!electron?.saveLocalStickyArticles) return;
+        const uname = username || this.getCurrentUsername();
+        if (!uname) return;
+        electron
+            .saveLocalStickyArticles({
+                username: uname,
+                uuids: stickyArr,
+                updatedAt,
+            })
+            .then((res: any) => {
+                if (!res || res.success === false) {
+                    console.warn('[Archives Sticky] saveLocalStickyArticles failed:', res);
+                }
+            })
+            .catch((err: any) => {
+                console.warn('[Archives Sticky] saveLocalStickyArticles IPC error:', err);
+            });
+    }
+
+    private syncStickyToServerProfile(
+        stickyArr: string[],
+        updatedAt?: number,
+        username?: string,
+    ): void {
+        const uname = username || this.getCurrentUsername();
+        if (!uname || !this._userSettingsService) return;
+        const ts = updatedAt || this._stickyUpdatedAt || Date.now();
+        console.info('[Archives Sticky] Syncing stickyArticles to server profile:', {
+            username: uname,
+            stickyArr,
+            updatedAt: ts,
+        });
+        this._userSettingsService.savePartial(
+            { stickyArticles: stickyArr, stickyArticlesUpdatedAt: ts },
+            uname,
+        );
+    }
+
+    /**
+     * Hợp nhất danh sách Sticky đến từ nguồn ngoài (server profile hoặc file dùng chung Electron)
+     * theo mốc thời gian (updatedAt) để không bao giờ bị dữ liệu cũ/rỗng ghi đè mất thao tác ghim mới.
+     */
+    private applyIncomingSticky(
+        rawList: any,
+        rawUpdatedAt: any,
+        source: 'server' | 'disk',
+        username?: string,
+    ): void {
+        const uname = username || this.getCurrentUsername();
+        if (!uname || uname !== this.getCurrentUsername()) return;
+
+        const incoming = this.normalizeStickyList(rawList);
+        const incomingTs = Number(rawUpdatedAt) > 0 ? Number(rawUpdatedAt) : 0;
+        const currentArr = Array.from(this.stickyUuids);
+        const prevKey = [...currentArr].sort().join(',');
+        const nextKey = [...incoming].sort().join(',');
+
+        // 1. Nguồn đến mới hơn rõ rệt -> chấp nhận nguồn đến
+        if (incomingTs > this._stickyUpdatedAt) {
+            this._stickyUpdatedAt = incomingTs;
+            this.stickyUuids = new Set<string>(incoming);
+            this.saveStickyToLocalStorage(incoming, incomingTs, uname);
+            if (source === 'server') {
+                this.syncStickyToSharedDisk(incoming, incomingTs, uname);
+            } else if (source === 'disk' && this._userSettingsService?.isLoaded()) {
+                this.syncStickyToServerProfile(incoming, incomingTs, uname);
+            }
+            if (prevKey !== nextKey) {
+                if (this.masterLoadedRows && this.masterLoadedRows.length > 0) {
+                    this.refreshRowsWithSticky();
+                }
+                if (!isAutoSaveLocalEnabled() && this.stickyUuids.size > 0) {
+                    this.preloadMissingStickyServerDocs();
+                }
+            }
+            return;
+        }
+
+        // 2. Dữ liệu cục bộ hiện tại mới hơn nguồn đến -> tuyệt đối không xóa, đẩy ngược bản mới hơn ra ngoài
+        if (this._stickyUpdatedAt > incomingTs) {
+            if (prevKey !== nextKey) {
+                if (source === 'server' && this._userSettingsService?.isLoaded()) {
+                    this.syncStickyToServerProfile(
+                        currentArr,
+                        this._stickyUpdatedAt,
+                        uname,
+                    );
+                } else if (source === 'disk') {
+                    this.syncStickyToSharedDisk(
+                        currentArr,
+                        this._stickyUpdatedAt,
+                        uname,
+                    );
+                }
+            }
+            return;
+        }
+
+        // 3. Cả hai cùng chưa có mốc thời gian (dữ liệu cũ)
+        if (incoming.length > 0 && currentArr.length === 0) {
+            this.stickyUuids = new Set<string>(incoming);
+            this.saveStickyToLocalStorage(incoming, 0, uname);
+            if (source === 'server') {
+                this.syncStickyToSharedDisk(incoming, 0, uname);
+            }
+            if (this.masterLoadedRows && this.masterLoadedRows.length > 0) {
+                this.refreshRowsWithSticky();
+            }
+            if (!isAutoSaveLocalEnabled() && this.stickyUuids.size > 0) {
+                this.preloadMissingStickyServerDocs();
+            }
+        } else if (currentArr.length > 0 && incoming.length === 0) {
+            // Không xóa danh sách đang có chỉ vì nguồn bên kia rỗng
+            const ts = Date.now();
+            this._stickyUpdatedAt = ts;
+            this.saveStickyToLocalStorage(currentArr, ts, uname);
+            if (source === 'server' && this._userSettingsService?.isLoaded()) {
+                this.syncStickyToServerProfile(currentArr, ts, uname);
+            } else if (source === 'disk') {
+                this.syncStickyToSharedDisk(currentArr, ts, uname);
+            }
+        }
+    }
+
+    private loadSharedDiskStickyState(username?: string): void {
+        const electron = (window as any)?.electron;
+        if (!electron?.getLocalStickyArticles) return;
+        const uname = username || this.getCurrentUsername();
+        if (!uname) return;
+        electron
+            .getLocalStickyArticles({ username: uname })
+            .then((res: any) => {
+                console.info('[Archives Sticky] loadSharedDiskStickyState:', {
+                    username: uname,
+                    res,
+                });
+                if (res && res.success && Array.isArray(res.uuids)) {
+                    this.applyIncomingSticky(
+                        res.uuids,
+                        res.updatedAt,
+                        'disk',
+                        uname,
+                    );
+                }
+            })
+            .catch((err: any) => {
+                console.warn('[Archives Sticky] getLocalStickyArticles IPC error:', err);
+            });
     }
 
     loadStickyState(): void {
         try {
             const currentUname = this.getCurrentUsername();
             this._loadedStickyUsername = currentUname;
-            const raw = localStorage.getItem('archives_sticky_' + currentUname);
-            const arr = raw ? JSON.parse(raw) : [];
-            this.stickyUuids = new Set<string>(
-                Array.isArray(arr) ? arr.filter((u: any) => typeof u === 'string') : [],
+
+            const raw = localStorage.getItem(this.stickyStorageKey(currentUname));
+            const parsed = raw ? JSON.parse(raw) : [];
+            const localArr = this.normalizeStickyList(parsed);
+            const rawTs = Number(
+                localStorage.getItem(this.stickyTimestampKey(currentUname)) || 0,
             );
+            this._stickyUpdatedAt = Number.isFinite(rawTs) && rawTs > 0 ? rawTs : 0;
+            this.stickyUuids = new Set<string>(localArr);
+
+            const settings = getSettings();
+            if (
+                this._userSettingsService?.isLoaded() &&
+                Array.isArray(settings?.stickyArticles)
+            ) {
+                this.applyIncomingSticky(
+                    settings.stickyArticles,
+                    settings.stickyArticlesUpdatedAt,
+                    'server',
+                    currentUname,
+                );
+            } else if (
+                localArr.length > 0 &&
+                this._userSettingsService?.isLoaded() &&
+                !this._migratedLocalStickyToServer
+            ) {
+                this._migratedLocalStickyToServer = true;
+                const ts = this._stickyUpdatedAt || Date.now();
+                this._stickyUpdatedAt = ts;
+                this.saveStickyToLocalStorage(localArr, ts, currentUname);
+                this.syncStickyToServerProfile(localArr, ts, currentUname);
+            }
+
+            console.info('[Archives Sticky] loadStickyState:', {
+                username: currentUname,
+                localArr,
+                localTs: this._stickyUpdatedAt,
+                serverLoaded: !!this._userSettingsService?.isLoaded(),
+                serverSticky: settings?.stickyArticles,
+                activeSticky: Array.from(this.stickyUuids),
+            });
         } catch (e) {
             this.stickyUuids = new Set<string>();
+            this._stickyUpdatedAt = 0;
         }
     }
 
     persistStickyState(): void {
-        try {
-            localStorage.setItem(
-                this.stickyStorageKey(),
-                JSON.stringify(Array.from(this.stickyUuids)),
-            );
-        } catch (e) {
-            /* ignore quota errors */
-        }
+        const username = this.getCurrentUsername();
+        const stickyArr = Array.from(this.stickyUuids);
+        const ts = Math.max(Date.now(), this._stickyUpdatedAt + 1);
+        this._stickyUpdatedAt = ts;
+        this.saveStickyToLocalStorage(stickyArr, ts, username);
+        this.syncStickyToSharedDisk(stickyArr, ts, username);
+        this.syncStickyToServerProfile(stickyArr, ts, username);
     }
 
     isTaskSticky(row: any): boolean {
@@ -347,13 +587,22 @@ export class AIArchiveComponent implements OnInit, OnDestroy {
             );
             this.rows = this.groupRowsWithHeaders(filtered);
         } else {
-            this.rows = this.groupRowsWithHeaders(this.masterLoadedRows || []);
+            this.rows = [
+                ...this.groupRowsWithHeaders(this.masterLoadedRows || []),
+            ];
         }
         this.totalElements =
             this.actualTotalElements > 0
                 ? this.actualTotalElements
                 : this.rows.length;
-        this.cd.markForCheck();
+        // Bắt buộc detectChanges TRƯỚC để ngx-datatable nhận mảng rows mới rồi mới tính lại layout virtual scroll
+        this.cd.detectChanges();
+        if (this.table) {
+            this.table.recalculatePages();
+            this.table.recalculate();
+            (this.table as any).bodyComponent?.recalcLayout?.();
+        }
+        this.cd.detectChanges();
     }
     permissionScriptCommentLike: boolean = false;
 
@@ -2271,10 +2520,16 @@ ${rawCombined.slice(0, 6000)}`;
 
         const rowHeight = 50;
         const totalHeight = (this.rows ? this.rows.length : 0) * rowHeight;
+        const viewportHeight =
+            this.table?.bodyHeight || Math.max(window.innerHeight - 220, 400);
 
-        // Khi cuộn gần tới đáy bảng (còn cách đáy 500px)
-        if (event && event.offsetY > 0 && event.offsetY >= totalHeight - 500) {
-            const nextPage = Math.floor(loadedCount / this.page.size);
+        // Khi cuộn gần tới đáy bảng (còn cách đáy 400px, tính đúng theo vị trí đáy viewport = offsetY + viewportHeight)
+        if (
+            event &&
+            event.offsetY > 0 &&
+            event.offsetY + viewportHeight >= totalHeight - 400
+        ) {
+            const nextPage = Math.max(1, Math.floor(loadedCount / this.page.size));
             this.setPage({
                 offset: nextPage,
                 pageSize: this.page.size,
@@ -2285,13 +2540,55 @@ ${rawCombined.slice(0, 6000)}`;
     }
 
     /**
+     * Đảm bảo trên màn hình lớn (1080p/2K/4K), nội dung bảng luôn vượt chiều cao viewport
+     * để thanh cuộn luôn hoạt động được khi vẫn còn dữ liệu trên server.
+     */
+    private ensureViewportFilled(): void {
+        if (this.isLoading || isAutoSaveLocalEnabled()) return;
+        if (
+            this.selectedDateGroup &&
+            this.selectedDateGroup !== 'Tất cả thời gian'
+        ) {
+            return;
+        }
+        if (!this.currentBookmark || this.apiFetchedCount <= 0) return;
+        if (
+            this.actualTotalElements > 0 &&
+            this.apiFetchedCount >= this.actualTotalElements
+        ) {
+            return;
+        }
+
+        const rowHeight = 50;
+        const contentHeight = (this.rows ? this.rows.length : 0) * rowHeight;
+        const viewportHeight =
+            this.table?.bodyHeight || Math.max(window.innerHeight - 220, 400);
+
+        if (contentHeight <= viewportHeight + 150) {
+            const nextPage = Math.max(
+                1,
+                Math.floor(this.apiFetchedCount / this.page.size),
+            );
+            if (!this.cache[nextPage]) {
+                this.setPage({
+                    offset: nextPage,
+                    pageSize: this.page.size,
+                    limit: this.page.size,
+                    count: this.actualTotalElements || this.totalElements || 0,
+                });
+            }
+        }
+    }
+
+    /**
      * setPage: Xử lý dữ liệu bọc trong result.data.docs và result.data.bookmark
      */
     setPage(pageInfo: PageInfo) {
-        const safePageSize =
-            Number(pageInfo?.pageSize) > 0
-                ? Number(pageInfo.pageSize)
-                : this.page.size;
+        const safePageSize = Math.max(
+            Number(pageInfo?.pageSize) > 0 ? Number(pageInfo.pageSize) : 0,
+            this.page.size || 30,
+            30,
+        );
         const safeOffset = Number.isFinite(Number(pageInfo?.offset))
             ? Math.max(0, Number(pageInfo.offset))
             : 0;
@@ -2476,7 +2773,9 @@ ${rawCombined.slice(0, 6000)}`;
             })
             .pipe(
                 map((res: any) => {
-                    const docs = res?.data?.docs;
+                    const docs =
+                        res?.data?.docs ||
+                        (Array.isArray(res?.data) ? res.data : res?.docs);
                     if (!Array.isArray(docs)) return [];
                     return docs.filter((d: any) => d && d.uuid && missingSet.has(d.uuid));
                 }),
@@ -2488,6 +2787,12 @@ ${rawCombined.slice(0, 6000)}`;
                     const stillMissing = missingUuids
                         .filter((u) => !foundUuids.has(u))
                         .slice(0, 25);
+                    console.info('[Archives Sticky] fetchStickyServerDocs batch:', {
+                        username,
+                        missingUuids,
+                        batchFound: Array.from(foundUuids),
+                        stillMissing,
+                    });
                     if (stillMissing.length === 0) {
                         return of(batchDocs);
                     }
@@ -2499,7 +2804,23 @@ ${rawCombined.slice(0, 6000)}`;
                                 .detail({ uuid, username })
                                 .pipe(
                                     map((detailRes: any) => {
-                                        const raw = detailRes?.data;
+                                        const candidate = detailRes?.data?.uuid
+                                            ? detailRes.data
+                                            : detailRes?.data?.data?.uuid
+                                              ? detailRes.data.data
+                                              : detailRes?.uuid
+                                                ? detailRes
+                                                : detailRes?.data &&
+                                                    typeof detailRes.data ===
+                                                        'object' &&
+                                                    !Array.isArray(
+                                                        detailRes.data,
+                                                    ) &&
+                                                    (detailRes.data._id ||
+                                                        detailRes.data.title)
+                                                  ? detailRes.data
+                                                  : null;
+                                        const raw = candidate;
                                         if (!raw || typeof raw !== 'object') return null;
                                         const docUuid = raw.uuid || raw._id || uuid;
                                         const title = String(raw.title || '');
@@ -2535,10 +2856,14 @@ ${rawCombined.slice(0, 6000)}`;
                                 ),
                         ),
                     ).pipe(
-                        map((detailDocs: any[]) => [
-                            ...batchDocs,
-                            ...detailDocs.filter((d) => !!d && !!d.uuid),
-                        ]),
+                        map((detailDocs: any[]) => {
+                            const validDetails = detailDocs.filter((d) => !!d && !!d.uuid);
+                            console.info('[Archives Sticky] fetchStickyServerDocs detail fallback:', {
+                                stillMissing,
+                                detailFound: validDetails.map((d) => d.uuid),
+                            });
+                            return [...batchDocs, ...validDetails];
+                        }),
                         catchError(() => of(batchDocs)),
                     );
                 }),
@@ -2546,41 +2871,60 @@ ${rawCombined.slice(0, 6000)}`;
     }
 
     /**
-     * Bổ sung các bài ghim còn thiếu nếu user$ phát username sau khi trang đầu đã tải xong
+     * Bổ sung các bài ghim còn thiếu nếu user$/settings$/disk phát danh sách ghim sau khi trang đầu đã bắt đầu tải
      */
     private preloadMissingStickyServerDocs(): void {
         if (isAutoSaveLocalEnabled()) return;
         const username = this.getCurrentUsername();
         if (!username || this.stickyUuids.size === 0) return;
 
+        const loadedSet = new Set(
+            (this.masterLoadedRows || [])
+                .map((m: any) => m && m.uuid)
+                .filter(Boolean),
+        );
+        const missingUuids = Array.from(this.stickyUuids).filter(
+            (u) => u && !loadedSet.has(u),
+        );
+        if (missingUuids.length === 0) {
+            if (this.masterLoadedRows && this.masterLoadedRows.length > 0) {
+                this.refreshRowsWithSticky();
+            }
+            return;
+        }
+        const key = username + '|' + [...missingUuids].sort().join(',');
+        if (this._preloadStickyInFlightKey === key) return;
+        this._preloadStickyInFlightKey = key;
+
         this.fetchStickyServerDocs$(username, String(this.keyword || ''))
             .pipe(takeUntil(this._unsubscribeAll))
-            .subscribe((stickyRawDocs: any[]) => {
-                if (!stickyRawDocs || stickyRawDocs.length === 0) return;
-                if (!this.masterLoadedRows) this.masterLoadedRows = [];
-                const existingUuids = new Set(
-                    this.masterLoadedRows
-                        .map((m: any) => m && m.uuid)
-                        .filter(Boolean),
-                );
-                let added = false;
-                for (const rawDoc of stickyRawDocs) {
-                    const doc = this.mapServerArchiveDoc(rawDoc);
-                    if (doc && doc.uuid && !existingUuids.has(doc.uuid)) {
-                        existingUuids.add(doc.uuid);
-                        this.masterLoadedRows.push(doc);
-                        added = true;
+            .subscribe({
+                next: (stickyRawDocs: any[]) => {
+                    this._preloadStickyInFlightKey = '';
+                    if (!stickyRawDocs || stickyRawDocs.length === 0) return;
+                    if (!this.masterLoadedRows) this.masterLoadedRows = [];
+                    const existingUuids = new Set(
+                        this.masterLoadedRows
+                            .map((m: any) => m && m.uuid)
+                            .filter(Boolean),
+                    );
+                    let added = false;
+                    for (const rawDoc of stickyRawDocs) {
+                        const doc = this.mapServerArchiveDoc(rawDoc);
+                        if (doc && doc.uuid && !existingUuids.has(doc.uuid)) {
+                            existingUuids.add(doc.uuid);
+                            this.masterLoadedRows.push(doc);
+                            added = true;
+                        }
                     }
-                }
-                if (added) {
-                    this.verifyLoadedRowsEncryption();
-                    this.refreshRowsWithSticky();
-                    if (this.table) {
-                        this.table.recalculatePages();
-                        this.table.recalculate();
+                    if (added) {
+                        this.verifyLoadedRowsEncryption();
+                        this.refreshRowsWithSticky();
                     }
-                    this.cd.detectChanges();
-                }
+                },
+                error: () => {
+                    this._preloadStickyInFlightKey = '';
+                },
             });
     }
 
@@ -2734,7 +3078,8 @@ ${rawCombined.slice(0, 6000)}`;
                         resData.docs &&
                         resData.docs.length === 0
                     ) {
-                        // Hết dữ liệu thì chốt cứng totalElements bằng số row đang có
+                        // Hết dữ liệu thì chốt cứng totalElements bằng số row đang có và xóa bookmark
+                        this.currentBookmark = null;
                         if (this.rows) {
                             this.totalElements = this.rows.length;
                             this.rows = [...this.rows]; // Cập nhật lại mảng để ngx-datatable tính lại chiều cao virtual scroll
@@ -2760,6 +3105,7 @@ ${rawCombined.slice(0, 6000)}`;
                         setTimeout(() => {
                             this.table.recalculate();
                             window.dispatchEvent(new Event('resize'));
+                            this.ensureViewportFilled();
                         }, 50);
                     }
                     this.cd.markForCheck();
@@ -3015,6 +3361,7 @@ ${rawCombined.slice(0, 6000)}`;
         public _matDialog: MatDialog,
         private _fuseMediaWatcherService: FuseMediaWatcherService,
         private _sanitizer: DomSanitizer,
+        private _userSettingsService: UserSettingsService,
     ) {
         this.titleService.setTitle(`lưu trữ | ai.type - công cụ tạo content`);
 
@@ -3026,7 +3373,7 @@ ${rawCombined.slice(0, 6000)}`;
                 this.config = config;
             });
 
-        // Subscribe to user changes
+        // Subscribe to user changes TRƯỚC settings$ để luôn có đúng username trước khi đọc/lưu Sticky
         this._userService.user$
             .pipe(takeUntil(this._unsubscribeAll))
             .subscribe((user: User) => {
@@ -3036,10 +3383,11 @@ ${rawCombined.slice(0, 6000)}`;
                 const nextUname = this.getCurrentUsername();
                 if (nextUname && nextUname !== this._loadedStickyUsername) {
                     this.loadStickyState();
+                    this.loadSharedDiskStickyState(nextUname);
                     if (this.masterLoadedRows && this.masterLoadedRows.length > 0) {
                         this.refreshRowsWithSticky();
                     }
-                    if (!isAutoSaveLocalEnabled() && this.stickyUuids.size > 0 && this.cache[0]) {
+                    if (!isAutoSaveLocalEnabled() && this.stickyUuids.size > 0) {
                         this.preloadMissingStickyServerDocs();
                     }
                 }
@@ -3064,6 +3412,67 @@ ${rawCombined.slice(0, 6000)}`;
                 }
 
                 this.collection();
+            });
+
+        // Đồng bộ danh sách bài ghim (Sticky) & chế độ Lưu cục bộ từ profile.settings trên server sau khi đã có user
+        this._userSettingsService.settings$
+            .pipe(takeUntil(this._unsubscribeAll))
+            .subscribe((settings: any) => {
+                if (!this._userSettingsService.isLoaded()) {
+                    return;
+                }
+                const uname = this.getCurrentUsername();
+
+                // Nếu trước khi profile tải xong bảng đã tải nhầm chế độ (local <-> server), nạp lại đúng nguồn dữ liệu
+                const currentAutoSaveLocal = isAutoSaveLocalEnabled();
+                if (
+                    this._loadedWithAutoSaveLocal !== null &&
+                    this._loadedWithAutoSaveLocal !== currentAutoSaveLocal
+                ) {
+                    this._loadedWithAutoSaveLocal = currentAutoSaveLocal;
+                    this.isLoading = false;
+                    this.cache = {};
+                    this.currentBookmark = null;
+                    this.apiFetchedCount = 0;
+                    this.masterLoadedRows = [];
+                    this.rows = [];
+                    this._stickyPreloadedForCurrentQuery = false;
+                    this.setPage({
+                        offset: 0,
+                        pageSize: this.page.size,
+                        limit: this.page.size,
+                        count: 0,
+                    });
+                }
+
+                if (!settings || !Array.isArray(settings.stickyArticles)) {
+                    if (
+                        this.stickyUuids.size > 0 &&
+                        !this._migratedLocalStickyToServer
+                    ) {
+                        this._migratedLocalStickyToServer = true;
+                        const ts = this._stickyUpdatedAt || Date.now();
+                        this._stickyUpdatedAt = ts;
+                        this.saveStickyToLocalStorage(
+                            Array.from(this.stickyUuids),
+                            ts,
+                            uname,
+                        );
+                        this.syncStickyToServerProfile(
+                            Array.from(this.stickyUuids),
+                            ts,
+                            uname,
+                        );
+                    }
+                    return;
+                }
+
+                this.applyIncomingSticky(
+                    settings.stickyArticles,
+                    settings.stickyArticlesUpdatedAt,
+                    'server',
+                    uname,
+                );
             });
     }
 
@@ -3472,9 +3881,13 @@ ${rawCombined.slice(0, 6000)}`;
     }
 
     ngOnInit(): void {
-        // Nạp trạng thái ghim (sticky) đã lưu từ lần chạy trước
+        // Nạp trạng thái ghim (sticky) đã lưu từ localStorage + file dùng chung Electron + profile server
         this.loadStickyState();
         const username = this.getCurrentUsername();
+        this.loadSharedDiskStickyState(username);
+        if (!this._userSettingsService.isLoaded() && username) {
+            this._userSettingsService.load(username).catch(() => {});
+        }
         // Đồng bộ danh sách bài viết đã tạo video từ đĩa để làm sáng icon Dựng video
         this.projectStore.createdVideosUpdated$
             .pipe(takeUntil(this._unsubscribeAll))
@@ -3496,6 +3909,7 @@ ${rawCombined.slice(0, 6000)}`;
         }
 
         const isAutoSaveLocal = isAutoSaveLocalEnabled();
+        this._loadedWithAutoSaveLocal = isAutoSaveLocal;
         if (isAutoSaveLocal || this.user?.name) {
             // Chủ động nạp trang đầu ngay lập tức (cả local và server) để preload bài Sticky lên đầu bảng ngay khi vào màn hình
             this.setPage({

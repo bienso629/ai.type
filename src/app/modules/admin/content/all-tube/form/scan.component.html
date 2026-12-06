@@ -1,10 +1,15 @@
 <div class="absolute inset-0 flex flex-col min-w-0 overflow-hidden bg-white">
     <!-- Main -->
     <div class="flex-auto overflow-y-auto" cdkScrollable>
-        <mat-vertical-stepper [linear]="isLinear" class="h-full" #stepper>
+        <mat-vertical-stepper
+            [linear]="isLinear"
+            class="h-full"
+            (selectionChange)="onStepperSelectionChange($event)"
+            #stepper
+        >
             <mat-step [label]="'app.scan_all_videos_from' | transloco">
                 <div class="flex items-start justify-start h-full">
-                    <div class="flex flex-col w-120">
+                    <div class="flex flex-col w-full max-w-2xl">
                         <p class="block">
                             <mat-form-field
                                 class="w-full max-w-160 fuse-mat-dense"
@@ -14,53 +19,140 @@
                                 }}</mat-label>
                                 <input
                                     [(ngModel)]="channel"
+                                    [matAutocomplete]="channelAuto"
                                     placeholder="https://www.youtube.com/@vothuatcanchien"
                                     matInput
                                 />
-                                <mat-select
-                                    [(ngModel)]="channel"
-                                    matSuffix
-                                    class="max-w-50"
+                                @if (channel) {
+                                    <button
+                                        type="button"
+                                        mat-icon-button
+                                        matSuffix
+                                        (click)="channel = ''"
+                                        matTooltip="Xóa địa chỉ kênh"
+                                    >
+                                        <mat-icon
+                                            class="icon-size-4"
+                                            [svgIcon]="'feather:x'"
+                                        ></mat-icon>
+                                    </button>
+                                } @else {
+                                    <mat-icon
+                                        matSuffix
+                                        class="icon-size-4 text-gray-400"
+                                        [svgIcon]="'feather:chevron-down'"
+                                    ></mat-icon>
+                                }
+                                <mat-autocomplete
+                                    #channelAuto="matAutocomplete"
+                                    (optionSelected)="
+                                        onChannelSuggestionSelected(
+                                            $event.option.value
+                                        )
+                                    "
                                 >
-                                    @for (item of links; track item) {
+                                    @for (
+                                        ch of filteredSavedChannels;
+                                        track ch.channelKey
+                                    ) {
+                                        <mat-option [value]="ch.channelUrl">
+                                            <div class="flex items-center justify-between gap-3 w-full">
+                                                <div class="flex items-center gap-2 min-w-0">
+                                                    @if (ch.thumbnailUrl) {
+                                                        <img
+                                                            [src]="ch.thumbnailUrl"
+                                                            alt=""
+                                                            class="w-5 h-5 rounded-full object-cover shrink-0 border border-gray-200"
+                                                        />
+                                                    }
+                                                    <span class="text-base font-medium text-gray-900 truncate">
+                                                        {{ getChannelDisplayName(ch) }}
+                                                    </span>
+                                                    @if (ch.channelTitle) {
+                                                        <span class="text-base text-gray-400 truncate">
+                                                            — {{ ch.channelUrl }}
+                                                        </span>
+                                                    }
+                                                </div>
+                                                <span class="shrink-0 text-md font-medium px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
+                                                    {{ ch.videoCount }} video
+                                                </span>
+                                            </div>
+                                        </mat-option>
+                                    }
+
+                                    @for (
+                                        item of filteredExtraLinks;
+                                        track item.link
+                                    ) {
                                         <mat-option [value]="item.link">
                                             {{ item.link }}
                                         </mat-option>
                                     }
-                                </mat-select>
+                                </mat-autocomplete>
                                 <mat-error>{{
                                     "app.cannot_be_empty" | transloco
                                 }}</mat-error>
                             </mat-form-field>
                         </p>
 
-                        <p class="block mb-8">
-                            <mat-form-field
-                                class="w-full max-w-160 fuse-mat-dense"
-                            >
-                                <mat-label>{{
-                                    "app.or_tiktoker_username" | transloco
-                                }}</mat-label>
-                                <input
-                                    [(ngModel)]="tiktoker"
-                                    placeholder="aicontenttools"
-                                    matInput
-                                />
-                                <mat-icon
-                                    matPrefix
-                                    class="icon-size-4"
-                                    [svgIcon]="'feather:at-sign'"
-                                ></mat-icon>
-                                <mat-hint class="block !text-gray-400 dark:!text-gray-500">
-                                    <span class="text-[11px] text-gray-400 dark:text-gray-500 font-normal leading-normal" style="font-size: 11px !important; color: #9ca3af !important;">
-                                        {{ "app.tiktoker_username_hint" | transloco }}
+                        <!-- Đề xuất nhanh các kênh đã lưu trong CSDL -->
+                        @if (savedChannels.length > 0) {
+                            <div class="mb-4 max-w-160">
+                                <div class="flex items-center justify-between mb-2">
+                                    <span class="text-md font-medium text-gray-500">
+                                        Kênh đã lưu trong CSDL ({{ savedChannels.length }}) — bấm để mở nhanh
                                     </span>
-                                </mat-hint>
-                                <mat-error>{{
-                                    "app.cannot_be_empty" | transloco
-                                }}</mat-error>
-                            </mat-form-field>
-                        </p>
+                                </div>
+                                <div class="flex flex-wrap gap-2">
+                                    @for (
+                                        ch of savedChannels;
+                                        track ch.channelKey
+                                    ) {
+                                        <div
+                                            (click)="selectSavedChannel(ch, true, false)"
+                                            class="group inline-flex items-center gap-2 pl-2.5 pr-1.5 py-1 rounded-full border text-base cursor-pointer transition-colors"
+                                            [ngClass]="
+                                                activeChannel?.channelKey === ch.channelKey
+                                                    ? 'border-emerald-500 bg-emerald-50 text-emerald-800'
+                                                    : 'border-gray-200 bg-gray-50 hover:bg-gray-100 text-gray-700'
+                                            "
+                                            [matTooltip]="
+                                                ch.channelUrl +
+                                                (ch.lastScannedAt
+                                                    ? ' • Cập nhật: ' + formatSavedTime(ch.lastScannedAt)
+                                                    : '')
+                                            "
+                                        >
+                                            @if (ch.thumbnailUrl) {
+                                                <img
+                                                    [src]="ch.thumbnailUrl"
+                                                    alt=""
+                                                    class="w-4 h-4 rounded-full object-cover shrink-0"
+                                                />
+                                            }
+                                            <span class="font-medium max-w-52 truncate">
+                                                {{ getChannelDisplayName(ch) }}
+                                            </span>
+                                            <span class="text-md text-gray-500 font-normal">
+                                                ({{ ch.videoCount }})
+                                            </span>
+                                            <button
+                                                type="button"
+                                                (click)="deleteSavedChannel(ch, $event)"
+                                                matTooltip="Xóa kênh này khỏi CSDL"
+                                                class="w-5 h-5 rounded-full inline-flex items-center justify-center text-gray-400 hover:text-rose-600 hover:bg-rose-50 transition-colors"
+                                            >
+                                                <mat-icon
+                                                    class="icon-size-3.5"
+                                                    [svgIcon]="'feather:x'"
+                                                ></mat-icon>
+                                            </button>
+                                        </div>
+                                    }
+                                </div>
+                            </div>
+                        }
 
                         <p class="block mb-2">
                             <mat-form-field
@@ -96,13 +188,13 @@
                             </mat-form-field>
                         </p>
 
-                        <p class="block">
+                        <div class="flex flex-wrap items-center gap-2">
                             <button
                                 mat-flat-button
                                 class="mt-0"
                                 color="primary"
                                 (click)="start()"
-                                [disabled]="isScanning"
+                                [disabled]="isScanning || isLoadingFromDb"
                             >
                                 <mat-icon
                                     class="icon-size-4"
@@ -123,19 +215,155 @@
                                         : ("app.start_scanning" | transloco)
                                 }}</mat-label>
                             </button>
-                        </p>
+
+                            @if (matchedSavedChannel && !isScanning) {
+                                <button
+                                    mat-flat-button
+                                    color="accent"
+                                    (click)="openMatchedChannelFromDb()"
+                                    [disabled]="isLoadingFromDb"
+                                >
+                                    <mat-icon
+                                        class="icon-size-4 text-white"
+                                        [svgIcon]="'feather:database'"
+                                    ></mat-icon>
+                                    <mat-label class="ml-2 text-white">
+                                        Mở nhanh ({{
+                                            matchedSavedChannel.videoCount
+                                        }})
+                                    </mat-label>
+                                </button>
+                            }
+                        </div>
                     </div>
                 </div>
             </mat-step>
 
-            <mat-step [label]="'app.videos_found' | transloco">
+            <mat-step
+                [label]="
+                    ('app.videos_found' | transloco) +
+                    (items.length > 0 ? ' (' + items.length + ')' : '')
+                "
+            >
                 <!-- CONTENT GOES HERE -->
-                <div class="flex items-start justify-start h-full pt-3">
+                <div class="flex flex-col h-full pt-2">
+                    <!-- Thanh chọn nhanh kênh đã lưu & làm mới từ YouTube -->
+                    @if (savedChannels.length > 0 || activeChannel || isScanning) {
+                        <div
+                            class="flex flex-wrap items-center justify-between gap-3 mb-3 px-3.5 py-2.5 rounded-lg bg-slate-50 border border-slate-200"
+                        >
+                            <div class="flex flex-wrap items-center gap-3 min-w-0">
+                                @if (savedChannels.length > 0) {
+                                    <span class="text-base font-medium text-slate-700 shrink-0">
+                                        Kênh đã lưu:
+                                    </span>
+                                    <mat-form-field
+                                        class="w-72 fuse-mat-dense field-hidden-subscript"
+                                    >
+                                        <mat-select
+                                            placeholder="Chọn kênh đã lưu"
+                                            [value]="activeChannel?.channelKey || ''"
+                                            (selectionChange)="
+                                                onActiveChannelSwitch($event.value)
+                                            "
+                                            [disabled]="isScanning || isLoadingFromDb"
+                                        >
+                                            @for (
+                                                ch of savedChannels;
+                                                track ch.channelKey
+                                            ) {
+                                                <mat-option [value]="ch.channelKey">
+                                                    {{ getChannelDisplayName(ch) }}
+                                                    ({{ ch.videoCount }} video)
+                                                </mat-option>
+                                            }
+                                        </mat-select>
+                                    </mat-form-field>
+                                }
+
+                                @if (isScanning) {
+                                    <span class="h-8 inline-flex items-center gap-1.5 text-md font-medium text-blue-700 bg-blue-50 border border-blue-200 px-3 rounded-full">
+                                        <mat-icon
+                                            class="icon-size-3.5 animate-spin"
+                                            [svgIcon]="'feather:loader'"
+                                        ></mat-icon>
+                                        Đang quét từ YouTube ({{ items.length }} video)...
+                                    </span>
+                                } @else if (isLoadingFromDb) {
+                                    <span class="h-8 inline-flex items-center gap-1.5 text-md font-medium text-slate-600">
+                                        <mat-icon
+                                            class="icon-size-3.5 animate-spin"
+                                            [svgIcon]="'feather:loader'"
+                                        ></mat-icon>
+                                        Đang nạp từ CSDL...
+                                    </span>
+                                } @else if (activeChannel) {
+                                    <div class="flex flex-wrap items-center gap-2 text-base text-slate-600">
+                                        <span class="h-7 inline-flex items-center gap-1.5 text-md font-medium text-emerald-700 bg-emerald-50 border border-emerald-200 px-2.5 rounded-full">
+                                            <mat-icon
+                                                class="icon-size-3.5"
+                                                [svgIcon]="'feather:database'"
+                                            ></mat-icon>
+                                            Đã lưu CSDL
+                                        </span>
+                                        <span class="font-medium text-slate-700">
+                                            {{ items.length }} video
+                                        </span>
+                                        @if (activeChannel.lastScannedAt) {
+                                            <span class="text-slate-400">•</span>
+                                            <span>
+                                                Cập nhật:
+                                                {{
+                                                    formatSavedTime(
+                                                        activeChannel.lastScannedAt
+                                                    )
+                                                }}
+                                            </span>
+                                        }
+                                    </div>
+                                }
+                            </div>
+
+                            <div class="flex items-center gap-2 shrink-0">
+                                @if (activeChannel?.channelUrl || channel) {
+                                    <button
+                                        mat-flat-button
+                                        color="primary"
+                                        (click)="rescanCurrentChannel()"
+                                        [disabled]="isScanning || isLoadingFromDb"
+                                        matTooltip="Quét lại kênh này từ YouTube để cập nhật video mới và lượt xem mới nhất vào CSDL"
+                                    >
+                                        <mat-icon
+                                            class="icon-size-4"
+                                            [class.animate-spin]="isScanning"
+                                            [svgIcon]="'feather:refresh-cw'"
+                                        ></mat-icon>
+                                        <mat-label class="ml-2">Quét lại</mat-label>
+                                    </button>
+                                }
+
+                                <button
+                                    mat-flat-button
+                                    color="accent"
+                                    (click)="openStep(0)"
+                                    [disabled]="isScanning"
+                                    matTooltip="Quay lại Bước 1 để quét một kênh YouTube khác"
+                                >
+                                    <mat-icon
+                                        class="icon-size-4 text-white"
+                                        [svgIcon]="'feather:plus'"
+                                    ></mat-icon>
+                                    <mat-label class="ml-2 text-white">Kênh khác</mat-label>
+                                </button>
+                            </div>
+                        </div>
+                    }
+
                     <ngx-datatable
                         [virtualization]="true"
                         #mydatatable
                         class="material shadow-none w-full border rounded-lg"
-                        style="height: calc(100vh - 380px); min-height: 520px;"
+                        style="height: calc(100vh - 360px); min-height: 460px;"
                         [headerHeight]="50"
                         [columnMode]="ColumnMode.force"
                         [footerHeight]="50"
@@ -197,12 +425,21 @@
                                 let-row="row"
                                 ngx-datatable-cell-template
                             >
-                                <p
-                                    class="font-normal leading-tight line-clamp-1"
-                                    [title]="row.snippet.title"
-                                >
-                                    {{ row.snippet.title }}
-                                </p>
+                                <div class="flex items-center gap-2 min-w-0">
+                                    @if (isVideoPostCreated(row)) {
+                                        <mat-icon
+                                            class="icon-size-4 text-emerald-600 shrink-0"
+                                            [svgIcon]="'feather:check-circle'"
+                                            matTooltip="Video này đã được viết bài"
+                                        ></mat-icon>
+                                    }
+                                    <p
+                                        class="font-normal leading-tight line-clamp-1"
+                                        [title]="row.snippet.title"
+                                    >
+                                        {{ row.snippet.title }}
+                                    </p>
+                                </div>
                             </ng-template>
                         </ngx-datatable-column>
 
@@ -214,14 +451,14 @@
                             [canAutoResize]="false"
                             [draggable]="false"
                             [resizeable]="false"
-                            headerClass="text-right"
-                            cellClass="text-right"
+                            headerClass="text-left"
+                            cellClass="text-left"
                         >
                             <ng-template
                                 let-row="row"
                                 ngx-datatable-cell-template
                             >
-                                <div class="text-right w-full font-medium tabular-nums">
+                                <div class="text-left w-full font-medium tabular-nums">
                                     {{ formatMetric(row.viewCount) }}
                                 </div>
                             </ng-template>
@@ -235,14 +472,14 @@
                             [canAutoResize]="false"
                             [draggable]="false"
                             [resizeable]="false"
-                            headerClass="text-right"
-                            cellClass="text-right"
+                            headerClass="text-left"
+                            cellClass="text-left"
                         >
                             <ng-template
                                 let-row="row"
                                 ngx-datatable-cell-template
                             >
-                                <div class="text-right w-full tabular-nums">
+                                <div class="text-left w-full tabular-nums">
                                     {{ formatMetric(row.likeCount) }}
                                 </div>
                             </ng-template>
@@ -256,14 +493,14 @@
                             [canAutoResize]="false"
                             [draggable]="false"
                             [resizeable]="false"
-                            headerClass="text-right"
-                            cellClass="text-right"
+                            headerClass="text-left"
+                            cellClass="text-left"
                         >
                             <ng-template
                                 let-row="row"
                                 ngx-datatable-cell-template
                             >
-                                <div class="text-right w-full tabular-nums">
+                                <div class="text-left w-full tabular-nums">
                                     {{ formatMetric(row.commentCount) }}
                                 </div>
                             </ng-template>
@@ -276,14 +513,14 @@
                             [canAutoResize]="false"
                             [draggable]="false"
                             [resizeable]="false"
-                            headerClass="text-right"
-                            cellClass="text-right"
+                            headerClass="text-left"
+                            cellClass="text-left"
                         >
                             <ng-template
                                 let-row="row"
                                 ngx-datatable-cell-template
                             >
-                                <div class="text-right w-full">
+                                <div class="text-left w-full">
                                     {{ row.id.kind || "video" }}
                                 </div>
                             </ng-template>
@@ -296,14 +533,14 @@
                             [canAutoResize]="false"
                             [draggable]="false"
                             [resizeable]="false"
-                            headerClass="text-right"
-                            cellClass="text-right"
+                            headerClass="text-left"
+                            cellClass="text-left"
                         >
                             <ng-template
                                 let-row="row"
                                 ngx-datatable-cell-template
                             >
-                                <p class="font-normal truncate hover:text-clip text-right w-full">
+                                <p class="font-normal truncate hover:text-clip text-left w-full">
                                     {{ row.id.videoId || row.id.playlistId }}
                                 </p>
                             </ng-template>
@@ -311,20 +548,20 @@
 
                         <ngx-datatable-column
                             [name]="'app.functions' | transloco"
-                            [width]="315"
+                            [width]="350"
                             [sortable]="false"
                             [canAutoResize]="false"
                             [draggable]="false"
                             [resizeable]="false"
-                            headerClass="text-right"
-                            cellClass="text-right"
+                            headerClass="text-left"
+                            cellClass="text-left"
                         >
                             <ng-template
                                 let-row="row"
                                 ngx-datatable-cell-template
                             >
                                 <div
-                                    class="flex items-center justify-end w-full whitespace-nowrap"
+                                    class="flex items-center justify-start w-full whitespace-nowrap"
                                 >
                                     @if (getRowProgress(row); as prog) {
                                         @if (prog.isDownloading) {
@@ -374,13 +611,28 @@
                                     <!-- <mat-label (click)="listing(row)"
                 class="h-7 leading-7 items-center px-3 ml-2 rounded-full cursor-pointer text-sm font-semibold bg-pink-600 hover:bg-pink-400 text-white">Nghe audio</mat-label> -->
 
-                                    <mat-label
-                                        (click)="createPost(row)"
-                                        class="h-7 leading-7 items-center px-3 ml-2 rounded-full cursor-pointer text-sm font-semibold bg-green-600 hover:bg-green-700 text-white"
-                                        >{{
-                                            "app.write_post" | transloco
-                                        }}</mat-label
-                                    >
+                                    @if (isVideoPostCreated(row)) {
+                                        <mat-label
+                                            (click)="createPost(row)"
+                                            matTooltip="Video này đã viết bài — bấm để mở lại bài đã tạo hoặc viết thêm bản mới"
+                                            class="inline-flex h-7 leading-7 items-center gap-1 px-3 ml-2 rounded-full cursor-pointer text-sm font-semibold bg-teal-700 hover:bg-teal-800 text-white ring-2 ring-emerald-300"
+                                        >
+                                            <mat-icon
+                                                class="icon-size-3.5 text-white"
+                                                [svgIcon]="'feather:check'"
+                                            ></mat-icon>
+                                            <span>Đã viết bài</span>
+                                        </mat-label>
+                                    } @else {
+                                        <mat-label
+                                            (click)="createPost(row)"
+                                            matTooltip="Dùng AI phân tích tiêu đề, phụ đề, âm thanh và khung hình video để viết bài"
+                                            class="h-7 leading-7 items-center px-3 ml-2 rounded-full cursor-pointer text-sm font-semibold bg-green-600 hover:bg-green-700 text-white"
+                                            >{{
+                                                "app.write_post" | transloco
+                                            }}</mat-label
+                                        >
+                                    }
                                 </div>
                             </ng-template>
                         </ngx-datatable-column>

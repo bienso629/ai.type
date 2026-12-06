@@ -3839,7 +3839,7 @@
         >
             <!-- 1. CỘT CỐ ĐỊNH BÊN TRÁI (TRACK HEADERS & ZOOM - KHÔNG BAO GIỜ CUỘN, LUÔN NẰM TRÊN CÙNG) -->
             <div
-                class="w-32 flex-shrink-0 z-[150] bg-[#18181b] border-r border-neutral-800 flex flex-col shadow-[4px_0_15px_rgba(0,0,0,0.6)] select-none"
+                class="w-40 flex-shrink-0 z-[150] bg-[#18181b] border-r border-neutral-800 flex flex-col shadow-[4px_0_15px_rgba(0,0,0,0.6)] select-none"
             >
                 <!-- Zoom Controls (h-7 - khớp chính xác với thanh Timeline Ruler h-7 bên phải) -->
                 <div
@@ -3882,31 +3882,72 @@
 
                 <!-- Track Images Header (h-10) -->
                 <div
-                    class="h-10 border-b border-neutral-800/80 bg-[#18181b] flex items-center justify-center gap-1.5 px-2 relative overflow-hidden group"
+                    class="h-10 border-b border-neutral-800/80 bg-[#18181b] flex items-center justify-between gap-1 px-2 relative overflow-hidden group"
                 >
-                    <mat-icon class="icon-size-3.5 text-emerald-400"
-                        >image</mat-icon
-                    >
-                    <span class="text-[11px] font-semibold text-neutral-300"
-                        >Hình ảnh</span
-                    >
-                    <button
-                        mat-icon-button
-                        (click)="addNewImageItem()"
-                        class="absolute right-0 opacity-0 group-hover:opacity-100 transition-opacity scale-75"
-                        title="Thêm Hình ảnh mới"
-                    >
+                    <div class="flex items-center gap-1.5 min-w-0">
                         <mat-icon
-                            class="text-neutral-400 hover:text-emerald-400"
-                            >add</mat-icon
+                            class="icon-size-3.5 flex-shrink-0"
+                            [ngClass]="
+                                isTrackDisabled('images')
+                                    ? 'text-neutral-500'
+                                    : 'text-emerald-400'
+                            "
+                            >image</mat-icon
                         >
-                    </button>
+                        <span
+                            class="text-[11px] font-semibold truncate"
+                            [ngClass]="
+                                isTrackDisabled('images')
+                                    ? 'text-neutral-500 line-through'
+                                    : 'text-neutral-300'
+                            "
+                            >Hình ảnh</span
+                        >
+                    </div>
+                    <div class="flex items-center gap-0.5 flex-shrink-0">
+                        <button
+                            type="button"
+                            (click)="toggleTrackDisabled('images', 0, $event)"
+                            [disabled]="!hasTrackItems('images')"
+                            [title]="
+                                isTrackDisabled('images')
+                                    ? 'Bật lại toàn bộ Hình ảnh'
+                                    : 'Tạm tắt toàn bộ Hình ảnh'
+                            "
+                            class="w-5 h-5 flex items-center justify-center rounded-sm transition-colors cursor-pointer disabled:opacity-25 disabled:pointer-events-none p-0"
+                            [ngClass]="
+                                isTrackDisabled('images')
+                                    ? 'text-red-400 bg-red-950/80 border border-red-500/60 hover:bg-red-900/80'
+                                    : 'text-neutral-400 hover:text-white hover:bg-neutral-700/60'
+                            "
+                        >
+                            <mat-icon
+                                class="!text-[13px] !w-[13px] !h-[13px] flex items-center justify-center"
+                                >{{
+                                    isTrackDisabled("images")
+                                        ? "visibility_off"
+                                        : "visibility"
+                                }}</mat-icon
+                            >
+                        </button>
+                        <button
+                            type="button"
+                            (click)="addNewImageItem()"
+                            class="w-5 h-5 flex items-center justify-center rounded-sm text-neutral-400 hover:text-emerald-400 hover:bg-neutral-700/60 transition-colors cursor-pointer p-0"
+                            title="Thêm Hình ảnh mới"
+                        >
+                            <mat-icon
+                                class="!text-[14px] !w-[14px] !h-[14px] flex items-center justify-center"
+                                >add</mat-icon
+                            >
+                        </button>
+                    </div>
                 </div>
 
                 <!-- Video Tracks Header (Track 2 ở trên, Track 1 ở dưới) -->
                 @for (tIdx of trackIndices; track tIdx) {
                     <div
-                        class="h-20 border-b border-neutral-800/80 bg-[#18181b] flex flex-col items-center justify-center relative overflow-hidden group select-none"
+                        class="h-20 border-b border-neutral-800/80 bg-[#18181b] flex flex-col items-center justify-center relative overflow-hidden group select-none px-2"
                     >
                         <!-- Nút icon-only center-top mở rộng / thu gọn Track 2 (Không có border-top) -->
                         @if (tIdx === 0) {
@@ -3931,102 +3972,265 @@
                                 </mat-icon>
                             </button>
                         }
-                        <div class="flex items-center gap-1 mt-1">
-                            <mat-icon class="icon-size-3.5 text-green-400"
-                                >movie</mat-icon
-                            >
-                            <span class="text-xs font-semibold text-neutral-300"
-                                >Track {{ tIdx + 1 }}</span
-                            >
+                        <div class="flex items-center justify-between w-full gap-1 mt-1">
+                            <div class="flex items-center gap-1 min-w-0">
+                                <mat-icon
+                                    class="icon-size-3.5 flex-shrink-0"
+                                    [ngClass]="
+                                        isTrackDisabled('video', tIdx)
+                                            ? 'text-neutral-500'
+                                            : 'text-green-400'
+                                    "
+                                    >movie</mat-icon
+                                >
+                                <span
+                                    class="text-xs font-semibold truncate"
+                                    [ngClass]="
+                                        isTrackDisabled('video', tIdx)
+                                            ? 'text-neutral-500 line-through'
+                                            : 'text-neutral-300'
+                                    "
+                                    >Track {{ tIdx + 1 }}</span
+                                >
+                            </div>
+                            <div class="flex items-center gap-0.5 flex-shrink-0">
+                                <button
+                                    type="button"
+                                    (click)="toggleTrackDisabled('video', tIdx, $event)"
+                                    [disabled]="!hasTrackItems('video', tIdx)"
+                                    [title]="
+                                        isTrackDisabled('video', tIdx)
+                                            ? 'Bật lại toàn bộ Track ' + (tIdx + 1)
+                                            : 'Tạm tắt toàn bộ Track ' + (tIdx + 1)
+                                    "
+                                    class="w-5 h-5 flex items-center justify-center rounded-sm transition-colors cursor-pointer disabled:opacity-25 disabled:pointer-events-none p-0"
+                                    [ngClass]="
+                                        isTrackDisabled('video', tIdx)
+                                            ? 'text-red-400 bg-red-950/80 border border-red-500/60 hover:bg-red-900/80'
+                                            : 'text-neutral-400 hover:text-white hover:bg-neutral-700/60'
+                                    "
+                                >
+                                    <mat-icon
+                                        class="!text-[13px] !w-[13px] !h-[13px] flex items-center justify-center"
+                                        >{{
+                                            isTrackDisabled("video", tIdx)
+                                                ? "visibility_off"
+                                                : "visibility"
+                                        }}</mat-icon
+                                    >
+                                </button>
+                                <!-- Nút Thêm Video (Cho cả Track 1 và Track 2) -->
+                                <button
+                                    type="button"
+                                    [matMenuTriggerFor]="addVideoMenu"
+                                    (click)="openAddVideoMenuForTrack(tIdx)"
+                                    class="w-5 h-5 flex items-center justify-center rounded-sm text-neutral-400 hover:text-green-400 hover:bg-neutral-700/60 transition-colors cursor-pointer p-0"
+                                    [matTooltip]="
+                                        'Thêm Video vào Track ' +
+                                        (tIdx + 1) +
+                                        ' (File máy / Link Online)'
+                                    "
+                                >
+                                    <mat-icon
+                                        class="!text-[14px] !w-[14px] !h-[14px] flex items-center justify-center"
+                                        >add</mat-icon
+                                    >
+                                </button>
+                            </div>
                         </div>
-                        <!-- Nút Thêm Video (Cho cả Track 1 và Track 2) -->
-                        <button
-                            mat-icon-button
-                            [matMenuTriggerFor]="addVideoMenu"
-                            (click)="openAddVideoMenuForTrack(tIdx)"
-                            class="absolute right-0 opacity-0 group-hover:opacity-100 transition-opacity scale-75"
-                            [matTooltip]="
-                                'Thêm Video vào Track ' +
-                                (tIdx + 1) +
-                                ' (File máy / Link Online)'
-                            "
-                        >
-                            <mat-icon
-                                class="text-neutral-400 hover:text-green-400"
-                                >add</mat-icon
-                            >
-                        </button>
                     </div>
                 }
 
                 <!-- Track Subtitles Header (h-10) -->
                 <div
-                    class="h-10 border-b border-neutral-800/80 bg-[#18181b] flex items-center justify-center gap-1.5 px-2 relative overflow-hidden group"
+                    class="h-10 border-b border-neutral-800/80 bg-[#18181b] flex items-center justify-between gap-1 px-2 relative overflow-hidden group"
                 >
-                    <mat-icon class="icon-size-3.5 text-amber-400"
-                        >subtitles</mat-icon
-                    >
-                    <span class="text-[11px] font-semibold text-neutral-300"
-                        >Phụ đề</span
-                    >
-                    <button
-                        mat-icon-button
-                        [matMenuTriggerFor]="addSubtitleMenu"
-                        class="absolute right-0 opacity-0 group-hover:opacity-100 transition-opacity scale-75"
-                        title="Thêm phụ đề / Nhập file .srt"
-                    >
-                        <mat-icon class="text-neutral-400 hover:text-amber-400"
-                            >add</mat-icon
+                    <div class="flex items-center gap-1.5 min-w-0">
+                        <mat-icon
+                            class="icon-size-3.5 flex-shrink-0"
+                            [ngClass]="
+                                isTrackDisabled('subtitles')
+                                    ? 'text-neutral-500'
+                                    : 'text-amber-400'
+                            "
+                            >subtitles</mat-icon
                         >
-                    </button>
+                        <span
+                            class="text-[11px] font-semibold truncate"
+                            [ngClass]="
+                                isTrackDisabled('subtitles')
+                                    ? 'text-neutral-500 line-through'
+                                    : 'text-neutral-300'
+                            "
+                            >Phụ đề</span
+                        >
+                    </div>
+                    <div class="flex items-center gap-0.5 flex-shrink-0">
+                        <button
+                            type="button"
+                            (click)="toggleTrackDisabled('subtitles', 0, $event)"
+                            [disabled]="!hasTrackItems('subtitles')"
+                            [title]="
+                                isTrackDisabled('subtitles')
+                                    ? 'Bật lại toàn bộ Phụ đề'
+                                    : 'Tạm tắt toàn bộ Phụ đề'
+                            "
+                            class="w-5 h-5 flex items-center justify-center rounded-sm transition-colors cursor-pointer disabled:opacity-25 disabled:pointer-events-none p-0"
+                            [ngClass]="
+                                isTrackDisabled('subtitles')
+                                    ? 'text-red-400 bg-red-950/80 border border-red-500/60 hover:bg-red-900/80'
+                                    : 'text-neutral-400 hover:text-white hover:bg-neutral-700/60'
+                            "
+                        >
+                            <mat-icon
+                                class="!text-[13px] !w-[13px] !h-[13px] flex items-center justify-center"
+                                >{{
+                                    isTrackDisabled("subtitles")
+                                        ? "visibility_off"
+                                        : "visibility"
+                                }}</mat-icon
+                            >
+                        </button>
+                        <button
+                            type="button"
+                            [matMenuTriggerFor]="addSubtitleMenu"
+                            class="w-5 h-5 flex items-center justify-center rounded-sm text-neutral-400 hover:text-amber-400 hover:bg-neutral-700/60 transition-colors cursor-pointer p-0"
+                            title="Thêm phụ đề / Nhập file .srt"
+                        >
+                            <mat-icon
+                                class="!text-[14px] !w-[14px] !h-[14px] flex items-center justify-center"
+                                >add</mat-icon
+                            >
+                        </button>
+                    </div>
                 </div>
 
                 <!-- Track Text Header (h-10) -->
                 <div
-                    class="h-10 border-b border-neutral-800/80 bg-[#18181b] flex items-center justify-center gap-1.5 px-2 relative overflow-hidden group"
+                    class="h-10 border-b border-neutral-800/80 bg-[#18181b] flex items-center justify-between gap-1 px-2 relative overflow-hidden group"
                 >
-                    <mat-icon class="icon-size-3.5 text-emerald-400"
-                        >text_fields</mat-icon
-                    >
-                    <span class="text-[11px] font-semibold text-neutral-300"
-                        >Text</span
-                    >
-                    <button
-                        mat-icon-button
-                        type="button"
-                        (click)="addNewCustomTextItem()"
-                        class="absolute right-0 opacity-70 hover:opacity-100 group-hover:opacity-100 transition-opacity scale-75 z-20 cursor-pointer"
-                        title="Thêm đoạn Text mới"
-                    >
+                    <div class="flex items-center gap-1.5 min-w-0">
                         <mat-icon
-                            class="text-neutral-300 hover:text-emerald-400"
-                            >add</mat-icon
+                            class="icon-size-3.5 flex-shrink-0"
+                            [ngClass]="
+                                isTrackDisabled('texts')
+                                    ? 'text-neutral-500'
+                                    : 'text-emerald-400'
+                            "
+                            >text_fields</mat-icon
                         >
-                    </button>
+                        <span
+                            class="text-[11px] font-semibold truncate"
+                            [ngClass]="
+                                isTrackDisabled('texts')
+                                    ? 'text-neutral-500 line-through'
+                                    : 'text-neutral-300'
+                            "
+                            >Text</span
+                        >
+                    </div>
+                    <div class="flex items-center gap-0.5 flex-shrink-0">
+                        <button
+                            type="button"
+                            (click)="toggleTrackDisabled('texts', 0, $event)"
+                            [disabled]="!hasTrackItems('texts')"
+                            [title]="
+                                isTrackDisabled('texts')
+                                    ? 'Bật lại toàn bộ Text'
+                                    : 'Tạm tắt toàn bộ Text'
+                            "
+                            class="w-5 h-5 flex items-center justify-center rounded-sm transition-colors cursor-pointer disabled:opacity-25 disabled:pointer-events-none p-0"
+                            [ngClass]="
+                                isTrackDisabled('texts')
+                                    ? 'text-red-400 bg-red-950/80 border border-red-500/60 hover:bg-red-900/80'
+                                    : 'text-neutral-400 hover:text-white hover:bg-neutral-700/60'
+                            "
+                        >
+                            <mat-icon
+                                class="!text-[13px] !w-[13px] !h-[13px] flex items-center justify-center"
+                                >{{
+                                    isTrackDisabled("texts")
+                                        ? "visibility_off"
+                                        : "visibility"
+                                }}</mat-icon
+                            >
+                        </button>
+                        <button
+                            type="button"
+                            (click)="addNewCustomTextItem()"
+                            class="w-5 h-5 flex items-center justify-center rounded-sm text-neutral-400 hover:text-emerald-400 hover:bg-neutral-700/60 transition-colors cursor-pointer p-0"
+                            title="Thêm đoạn Text mới"
+                        >
+                            <mat-icon
+                                class="!text-[14px] !w-[14px] !h-[14px] flex items-center justify-center"
+                                >add</mat-icon
+                            >
+                        </button>
+                    </div>
                 </div>
 
                 <!-- Track Audio Header (h-10) -->
                 <div
-                    class="h-10 border-b border-neutral-800/80 bg-[#18181b] flex items-center justify-center gap-1.5 px-2 relative overflow-hidden group"
+                    class="h-10 border-b border-neutral-800/80 bg-[#18181b] flex items-center justify-between gap-1 px-2 relative overflow-hidden group"
                 >
-                    <mat-icon
-                        class="icon-size-3.5 text-indigo-400 flex-shrink-0"
-                        >graphic_eq</mat-icon
-                    >
-                    <span
-                        class="text-[11px] font-semibold text-neutral-300 truncate"
-                        >{{ "app.auto_original_sound" | transloco }}</span
-                    >
-                    <button
-                        mat-icon-button
-                        [matMenuTriggerFor]="addAudioMenu"
-                        class="absolute right-0 opacity-70 hover:opacity-100 group-hover:opacity-100 transition-opacity scale-75 z-20 cursor-pointer"
-                        title="Thêm âm thanh / Tạo giọng đọc AI"
-                    >
-                        <mat-icon class="text-neutral-300 hover:text-indigo-400"
-                            >add</mat-icon
+                    <div class="flex items-center gap-1.5 min-w-0">
+                        <mat-icon
+                            class="icon-size-3.5 flex-shrink-0"
+                            [ngClass]="
+                                isTrackDisabled('audio')
+                                    ? 'text-neutral-500'
+                                    : 'text-indigo-400'
+                            "
+                            >graphic_eq</mat-icon
                         >
-                    </button>
+                        <span
+                            class="text-[11px] font-semibold truncate"
+                            [ngClass]="
+                                isTrackDisabled('audio')
+                                    ? 'text-neutral-500 line-through'
+                                    : 'text-neutral-300'
+                            "
+                            >{{ "app.auto_original_sound" | transloco }}</span
+                        >
+                    </div>
+                    <div class="flex items-center gap-0.5 flex-shrink-0">
+                        <button
+                            type="button"
+                            (click)="toggleTrackDisabled('audio', 0, $event)"
+                            [disabled]="!hasTrackItems('audio')"
+                            [title]="
+                                isTrackDisabled('audio')
+                                    ? 'Bật lại toàn bộ Âm thanh'
+                                    : 'Tạm tắt toàn bộ Âm thanh'
+                            "
+                            class="w-5 h-5 flex items-center justify-center rounded-sm transition-colors cursor-pointer disabled:opacity-25 disabled:pointer-events-none p-0"
+                            [ngClass]="
+                                isTrackDisabled('audio')
+                                    ? 'text-red-400 bg-red-950/80 border border-red-500/60 hover:bg-red-900/80'
+                                    : 'text-neutral-400 hover:text-white hover:bg-neutral-700/60'
+                            "
+                        >
+                            <mat-icon
+                                class="!text-[13px] !w-[13px] !h-[13px] flex items-center justify-center"
+                                >{{
+                                    isTrackDisabled("audio")
+                                        ? "volume_off"
+                                        : "volume_up"
+                                }}</mat-icon
+                            >
+                        </button>
+                        <button
+                            type="button"
+                            [matMenuTriggerFor]="addAudioMenu"
+                            class="w-5 h-5 flex items-center justify-center rounded-sm text-neutral-400 hover:text-indigo-400 hover:bg-neutral-700/60 transition-colors cursor-pointer p-0"
+                            title="Thêm âm thanh / Tạo giọng đọc AI"
+                        >
+                            <mat-icon
+                                class="!text-[14px] !w-[14px] !h-[14px] flex items-center justify-center"
+                                >add</mat-icon
+                            >
+                        </button>
+                    </div>
                 </div>
             </div>
 
@@ -5533,10 +5737,7 @@
         @if (selectedContextData?.item) {
             <button
                 mat-menu-item
-                (click)="
-                    selectedContextData.item.disabled =
-                        !selectedContextData.item.disabled
-                "
+                (click)="toggleDisableItem(selectedContextData.item)"
             >
                 <mat-icon
                     [ngClass]="
