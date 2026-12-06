@@ -20,7 +20,8 @@ import { UserService } from 'app/core/user/user.service';
 import { User } from 'app/core/user/user.types';
 import { CrawlService } from 'app/_services/crawl';
 import { Clipboard } from '@angular/cdk/clipboard';
-import { Subject, takeUntil, firstValueFrom } from 'rxjs';
+import { Observable, Subject, forkJoin, of, takeUntil, firstValueFrom } from 'rxjs';
+import { catchError, map, switchMap } from 'rxjs/operators';
 import { ToastrService } from 'ngx-toastr';
 import { FuseConfigService } from '@fuse/services/config/config.service';
 import { AppConfig } from 'app/core/config/app.config';
@@ -83,7 +84,7 @@ export class AIArchiveComponent implements OnInit, OnDestroy {
         ).length;
     }
     apiFetchedCount: number = 0;
-    pageNumber: number;
+    pageNumber: number = 0;
     isLoading: boolean = false;
     isGeneratingCollectionScript: boolean = false;
     cache: Record<string, boolean> = {};
@@ -219,6 +220,8 @@ export class AIArchiveComponent implements OnInit, OnDestroy {
 
     /* Sticky: tập hợp uuid các bài viết được ghim (lưu bền theo username) */
     stickyUuids: Set<string> = new Set<string>();
+    private _loadedStickyUsername: string = '';
+    private _stickyPreloadedForCurrentQuery: boolean = false;
 
     private stickyStorageKey(): string {
         return 'archives_sticky_' + this.getCurrentUsername();
@@ -226,7 +229,9 @@ export class AIArchiveComponent implements OnInit, OnDestroy {
 
     loadStickyState(): void {
         try {
-            const raw = localStorage.getItem(this.stickyStorageKey());
+            const currentUname = this.getCurrentUsername();
+            this._loadedStickyUsername = currentUname;
+            const raw = localStorage.getItem('archives_sticky_' + currentUname);
             const arr = raw ? JSON.parse(raw) : [];
             this.stickyUuids = new Set<string>(
                 Array.isArray(arr) ? arr.filter((u: any) => typeof u === 'string') : [],
@@ -2138,6 +2143,7 @@ ${rawCombined.slice(0, 6000)}`;
         this.apiFetchedCount = 0;
         this.cachePageSize = 0;
         this.cache = {};
+        this._stickyPreloadedForCurrentQuery = false;
         this.allRowsBackup = null;
         this.masterLoadedRows = [];
 
@@ -2250,7 +2256,11 @@ ${rawCombined.slice(0, 6000)}`;
         }
 
         // Kiểm tra xem đã tải hết dữ liệu chưa
-        const loadedCount = (this.masterLoadedRows || []).length;
+        // Trong chế độ server dùng apiFetchedCount (không bị lệch bởi các bài ghim đã preload sẵn ở trang đầu)
+        const isAutoSaveLocal = isAutoSaveLocalEnabled();
+        const loadedCount = isAutoSaveLocal
+            ? (this.masterLoadedRows || []).length
+            : this.apiFetchedCount;
         if (
             this.actualTotalElements > 0 &&
             loadedCount >= this.actualTotalElements &&
@@ -2278,10 +2288,17 @@ ${rawCombined.slice(0, 6000)}`;
      * setPage: Xử lý dữ liệu bọc trong result.data.docs và result.data.bookmark
      */
     setPage(pageInfo: PageInfo) {
-        if (!pageInfo.pageSize) pageInfo.pageSize = this.page.size;
-        this.pageNumber = pageInfo.offset;
-        const rowOffset = pageInfo.offset * pageInfo.pageSize;
-        const targetPage = Math.floor(rowOffset / pageInfo.pageSize);
+        const safePageSize =
+            Number(pageInfo?.pageSize) > 0
+                ? Number(pageInfo.pageSize)
+                : this.page.size;
+        const safeOffset = Number.isFinite(Number(pageInfo?.offset))
+            ? Math.max(0, Number(pageInfo.offset))
+            : 0;
+        pageInfo.pageSize = safePageSize;
+        this.pageNumber = safeOffset;
+        const rowOffset = safeOffset * safePageSize;
+        const targetPage = Math.floor(rowOffset / safePageSize);
 
         if (this.isLoading) return;
 
@@ -2401,41 +2418,260 @@ ${rawCombined.slice(0, 6000)}`;
         this.fetchServerArchives(payloadPage, pageInfo);
     }
 
-    private fetchServerArchives(payloadPage: any, pageInfo: PageInfo) {
-        this._crawlService
+    private mapServerArchiveDoc(doc: any): any {
+        return {
+            ...doc,
+            // [FIX] Bai luu cuc bo: dung co is_encrypted tu SQLite lam nguon that
+            is_encrypted: doc.is_local
+                ? !!(doc.is_encrypted || doc.encrypted_payload || doc.cipher)
+                : this.isRowEncrypted(doc),
+            dateGroup: this.getDateGroup(doc),
+        };
+    }
+
+    /**
+     * Nạp trực tiếp các bài viết đã ghim (Sticky) từ server ngay khi mở trang đầu
+     * để nhóm "Đã ghim" hiển thị ngay trên đầu danh sách mà không cần cuộn xuống.
+     */
+    private fetchStickyServerDocs$(
+        username: string,
+        keyword: string,
+    ): Observable<any[]> {
+        const stickyList = Array.from(this.stickyUuids || []).filter(Boolean);
+        if (!username || stickyList.length === 0) {
+            return of([]);
+        }
+        const targetUuids =
+            this.uuids && this.uuids.length > 0
+                ? stickyList.filter((u) => this.uuids.includes(u))
+                : stickyList;
+        if (targetUuids.length === 0) {
+            return of([]);
+        }
+        const loadedSet = new Set(
+            (this.masterLoadedRows || [])
+                .map((m: any) => m && m.uuid)
+                .filter(Boolean),
+        );
+        const missingUuids = targetUuids.filter((u) => !loadedSet.has(u));
+        if (missingUuids.length === 0) {
+            return of([]);
+        }
+
+        const missingSet = new Set(missingUuids);
+        const normalizedKw = (keyword || '').trim().toLowerCase();
+
+        return this._crawlService
             .archive({
-                username: this.user.name,
-                keyword: this.keyword,
-                uuids: this.uuids,
-                page: payloadPage,
-                bookmark: this.currentBookmark, // Sử dụng bookmark
+                username: username,
+                keyword: keyword || '',
+                uuids: missingUuids,
+                page: {
+                    pageNumber: 0,
+                    size: Math.max(missingUuids.length, 50),
+                    totalElements: 0,
+                    totalPages: 0,
+                },
+                bookmark: null,
             })
+            .pipe(
+                map((res: any) => {
+                    const docs = res?.data?.docs;
+                    if (!Array.isArray(docs)) return [];
+                    return docs.filter((d: any) => d && d.uuid && missingSet.has(d.uuid));
+                }),
+                catchError(() => of([])),
+                switchMap((batchDocs: any[]) => {
+                    const foundUuids = new Set(
+                        batchDocs.map((d: any) => d && d.uuid).filter(Boolean),
+                    );
+                    const stillMissing = missingUuids
+                        .filter((u) => !foundUuids.has(u))
+                        .slice(0, 25);
+                    if (stillMissing.length === 0) {
+                        return of(batchDocs);
+                    }
+                    // Fallback lấy trực tiếp từng bài qua /crawl/node/archive/:uuid
+                    // phòng trường hợp server/index không trả đủ theo bộ lọc uuids
+                    return forkJoin(
+                        stillMissing.map((uuid) =>
+                            this._crawlService
+                                .detail({ uuid, username })
+                                .pipe(
+                                    map((detailRes: any) => {
+                                        const raw = detailRes?.data;
+                                        if (!raw || typeof raw !== 'object') return null;
+                                        const docUuid = raw.uuid || raw._id || uuid;
+                                        const title = String(raw.title || '');
+                                        if (
+                                            normalizedKw &&
+                                            !title.toLowerCase().includes(normalizedKw)
+                                        ) {
+                                            return null;
+                                        }
+                                        return {
+                                            _id: raw._id || docUuid,
+                                            uuid: docUuid,
+                                            title: raw.title,
+                                            used: raw.used || 0,
+                                            authors: raw.authors,
+                                            updatedAt: raw.updatedAt || raw.updated_at,
+                                            createdAt: raw.createdAt || raw.created_at,
+                                            updated_at: raw.updated_at || raw.updatedAt,
+                                            created_at: raw.created_at || raw.createdAt,
+                                            domain:
+                                                raw.domain && typeof raw.domain === 'object'
+                                                    ? raw.domain.domain || raw.domain.name || raw.domain.url || ''
+                                                    : raw.domain,
+                                            has_script: !!raw.has_script,
+                                            has_video: !!raw.has_video,
+                                            is_encrypted: !!raw.is_encrypted,
+                                            is_local: !!raw.is_local,
+                                            cipher: raw.cipher,
+                                            encrypted_payload: raw.encrypted_payload,
+                                        };
+                                    }),
+                                    catchError(() => of(null)),
+                                ),
+                        ),
+                    ).pipe(
+                        map((detailDocs: any[]) => [
+                            ...batchDocs,
+                            ...detailDocs.filter((d) => !!d && !!d.uuid),
+                        ]),
+                        catchError(() => of(batchDocs)),
+                    );
+                }),
+            );
+    }
+
+    /**
+     * Bổ sung các bài ghim còn thiếu nếu user$ phát username sau khi trang đầu đã tải xong
+     */
+    private preloadMissingStickyServerDocs(): void {
+        if (isAutoSaveLocalEnabled()) return;
+        const username = this.getCurrentUsername();
+        if (!username || this.stickyUuids.size === 0) return;
+
+        this.fetchStickyServerDocs$(username, String(this.keyword || ''))
+            .pipe(takeUntil(this._unsubscribeAll))
+            .subscribe((stickyRawDocs: any[]) => {
+                if (!stickyRawDocs || stickyRawDocs.length === 0) return;
+                if (!this.masterLoadedRows) this.masterLoadedRows = [];
+                const existingUuids = new Set(
+                    this.masterLoadedRows
+                        .map((m: any) => m && m.uuid)
+                        .filter(Boolean),
+                );
+                let added = false;
+                for (const rawDoc of stickyRawDocs) {
+                    const doc = this.mapServerArchiveDoc(rawDoc);
+                    if (doc && doc.uuid && !existingUuids.has(doc.uuid)) {
+                        existingUuids.add(doc.uuid);
+                        this.masterLoadedRows.push(doc);
+                        added = true;
+                    }
+                }
+                if (added) {
+                    this.verifyLoadedRowsEncryption();
+                    this.refreshRowsWithSticky();
+                    if (this.table) {
+                        this.table.recalculatePages();
+                        this.table.recalculate();
+                    }
+                    this.cd.detectChanges();
+                }
+            });
+    }
+
+    private fetchServerArchives(payloadPage: any, pageInfo: PageInfo) {
+        const username = this.getCurrentUsername();
+        if (this._loadedStickyUsername !== username) {
+            this.loadStickyState();
+        }
+        const shouldPreloadSticky =
+            (!this._stickyPreloadedForCurrentQuery ||
+                payloadPage.pageNumber === 0) &&
+            !this.currentBookmark &&
+            this.stickyUuids.size > 0;
+        if (shouldPreloadSticky) {
+            this._stickyPreloadedForCurrentQuery = true;
+        }
+
+        const mainArchive$ = this._crawlService.archive({
+            username: username,
+            keyword: this.keyword,
+            uuids: this.uuids,
+            page: payloadPage,
+            bookmark: this.currentBookmark, // Sử dụng bookmark
+        });
+
+        const request$ = shouldPreloadSticky
+            ? forkJoin({
+                  main: mainArchive$,
+                  sticky: this.fetchStickyServerDocs$(
+                      username,
+                      String(this.keyword || ''),
+                  ),
+              })
+            : mainArchive$.pipe(
+                  map((main) => ({ main, sticky: [] as any[] })),
+              );
+
+        request$
             .pipe(takeUntil(this._unsubscribeAll))
             .subscribe({
-                next: (result: any) => {
+                next: ({ main: result, sticky: stickyRawDocs }: any) => {
                     const resData = result?.data;
-                    if (resData && resData.docs && resData.docs.length > 0) {
-                        const docsWithGroup = resData.docs.map((doc: any) => ({
-                            ...doc,
-                            // [FIX] Bai luu cuc bo: dung co is_encrypted tu SQLite lam nguon that
-                            is_encrypted: doc.is_local
-                                ? !!(doc.is_encrypted || doc.encrypted_payload || doc.cipher)
-                                : this.isRowEncrypted(doc),
-                            dateGroup: this.getDateGroup(doc),
-                        }));
+                    const hasStickyDocs =
+                        Array.isArray(stickyRawDocs) &&
+                        stickyRawDocs.length > 0;
+                    const hasMainDocs = !!(
+                        resData &&
+                        resData.docs &&
+                        resData.docs.length > 0
+                    );
+
+                    if (hasStickyDocs || hasMainDocs) {
                         if (!this.masterLoadedRows) this.masterLoadedRows = [];
                         const existingUuids = new Set(
                             this.masterLoadedRows
                                 .map((m: any) => m && m.uuid)
                                 .filter(Boolean),
                         );
-                        for (let i = 0; i < docsWithGroup.length; i++) {
-                            const doc = docsWithGroup[i];
-                            if (doc && doc.uuid && !existingUuids.has(doc.uuid)) {
-                                existingUuids.add(doc.uuid);
-                                this.masterLoadedRows.push(doc);
+
+                        if (hasStickyDocs) {
+                            for (let i = 0; i < stickyRawDocs.length; i++) {
+                                const doc = this.mapServerArchiveDoc(
+                                    stickyRawDocs[i],
+                                );
+                                if (
+                                    doc &&
+                                    doc.uuid &&
+                                    !existingUuids.has(doc.uuid)
+                                ) {
+                                    existingUuids.add(doc.uuid);
+                                    this.masterLoadedRows.push(doc);
+                                }
                             }
                         }
+
+                        if (hasMainDocs) {
+                            for (let i = 0; i < resData.docs.length; i++) {
+                                const doc = this.mapServerArchiveDoc(
+                                    resData.docs[i],
+                                );
+                                if (
+                                    doc &&
+                                    doc.uuid &&
+                                    !existingUuids.has(doc.uuid)
+                                ) {
+                                    existingUuids.add(doc.uuid);
+                                    this.masterLoadedRows.push(doc);
+                                }
+                            }
+                        }
+
                         this.verifyLoadedRowsEncryption();
 
                         if (
@@ -2456,7 +2692,10 @@ ${rawCombined.slice(0, 6000)}`;
                                     this.actualTotalElements,
                                     this.rows.length,
                                 );
-                            } else if (resData.docs.length < this.page.size) {
+                            } else if (
+                                hasMainDocs &&
+                                resData.docs.length < this.page.size
+                            ) {
                                 this.totalElements = this.rows.length;
                             } else {
                                 this.totalElements =
@@ -2464,12 +2703,16 @@ ${rawCombined.slice(0, 6000)}`;
                             }
                         }
 
-                        this.apiFetchedCount += resData.docs.length;
-
-                        // Lưu bookmark từ server để dùng cho request tiếp theo
-                        this.currentBookmark = resData.bookmark;
+                        if (hasMainDocs) {
+                            this.apiFetchedCount += resData.docs.length;
+                            // Lưu bookmark từ server để dùng cho request tiếp theo
+                            this.currentBookmark = resData.bookmark;
+                        }
                         this.cd.detectChanges();
-                    } else if (
+                    }
+
+                    if (
+                        !hasMainDocs &&
                         resData &&
                         resData.docs &&
                         resData.docs.length === 0 &&
@@ -2486,6 +2729,7 @@ ${rawCombined.slice(0, 6000)}`;
                         }, 50);
                         return;
                     } else if (
+                        !hasMainDocs &&
                         resData &&
                         resData.docs &&
                         resData.docs.length === 0
@@ -2495,7 +2739,7 @@ ${rawCombined.slice(0, 6000)}`;
                             this.totalElements = this.rows.length;
                             this.rows = [...this.rows]; // Cập nhật lại mảng để ngx-datatable tính lại chiều cao virtual scroll
                         }
-                    } else if (!resData || resData.success === false) {
+                    } else if (!hasMainDocs && (!resData || resData.success === false)) {
                         // Nếu không lấy được dữ liệu do lỗi, gỡ cache để lần cuộn sau có thể gọi tiếp
                         delete this.cache[this.page.pageNumber];
                     }
@@ -2503,6 +2747,9 @@ ${rawCombined.slice(0, 6000)}`;
                 error: (err) => {
                     // Xóa cache khi có lỗi mạng để người dùng cuộn lại thì fetch lại
                     delete this.cache[this.page.pageNumber];
+                    if (payloadPage.pageNumber === 0) {
+                        this._stickyPreloadedForCurrentQuery = false;
+                    }
                     this.isLoading = false;
                     this.cd.markForCheck();
                 },
@@ -2572,6 +2819,7 @@ ${rawCombined.slice(0, 6000)}`;
         this.apiFetchedCount = 0;
         this.cachePageSize = 0;
         this.cache = {};
+        this._stickyPreloadedForCurrentQuery = false;
         this.cd.markForCheck();
 
         // 3. Tính toán lại tổng số phần tử (totalElements)
@@ -2783,6 +3031,18 @@ ${rawCombined.slice(0, 6000)}`;
             .pipe(takeUntil(this._unsubscribeAll))
             .subscribe((user: User) => {
                 this.user = user;
+
+                // Đồng bộ lại trạng thái ghim (Sticky) ngay khi xác định đúng username
+                const nextUname = this.getCurrentUsername();
+                if (nextUname && nextUname !== this._loadedStickyUsername) {
+                    this.loadStickyState();
+                    if (this.masterLoadedRows && this.masterLoadedRows.length > 0) {
+                        this.refreshRowsWithSticky();
+                    }
+                    if (!isAutoSaveLocalEnabled() && this.stickyUuids.size > 0 && this.cache[0]) {
+                        this.preloadMissingStickyServerDocs();
+                    }
+                }
 
                 this.permissionText2Voice =
                     this._userService.permissionText2Voice(this.user);
@@ -3236,8 +3496,8 @@ ${rawCombined.slice(0, 6000)}`;
         }
 
         const isAutoSaveLocal = isAutoSaveLocalEnabled();
-        if (isAutoSaveLocal) {
-            // Chỉ gọi duy nhất 1 luồng setPage thay vì gọi song song loadLocalArticles() + setPage() gây nhân đôi IPC
+        if (isAutoSaveLocal || this.user?.name) {
+            // Chủ động nạp trang đầu ngay lập tức (cả local và server) để preload bài Sticky lên đầu bảng ngay khi vào màn hình
             this.setPage({
                 offset: 0,
                 pageSize: this.page.size,
@@ -3397,11 +3657,14 @@ ${rawCombined.slice(0, 6000)}`;
         if (realDocs.length === 0) return [];
 
         // Nếu đang lọc theo Collection hoặc có tập UUID cụ thể, không chèn header gom nhóm ngày tháng
+        // nhưng vẫn đưa các bài đã ghim (Sticky) lên đầu danh sách
         if (
             (this.selectedCollections && this.selectedCollections.length > 0) ||
             (this.uuids && this.uuids.length > 0)
         ) {
-            return realDocs;
+            const stickyInCol = realDocs.filter((doc) => this.isTaskSticky(doc));
+            const normalInCol = realDocs.filter((doc) => !this.isTaskSticky(doc));
+            return [...stickyInCol, ...normalInCol];
         }
 
         const groupOrder = [
@@ -3430,10 +3693,14 @@ ${rawCombined.slice(0, 6000)}`;
         // Nhom "Da ghim" dat tren cung danh sach (gom toan bo bai ghim dang co du lieu)
         const stickyDocs = realDocs.filter((doc) => this.isTaskSticky(doc));
         if (stickyDocs.length > 0) {
-            // Giu thu tu moi nhat len truoc trong nhom ghim
+            // Giu thu tu moi nhat len truoc trong nhom ghim (ho tro ca server camelCase va local snake_case)
             stickyDocs.sort((a, b) => {
-                const ta = new Date(a.updated_at || a.created_at || 0).getTime();
-                const tb = new Date(b.updated_at || b.created_at || 0).getTime();
+                const ta = new Date(
+                    a.updatedAt || a.updated_at || a.createdAt || a.created_at || 0,
+                ).getTime();
+                const tb = new Date(
+                    b.updatedAt || b.updated_at || b.createdAt || b.created_at || 0,
+                ).getTime();
                 return tb - ta;
             });
             result.push({
