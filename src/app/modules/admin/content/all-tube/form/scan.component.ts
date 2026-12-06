@@ -1,4 +1,5 @@
 import {
+    AfterViewInit,
     ChangeDetectorRef,
     Component,
     OnDestroy,
@@ -23,6 +24,20 @@ import { GenaiService } from 'app/genai.service';
 
 import { getSettings } from 'app/_services/user-settings.service';
 import { EditYoutubeVideoDialogComponent } from './edit-youtube-video-dialog.component';
+import { WriteYoutubeArticleDialogComponent } from './write-youtube-article-dialog.component';
+
+export interface SavedYoutubeChannel {
+    channelKey: string;
+    channelId: string;
+    uploadsPlaylistId: string;
+    channelUrl: string;
+    channelTitle: string;
+    thumbnailUrl: string;
+    videoCount: number;
+    lastScannedAt: string;
+    createdAt?: string;
+    updatedAt?: string;
+}
 
 @Component({
     selector: 'scanvideolinkform',
@@ -32,23 +47,29 @@ import { EditYoutubeVideoDialogComponent } from './edit-youtube-video-dialog.com
     changeDetection: ChangeDetectionStrategy.Eager,
     standalone: false,
 })
-export class ScanVideoLinkFormComponent implements OnInit, OnDestroy {
+export class ScanVideoLinkFormComponent implements OnInit, AfterViewInit, OnDestroy {
     user: User;
     config: AppConfig;
 
     isLinear = false;
     @ViewChild('stepper') stepper: any;
+    @ViewChild('mydatatable') mydatatable: any;
 
     options: string[] = ['One', 'Two', 'Three'];
 
     quality: 'hd' | 'audio' = 'hd';
     mode: 'sequential' | 'parallel' = 'sequential';
     channel = '';
-    tiktoker = '';
     channels = [];
     items = [];
     videos = [];
     links: any[] = [];
+
+    savedChannels: SavedYoutubeChannel[] = [];
+    activeChannel: SavedYoutubeChannel | null = null;
+    isLoadingFromDb: boolean = false;
+    dataSource: 'db' | 'live' | null = null;
+    writtenPostsMap: { [videoId: string]: string } = {};
 
     public selected: any[] = [];
     hostname: any;
@@ -69,6 +90,147 @@ export class ScanVideoLinkFormComponent implements OnInit, OnDestroy {
         };
     } = {};
 
+    private _unsubscribeDownloadProgress: any = null;
+    private _unsubscribeAll: Subject<any> = new Subject<any>();
+    private _scanRunId: number = 0;
+    private _pendingSelectStep: number | null = null;
+    private _hasAutoLoadedInitialChannel: boolean = false;
+    private _pendingChannelMeta: {
+        channelKey: string;
+        channelId: string;
+        uploadsPlaylistId: string;
+        channelUrl: string;
+        channelTitle: string;
+        thumbnailUrl: string;
+    } | null = null;
+
+    getActiveUsername(): string {
+        return String(this.user?.name || 'admin').trim() || 'admin';
+    }
+
+    normalizeChannelUrl(rawUrl: string): string {
+        const input = String(rawUrl || '').trim();
+        if (!input) return '';
+        if (/^@[^\s/]+/.test(input)) {
+            return `https://www.youtube.com/${input.split('/')[0]}`;
+        }
+        if (/^UC[a-zA-Z0-9_-]+$/.test(input)) {
+            return `https://www.youtube.com/channel/${input}`;
+        }
+        const listMatch = input.match(/[?&]list=([a-zA-Z0-9_-]+)/);
+        const withoutQuery = input.split('?')[0].replace(/\/+$/, '');
+        if (
+            listMatch &&
+            listMatch[1] &&
+            !withoutQuery.includes('/@') &&
+            !withoutQuery.includes('/channel/') &&
+            !withoutQuery.includes('/user/')
+        ) {
+            return `https://www.youtube.com/playlist?list=${listMatch[1]}`;
+        }
+        return withoutQuery
+            .replace(/^http:\/\//i, 'https://')
+            .replace(/^https:\/\/(m\.)?youtube\.com/i, 'https://www.youtube.com')
+            .replace(/\/(videos|shorts|streams|playlists|featured)$/i, '')
+            .replace(/\/+$/, '');
+    }
+
+    get matchedSavedChannel(): SavedYoutubeChannel | null {
+        const raw = String(this.channel || '').trim();
+        if (!raw || this.savedChannels.length === 0) return null;
+        const norm = this.normalizeChannelUrl(raw).toLowerCase();
+        return (
+            this.savedChannels.find(
+                (ch) =>
+                    this.normalizeChannelUrl(ch.channelUrl).toLowerCase() === norm ||
+                    ch.channelKey.toLowerCase() === raw.toLowerCase() ||
+                    (ch.channelId && ch.channelId.toLowerCase() === raw.toLowerCase()),
+            ) || null
+        );
+    }
+
+    get filteredSavedChannels(): SavedYoutubeChannel[] {
+        if (!this.savedChannels || this.savedChannels.length === 0) return [];
+        const q = String(this.channel || '').trim().toLowerCase();
+        if (!q || this.matchedSavedChannel) {
+            return this.savedChannels;
+        }
+        return this.savedChannels.filter(
+            (ch) =>
+                (ch.channelTitle || '').toLowerCase().includes(q) ||
+                (ch.channelUrl || '').toLowerCase().includes(q) ||
+                (ch.channelId || '').toLowerCase().includes(q),
+        );
+    }
+
+    get filteredExtraLinks(): any[] {
+        if (!this.links || this.links.length === 0) return [];
+        const savedUrlSet = new Set(
+            this.savedChannels.map((c) => this.normalizeChannelUrl(c.channelUrl).toLowerCase()),
+        );
+        const q = String(this.channel || '').trim().toLowerCase();
+        const isExactSaved = Boolean(this.matchedSavedChannel);
+        return this.links.filter((item) => {
+            const linkStr = String(item?.link || '').trim();
+            if (!linkStr) return false;
+            const norm = this.normalizeChannelUrl(linkStr).toLowerCase();
+            if (savedUrlSet.has(norm)) return false;
+            if (!q || isExactSaved) return true;
+            return (
+                linkStr.toLowerCase().includes(q) ||
+                String(item?.title || '').toLowerCase().includes(q)
+            );
+        });
+    }
+
+    getChannelDisplayName(ch: SavedYoutubeChannel | null | undefined): string {
+        if (!ch) return '';
+        if (ch.channelTitle && ch.channelTitle.trim()) return ch.channelTitle.trim();
+        const url = ch.channelUrl || '';
+        const handleMatch = url.match(/\/(@[^/?#]+)/);
+        if (handleMatch) return handleMatch[1];
+        return url || ch.channelKey;
+    }
+
+    formatSavedTime(isoStr: string): string {
+        if (!isoStr) return '';
+        const d = new Date(isoStr);
+        if (isNaN(d.getTime())) return '';
+        const pad = (n: number) => String(n).padStart(2, '0');
+        return `${pad(d.getHours())}:${pad(d.getMinutes())} ${pad(d.getDate())}/${pad(d.getMonth() + 1)}/${d.getFullYear()}`;
+    }
+
+    openStep(index: number): void {
+        if (this.stepper) {
+            this.stepper.selectedIndex = index;
+            this._pendingSelectStep = null;
+            this.cd.detectChanges();
+            if (index === 1) {
+                this.recalculateTable();
+            }
+        } else {
+            this._pendingSelectStep = index;
+        }
+    }
+
+    recalculateTable(): void {
+        this.cd.detectChanges();
+        setTimeout(() => {
+            try {
+                if (this.mydatatable && typeof this.mydatatable.recalculate === 'function') {
+                    this.mydatatable.recalculate();
+                }
+            } catch (_e) {}
+            this.cd.detectChanges();
+        }, 120);
+    }
+
+    onStepperSelectionChange(event: any): void {
+        if (event && event.selectedIndex === 1) {
+            this.recalculateTable();
+        }
+    }
+
     getRowUrl(item: any): string {
         if (!item) return '';
         switch (item.id?.kind) {
@@ -76,8 +238,6 @@ export class ScanVideoLinkFormComponent implements OnInit, OnDestroy {
                 return `https://www.youtube.com/watch?v=${item.id.videoId}`;
             case 'youtube#playlist':
                 return `https://www.youtube.com/playlist?list=${item.id.playlistId}`;
-            case 'tiktoker':
-                return `${item.id.videoId}`;
             default:
                 if (item.url) {
                     return item.url;
@@ -104,9 +264,6 @@ export class ScanVideoLinkFormComponent implements OnInit, OnDestroy {
         return num.toLocaleString('vi-VN');
     }
 
-    private unsubscribeRes: () => void;
-    private _unsubscribeDownloadProgress: any = null;
-
     onSelect({ selected }) {
         this.selected.splice(0, this.selected.length);
         this.selected.push(...selected);
@@ -128,13 +285,217 @@ export class ScanVideoLinkFormComponent implements OnInit, OnDestroy {
         return row.height;
     }
 
-    /* END TWO OBJECTS */
-    private _unsubscribeAll: Subject<any> = new Subject<any>();
+    /**
+     * Nạp danh sách kênh YouTube đã lưu trong SQLite để tự động đề xuất và mở nhanh
+     */
+    async loadSavedChannels(autoLoadLatest: boolean = false): Promise<void> {
+        const electronApi = (window as any).electron;
+        if (!electronApi?.invoke) return;
+
+        try {
+            const res = await electronApi.invoke('list-local-youtube-channels', {
+                username: this.getActiveUsername(),
+                limit: 100,
+            });
+            if (res && res.success && Array.isArray(res.data)) {
+                this.savedChannels = res.data;
+
+                if (
+                    autoLoadLatest &&
+                    !this._hasAutoLoadedInitialChannel &&
+                    !this.isScanning &&
+                    this.items.length === 0 &&
+                    this.savedChannels.length > 0
+                ) {
+                    this._hasAutoLoadedInitialChannel = true;
+                    const latest = this.savedChannels[0];
+                    await this.selectSavedChannel(latest, true, true);
+                } else if (this.activeChannel) {
+                    const updated = this.savedChannels.find(
+                        (c) => c.channelKey === this.activeChannel?.channelKey,
+                    );
+                    if (updated) {
+                        this.activeChannel = updated;
+                    }
+                }
+                this.cd.detectChanges();
+            }
+        } catch (err) {
+            console.warn('[ScanVideoLinkFormComponent] Không nạp được danh sách kênh YouTube từ CSDL:', err);
+        }
+    }
 
     /**
-     * lấy tất cả link facebook
+     * Tải tức thì danh sách video của một kênh đã lưu từ SQLite
+     */
+    async selectSavedChannel(
+        ch: SavedYoutubeChannel | null,
+        openStep2: boolean = true,
+        silentToast: boolean = false,
+    ): Promise<void> {
+        if (!ch) return;
+        const electronApi = (window as any).electron;
+        if (!electronApi?.invoke) return;
+
+        const runId = ++this._scanRunId;
+        this.isScanning = false;
+        this.isLoadingFromDb = true;
+        this.channel = ch.channelUrl;
+        this.activeChannel = ch;
+        this.cd.detectChanges();
+
+        try {
+            const res = await electronApi.invoke('get-local-youtube-channel-videos', {
+                username: this.getActiveUsername(),
+                channelKey: ch.channelKey,
+                channelUrl: ch.channelUrl,
+            });
+
+            if (runId !== this._scanRunId) return;
+
+            this.isLoadingFromDb = false;
+            if (res && res.success) {
+                this.items = Array.isArray(res.items) ? res.items : [];
+                this._hydrateWrittenMapFromItems(this.items);
+                this.selected = [];
+                this.activeChannel = res.channel || ch;
+                this.dataSource = 'db';
+                this.cd.detectChanges();
+
+                if (openStep2 && this.items.length > 0) {
+                    this.openStep(1);
+                } else if (openStep2) {
+                    this.recalculateTable();
+                }
+
+                if (!silentToast && this.items.length > 0) {
+                    this.toastr.info(
+                        `Đã tải nhanh ${this.items.length} video của "${this.getChannelDisplayName(this.activeChannel)}" từ CSDL.`,
+                    );
+                }
+            }
+        } catch (err) {
+            if (runId !== this._scanRunId) return;
+            this.isLoadingFromDb = false;
+            console.error('[ScanVideoLinkFormComponent] Lỗi đọc video kênh từ CSDL:', err);
+            if (!silentToast) {
+                this.toastr.warning('Không đọc được danh sách video đã lưu từ CSDL.');
+            }
+            this.cd.detectChanges();
+        }
+    }
+
+    onChannelSuggestionSelected(selectedUrl: string): void {
+        const clean = String(selectedUrl || '').trim();
+        this.channel = clean;
+        const matched = this.savedChannels.find(
+            (ch) =>
+                this.normalizeChannelUrl(ch.channelUrl).toLowerCase() ===
+                this.normalizeChannelUrl(clean).toLowerCase(),
+        );
+        if (matched) {
+            this.selectSavedChannel(matched, true, false);
+        }
+    }
+
+    onActiveChannelSwitch(channelKey: string): void {
+        const target = this.savedChannels.find((c) => c.channelKey === channelKey);
+        if (target) {
+            this.selectSavedChannel(target, true, false);
+        }
+    }
+
+    openMatchedChannelFromDb(): void {
+        const matched = this.matchedSavedChannel;
+        if (matched) {
+            this.selectSavedChannel(matched, true, false);
+        }
+    }
+
+    rescanCurrentChannel(): void {
+        if (this.isScanning) return;
+        if (this.activeChannel?.channelUrl) {
+            this.channel = this.activeChannel.channelUrl;
+        }
+        this.start();
+    }
+
+    async deleteSavedChannel(ch: SavedYoutubeChannel, event?: Event): Promise<void> {
+        if (event) {
+            event.preventDefault();
+            event.stopPropagation();
+        }
+        const electronApi = (window as any).electron;
+        if (!electronApi?.invoke || !ch?.channelKey) return;
+
+        try {
+            const res = await electronApi.invoke('delete-local-youtube-channel', {
+                username: this.getActiveUsername(),
+                channelKey: ch.channelKey,
+            });
+            if (res && res.success) {
+                this.savedChannels = this.savedChannels.filter(
+                    (c) => c.channelKey !== ch.channelKey,
+                );
+                if (this.activeChannel?.channelKey === ch.channelKey) {
+                    this.activeChannel = null;
+                    this.items = [];
+                    this.selected = [];
+                    this.dataSource = null;
+                    if (this.channel && this.normalizeChannelUrl(this.channel).toLowerCase() === this.normalizeChannelUrl(ch.channelUrl).toLowerCase()) {
+                        this.channel = '';
+                    }
+                    this.openStep(0);
+                }
+                this.toastr.success(`Đã xóa kênh "${this.getChannelDisplayName(ch)}" khỏi CSDL.`);
+                this.cd.detectChanges();
+            }
+        } catch (err) {
+            console.error('[ScanVideoLinkFormComponent] Lỗi xóa kênh khỏi CSDL:', err);
+            this.toastr.warning('Không thể xóa kênh khỏi CSDL.');
+        }
+    }
+
+    private async persistCurrentScanToDb(replaceAll: boolean): Promise<boolean> {
+        const electronApi = (window as any).electron;
+        if (!electronApi?.invoke || !this._pendingChannelMeta || this.items.length === 0) {
+            return false;
+        }
+
+        const firstSnippet = this.items[0]?.snippet || {};
+        const channelMeta = {
+            ...this._pendingChannelMeta,
+            channelId: this._pendingChannelMeta.channelId || firstSnippet.channelId || '',
+            channelTitle: this._pendingChannelMeta.channelTitle || firstSnippet.channelTitle || '',
+        };
+
+        try {
+            const res = await electronApi.invoke('save-local-youtube-channel-videos', {
+                username: this.getActiveUsername(),
+                channel: channelMeta,
+                items: this.items,
+                replaceAll,
+            });
+            if (res && res.success) {
+                if (res.channel) {
+                    this.activeChannel = res.channel;
+                }
+                this.dataSource = 'db';
+                await this.loadSavedChannels(false);
+                this.cd.detectChanges();
+                return true;
+            }
+        } catch (err) {
+            console.error('[ScanVideoLinkFormComponent] Lỗi lưu video kênh vào CSDL:', err);
+        }
+        return false;
+    }
+
+    /**
+     * Lấy danh sách link YouTube đã lưu (LogService) để bổ sung đề xuất
      */
     getLinks() {
+        if (!this.user?.name) return;
         this._logService
             .fetch({
                 username: this.user.name,
@@ -149,18 +510,17 @@ export class ScanVideoLinkFormComponent implements OnInit, OnDestroy {
             .pipe(takeUntil(this._unsubscribeAll))
             .subscribe({
                 next: async (result) => {
-                    if (
-                        result &&
-                        result.success &&
-                        result.data &&
-                        result.data.length > 0
-                    ) {
-                        this.links = result.data;
+                    const docs = Array.isArray(result?.data)
+                        ? result.data
+                        : Array.isArray(result?.data?.docs)
+                          ? result.data.docs
+                          : [];
+                    if (result && result.success && docs.length > 0) {
+                        this.links = docs;
+                        this.cd.detectChanges();
                     }
                 },
-                error: () => {
-                    this.toastr.warning(`Không tải dữ liệu về.`);
-                },
+                error: () => {},
                 complete: () => {},
             });
     }
@@ -168,152 +528,122 @@ export class ScanVideoLinkFormComponent implements OnInit, OnDestroy {
     start() {
         if (this.isScanning) return;
 
-        if (this.channel && !this.tiktoker) {
+        const channelUrl = this.normalizeChannelUrl(this.channel);
+        if (channelUrl) {
+            const runId = ++this._scanRunId;
+            this.channel = channelUrl;
             this.isScanning = true;
+            this.dataSource = 'live';
             this.cd.detectChanges();
 
             this._youtubeService
-                .channelid(this.channel)
+                .resolveChannelInfo(channelUrl)
                 .pipe(takeUntil(this._unsubscribeAll))
                 .subscribe({
-                    next: (channelid) => {
-                        if (channelid && typeof channelid === 'string') {
-                            this.items = []; // clear dữ liệu
-                            this.crawling(channelid, null);
+                    next: (info) => {
+                        if (runId !== this._scanRunId) return;
+                        const targetPlaylistId = info?.uploadsPlaylistId || info?.channelId || '';
+                        if (info && targetPlaylistId) {
+                            this._pendingChannelMeta = {
+                                channelKey: targetPlaylistId,
+                                channelId: info.channelId || '',
+                                uploadsPlaylistId: targetPlaylistId,
+                                channelUrl,
+                                channelTitle: info.channelTitle || '',
+                                thumbnailUrl: info.thumbnailUrl || '',
+                            };
+                            this.items = []; // clear dữ liệu cũ để quét mới
+                            this.selected = [];
+                            this.crawling(targetPlaylistId, null, runId);
                         } else {
                             this.isScanning = false;
                             this.toastr.warning(`Không tìm thấy kênh.`);
                             this.cd.detectChanges();
                         }
                     },
-                    error: (e: any) => {
+                    error: (_e: any) => {
+                        if (runId !== this._scanRunId) return;
                         this.isScanning = false;
                         this.toastr.warning(`Lỗi quét dữ liệu.`);
                         this.cd.detectChanges();
                     },
                     complete: () => {},
                 });
-        } else if (this.tiktoker) {
-            if (!(window as any).electron || !(window as any).electron.tools) {
-                this.toastr.warning('Vui lòng chạy trên app Desktop để quét kênh TikTok.');
-                return;
-            }
-            // GỌI ELECTRON CRAWL TIKTOK
-            this.isScanning = true;
-            this.items = []; // Xóa danh sách cũ trước khi bắt đầu quét mới
-            this.cd.detectChanges();
-            this.toastr.info(
-                'Vui lòng giải Captcha nếu có để bắt đầu tự động cuộn.',
-            );
-
-            (window as any).electron.tools({
-                command: 'tiktok-crawl',
-                tiktoker: this.tiktoker,
-                uniqueID: Date.now().toString(),
-            });
         } else {
             this.toastr.warning(`Không có kênh nào để quét.`);
         }
     }
 
-    updateTable(videos: any[]) {
-        const newBatch = videos.map((v) => ({
-            id: { kind: 'tiktoker', videoId: v.url },
-            snippet: {
-                title: v.title,
-                thumbnails: { high: { url: v.thumbnail } },
-            },
-            url: v.url,
-        }));
-        console.log('newBatch:', newBatch);
-        this.items = [...this.items, ...newBatch];
-        this.cd.detectChanges();
-    }
-
-    crawling(channelid: string, pageToken: string) {
+    crawling(channelid: string, pageToken: string, runId: number) {
         this._youtubeService
             .crawler(channelid, 50, pageToken)
             .pipe(takeUntil(this._unsubscribeAll))
             .subscribe({
                 next: async (links) => {
+                    if (runId !== this._scanRunId) return;
+
                     if (links && Array.isArray(links.items) && links.items.length > 0) {
+                        const isFirstBatch = this.items.length === 0;
                         this.items = this.items.concat(links.items);
-                        this.stepper.selectedIndex = 1;
+                        this._hydrateWrittenMapFromItems(this.items);
+
+                        if (this._pendingChannelMeta && links.items[0]?.snippet) {
+                            if (!this._pendingChannelMeta.channelTitle && links.items[0].snippet.channelTitle) {
+                                this._pendingChannelMeta.channelTitle = links.items[0].snippet.channelTitle;
+                            }
+                            if (!this._pendingChannelMeta.channelId && links.items[0].snippet.channelId) {
+                                this._pendingChannelMeta.channelId = links.items[0].snippet.channelId;
+                            }
+                        }
+
+                        if (isFirstBatch) {
+                            this.openStep(1);
+                        }
 
                         if (links.nextPageToken) {
-                            this.toastr.success(`Tiếp tục quét.`);
                             this.cd.detectChanges();
-                            this.crawling(channelid, links.nextPageToken);
+                            this.crawling(channelid, links.nextPageToken, runId);
                         } else {
                             this.selected = [];
                             this.isScanning = false;
-                            this.toastr.success(`Quét dữ liệu xong.`);
-                            this.cd.detectChanges();
+                            const saved = await this.persistCurrentScanToDb(true);
+                            this.toastr.success(
+                                saved
+                                    ? `Quét xong ${this.items.length} video và đã lưu vào CSDL.`
+                                    : `Quét dữ liệu xong (${this.items.length} video).`,
+                            );
+                            this.recalculateTable();
                         }
                     } else {
                         this.isScanning = false;
                         if (links?.error && links?.errorMessage) {
+                            if (this.items.length > 0) {
+                                await this.persistCurrentScanToDb(false);
+                            }
                             this.toastr.error(`Lỗi YouTube API: ${links.errorMessage}`);
                         } else if (this.items.length === 0) {
                             this.toastr.warning(`Không tìm thấy video.`);
                         } else {
-                            this.toastr.success(`Quét dữ liệu xong.`);
+                            const saved = await this.persistCurrentScanToDb(true);
+                            this.toastr.success(
+                                saved
+                                    ? `Quét xong ${this.items.length} video và đã lưu vào CSDL.`
+                                    : `Quét dữ liệu xong (${this.items.length} video).`,
+                            );
                         }
-                        this.cd.detectChanges();
+                        this.recalculateTable();
                     }
                 },
-                error: (e: any) => {
+                error: async (_e: any) => {
+                    if (runId !== this._scanRunId) return;
                     this.isScanning = false;
+                    if (this.items.length > 0) {
+                        await this.persistCurrentScanToDb(false);
+                    }
                     this.toastr.warning(`Lỗi quét dữ liệu.`);
                     this.cd.detectChanges();
                 },
                 complete: () => {
-                    // lam moi lai giao dien
-                    this.cd.markForCheck();
-                },
-            });
-    }
-
-    getLinksTiktoker() {
-        this._youtubeService
-            .getLinksTiktoker(this.tiktoker)
-            .pipe(takeUntil(this._unsubscribeAll))
-            .subscribe({
-                next: async (links) => {
-                    if (links && links.results && links.results.length > 0) {
-                        this.items = [];
-
-                        links.results.map((item: any) => {
-                            this.items.push({
-                                id: {
-                                    kind: 'tiktoker',
-                                    videoId: item.url,
-                                    playlistId: '',
-                                },
-                                snippet: {
-                                    title: item.video,
-                                    thumbnails: {
-                                        high: {
-                                            url: `file://${item.thumbnail}`,
-                                        },
-                                    },
-                                },
-                                url: item.url,
-                            });
-                        });
-                    }
-
-                    this.stepper.selectedIndex = 1;
-                    this.toastr.success(`Quét dữ liệu xong.`);
-
-                    // lam moi lai giao dien
-                    this.cd.markForCheck();
-                },
-                error: (e: any) => {
-                    this.toastr.warning(`Lỗi quét dữ liệu.`);
-                },
-                complete: () => {
-                    // lam moi lai giao dien
                     this.cd.markForCheck();
                 },
             });
@@ -356,9 +686,8 @@ export class ScanVideoLinkFormComponent implements OnInit, OnDestroy {
                         this.toastr.error('Lỗi trong quá trình chuyển.');
                     }
                 },
-                error: (e: any) => {},
+                error: (_e: any) => {},
                 complete: () => {
-                    // lam moi lai giao dien
                     this.cd.markForCheck();
                 },
             });
@@ -476,7 +805,6 @@ export class ScanVideoLinkFormComponent implements OnInit, OnDestroy {
         if (row.id?.kind === 'youtube#video' && row.id?.videoId) return true;
         return Boolean(
             row.id?.videoId &&
-                row.id?.kind !== 'tiktoker' &&
                 row.id?.kind !== 'youtube#playlist' &&
                 !String(row.id.videoId).startsWith('http'),
         );
@@ -498,6 +826,8 @@ export class ScanVideoLinkFormComponent implements OnInit, OnDestroy {
                 title: row.snippet?.title || '',
                 description: row.snippet?.description || '',
                 thumbnailUrl:
+                    row.snippet?.thumbnails?.maxres?.url ||
+                    row.snippet?.thumbnails?.standard?.url ||
                     row.snippet?.thumbnails?.high?.url ||
                     row.snippet?.thumbnails?.default?.url ||
                     `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`,
@@ -520,17 +850,140 @@ export class ScanVideoLinkFormComponent implements OnInit, OnDestroy {
                     }
                     this.items = [...this.items];
                     this.cd.detectChanges();
+
+                    const electronApi = (window as any).electron;
+                    if (electronApi?.invoke) {
+                        electronApi
+                            .invoke('update-local-youtube-video', {
+                                username: this.getActiveUsername(),
+                                channelKey: this.activeChannel?.channelKey || '',
+                                videoId,
+                                title: row.snippet?.title,
+                                description: row.snippet?.description,
+                            })
+                            .catch(() => {});
+                    }
                 }
             });
     }
 
-    async createPost(row: any) {
-        const response = await this._genaiService.generateContent({
-            model: 'gemini-3.8-flash',
-            contents: [
-                { role: 'user', parts: [{ text: 'Why is the sky blue?' }] },
-            ],
+    isVideoPostCreated(row: any): boolean {
+        if (!row) return false;
+        if (row.isPostCreated) return true;
+        const vid = String(row.id?.videoId || '').trim();
+        return Boolean(vid && this.writtenPostsMap[vid]);
+    }
+
+    getVideoPostUuid(row: any): string {
+        if (!row) return '';
+        if (row.postUuid) return String(row.postUuid);
+        const vid = String(row.id?.videoId || '').trim();
+        return (vid && this.writtenPostsMap[vid]) ? String(this.writtenPostsMap[vid]) : '';
+    }
+
+    private _loadWrittenPostsFromStorage(): void {
+        try {
+            const raw = localStorage.getItem(`ai_type_yt_written_posts_${this.getActiveUsername()}`);
+            if (raw) {
+                const parsed = JSON.parse(raw);
+                if (parsed && typeof parsed === 'object') {
+                    this.writtenPostsMap = { ...parsed };
+                }
+            } else {
+                this.writtenPostsMap = {};
+            }
+        } catch (_) {
+            this.writtenPostsMap = {};
+        }
+    }
+
+    private _saveWrittenPostToStorage(videoId: string, postUuid: string): void {
+        if (!videoId) return;
+        this.writtenPostsMap[videoId] = postUuid || 'done';
+        try {
+            localStorage.setItem(
+                `ai_type_yt_written_posts_${this.getActiveUsername()}`,
+                JSON.stringify(this.writtenPostsMap),
+            );
+        } catch (_) {}
+    }
+
+    private _hydrateWrittenMapFromItems(list: any[]): void {
+        let changed = false;
+        for (const it of list || []) {
+            const vid = String(it?.id?.videoId || '').trim();
+            if (!vid) continue;
+            if (it.isPostCreated) {
+                const uuidVal = String(it.postUuid || this.writtenPostsMap[vid] || 'done');
+                if (this.writtenPostsMap[vid] !== uuidVal) {
+                    this.writtenPostsMap[vid] = uuidVal;
+                    changed = true;
+                }
+            } else if (this.writtenPostsMap[vid]) {
+                it.isPostCreated = true;
+                if (this.writtenPostsMap[vid] !== 'done') {
+                    it.postUuid = this.writtenPostsMap[vid];
+                }
+            }
+        }
+        if (changed) {
+            try {
+                localStorage.setItem(
+                    `ai_type_yt_written_posts_${this.getActiveUsername()}`,
+                    JSON.stringify(this.writtenPostsMap),
+                );
+            } catch (_) {}
+        }
+    }
+
+    createPost(row: any) {
+        if (!row) return;
+        const videoId = String(row.id?.videoId || '').trim();
+        const videoUrl = this.getRowUrl(row);
+        if (!videoId && !videoUrl) {
+            this.toastr.warning('Không tìm thấy thông tin video để viết bài.');
+            return;
+        }
+
+        const dialogRef = this._matDialog.open(WriteYoutubeArticleDialogComponent, {
+            width: '960px',
+            maxWidth: '95vw',
+            maxHeight: '92vh',
+            disableClose: false,
+            data: {
+                videoId,
+                videoUrl,
+                title: row.snippet?.title || '',
+                description: row.snippet?.description || '',
+                thumbnailUrl:
+                    row.snippet?.thumbnails?.maxres?.url ||
+                    row.snippet?.thumbnails?.standard?.url ||
+                    row.snippet?.thumbnails?.high?.url ||
+                    row.snippet?.thumbnails?.default?.url ||
+                    (videoId ? `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg` : ''),
+                channelTitle: row.snippet?.channelTitle || this.activeChannel?.channelTitle || '',
+                channelKey: this.activeChannel?.channelKey || '',
+                username: this.getActiveUsername(),
+                isPostCreated: this.isVideoPostCreated(row),
+                existingPostUuid: this.getVideoPostUuid(row) === 'done' ? '' : this.getVideoPostUuid(row),
+            },
         });
+
+        dialogRef
+            .afterClosed()
+            .pipe(takeUntil(this._unsubscribeAll))
+            .subscribe((result: any) => {
+                if (result?.created) {
+                    const savedUuid = String(result.postUuid || '');
+                    row.isPostCreated = true;
+                    row.postUuid = savedUuid;
+                    if (videoId) {
+                        this._saveWrittenPostToStorage(videoId, savedUuid);
+                    }
+                    this.items = [...this.items];
+                    this.cd.detectChanges();
+                }
+            });
     }
 
     download() {
@@ -564,16 +1017,25 @@ export class ScanVideoLinkFormComponent implements OnInit, OnDestroy {
         this._userService.user$
             .pipe(takeUntil(this._unsubscribeAll))
             .subscribe((user: User) => {
+                const prevName = this.user?.name;
                 this.user = user;
 
+                this._loadWrittenPostsFromStorage();
                 this.getLinks();
+                if (!this._hasAutoLoadedInitialChannel || (prevName && user?.name && prevName !== user.name)) {
+                    if (prevName && user?.name && prevName !== user.name) {
+                        this._hasAutoLoadedInitialChannel = false;
+                        this.items = [];
+                        this.activeChannel = null;
+                    }
+                    this.loadSavedChannels(true);
+                }
             });
 
         // Subscribe to config changes
         this._fuseConfigService.config$
             .pipe(takeUntil(this._unsubscribeAll))
             .subscribe((config: AppConfig) => {
-                // Store the config
                 this.config = config;
             });
     }
@@ -581,31 +1043,6 @@ export class ScanVideoLinkFormComponent implements OnInit, OnDestroy {
     ngOnInit(): void {
         if ((window as any).electron) {
             const electronApi = (window as any).electron;
-            // Lắng nghe tất cả response từ Electron
-            electronApi.onToolsResponse((data: any) => {
-                console.log(
-                    '--- DEBUG: Dữ liệu từ Electron nhận được: ---',
-                    data,
-                );
-
-                if (data.action === 'tiktok-crawl-stream') {
-                    this.updateTable(data.videos);
-                }
-                if (data.action === 'tiktok-crawl-finished') {
-                    this.isScanning = false;
-                    this.toastr.success('Hoàn tất quét!');
-                    this.cd.detectChanges();
-                }
-                if (data.action === 'tiktok-crawl' && data.success === false) {
-                    this.isScanning = false;
-                    this.cd.detectChanges();
-                }
-            });
-
-            // Lắng nghe log để xem tiến trình cuộn
-            electronApi.onToolsLog((msg: string) => {
-                console.log('[Electron Log]:', msg);
-            });
 
             if (electronApi.onDownloadVideoProgress) {
                 this._unsubscribeDownloadProgress =
@@ -637,8 +1074,18 @@ export class ScanVideoLinkFormComponent implements OnInit, OnDestroy {
         }
     }
 
+    ngAfterViewInit(): void {
+        if (this._pendingSelectStep !== null && this.stepper) {
+            const targetStep = this._pendingSelectStep;
+            this._pendingSelectStep = null;
+            setTimeout(() => {
+                this.openStep(targetStep);
+            }, 0);
+        }
+    }
+
     ngOnDestroy(): void {
-        if (this.unsubscribeRes) this.unsubscribeRes();
+        this._scanRunId++;
         if (this._unsubscribeDownloadProgress) {
             this._unsubscribeDownloadProgress();
             this._unsubscribeDownloadProgress = null;

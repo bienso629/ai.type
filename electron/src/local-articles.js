@@ -395,6 +395,56 @@ function getArticlesDatabase(username) {
         dbInstance.run(`CREATE INDEX IF NOT EXISTS idx_local_tiktok_offers_item ON local_tiktok_offers(item_id)`);
         dbInstance.run(`CREATE INDEX IF NOT EXISTS idx_local_tiktok_offers_updated ON local_tiktok_offers(updated_at DESC)`);
 
+        dbInstance.run(`
+            CREATE TABLE IF NOT EXISTS local_youtube_channels (
+                username TEXT NOT NULL DEFAULT 'admin',
+                channel_key TEXT NOT NULL,
+                channel_id TEXT DEFAULT '',
+                uploads_playlist_id TEXT DEFAULT '',
+                channel_url TEXT NOT NULL,
+                channel_title TEXT DEFAULT '',
+                thumbnail_url TEXT DEFAULT '',
+                video_count INTEGER DEFAULT 0,
+                last_scanned_at TEXT,
+                created_at TEXT,
+                updated_at TEXT,
+                PRIMARY KEY (username, channel_key)
+            )
+        `);
+        dbInstance.run(`CREATE INDEX IF NOT EXISTS idx_local_yt_channels_user_scanned ON local_youtube_channels(username, last_scanned_at DESC)`);
+        dbInstance.run(`CREATE INDEX IF NOT EXISTS idx_local_yt_channels_url ON local_youtube_channels(username, channel_url)`);
+
+        dbInstance.run(`
+            CREATE TABLE IF NOT EXISTS local_youtube_videos (
+                username TEXT NOT NULL DEFAULT 'admin',
+                channel_key TEXT NOT NULL,
+                video_id TEXT NOT NULL,
+                kind TEXT DEFAULT 'youtube#video',
+                title TEXT DEFAULT '',
+                description TEXT DEFAULT '',
+                thumbnail_url TEXT DEFAULT '',
+                channel_id TEXT DEFAULT '',
+                channel_title TEXT DEFAULT '',
+                published_at TEXT DEFAULT '',
+                position INTEGER DEFAULT 0,
+                view_count INTEGER,
+                like_count INTEGER,
+                comment_count INTEGER,
+                raw_json TEXT,
+                is_post_created INTEGER DEFAULT 0,
+                post_uuid TEXT DEFAULT '',
+                post_created_at TEXT DEFAULT '',
+                created_at TEXT,
+                updated_at TEXT,
+                PRIMARY KEY (username, channel_key, video_id)
+            )
+        `);
+        dbInstance.run(`CREATE INDEX IF NOT EXISTS idx_local_yt_videos_channel ON local_youtube_videos(username, channel_key, position ASC, published_at DESC)`);
+        dbInstance.run(`CREATE INDEX IF NOT EXISTS idx_local_yt_videos_videoid ON local_youtube_videos(username, video_id)`);
+        dbInstance.run(`ALTER TABLE local_youtube_videos ADD COLUMN is_post_created INTEGER DEFAULT 0`, () => {});
+        dbInstance.run(`ALTER TABLE local_youtube_videos ADD COLUMN post_uuid TEXT DEFAULT ''`, () => {});
+        dbInstance.run(`ALTER TABLE local_youtube_videos ADD COLUMN post_created_at TEXT DEFAULT ''`, () => {});
+
         // Tự động nạp dữ liệu kịch bản scripts từ backup nếu bảng đang trống và đúng user admin
         if (sanitized === 'admin') {
             dbInstance.get('SELECT COUNT(*) as count FROM local_scripts', (err, row) => {
@@ -6570,6 +6620,711 @@ function registerLocalArticlesHandlers() {
             console.error('[delete-local-tiktok-offer] Lỗi:', e);
             return { success: false, error: e?.message || 'Không thể xóa sản phẩm.' };
         }
+    });
+
+    // Lưu / đọc danh sách bài ghim (Sticky) trong thư mục dữ liệu dùng chung (Documents/ai.type/data)
+    // để đồng bộ xuyên suốt giữa bản cài đặt, bản [DEV] và cả chế độ ngoại tuyến.
+    ipcMain.handle('get-local-sticky-articles', async (_event, payload) => {
+        try {
+            const username = sanitizeUsername(payload?.username || getActiveLocalUsername());
+            const filePath = path.join(getArticlesDbDir(), `sticky_articles_${username}.json`);
+            if (!fs.existsSync(filePath)) {
+                return { success: true, uuids: [], updatedAt: 0 };
+            }
+            const raw = fs.readFileSync(filePath, 'utf8');
+            const parsed = JSON.parse(raw);
+            if (Array.isArray(parsed)) {
+                return {
+                    success: true,
+                    uuids: Array.from(new Set(parsed.filter((u) => typeof u === 'string' && u.trim()))),
+                    updatedAt: 0,
+                };
+            }
+            const uuids = Array.isArray(parsed?.uuids)
+                ? Array.from(new Set(parsed.uuids.filter((u) => typeof u === 'string' && u.trim())))
+                : [];
+            const updatedAt = Number(parsed?.updatedAt) > 0 ? Number(parsed.updatedAt) : 0;
+            return { success: true, uuids, updatedAt };
+        } catch (e) {
+            console.error('[get-local-sticky-articles] Lỗi:', e);
+            return { success: false, uuids: [], updatedAt: 0, error: e?.message || '' };
+        }
+    });
+
+    ipcMain.handle('save-local-sticky-articles', async (_event, payload) => {
+        try {
+            const username = sanitizeUsername(payload?.username || getActiveLocalUsername());
+            const uuids = Array.isArray(payload?.uuids)
+                ? Array.from(new Set(payload.uuids.filter((u) => typeof u === 'string' && u.trim())))
+                : [];
+            const updatedAt = Number(payload?.updatedAt) > 0 ? Number(payload.updatedAt) : Date.now();
+            const filePath = path.join(getArticlesDbDir(), `sticky_articles_${username}.json`);
+            const tmpPath = `${filePath}.tmp`;
+            fs.writeFileSync(tmpPath, JSON.stringify({ uuids, updatedAt }, null, 2), 'utf8');
+            fs.renameSync(tmpPath, filePath);
+            console.log(`[Sticky IPC] Đã lưu ${uuids.length} bài ghim vào ${filePath}`);
+            return { success: true, uuids, updatedAt };
+        } catch (e) {
+            console.error('[save-local-sticky-articles] Lỗi:', e);
+            return { success: false, error: e?.message || '' };
+        }
+    });
+
+    // =========================================================================
+    // YOUTUBE CHANNELS & VIDEOS CACHE (SQLite cục bộ trong articles_<user>.sqlite)
+    // =========================================================================
+    const youtubeWriteQueues = {};
+    const enqueueYoutubeWrite = (queueKey, taskFn) => {
+        const prev = youtubeWriteQueues[queueKey] || Promise.resolve();
+        const next = prev.then(taskFn, taskFn);
+        youtubeWriteQueues[queueKey] = next.catch(() => {});
+        return next;
+    };
+
+    const normalizeYoutubeChannelUrl = (rawUrl) => {
+        const input = String(rawUrl || '').trim();
+        if (!input) return '';
+        const listMatch = input.match(/[?&]list=([a-zA-Z0-9_-]+)/);
+        const withoutQuery = input.split('?')[0].replace(/\/+$/, '');
+        if (
+            listMatch &&
+            listMatch[1] &&
+            !withoutQuery.includes('/@') &&
+            !withoutQuery.includes('/channel/') &&
+            !withoutQuery.includes('/user/')
+        ) {
+            return `https://www.youtube.com/playlist?list=${listMatch[1]}`;
+        }
+        return withoutQuery
+            .replace(/^http:\/\//i, 'https://')
+            .replace(/^https:\/\/(m\.)?youtube\.com/i, 'https://www.youtube.com')
+            .replace(/\/(videos|shorts|streams|playlists|featured)$/i, '')
+            .replace(/\/+$/, '');
+    };
+
+    const formatLocalYoutubeChannelRow = (row) => {
+        if (!row) return null;
+        return {
+            channelKey: row.channel_key || '',
+            channelId: row.channel_id || '',
+            uploadsPlaylistId: row.uploads_playlist_id || '',
+            channelUrl: row.channel_url || '',
+            channelTitle: row.channel_title || '',
+            thumbnailUrl: row.thumbnail_url || '',
+            videoCount: Number(row.video_count || 0),
+            lastScannedAt: row.last_scanned_at || row.updated_at || '',
+            createdAt: row.created_at || '',
+            updatedAt: row.updated_at || '',
+        };
+    };
+
+    const formatLocalYoutubeVideoRow = (row) => {
+        if (!row) return null;
+        let raw = null;
+        try {
+            if (row.raw_json) raw = JSON.parse(row.raw_json);
+        } catch (_e) {}
+
+        const videoId = String(row.video_id || raw?.id?.videoId || '').trim();
+        const kind = row.kind || raw?.id?.kind || 'youtube#video';
+        const fallbackThumb = videoId ? `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg` : '';
+        const thumbUrl =
+            raw?.snippet?.thumbnails?.maxres?.url ||
+            raw?.snippet?.thumbnails?.standard?.url ||
+            row.thumbnail_url ||
+            raw?.snippet?.thumbnails?.high?.url ||
+            raw?.snippet?.thumbnails?.medium?.url ||
+            raw?.snippet?.thumbnails?.default?.url ||
+            fallbackThumb;
+
+        const viewCount =
+            row.view_count !== null && row.view_count !== undefined ? Number(row.view_count) : null;
+        const likeCount =
+            row.like_count !== null && row.like_count !== undefined ? Number(row.like_count) : null;
+        const commentCount =
+            row.comment_count !== null && row.comment_count !== undefined ? Number(row.comment_count) : null;
+
+        const baseSnippet = (raw && raw.snippet && typeof raw.snippet === 'object') ? raw.snippet : {};
+        const baseThumbs = (baseSnippet.thumbnails && typeof baseSnippet.thumbnails === 'object') ? baseSnippet.thumbnails : {};
+
+        return {
+            ...(raw && typeof raw === 'object' ? raw : {}),
+            id: {
+                ...(raw && raw.id && typeof raw.id === 'object' ? raw.id : {}),
+                kind,
+                videoId,
+            },
+            snippet: {
+                ...baseSnippet,
+                title: row.title !== undefined && row.title !== null ? row.title : (baseSnippet.title || ''),
+                description:
+                    row.description !== undefined && row.description !== null
+                        ? row.description
+                        : (baseSnippet.description || ''),
+                channelId: row.channel_id || baseSnippet.channelId || '',
+                channelTitle: row.channel_title || baseSnippet.channelTitle || '',
+                publishedAt: row.published_at || baseSnippet.publishedAt || '',
+                thumbnails: {
+                    ...baseThumbs,
+                    high: {
+                        ...(baseThumbs.high || {}),
+                        url: thumbUrl,
+                    },
+                },
+            },
+            statistics:
+                viewCount !== null || likeCount !== null || commentCount !== null
+                    ? { viewCount, likeCount, commentCount }
+                    : (raw?.statistics || null),
+            viewCount,
+            likeCount,
+            commentCount,
+            isPostCreated: Boolean(row.is_post_created) || Boolean(raw?.isPostCreated),
+            postUuid: String(row.post_uuid || raw?.postUuid || ''),
+            postCreatedAt: String(row.post_created_at || raw?.postCreatedAt || ''),
+        };
+    };
+
+    ipcMain.handle('list-local-youtube-channels', async (_event, payload) => {
+        try {
+            const username = String(payload?.username || getActiveLocalUsername() || 'admin').trim() || 'admin';
+            const keyword = String(payload?.keyword || '').trim().toLowerCase();
+            const limit = Number(payload?.limit) > 0 ? Math.min(Number(payload.limit), 200) : 100;
+            const db = getArticlesDatabase(username);
+
+            const whereParts = ['username = ?'];
+            const params = [username];
+            if (keyword) {
+                whereParts.push('(LOWER(channel_title) LIKE ? OR LOWER(channel_url) LIKE ? OR LOWER(channel_id) LIKE ?)');
+                const likeVal = `%${keyword}%`;
+                params.push(likeVal, likeVal, likeVal);
+            }
+            params.push(limit);
+
+            const rows = await new Promise((resolve, reject) => {
+                db.all(
+                    `SELECT * FROM local_youtube_channels
+                     WHERE ${whereParts.join(' AND ')}
+                     ORDER BY last_scanned_at DESC, updated_at DESC
+                     LIMIT ?`,
+                    params,
+                    (err, resultRows) => (err ? reject(err) : resolve(resultRows || [])),
+                );
+            });
+
+            return {
+                success: true,
+                data: rows.map(formatLocalYoutubeChannelRow),
+            };
+        } catch (e) {
+            console.error('[list-local-youtube-channels] Lỗi:', e);
+            return { success: false, data: [], error: e?.message || '' };
+        }
+    });
+
+    ipcMain.handle('get-local-youtube-channel-videos', async (_event, payload) => {
+        try {
+            const username = String(payload?.username || getActiveLocalUsername() || 'admin').trim() || 'admin';
+            const rawKey = String(payload?.channelKey || '').trim();
+            const rawUrl = normalizeYoutubeChannelUrl(payload?.channelUrl || '');
+            const db = getArticlesDatabase(username);
+
+            let channelRow = null;
+            if (rawKey) {
+                channelRow = await new Promise((resolve, reject) => {
+                    db.get(
+                        `SELECT * FROM local_youtube_channels
+                         WHERE username = ? AND (channel_key = ? OR channel_id = ? OR uploads_playlist_id = ?)
+                         ORDER BY last_scanned_at DESC
+                         LIMIT 1`,
+                        [username, rawKey, rawKey, rawKey],
+                        (err, row) => (err ? reject(err) : resolve(row || null)),
+                    );
+                });
+            }
+
+            if (!channelRow && rawUrl) {
+                channelRow = await new Promise((resolve, reject) => {
+                    db.get(
+                        `SELECT * FROM local_youtube_channels
+                         WHERE username = ? AND LOWER(channel_url) = LOWER(?)
+                         ORDER BY last_scanned_at DESC
+                         LIMIT 1`,
+                        [username, rawUrl],
+                        (err, row) => (err ? reject(err) : resolve(row || null)),
+                    );
+                });
+            }
+
+            if (!channelRow) {
+                return { success: true, channel: null, items: [] };
+            }
+
+            const videoRows = await new Promise((resolve, reject) => {
+                db.all(
+                    `SELECT * FROM local_youtube_videos
+                     WHERE username = ? AND channel_key = ?
+                     ORDER BY position ASC, published_at DESC`,
+                    [username, channelRow.channel_key],
+                    (err, resultRows) => (err ? reject(err) : resolve(resultRows || [])),
+                );
+            });
+
+            // Đối chiếu thêm bảng local_articles để tự động đánh dấu các video đã từng được viết bài
+            const articleRows = await new Promise((resolve) => {
+                db.all(
+                    `SELECT uuid, url, created_at FROM local_articles
+                     WHERE username = ? AND url LIKE '%youtube.com/watch%'`,
+                    [username],
+                    (err, r) => resolve(!err && r ? r : []),
+                );
+            });
+            const articleByVideoId = new Map();
+            for (const art of articleRows) {
+                const m = String(art?.url || '').match(/[?&]v=([a-zA-Z0-9_-]{6,20})/);
+                if (m && m[1] && !articleByVideoId.has(m[1])) {
+                    articleByVideoId.set(m[1], {
+                        uuid: art.uuid || '',
+                        createdAt: art.created_at || '',
+                    });
+                }
+            }
+
+            const formattedItems = videoRows
+                .map((row) => {
+                    const formatted = formatLocalYoutubeVideoRow(row);
+                    if (!formatted) return null;
+                    const vid = formatted.id?.videoId;
+                    if (!formatted.isPostCreated && vid && articleByVideoId.has(vid)) {
+                        const matchedArt = articleByVideoId.get(vid);
+                        formatted.isPostCreated = true;
+                        formatted.postUuid = matchedArt.uuid;
+                        formatted.postCreatedAt = matchedArt.createdAt;
+                    }
+                    return formatted;
+                })
+                .filter(Boolean);
+
+            return {
+                success: true,
+                channel: formatLocalYoutubeChannelRow(channelRow),
+                items: formattedItems,
+            };
+        } catch (e) {
+            console.error('[get-local-youtube-channel-videos] Lỗi:', e);
+            return { success: false, channel: null, items: [], error: e?.message || '' };
+        }
+    });
+
+    ipcMain.handle('save-local-youtube-channel-videos', async (_event, payload) => {
+        const username = String(payload?.username || getActiveLocalUsername() || 'admin').trim() || 'admin';
+        const queueKey = sanitizeUsername(username);
+
+        return enqueueYoutubeWrite(queueKey, async () => {
+            try {
+                const db = getArticlesDatabase(username);
+                const ch = payload?.channel || {};
+                const items = Array.isArray(payload?.items) ? payload.items : [];
+                const replaceAll = payload?.replaceAll !== false;
+                const normalizedUrl = normalizeYoutubeChannelUrl(ch.channelUrl || '');
+                const uploadsPlaylistId = String(ch.uploadsPlaylistId || '').trim();
+                const firstItemSnippet = items[0]?.snippet || {};
+                const channelId = String(ch.channelId || firstItemSnippet.channelId || '').trim();
+                const channelTitle = String(ch.channelTitle || firstItemSnippet.channelTitle || '').trim();
+                const thumbnailUrl = String(ch.thumbnailUrl || '').trim();
+
+                const channelKey =
+                    String(ch.channelKey || '').trim() ||
+                    uploadsPlaylistId ||
+                    channelId ||
+                    normalizedUrl.toLowerCase();
+
+                if (!channelKey || !normalizedUrl) {
+                    return { success: false, error: 'Thiếu thông tin kênh YouTube cần lưu.' };
+                }
+
+                const now = new Date().toISOString();
+
+                // Nếu trước đó kênh này đã từng được lưu bằng khóa URL khác nhưng cùng channel_id / uploads_playlist_id,
+                // dọn bản ghi cũ để không bị trùng trong danh sách đề xuất.
+                if (uploadsPlaylistId || channelId) {
+                    const dupRows = await new Promise((resolve) => {
+                        db.all(
+                            `SELECT channel_key FROM local_youtube_channels
+                             WHERE username = ? AND channel_key != ?
+                               AND (
+                                   (uploads_playlist_id != '' AND uploads_playlist_id = ?)
+                                   OR (channel_id != '' AND channel_id = ?)
+                                   OR LOWER(channel_url) = LOWER(?)
+                               )`,
+                            [username, channelKey, uploadsPlaylistId, channelId, normalizedUrl],
+                            (err, rows) => resolve(!err && rows ? rows : []),
+                        );
+                    });
+                    for (const dup of dupRows) {
+                        await new Promise((resolve) => {
+                            db.run(
+                                'DELETE FROM local_youtube_videos WHERE username = ? AND channel_key = ?',
+                                [username, dup.channel_key],
+                                () => resolve(),
+                            );
+                        });
+                        await new Promise((resolve) => {
+                            db.run(
+                                'DELETE FROM local_youtube_channels WHERE username = ? AND channel_key = ?',
+                                [username, dup.channel_key],
+                                () => resolve(),
+                            );
+                        });
+                    }
+                }
+
+                // Deduplicate items by videoId while preserving order
+                const dedupedItems = [];
+                const seenVideoIds = new Set();
+                for (let idx = 0; idx < items.length; idx++) {
+                    const it = items[idx];
+                    const vid = String(it?.id?.videoId || it?.id?.playlistId || '').trim();
+                    if (!vid || seenVideoIds.has(vid)) continue;
+                    seenVideoIds.add(vid);
+                    dedupedItems.push({ item: it, videoId: vid, position: dedupedItems.length });
+                }
+
+                // Giữ lại trạng thái "Đã viết bài" (is_post_created, post_uuid, post_created_at) khi quét lại kênh
+                const existingPostRows = await new Promise((resolve) => {
+                    db.all(
+                        `SELECT video_id, is_post_created, post_uuid, post_created_at
+                         FROM local_youtube_videos
+                         WHERE username = ? AND is_post_created = 1`,
+                        [username],
+                        (err, r) => resolve(!err && r ? r : []),
+                    );
+                });
+                const writtenMap = new Map();
+                for (const er of existingPostRows) {
+                    if (er?.video_id) {
+                        writtenMap.set(er.video_id, {
+                            isPostCreated: 1,
+                            postUuid: er.post_uuid || '',
+                            postCreatedAt: er.post_created_at || '',
+                        });
+                    }
+                }
+                const articleRows = await new Promise((resolve) => {
+                    db.all(
+                        `SELECT uuid, url, created_at FROM local_articles
+                         WHERE username = ? AND url LIKE '%youtube.com/watch%'`,
+                        [username],
+                        (err, r) => resolve(!err && r ? r : []),
+                    );
+                });
+                for (const art of articleRows) {
+                    const m = String(art?.url || '').match(/[?&]v=([a-zA-Z0-9_-]{6,20})/);
+                    if (m && m[1] && !writtenMap.has(m[1])) {
+                        writtenMap.set(m[1], {
+                            isPostCreated: 1,
+                            postUuid: art.uuid || '',
+                            postCreatedAt: art.created_at || '',
+                        });
+                    }
+                }
+
+                await new Promise((resolve, reject) => {
+                    db.serialize(() => {
+                        db.run('BEGIN TRANSACTION');
+
+                        if (replaceAll) {
+                            db.run(
+                                'DELETE FROM local_youtube_videos WHERE username = ? AND channel_key = ?',
+                                [username, channelKey],
+                            );
+                        }
+
+                        const videoStmt = db.prepare(`
+                            INSERT INTO local_youtube_videos (
+                                username, channel_key, video_id, kind, title, description,
+                                thumbnail_url, channel_id, channel_title, published_at,
+                                position, view_count, like_count, comment_count,
+                                is_post_created, post_uuid, post_created_at,
+                                raw_json, created_at, updated_at
+                            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                            ON CONFLICT(username, channel_key, video_id) DO UPDATE SET
+                                kind = excluded.kind,
+                                title = excluded.title,
+                                description = excluded.description,
+                                thumbnail_url = excluded.thumbnail_url,
+                                channel_id = CASE WHEN excluded.channel_id != '' THEN excluded.channel_id ELSE local_youtube_videos.channel_id END,
+                                channel_title = CASE WHEN excluded.channel_title != '' THEN excluded.channel_title ELSE local_youtube_videos.channel_title END,
+                                published_at = CASE WHEN excluded.published_at != '' THEN excluded.published_at ELSE local_youtube_videos.published_at END,
+                                position = excluded.position,
+                                view_count = excluded.view_count,
+                                like_count = excluded.like_count,
+                                comment_count = excluded.comment_count,
+                                is_post_created = CASE WHEN excluded.is_post_created = 1 THEN 1 ELSE local_youtube_videos.is_post_created END,
+                                post_uuid = CASE WHEN excluded.post_uuid != '' THEN excluded.post_uuid ELSE local_youtube_videos.post_uuid END,
+                                post_created_at = CASE WHEN excluded.post_created_at != '' THEN excluded.post_created_at ELSE local_youtube_videos.post_created_at END,
+                                raw_json = excluded.raw_json,
+                                updated_at = excluded.updated_at
+                        `);
+
+                        for (const entry of dedupedItems) {
+                            const it = entry.item;
+                            const sn = it.snippet || {};
+                            const thumbs = sn.thumbnails || {};
+                            const thumb =
+                                thumbs.maxres?.url ||
+                                thumbs.standard?.url ||
+                                thumbs.high?.url ||
+                                thumbs.medium?.url ||
+                                thumbs.default?.url ||
+                                `https://i.ytimg.com/vi/${entry.videoId}/hqdefault.jpg`;
+
+                            const vc = it.viewCount !== null && it.viewCount !== undefined && !isNaN(Number(it.viewCount))
+                                ? Number(it.viewCount)
+                                : null;
+                            const lc = it.likeCount !== null && it.likeCount !== undefined && !isNaN(Number(it.likeCount))
+                                ? Number(it.likeCount)
+                                : null;
+                            const cc = it.commentCount !== null && it.commentCount !== undefined && !isNaN(Number(it.commentCount))
+                                ? Number(it.commentCount)
+                                : null;
+
+                            const prevWritten = writtenMap.get(entry.videoId);
+                            const isPostCreated = it.isPostCreated || prevWritten?.isPostCreated ? 1 : 0;
+                            const postUuid = String(it.postUuid || prevWritten?.postUuid || '');
+                            const postCreatedAt = String(it.postCreatedAt || prevWritten?.postCreatedAt || '');
+
+                            videoStmt.run(
+                                username,
+                                channelKey,
+                                entry.videoId,
+                                String(it.id?.kind || 'youtube#video'),
+                                String(sn.title || ''),
+                                String(sn.description || ''),
+                                String(thumb || ''),
+                                String(sn.channelId || channelId || ''),
+                                String(sn.channelTitle || channelTitle || ''),
+                                String(sn.publishedAt || ''),
+                                entry.position,
+                                vc,
+                                lc,
+                                cc,
+                                isPostCreated,
+                                postUuid,
+                                postCreatedAt,
+                                JSON.stringify({
+                                    ...it,
+                                    isPostCreated: Boolean(isPostCreated),
+                                    postUuid,
+                                    postCreatedAt,
+                                }),
+                                now,
+                                now,
+                            );
+                        }
+
+                        videoStmt.finalize((finErr) => {
+                            if (finErr) {
+                                db.run('ROLLBACK');
+                                return reject(finErr);
+                            }
+
+                            db.run(
+                                `INSERT INTO local_youtube_channels (
+                                    username, channel_key, channel_id, uploads_playlist_id,
+                                    channel_url, channel_title, thumbnail_url, video_count,
+                                    last_scanned_at, created_at, updated_at
+                                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                                ON CONFLICT(username, channel_key) DO UPDATE SET
+                                    channel_id = CASE WHEN excluded.channel_id != '' THEN excluded.channel_id ELSE local_youtube_channels.channel_id END,
+                                    uploads_playlist_id = CASE WHEN excluded.uploads_playlist_id != '' THEN excluded.uploads_playlist_id ELSE local_youtube_channels.uploads_playlist_id END,
+                                    channel_url = excluded.channel_url,
+                                    channel_title = CASE WHEN excluded.channel_title != '' THEN excluded.channel_title ELSE local_youtube_channels.channel_title END,
+                                    thumbnail_url = CASE WHEN excluded.thumbnail_url != '' THEN excluded.thumbnail_url ELSE local_youtube_channels.thumbnail_url END,
+                                    video_count = excluded.video_count,
+                                    last_scanned_at = excluded.last_scanned_at,
+                                    updated_at = excluded.updated_at`,
+                                [
+                                    username,
+                                    channelKey,
+                                    channelId,
+                                    uploadsPlaylistId,
+                                    normalizedUrl,
+                                    channelTitle,
+                                    thumbnailUrl,
+                                    dedupedItems.length,
+                                    now,
+                                    now,
+                                    now,
+                                ],
+                                (chErr) => {
+                                    if (chErr) {
+                                        db.run('ROLLBACK');
+                                        return reject(chErr);
+                                    }
+                                    db.run('COMMIT', (comErr) => (comErr ? reject(comErr) : resolve()));
+                                },
+                            );
+                        });
+                    });
+                });
+
+                const savedRow = await new Promise((resolve) => {
+                    db.get(
+                        'SELECT * FROM local_youtube_channels WHERE username = ? AND channel_key = ? LIMIT 1',
+                        [username, channelKey],
+                        (err, row) => resolve(!err ? row : null),
+                    );
+                });
+
+                return {
+                    success: true,
+                    savedCount: dedupedItems.length,
+                    channel: formatLocalYoutubeChannelRow(savedRow),
+                };
+            } catch (e) {
+                console.error('[save-local-youtube-channel-videos] Lỗi:', e);
+                return { success: false, error: e?.message || 'Không thể lưu danh sách video vào CSDL.' };
+            }
+        });
+    });
+
+    ipcMain.handle('update-local-youtube-video', async (_event, payload) => {
+        const username = String(payload?.username || getActiveLocalUsername() || 'admin').trim() || 'admin';
+        const queueKey = sanitizeUsername(username);
+
+        return enqueueYoutubeWrite(queueKey, async () => {
+            try {
+                const db = getArticlesDatabase(username);
+                const videoId = String(payload?.videoId || '').trim();
+                const channelKey = String(payload?.channelKey || '').trim();
+                if (!videoId) return { success: false, error: 'Thiếu videoId.' };
+
+                const rows = await new Promise((resolve, reject) => {
+                    db.all(`SELECT * FROM local_youtube_videos WHERE username = ? AND video_id = ?`, [username, videoId], (err, r) =>
+                        err ? reject(err) : resolve(r || []),
+                    );
+                });
+
+                const now = new Date().toISOString();
+                if (rows.length === 0 && channelKey) {
+                    const isPostCreated = payload?.isPostCreated !== undefined ? (payload.isPostCreated ? 1 : 0) : 0;
+                    const postUuid = payload?.postUuid !== undefined ? String(payload.postUuid || '') : '';
+                    const postCreatedAt = payload?.postCreatedAt !== undefined ? String(payload.postCreatedAt || now) : (isPostCreated ? now : '');
+                    const initTitle = payload?.title !== undefined ? String(payload.title) : '';
+                    const initDesc = payload?.description !== undefined ? String(payload.description) : '';
+                    await new Promise((resolve, reject) => {
+                        db.run(
+                            `INSERT OR IGNORE INTO local_youtube_videos (
+                                username, channel_key, video_id, kind, title, description,
+                                is_post_created, post_uuid, post_created_at, created_at, updated_at
+                            ) VALUES (?, ?, ?, 'youtube#video', ?, ?, ?, ?, ?, ?, ?)`,
+                            [username, channelKey, videoId, initTitle, initDesc, isPostCreated, postUuid, postCreatedAt, now, now],
+                            (err) => (err ? reject(err) : resolve()),
+                        );
+                    });
+                    return { success: true, updated: 1 };
+                }
+
+                for (const row of rows) {
+                    const nextTitle = payload?.title !== undefined ? String(payload.title) : row.title;
+                    const nextDesc = payload?.description !== undefined ? String(payload.description) : row.description;
+                    const nextIsPostCreated =
+                        payload?.isPostCreated !== undefined
+                            ? (payload.isPostCreated ? 1 : 0)
+                            : Number(row.is_post_created || 0);
+                    const nextPostUuid =
+                        payload?.postUuid !== undefined
+                            ? String(payload.postUuid || '')
+                            : String(row.post_uuid || '');
+                    const nextPostCreatedAt =
+                        payload?.postCreatedAt !== undefined
+                            ? String(payload.postCreatedAt || '')
+                            : (nextIsPostCreated && !row.post_created_at ? now : String(row.post_created_at || ''));
+
+                    let rawObj = null;
+                    try {
+                        if (row.raw_json) rawObj = JSON.parse(row.raw_json);
+                    } catch (_e) {}
+                    if (rawObj && typeof rawObj === 'object') {
+                        rawObj.snippet = {
+                            ...(rawObj.snippet || {}),
+                            title: nextTitle,
+                            description: nextDesc,
+                        };
+                        rawObj.isPostCreated = Boolean(nextIsPostCreated);
+                        rawObj.postUuid = nextPostUuid;
+                        rawObj.postCreatedAt = nextPostCreatedAt;
+                    }
+                    await new Promise((resolve, reject) => {
+                        db.run(
+                            `UPDATE local_youtube_videos
+                             SET title = ?, description = ?,
+                                 is_post_created = ?, post_uuid = ?, post_created_at = ?,
+                                 raw_json = ?, updated_at = ?
+                             WHERE username = ? AND channel_key = ? AND video_id = ?`,
+                            [
+                                nextTitle,
+                                nextDesc,
+                                nextIsPostCreated,
+                                nextPostUuid,
+                                nextPostCreatedAt,
+                                rawObj ? JSON.stringify(rawObj) : row.raw_json,
+                                now,
+                                username,
+                                row.channel_key,
+                                videoId,
+                            ],
+                            (err) => (err ? reject(err) : resolve()),
+                        );
+                    });
+                }
+
+                return { success: true, updated: rows.length };
+            } catch (e) {
+                console.error('[update-local-youtube-video] Lỗi:', e);
+                return { success: false, error: e?.message || '' };
+            }
+        });
+    });
+
+    ipcMain.handle('delete-local-youtube-channel', async (_event, payload) => {
+        const username = String(payload?.username || getActiveLocalUsername() || 'admin').trim() || 'admin';
+        const queueKey = sanitizeUsername(username);
+
+        return enqueueYoutubeWrite(queueKey, async () => {
+            try {
+                const db = getArticlesDatabase(username);
+                const channelKey = String(payload?.channelKey || '').trim();
+                if (!channelKey) return { success: false, error: 'Thiếu channelKey.' };
+
+                await new Promise((resolve, reject) => {
+                    db.serialize(() => {
+                        db.run('BEGIN TRANSACTION');
+                        db.run(
+                            'DELETE FROM local_youtube_videos WHERE username = ? AND channel_key = ?',
+                            [username, channelKey],
+                        );
+                        db.run(
+                            'DELETE FROM local_youtube_channels WHERE username = ? AND channel_key = ?',
+                            [username, channelKey],
+                            (err) => {
+                                if (err) {
+                                    db.run('ROLLBACK');
+                                    return reject(err);
+                                }
+                                db.run('COMMIT', (comErr) => (comErr ? reject(comErr) : resolve()));
+                            },
+                        );
+                    });
+                });
+
+                return { success: true };
+            } catch (e) {
+                console.error('[delete-local-youtube-channel] Lỗi:', e);
+                return { success: false, error: e?.message || '' };
+            }
+        });
     });
 }
 

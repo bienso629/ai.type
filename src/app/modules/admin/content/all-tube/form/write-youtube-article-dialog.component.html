@@ -1,0 +1,398 @@
+<!-- Header -->
+<div class="yt-write-header">
+    <div class="yt-write-header-left">
+        @if (thumbnailUrl) {
+            <img [src]="thumbnailUrl" alt="Thumbnail" class="yt-write-thumb" />
+        }
+        <div class="min-w-0 flex-1">
+            <div class="yt-write-title-row">
+                <h2 class="yt-write-title">Viết bài phân tích &amp; hướng dẫn bằng AI</h2>
+                @if (existingPostUuid) {
+                    <a
+                        href="javascript:void(0)"
+                        (click)="$event.preventDefault(); openExistingArticle()"
+                        class="yt-write-done-badge yt-write-done-badge--link"
+                        matTooltip="Đã viết bài — bấm để mở trong Trình soạn thảo"
+                    >
+                        <mat-icon class="icon-size-3.5" [svgIcon]="'feather:check-circle'"></mat-icon>
+                        <span class="font-mono">{{ videoId || existingPostUuid }}</span>
+                    </a>
+                } @else if (videoId) {
+                    <span class="yt-write-video-id">{{ videoId }}</span>
+                }
+            </div>
+            <p class="yt-write-subtitle" [title]="videoTitle">
+                Video gốc: {{ videoTitle || "(Đang đọc tiêu đề video...)" }}
+            </p>
+        </div>
+    </div>
+
+    <div class="flex items-center gap-1 shrink-0">
+        <button
+            mat-icon-button
+            (click)="openYoutubeWatch()"
+            matTooltip="Mở xem video trên YouTube"
+        >
+            <mat-icon class="icon-size-5" [svgIcon]="'feather:external-link'"></mat-icon>
+        </button>
+        <button
+            mat-icon-button
+            (click)="close()"
+            matTooltip="Đóng hộp thoại"
+        >
+            <mat-icon [svgIcon]="'heroicons_outline:x'"></mat-icon>
+        </button>
+    </div>
+</div>
+
+<!-- Body -->
+<mat-dialog-content class="yt-write-body">
+    <!-- Khối dữ liệu đa phương thức trích xuất từ video (Text + Audio + Video) -->
+    <div class="yt-write-context-card">
+        <div class="flex flex-wrap items-center justify-between gap-3">
+            <div class="flex flex-wrap items-center gap-2">
+                <span class="text-base font-semibold text-slate-800">
+                    Nguồn dữ liệu AI phân tích:
+                </span>
+
+                @if (isExtractingContext) {
+                    <span class="yt-write-chip yt-write-chip--loading">
+                        <mat-icon class="icon-size-3.5 animate-spin" [svgIcon]="'feather:loader'"></mat-icon>
+                        Đang trích xuất phụ đề, âm thanh &amp; khung hình video...
+                    </span>
+                } @else {
+                    <span class="yt-write-chip yt-write-chip--ok">
+                        <mat-icon class="icon-size-3.5" [svgIcon]="'feather:check'"></mat-icon>
+                        Tiêu đề &amp; Mô tả
+                    </span>
+
+                    @if (transcript) {
+                        <span class="yt-write-chip yt-write-chip--ok">
+                            <mat-icon class="icon-size-3.5" [svgIcon]="'feather:file-text'"></mat-icon>
+                            Phụ đề ({{ transcript.length | number }} ký tự)
+                        </span>
+                    } @else {
+                        <span class="yt-write-chip yt-write-chip--muted">
+                            Không có phụ đề sẵn
+                        </span>
+                    }
+
+                    @if (audioBase64) {
+                        <span class="yt-write-chip yt-write-chip--ok">
+                            <mat-icon class="icon-size-3.5" [svgIcon]="'feather:volume-2'"></mat-icon>
+                            Audio gốc MP3
+                        </span>
+                    }
+
+                    @if (frames.length > 0) {
+                        <span class="yt-write-chip yt-write-chip--ok">
+                            <mat-icon class="icon-size-3.5" [svgIcon]="'feather:film'"></mat-icon>
+                            {{ frames.length }} khung hình video
+                        </span>
+                    }
+
+                    @if (durationSec > 0) {
+                        <span class="yt-write-chip yt-write-chip--muted">
+                            Thời lượng: {{ formatDuration(durationSec) }}
+                        </span>
+                    }
+
+                    @if (contextFromCache) {
+                        <span
+                            class="yt-write-chip yt-write-chip--ok"
+                            matTooltip="Đã nạp tức thì từ dữ liệu trích xuất lưu sẵn trong máy, không phải phân tích lại"
+                        >
+                            <mat-icon class="icon-size-3.5" [svgIcon]="'feather:database'"></mat-icon>
+                            Đã lưu sẵn
+                        </span>
+                    }
+
+                    <button
+                        type="button"
+                        (click)="reloadVideoContext()"
+                        [disabled]="isExtractingContext || isGeneratingAi"
+                        class="yt-write-chip yt-write-chip--muted hover:border-teal-500 hover:text-teal-700 cursor-pointer"
+                        matTooltip="Trích xuất lại dữ liệu mới từ YouTube (bỏ qua cache)"
+                    >
+                        <mat-icon class="icon-size-3.5" [svgIcon]="'feather:refresh-cw'"></mat-icon>
+                        Trích xuất lại
+                    </button>
+                }
+            </div>
+
+            <div class="flex flex-wrap items-center gap-4">
+                <mat-checkbox
+                    [(ngModel)]="includeVideoFrames"
+                    color="primary"
+                    [disabled]="frames.length === 0"
+                >
+                    <span class="text-base">Gửi khung hình video</span>
+                </mat-checkbox>
+                <mat-checkbox
+                    [(ngModel)]="includeAudio"
+                    color="primary"
+                    [disabled]="!audioBase64"
+                >
+                    <span class="text-base">Gửi âm thanh gốc</span>
+                </mat-checkbox>
+            </div>
+        </div>
+
+        @if (frames.length > 0) {
+            <div class="yt-write-frames-strip">
+                @for (f of frames; track $index) {
+                    <div class="yt-write-frame-item">
+                        <img
+                            [src]="'data:' + (f.mimeType || 'image/jpeg') + ';base64,' + f.base64"
+                            alt="Frame"
+                            class="yt-write-frame-img"
+                        />
+                        @if (f.label) {
+                            <span class="yt-write-frame-time">{{ f.label }}</span>
+                        }
+                    </div>
+                }
+            </div>
+        }
+
+        @if (transcript) {
+            <div>
+                <button
+                    type="button"
+                    (click)="showSourceTranscript = !showSourceTranscript"
+                    class="text-md font-medium text-teal-700 hover:underline"
+                >
+                    {{
+                        showSourceTranscript
+                            ? "Ẩn nội dung phụ đề trích xuất"
+                            : "Xem nội dung phụ đề trích xuất (" + (transcript.length | number) + " ký tự)"
+                    }}
+                </button>
+                @if (showSourceTranscript) {
+                    <div class="mt-2 p-3 rounded-lg bg-white border border-slate-200 max-h-36 overflow-y-auto text-md text-slate-700 whitespace-pre-wrap">
+                        {{ transcript }}
+                    </div>
+                }
+            </div>
+        }
+    </div>
+
+    <!-- Chọn dạng bài viết & Custom Prompt -->
+    <div class="yt-write-section">
+        <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
+            <span class="text-base font-semibold text-slate-800">
+                Chọn dạng bài viết &amp; Custom Prompt điều chỉnh:
+            </span>
+            <button
+                type="button"
+                (click)="resetPromptToModeDefault()"
+                class="text-md font-medium text-teal-700 hover:underline"
+            >
+                Khôi phục prompt mặc định
+            </button>
+        </div>
+
+        <div class="flex flex-wrap items-center gap-2 mb-3">
+            @for (m of articleModes; track m.id) {
+                <button
+                    type="button"
+                    (click)="selectMode(m)"
+                    class="yt-write-mode-chip"
+                    [class.yt-write-mode-chip--active]="selectedModeId === m.id"
+                    [matTooltip]="m.desc"
+                >
+                    @if (selectedModeId === m.id) {
+                        <mat-icon
+                            class="icon-size-3.5"
+                            [svgIcon]="'feather:check'"
+                        ></mat-icon>
+                    }
+                    <span>{{ m.label }}</span>
+                </button>
+            }
+        </div>
+
+        <textarea
+            [(ngModel)]="customPrompt"
+            (ngModelChange)="onCustomPromptChange()"
+            rows="4"
+            placeholder="Nhập yêu cầu tùy chỉnh thêm cho AI (ví dụ: giọng văn chuyên gia, tập trung phân tích kỹ thuật ở giữa video, thêm ví dụ thực tế, kêu gọi hành động ở cuối bài...)"
+            class="yt-write-textarea"
+        ></textarea>
+
+        <div class="flex flex-wrap items-center justify-between gap-3 mt-3">
+            <button
+                type="button"
+                mat-flat-button
+                color="primary"
+                (click)="generateArticle()"
+                [disabled]="isGeneratingAi || isSavingArticle"
+            >
+                <mat-icon
+                    class="icon-size-4"
+                    [class.animate-spin]="isGeneratingAi"
+                    [svgIcon]="isGeneratingAi ? 'feather:loader' : 'feather:cpu'"
+                ></mat-icon>
+                <mat-label class="ml-2">
+                    {{
+                        isGeneratingAi
+                            ? "Đang viết..."
+                            : hasGeneratedArticle
+                              ? "Viết lại"
+                              : "Viết bài"
+                    }}
+                </mat-label>
+            </button>
+
+            @if (isGeneratingAi && generationStatus) {
+                <span class="text-md font-medium text-teal-700">
+                    {{ generationStatus }}
+                </span>
+            }
+        </div>
+
+        @if (errorMessage) {
+            <div class="mt-3 p-3 rounded-lg bg-rose-50 border border-rose-200 text-base text-rose-700">
+                {{ errorMessage }}
+            </div>
+        }
+    </div>
+
+    <!-- Khu vực xem & chỉnh sửa bài viết trước khi lưu -->
+    @if (hasGeneratedArticle) {
+        <div class="yt-write-result-card">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+                <span class="text-base font-semibold text-slate-800">
+                    Nội dung bài viết đã tạo (có thể chỉnh sửa trực tiếp trước khi lưu):
+                </span>
+                <div class="flex items-center gap-2 shrink-0">
+                    <button
+                        type="button"
+                        mat-flat-button
+                        color="primary"
+                        (click)="rebuildVideo()"
+                        [disabled]="!hasGeneratedArticle || isGeneratingAi || isSavingArticle || isPreparingVideo"
+                        matTooltip="Đưa toàn bộ thumbnail, bài viết hướng dẫn, âm thanh và video vào màn hình chỉnh sửa video"
+                    >
+                        <mat-icon
+                            class="icon-size-4"
+                            [class.animate-spin]="isPreparingVideo"
+                            [svgIcon]="isPreparingVideo ? 'feather:loader' : 'feather:film'"
+                        ></mat-icon>
+                        <mat-label class="ml-2">
+                            {{ videoPrepLabel || (isPreparingVideo ? "Đang dựng..." : "Dựng lại video") }}
+                        </mat-label>
+                    </button>
+
+                    <button
+                        type="button"
+                        mat-flat-button
+                        color="accent"
+                        (click)="copyMarkdown()"
+                        [disabled]="isPreparingVideo"
+                        matTooltip="Sao chép toàn bộ nội dung Markdown"
+                    >
+                        <mat-icon class="icon-size-4 text-white" [svgIcon]="'feather:copy'"></mat-icon>
+                        <mat-label class="ml-2 text-white">Sao chép</mat-label>
+                    </button>
+                </div>
+            </div>
+
+            <div>
+                <label class="block text-md font-semibold text-slate-700 mb-1">
+                    Tiêu đề bài viết
+                </label>
+                <input
+                    [(ngModel)]="articleTitle"
+                    type="text"
+                    placeholder="Tiêu đề bài viết..."
+                    class="yt-write-input"
+                />
+            </div>
+
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+                <div>
+                    <label class="block text-md font-semibold text-slate-700 mb-1">
+                        Mô tả ngắn (Meta Description)
+                    </label>
+                    <textarea
+                        [(ngModel)]="articleSummary"
+                        rows="2"
+                        placeholder="Mô tả tóm tắt bài viết..."
+                        class="yt-write-textarea"
+                    ></textarea>
+                </div>
+
+                <div>
+                    <label class="block text-md font-semibold text-slate-700 mb-1">
+                        Từ khóa SEO (ngăn cách bằng dấu phẩy)
+                    </label>
+                    <textarea
+                        [(ngModel)]="articleKeywordsText"
+                        rows="2"
+                        placeholder="từ khóa 1, từ khóa 2..."
+                        class="yt-write-textarea"
+                    ></textarea>
+                </div>
+            </div>
+
+            <div>
+                <label class="block text-md font-semibold text-slate-700 mb-1">
+                    Nội dung chi tiết (hỗ trợ Markdown ##, ###, danh sách, in đậm)
+                </label>
+                <textarea
+                    [(ngModel)]="articleBodyMarkdown"
+                    rows="12"
+                    placeholder="Nội dung bài viết..."
+                    class="yt-write-textarea font-normal leading-relaxed"
+                ></textarea>
+            </div>
+        </div>
+    }
+</mat-dialog-content>
+
+<!-- Footer -->
+<div class="yt-write-footer">
+    <button
+        type="button"
+        mat-flat-button
+        class="bg-slate-200 hover:bg-slate-300 text-slate-800"
+        (click)="close()"
+        [disabled]="isSavingArticle"
+    >
+        <mat-label class="text-slate-800">Đóng</mat-label>
+    </button>
+
+    <div class="flex flex-wrap items-center gap-2">
+        <button
+            type="button"
+            mat-flat-button
+            color="accent"
+            (click)="saveArticle(false)"
+            [disabled]="!hasGeneratedArticle || isGeneratingAi || isSavingArticle"
+            matTooltip="Lưu bài viết vào Lưu trữ và đánh dấu hoàn tất cho video này"
+        >
+            <mat-icon
+                class="icon-size-4 text-white"
+                [class.animate-spin]="isSavingArticle"
+                [svgIcon]="isSavingArticle ? 'feather:loader' : 'feather:check-circle'"
+            ></mat-icon>
+            <mat-label class="ml-2 text-white">Lưu bài</mat-label>
+        </button>
+
+        <button
+            type="button"
+            mat-flat-button
+            color="primary"
+            (click)="saveArticle(true)"
+            [disabled]="!hasGeneratedArticle || isGeneratingAi || isSavingArticle"
+            matTooltip="Lưu bài viết và mở ngay trong Trình soạn thảo bài viết"
+        >
+            <mat-icon
+                class="icon-size-4"
+                [svgIcon]="'feather:edit-3'"
+            ></mat-icon>
+            <mat-label class="ml-2">Lưu &amp; Sửa</mat-label>
+        </button>
+    </div>
+</div>

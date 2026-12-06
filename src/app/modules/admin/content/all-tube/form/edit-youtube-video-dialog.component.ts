@@ -333,6 +333,9 @@ export class EditYoutubeVideoDialogComponent implements OnInit {
             });
 
             if (res && res.success) {
+                if (res.bestThumbnailUrl) {
+                    this.thumbnailUrl = res.bestThumbnailUrl;
+                }
                 if (res.title) {
                     const userHasNotEditedTitle = !this.title || this.title === this.originalTitle;
                     this.originalTitle = res.title;

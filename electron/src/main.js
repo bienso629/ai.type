@@ -3828,6 +3828,181 @@ function ytParseSubtitleText(rawText, ext) {
     return `${full.slice(0, 6000)}\n...\n${full.slice(-5500)}`;
 }
 
+function ytReadImageDimensions(buf) {
+    if (!buf || buf.length < 24) return { width: 0, height: 0 };
+    // PNG: 89 50 4E 47
+    if (buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4E && buf[3] === 0x47) {
+        return { width: buf.readUInt32BE(16), height: buf.readUInt32BE(20) };
+    }
+    // JPEG: FF D8
+    if (buf[0] === 0xFF && buf[1] === 0xD8) {
+        for (let i = 2; i < buf.length - 9; ) {
+            if (buf[i] !== 0xFF) break;
+            const marker = buf[i + 1];
+            if (marker === 0xD9 || marker === 0xDA) break;
+            const segLen = buf.readUInt16BE(i + 2);
+            if (segLen < 2) break;
+            if (marker === 0xC0 || marker === 0xC1 || marker === 0xC2) {
+                return { width: buf.readUInt16BE(i + 7), height: buf.readUInt16BE(i + 5) };
+            }
+            i += 2 + segLen;
+        }
+    }
+    return { width: 0, height: 0 };
+}
+
+async function ytFetchValidThumbnailImage(url, timeoutMs = 6000) {
+    if (!url || !/^https?:\/\//i.test(url)) return null;
+    try {
+        const resp = await fetch(url, { signal: AbortSignal.timeout(timeoutMs) });
+        if (!resp.ok) return null;
+        const ct = String(resp.headers.get("content-type") || "").toLowerCase();
+        if (ct && !ct.startsWith("image/")) return null;
+        const arrBuf = await resp.arrayBuffer();
+        const buf = Buffer.from(arrBuf);
+        // YouTube trả về ảnh placeholder 120x90 (~1KB) khi không có maxresdefault/sddefault
+        if (buf.length < 3500) return null;
+        const { width, height } = ytReadImageDimensions(buf);
+        if (width > 0 && width < 320) return null;
+        return {
+            url,
+            width,
+            height,
+            bytes: buf.length,
+            mimeType: ct.includes("png") ? "image/png" : ct.includes("webp") ? "image/webp" : "image/jpeg",
+            base64: buf.toString("base64"),
+        };
+    } catch (_) {
+        return null;
+    }
+}
+
+async function ytResolveBestThumbnail(videoId, info, apiSnippet) {
+    const candidates = [];
+    const pushUnique = (u) => {
+        const clean = String(u || "").trim();
+        if (clean && /^https?:\/\//i.test(clean) && !candidates.includes(clean)) {
+            candidates.push(clean);
+        }
+    };
+
+    // Thứ tự ưu tiên độ phân giải cao nhất của YouTube: maxresdefault (1280x720) -> hq720 (1280x720) -> sddefault (640x480)
+    if (videoId) {
+        pushUnique(`https://i.ytimg.com/vi/${videoId}/maxresdefault.jpg`);
+        pushUnique(`https://i.ytimg.com/vi/${videoId}/hq720.jpg`);
+        pushUnique(`https://i.ytimg.com/vi/${videoId}/sddefault.jpg`);
+    }
+    if (apiSnippet?.thumbnails) {
+        pushUnique(apiSnippet.thumbnails.maxres?.url);
+        pushUnique(apiSnippet.thumbnails.standard?.url);
+    }
+    if (info && Array.isArray(info.thumbnails)) {
+        const sortedInfoThumbs = [...info.thumbnails]
+            .filter((t) => t && t.url && /^https?:\/\//i.test(t.url))
+            .sort((a, b) => {
+                const areaA = Number(a.width || 0) * Number(a.height || 0);
+                const areaB = Number(b.width || 0) * Number(b.height || 0);
+                if (areaB !== areaA) return areaB - areaA;
+                const jpgA = /\.jpe?g(\?|$)/i.test(a.url) ? 1 : 0;
+                const jpgB = /\.jpe?g(\?|$)/i.test(b.url) ? 1 : 0;
+                return jpgB - jpgA;
+            });
+        for (const t of sortedInfoThumbs.slice(0, 4)) {
+            pushUnique(t.url);
+        }
+    }
+    if (apiSnippet?.thumbnails) {
+        pushUnique(apiSnippet.thumbnails.high?.url);
+    }
+    if (videoId) {
+        pushUnique(`https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`);
+    }
+
+    for (const url of candidates) {
+        const img = await ytFetchValidThumbnailImage(url, 6000);
+        if (img) {
+            return {
+                url: img.url,
+                width: img.width,
+                height: img.height,
+            };
+        }
+    }
+
+    return {
+        url: videoId ? `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg` : "",
+        width: 0,
+        height: 0,
+    };
+}
+
+function ytPickBestVideoStreamUrls(info) {
+    if (!info || !Array.isArray(info.formats)) return [];
+    const videoFormats = info.formats.filter(
+        (f) =>
+            f &&
+            f.url &&
+            f.vcodec &&
+            f.vcodec !== "none" &&
+            /^https?:\/\//i.test(f.url) &&
+            !String(f.protocol || "").includes("m3u8")
+    );
+    if (videoFormats.length === 0) return [];
+
+    const codecRank = (vcodec) => {
+        const v = String(vcodec || "").toLowerCase();
+        if (v.startsWith("avc1") || v.includes("h264")) return 3;
+        if (v.startsWith("vp9") || v.startsWith("vp09")) return 2;
+        if (v.startsWith("av01")) return 1;
+        return 0;
+    };
+    const getDims = (f) => {
+        const w = Number(f.width || 0);
+        const h = Number(f.height || 0);
+        const pixels = w > 0 && h > 0 ? w * h : h * h;
+        const shortEdge = w > 0 && h > 0 ? Math.min(w, h) : h;
+        return { pixels, shortEdge };
+    };
+    const sortBest = (a, b) => {
+        const da = getDims(a);
+        const db = getDims(b);
+        if (db.pixels !== da.pixels) return db.pixels - da.pixels;
+        const ca = codecRank(a.vcodec);
+        const cb = codecRank(b.vcodec);
+        if (cb !== ca) return cb - ca;
+        return Number(b.tbr || b.vbr || 0) - Number(a.tbr || a.vbr || 0);
+    };
+
+    // Ưu tiên chất lượng Full HD cao nhất của YouTube (1080p native không nén/không giảm nét, H.264 giải mã nhanh nhất),
+    // nếu video có độ phân giải tối đa thấp hơn (720p/480p) hoặc chỉ có >1080p thì vẫn chọn nguồn nét nhất hiện có.
+    const upTo1080 = videoFormats.filter((f) => {
+        const { shortEdge } = getDims(f);
+        return shortEdge > 0 && shortEdge <= 1080;
+    }).sort(sortBest);
+    const allSorted = [...videoFormats].sort(sortBest);
+
+    const ordered = [];
+    const seen = new Set();
+    const pushFmt = (f) => {
+        if (f && f.url && !seen.has(f.url)) {
+            seen.add(f.url);
+            ordered.push(f);
+        }
+    };
+
+    // Nếu có stream 1080p (1920x1080 hoặc 1080x1920), ưu tiên hàng đầu vì sắc nét Full HD 1:1 và seek nhanh ổn định
+    const has1080 = upTo1080.some((f) => getDims(f).shortEdge >= 1000);
+    if (has1080) {
+        upTo1080.slice(0, 3).forEach(pushFmt);
+        allSorted.slice(0, 2).forEach(pushFmt);
+    } else {
+        allSorted.slice(0, 3).forEach(pushFmt);
+        upTo1080.slice(0, 2).forEach(pushFmt);
+    }
+
+    return ordered.slice(0, 3).map((f) => f.url);
+}
+
 async function ytExtractFrameFromStream(ffmpegPath, streamUrl, sec) {
     return new Promise((resolve) => {
         const args = [
@@ -3836,8 +4011,9 @@ async function ytExtractFrameFromStream(ffmpegPath, streamUrl, sec) {
             "-ss", String(Math.max(0, sec).toFixed(2)),
             "-i", streamUrl,
             "-frames:v", "1",
-            "-vf", "scale=640:-1",
-            "-q:v", "6",
+            // Giữ nguyên độ phân giải gốc HD/Full HD (1920x1080 hoặc 1080x1920), không upscale, chỉ giới hạn tối đa 1920px nếu nguồn 4K
+            "-vf", "scale='min(1920,iw)':'min(1920,ih)':force_original_aspect_ratio=decrease",
+            "-q:v", "2",
             "-f", "image2pipe",
             "-vcodec", "mjpeg",
             "pipe:1",
@@ -3849,7 +4025,7 @@ async function ytExtractFrameFromStream(ffmpegPath, streamUrl, sec) {
             killed = true;
             try { child.kill("SIGKILL"); } catch (_) {}
             resolve(null);
-        }, 12000);
+        }, 20000);
 
         child.stdout.on("data", (d) => chunks.push(d));
         child.on("error", () => {
@@ -3862,34 +4038,61 @@ async function ytExtractFrameFromStream(ffmpegPath, streamUrl, sec) {
                 return resolve(null);
             }
             const buf = Buffer.concat(chunks);
-            if (buf.length < 1000) return resolve(null);
+            if (buf.length < 1500) return resolve(null);
             resolve(buf.toString("base64"));
         });
     });
 }
 
 async function ytFetchFallbackThumbnails(videoId) {
-    const candidates = [
-        { label: "Khung đầu", url: `https://i.ytimg.com/vi/${videoId}/hq1.jpg` },
-        { label: "Khung giữa", url: `https://i.ytimg.com/vi/${videoId}/hq2.jpg` },
-        { label: "Khung cuối", url: `https://i.ytimg.com/vi/${videoId}/hq3.jpg` },
-        { label: "Ảnh bìa", url: `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg` },
+    const slots = [
+        {
+            label: "Ảnh bìa",
+            urls: [
+                `https://i.ytimg.com/vi/${videoId}/maxresdefault.jpg`,
+                `https://i.ytimg.com/vi/${videoId}/hq720.jpg`,
+                `https://i.ytimg.com/vi/${videoId}/sddefault.jpg`,
+                `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`,
+            ],
+        },
+        {
+            label: "Khung đầu",
+            urls: [
+                `https://i.ytimg.com/vi/${videoId}/maxres1.jpg`,
+                `https://i.ytimg.com/vi/${videoId}/sd1.jpg`,
+                `https://i.ytimg.com/vi/${videoId}/hq1.jpg`,
+            ],
+        },
+        {
+            label: "Khung giữa",
+            urls: [
+                `https://i.ytimg.com/vi/${videoId}/maxres2.jpg`,
+                `https://i.ytimg.com/vi/${videoId}/sd2.jpg`,
+                `https://i.ytimg.com/vi/${videoId}/hq2.jpg`,
+            ],
+        },
+        {
+            label: "Khung cuối",
+            urls: [
+                `https://i.ytimg.com/vi/${videoId}/maxres3.jpg`,
+                `https://i.ytimg.com/vi/${videoId}/sd3.jpg`,
+                `https://i.ytimg.com/vi/${videoId}/hq3.jpg`,
+            ],
+        },
     ];
     const results = await Promise.all(
-        candidates.map(async (item) => {
-            try {
-                const resp = await fetch(item.url, { signal: AbortSignal.timeout(6000) });
-                if (!resp.ok) return null;
-                const arrBuf = await resp.arrayBuffer();
-                if (arrBuf.byteLength < 1200) return null;
-                return {
-                    label: item.label,
-                    mimeType: "image/jpeg",
-                    base64: Buffer.from(arrBuf).toString("base64"),
-                };
-            } catch (_) {
-                return null;
+        slots.map(async (slot) => {
+            for (const url of slot.urls) {
+                const img = await ytFetchValidThumbnailImage(url, 6000);
+                if (img) {
+                    return {
+                        label: slot.label,
+                        mimeType: img.mimeType || "image/jpeg",
+                        base64: img.base64,
+                    };
+                }
             }
+            return null;
         })
     );
     return results.filter(Boolean);
@@ -4018,9 +4221,49 @@ ipcMain.handle("youtube-extract-video-context", async (_event, payload) => {
             return { success: false, error: "Video ID YouTube không hợp lệ." };
         }
         const includeFrames = payload?.includeFrames !== false;
+        const includeAudio = payload?.includeAudio === true;
+        const forceRefresh = payload?.forceRefresh === true;
+        const requestedFrameCount = Math.max(2, Math.min(12, Number(payload?.frameCount) || 4));
         const customCookies = payload?.customCookies || "";
         const videoUrl = `https://www.youtube.com/watch?v=${videoId}`;
         const ytdlpPath = binaries.ytdlp || "yt-dlp";
+
+        // Đọc cache cục bộ (Documents/ai.type/data/youtube_context_cache/<videoId>.json) để không trích xuất lại video đã phân tích
+        let docsPath = "";
+        try { docsPath = app.getPath("documents"); } catch (_) {}
+        if (!docsPath) docsPath = path.join(os.homedir(), "Documents");
+        const ytCacheDir = path.join(docsPath, "ai.type", "data", "youtube_context_cache");
+        const ytCachePath = path.join(ytCacheDir, `${videoId}.json`);
+
+        let prevCache = null;
+        if (fs.existsSync(ytCachePath)) {
+            try {
+                const parsed = JSON.parse(fs.readFileSync(ytCachePath, "utf-8"));
+                if (parsed && parsed.success && parsed.videoId === videoId) {
+                    prevCache = parsed;
+                }
+            } catch (_) {}
+        }
+
+        const YT_CONTEXT_CACHE_VERSION = 2;
+
+        if (!forceRefresh && prevCache) {
+            const hasUpgradedQuality = Number(prevCache.cacheVersion || 0) >= YT_CONTEXT_CACHE_VERSION;
+            const cachedFrames = Array.isArray(prevCache.frames) ? prevCache.frames : [];
+            const cachedFramesRequested = Number(prevCache.framesRequested || cachedFrames.length || 0);
+            const hasEnoughFrames = !includeFrames || cachedFrames.length >= requestedFrameCount || cachedFramesRequested >= requestedFrameCount;
+            const hasAudioSatisfied = !includeAudio || Boolean(prevCache.audioBase64) || prevCache.audioAttempted === true;
+
+            if (hasUpgradedQuality && hasEnoughFrames && hasAudioSatisfied) {
+                return {
+                    ...prevCache,
+                    frames: includeFrames ? cachedFrames.slice(0, requestedFrameCount) : [],
+                    audioBase64: includeAudio ? (prevCache.audioBase64 || "") : "",
+                    audioMimeType: includeAudio ? (prevCache.audioMimeType || "") : "",
+                    fromCache: true,
+                };
+            }
+        }
 
         tempCookiePath = await buildYtDlpCookieFile(videoUrl, customCookies, app.getPath("temp"));
 
@@ -4107,42 +4350,48 @@ ipcMain.handle("youtube-extract-video-context", async (_event, payload) => {
             }
         }
 
-        // Trích xuất 4 khung hình đại diện xuyên suốt video (ưu tiên ffmpeg từ stream nhẹ, fallback YouTube hq1/hq2/hq3/hqdefault)
+        // Trích xuất khung hình đại diện chất lượng cao nhất xuyên suốt video (ưu tiên Full HD từ stream YouTube, fallback maxres/sd thumbnails)
         let frames = [];
         let frameSource = "";
         if (includeFrames) {
             const durationSec = Number(info?.duration || 0);
             const ffmpegPath = binaries.ffmpeg || "ffmpeg";
-            let streamUrl = "";
-            if (info && Array.isArray(info.formats)) {
-                const videoFormats = info.formats
-                    .filter((f) => f && f.url && f.vcodec && f.vcodec !== "none" && /^https?:\/\//i.test(f.url) && !String(f.protocol || "").includes("m3u8"))
-                    .sort((a, b) => (Number(a.height || 9999) - Number(b.height || 9999)));
-                const preferred = videoFormats.find((f) => Number(f.height || 0) >= 240 && Number(f.height || 0) <= 480)
-                    || videoFormats.find((f) => Number(f.height || 0) <= 720)
-                    || videoFormats[0];
-                if (preferred) streamUrl = preferred.url;
-            }
+            const candidateStreamUrls = ytPickBestVideoStreamUrls(info);
 
-            if (streamUrl && durationSec > 0) {
-                const ratios = durationSec <= 8 ? [0.1, 0.35, 0.65, 0.9] : [0.12, 0.37, 0.62, 0.85];
-                const extracted = await Promise.all(
-                    ratios.map(async (r) => {
-                        const sec = Math.max(0.2, Math.min(durationSec - 0.2, durationSec * r));
-                        const b64 = await ytExtractFrameFromStream(ffmpegPath, streamUrl, sec);
-                        if (!b64) return null;
-                        const mm = Math.floor(sec / 60);
-                        const ss = String(Math.floor(sec % 60)).padStart(2, "0");
-                        return {
-                            label: `${mm}:${ss}`,
-                            timestampSec: Math.round(sec),
-                            mimeType: "image/jpeg",
-                            base64: b64,
-                        };
-                    })
-                );
-                frames = extracted.filter(Boolean);
-                if (frames.length > 0) frameSource = "video_keyframes";
+            if (candidateStreamUrls.length > 0 && durationSec > 0) {
+                let ratios = [];
+                if (requestedFrameCount <= 4) {
+                    ratios = durationSec <= 8 ? [0.1, 0.35, 0.65, 0.9] : [0.12, 0.37, 0.62, 0.85];
+                } else {
+                    for (let i = 0; i < requestedFrameCount; i++) {
+                        ratios.push(0.08 + (0.84 * i) / (requestedFrameCount - 1));
+                    }
+                }
+                for (const streamUrl of candidateStreamUrls) {
+                    const extracted = await Promise.all(
+                        ratios.map(async (r) => {
+                            const sec = Math.max(0.2, Math.min(durationSec - 0.2, durationSec * r));
+                            const b64 = await ytExtractFrameFromStream(ffmpegPath, streamUrl, sec);
+                            if (!b64) return null;
+                            const mm = Math.floor(sec / 60);
+                            const ss = String(Math.floor(sec % 60)).padStart(2, "0");
+                            return {
+                                label: `${mm}:${ss}`,
+                                timestampSec: Math.round(sec),
+                                mimeType: "image/jpeg",
+                                base64: b64,
+                            };
+                        })
+                    );
+                    const validFrames = extracted.filter(Boolean);
+                    if (validFrames.length > frames.length) {
+                        frames = validFrames;
+                        frameSource = "video_keyframes";
+                    }
+                    if (frames.length >= Math.min(2, requestedFrameCount)) {
+                        break;
+                    }
+                }
             }
 
             if (frames.length < 2) {
@@ -4151,6 +4400,105 @@ ipcMain.handle("youtube-extract-video-context", async (_event, payload) => {
                     frames = fallbackThumbs;
                     frameSource = "youtube_thumbnails";
                 }
+            }
+        }
+
+        // Trích xuất âm thanh MP3 gọn nhẹ (16kHz mono 24kbps, tối đa 15 phút đầu) khi cần phân tích đa phương thức
+        let audioBase64 = (!forceRefresh && prevCache?.audioBase64) ? String(prevCache.audioBase64) : "";
+        let audioMimeType = audioBase64 ? (prevCache?.audioMimeType || "audio/mp3") : "";
+        if (includeAudio && !audioBase64) {
+            const ffmpegPath = binaries.ffmpeg || "ffmpeg";
+            const maxAudioSec = 900;
+            const extractMp3FromInput = (inputSource) => new Promise((resolve) => {
+                const ffArgs = [
+                    "-y",
+                    "-i", inputSource,
+                    "-t", String(maxAudioSec),
+                    "-vn",
+                    "-ac", "1",
+                    "-ar", "16000",
+                    "-b:a", "24k",
+                    "-f", "mp3",
+                    "pipe:1",
+                ];
+                const chunks = [];
+                let totalBytes = 0;
+                const maxBytes = 8 * 1024 * 1024;
+                const proc = spawn(ffmpegPath, ffArgs, { stdio: ["ignore", "pipe", "ignore"] });
+                const timer = setTimeout(() => {
+                    try { proc.kill("SIGKILL"); } catch (_) {}
+                }, 25000);
+                proc.stdout.on("data", (chunk) => {
+                    if (totalBytes < maxBytes) {
+                        chunks.push(chunk);
+                        totalBytes += chunk.length;
+                    }
+                });
+                proc.on("close", (code) => {
+                    clearTimeout(timer);
+                    if (code === 0 && totalBytes > 512) {
+                        resolve(Buffer.concat(chunks).toString("base64"));
+                    } else {
+                        resolve("");
+                    }
+                });
+                proc.on("error", () => {
+                    clearTimeout(timer);
+                    resolve("");
+                });
+            });
+
+            let audioStreamUrl = "";
+            if (info && Array.isArray(info.formats)) {
+                const audioOnlyFormats = info.formats
+                    .filter((f) => f && f.url && f.acodec && f.acodec !== "none" && (!f.vcodec || f.vcodec === "none") && /^https?:\/\//i.test(f.url) && !String(f.protocol || "").includes("m3u8"))
+                    .sort((a, b) => (Number(a.abr || 999) - Number(b.abr || 999)));
+                if (audioOnlyFormats.length > 0) {
+                    audioStreamUrl = audioOnlyFormats[0].url;
+                }
+            }
+
+            if (audioStreamUrl) {
+                audioBase64 = await extractMp3FromInput(audioStreamUrl);
+            }
+
+            if (!audioBase64) {
+                const tmpAudioDir = path.join(app.getPath("temp"), `yt_aud_${videoId}_${Date.now()}`);
+                try {
+                    fs.mkdirSync(tmpAudioDir, { recursive: true });
+                    const outTpl = path.join(tmpAudioDir, "audio.%(ext)s");
+                    const dlArgs = [
+                        "-f", "worstaudio/bestaudio/worst",
+                        "--no-playlist",
+                        "--no-warnings",
+                        "--js-runtimes", "node",
+                        "--download-sections", `*0-${maxAudioSec}`,
+                        "-o", outTpl,
+                    ];
+                    if (binaries.ffmpeg) {
+                        dlArgs.push("--ffmpeg-location", binaries.ffmpeg);
+                    }
+                    if (tempCookiePath && fs.existsSync(tempCookiePath)) {
+                        dlArgs.push("--cookies", tempCookiePath);
+                    }
+                    dlArgs.push(videoUrl);
+
+                    await new Promise((resolve) => {
+                        execFile(ytdlpPath, dlArgs, { timeout: 35000 }, () => resolve());
+                    });
+
+                    const dlFiles = fs.readdirSync(tmpAudioDir).filter((f) => f.startsWith("audio."));
+                    if (dlFiles.length > 0) {
+                        audioBase64 = await extractMp3FromInput(path.join(tmpAudioDir, dlFiles[0]));
+                    }
+                } catch (_) {
+                } finally {
+                    try { fs.rmSync(tmpAudioDir, { recursive: true, force: true }); } catch (_) {}
+                }
+            }
+
+            if (audioBase64) {
+                audioMimeType = "audio/mp3";
             }
         }
 
@@ -4175,24 +4523,59 @@ ipcMain.handle("youtube-extract-video-context", async (_event, payload) => {
             } catch (_) {}
         }
 
-        return {
+        const bestThumbInfo = await ytResolveBestThumbnail(videoId, info, apiSnippet);
+        const cachedAt = new Date().toISOString();
+        const resultPayload = {
             success: true,
+            cacheVersion: YT_CONTEXT_CACHE_VERSION,
             videoId,
-            title: apiSnippet?.title || info?.title || "",
-            description: apiSnippet?.description !== undefined ? apiSnippet.description : (info?.description || ""),
-            tags: Array.isArray(apiSnippet?.tags) ? apiSnippet.tags : (Array.isArray(info?.tags) ? info.tags : []),
-            categoryId: apiSnippet?.categoryId || "",
-            privacyStatus: apiStatus?.privacyStatus || "",
-            channelTitle: apiSnippet?.channelTitle || info?.channel || info?.uploader || "",
-            channelId: apiSnippet?.channelId || info?.channel_id || "",
-            duration: Number(info?.duration || 0),
-            viewCount: Number(info?.view_count || 0),
-            chapters: Array.isArray(info?.chapters) ? info.chapters.map((c) => ({ start_time: c.start_time, title: c.title })) : [],
-            transcript,
-            transcriptLang,
-            transcriptSource,
-            frames,
-            frameSource,
+            bestThumbnailUrl: bestThumbInfo.url || prevCache?.bestThumbnailUrl || "",
+            bestThumbnailWidth: bestThumbInfo.width || prevCache?.bestThumbnailWidth || 0,
+            bestThumbnailHeight: bestThumbInfo.height || prevCache?.bestThumbnailHeight || 0,
+            title: apiSnippet?.title || info?.title || prevCache?.title || "",
+            description: apiSnippet?.description !== undefined ? apiSnippet.description : (info?.description !== undefined ? info.description : (prevCache?.description || "")),
+            tags: Array.isArray(apiSnippet?.tags) ? apiSnippet.tags : (Array.isArray(info?.tags) ? info.tags : (prevCache?.tags || [])),
+            categoryId: apiSnippet?.categoryId || prevCache?.categoryId || "",
+            privacyStatus: apiStatus?.privacyStatus || prevCache?.privacyStatus || "",
+            channelTitle: apiSnippet?.channelTitle || info?.channel || info?.uploader || prevCache?.channelTitle || "",
+            channelId: apiSnippet?.channelId || info?.channel_id || prevCache?.channelId || "",
+            duration: Number(info?.duration || prevCache?.duration || 0),
+            viewCount: Number(info?.view_count || prevCache?.viewCount || 0),
+            chapters: Array.isArray(info?.chapters) ? info.chapters.map((c) => ({ start_time: c.start_time, title: c.title })) : (prevCache?.chapters || []),
+            transcript: transcript || prevCache?.transcript || "",
+            transcriptLang: transcriptLang || prevCache?.transcriptLang || "",
+            transcriptSource: transcriptSource || prevCache?.transcriptSource || "",
+            frames: includeFrames ? frames : (prevCache?.frames || []),
+            frameSource: (includeFrames && frameSource) ? frameSource : (prevCache?.frameSource || ""),
+            audioBase64: includeAudio ? audioBase64 : (prevCache?.audioBase64 || ""),
+            audioMimeType: includeAudio ? audioMimeType : (prevCache?.audioMimeType || ""),
+            framesRequested: Math.max(
+                includeFrames ? requestedFrameCount : 0,
+                (!forceRefresh && prevCache?.framesRequested) ? Number(prevCache.framesRequested) : 0
+            ),
+            audioAttempted: includeAudio || (!forceRefresh && Boolean(prevCache?.audioAttempted)),
+            cachedAt,
+        };
+
+        if (resultPayload.title || resultPayload.transcript || resultPayload.frames.length > 0 || resultPayload.audioBase64) {
+            try {
+                if (!fs.existsSync(ytCacheDir)) {
+                    fs.mkdirSync(ytCacheDir, { recursive: true });
+                }
+                const tmpCachePath = `${ytCachePath}.tmp`;
+                fs.writeFileSync(tmpCachePath, JSON.stringify(resultPayload), "utf-8");
+                fs.renameSync(tmpCachePath, ytCachePath);
+            } catch (cacheErr) {
+                console.warn("[youtube-extract-video-context] Không thể ghi cache video:", cacheErr?.message || cacheErr);
+            }
+        }
+
+        return {
+            ...resultPayload,
+            frames: includeFrames ? frames : [],
+            audioBase64: includeAudio ? audioBase64 : "",
+            audioMimeType: includeAudio ? audioMimeType : "",
+            fromCache: false,
         };
     } catch (err) {
         return { success: false, error: err?.message || "Không thể trích xuất nội dung video YouTube." };

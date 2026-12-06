@@ -8,6 +8,7 @@ import {
     Inject,
     CUSTOM_ELEMENTS_SCHEMA,
     ChangeDetectorRef,
+    NgZone,
     HostListener,
     OnDestroy,
     TemplateRef,
@@ -1430,7 +1431,7 @@ export class VideoTimelineDialogComponent
             );
         }
 
-        this.saveData();
+        this.saveData(false, true);
         this.isFrameModalOpen = false;
         this.cd.detectChanges();
     }
@@ -2637,11 +2638,138 @@ export class VideoTimelineDialogComponent
         );
     }
 
+    private _buildSubtitleInfoFromSub(sub: any, scene?: any) {
+        if (!sub || sub.disabled) return null;
+        const matchingExt = scene?.extractedAudios
+            ? scene.extractedAudios.find(
+                  (a: any) =>
+                      (sub.audioId && a.id && sub.audioId === a.id) ||
+                      Math.abs(
+                          (Number(a.startTime) || 0) -
+                              (Number(sub.startTime) || 0),
+                      ) < 0.25,
+              )
+            : null;
+
+        let original =
+            sub.originalText ||
+            (sub.translations &&
+                (sub.translations['original'] || sub.translations['en'])) ||
+            matchingExt?.originalText ||
+            '';
+        let vietnamese =
+            sub.vietnameseText ||
+            (sub.translations && sub.translations['vi']) ||
+            matchingExt?.vietnameseText ||
+            '';
+
+        if (
+            this.currentSubtitleLang === 'vi' &&
+            sub.text &&
+            this.isLikelyVietnamese(sub.text)
+        ) {
+            vietnamese = sub.text;
+        } else if (
+            (this.currentSubtitleLang === 'original' ||
+                this.currentSubtitleLang === 'en') &&
+            sub.text &&
+            !this.isLikelyVietnamese(sub.text)
+        ) {
+            original = sub.text;
+        }
+
+        if (
+            !vietnamese &&
+            sub.text &&
+            this.isLikelyVietnamese(sub.text)
+        ) {
+            vietnamese = sub.text;
+        }
+        if (
+            !original &&
+            sub.text &&
+            !this.isLikelyVietnamese(sub.text)
+        ) {
+            original = sub.text;
+        }
+
+        if (
+            original &&
+            vietnamese &&
+            original.trim().toLowerCase() !== vietnamese.trim().toLowerCase()
+        ) {
+            return {
+                primaryText: original.trim(),
+                secondaryText: vietnamese.trim(),
+                fontFamily: sub.fontFamily || this.currentSubtitleFont,
+                fontSize: sub.fontSize || this.currentSubtitleFontSize,
+                bottom:
+                    sub.bottom !== undefined
+                        ? sub.bottom
+                        : this.currentSubtitleBottom,
+            };
+        }
+
+        const mainText = sub.text || original || vietnamese || '';
+        return mainText
+            ? {
+                  primaryText: mainText,
+                  fontFamily: sub.fontFamily || this.currentSubtitleFont,
+                  fontSize: sub.fontSize || this.currentSubtitleFontSize,
+                  bottom:
+                      sub.bottom !== undefined
+                          ? sub.bottom
+                          : this.currentSubtitleBottom,
+              }
+            : null;
+    }
+
+    private _buildSubtitleInfoFromText(txt: any) {
+        if (!txt || txt.disabled) return null;
+        const mainText = txt.text || '';
+        if (!mainText) return null;
+        return {
+            primaryText: mainText,
+            fontFamily: txt.fontFamily || this.currentSubtitleFont,
+            fontSize: txt.fontSize || this.currentSubtitleFontSize,
+            bottom:
+                txt.bottom !== undefined
+                    ? txt.bottom
+                    : this.currentSubtitleBottom,
+        };
+    }
+
     updateActiveSubtitleInfo() {
         if (!this.projectData || !this.projectData.scenes) {
             this.currentSubtitleInfo = null;
             return;
         }
+
+        // Khi đang tạm dừng và người dùng chọn trực tiếp một đoạn Phụ đề / Text còn bật,
+        // hiển thị ngay đoạn đó trên preview để mọi chỉnh sửa (chữ, font, cỡ chữ, vị trí) cập nhật tức thì.
+        if (
+            !this.isPlayingTimeline &&
+            this.activeItem &&
+            !this.activeItem.disabled &&
+            this.getItemType(this.activeItem) === 'text'
+        ) {
+            for (const scene of this.projectData.scenes) {
+                if (scene.subtitles && scene.subtitles.includes(this.activeItem)) {
+                    this.currentSubtitleInfo = this._buildSubtitleInfoFromSub(
+                        this.activeItem,
+                        scene,
+                    );
+                    return;
+                }
+                if (scene.texts && scene.texts.includes(this.activeItem)) {
+                    this.currentSubtitleInfo = this._buildSubtitleInfoFromText(
+                        this.activeItem,
+                    );
+                    return;
+                }
+            }
+        }
+
         for (const scene of this.projectData.scenes) {
             if (scene.subtitles) {
                 for (const sub of scene.subtitles) {
@@ -2652,102 +2780,8 @@ export class VideoTimelineDialogComponent
                         this.currentTimelineTime >= start &&
                         this.currentTimelineTime < end
                     ) {
-                        const matchingExt = scene.extractedAudios
-                            ? scene.extractedAudios.find(
-                                  (a: any) =>
-                                      (sub.audioId &&
-                                          a.id &&
-                                          sub.audioId === a.id) ||
-                                      Math.abs(
-                                          (Number(a.startTime) || 0) -
-                                              (Number(sub.startTime) || 0),
-                                      ) < 0.25,
-                              )
-                            : null;
-
-                        let original =
-                            sub.originalText ||
-                            (sub.translations &&
-                                (sub.translations['original'] ||
-                                    sub.translations['en'])) ||
-                            matchingExt?.originalText ||
-                            '';
-                        let vietnamese =
-                            sub.vietnameseText ||
-                            (sub.translations && sub.translations['vi']) ||
-                            matchingExt?.vietnameseText ||
-                            '';
-
-                        if (
-                            this.currentSubtitleLang === 'vi' &&
-                            sub.text &&
-                            this.isLikelyVietnamese(sub.text)
-                        ) {
-                            vietnamese = sub.text;
-                        } else if (
-                            (this.currentSubtitleLang === 'original' ||
-                                this.currentSubtitleLang === 'en') &&
-                            sub.text &&
-                            !this.isLikelyVietnamese(sub.text)
-                        ) {
-                            original = sub.text;
-                        }
-
-                        if (
-                            !vietnamese &&
-                            sub.text &&
-                            this.isLikelyVietnamese(sub.text)
-                        ) {
-                            vietnamese = sub.text;
-                        }
-                        if (
-                            !original &&
-                            sub.text &&
-                            !this.isLikelyVietnamese(sub.text)
-                        ) {
-                            original = sub.text;
-                        }
-
-                        // Nếu có cả câu gốc và câu tiếng Việt khác nhau -> hiển thị song ngữ 2 dòng
-                        if (
-                            original &&
-                            vietnamese &&
-                            original.trim().toLowerCase() !==
-                                vietnamese.trim().toLowerCase()
-                        ) {
-                            this.currentSubtitleInfo = {
-                                primaryText: original.trim(),
-                                secondaryText: vietnamese.trim(),
-                                fontFamily:
-                                    sub.fontFamily || this.currentSubtitleFont,
-                                fontSize:
-                                    sub.fontSize ||
-                                    this.currentSubtitleFontSize,
-                                bottom:
-                                    sub.bottom !== undefined
-                                        ? sub.bottom
-                                        : this.currentSubtitleBottom,
-                            };
-                            return;
-                        }
-
-                        const mainText =
-                            sub.text || original || vietnamese || '';
-                        this.currentSubtitleInfo = mainText
-                            ? {
-                                  primaryText: mainText,
-                                  fontFamily:
-                                      sub.fontFamily ||
-                                      this.currentSubtitleFont,
-                                  fontSize:
-                                      sub.fontSize ||
-                                      this.currentSubtitleFontSize,
-                                  bottom:
-                                      sub.bottom !== undefined
-                                          ? sub.bottom
-                                          : this.currentSubtitleBottom,
-                              }
-                            : null;
+                        this.currentSubtitleInfo =
+                            this._buildSubtitleInfoFromSub(sub, scene);
                         return;
                     }
                 }
@@ -2762,20 +2796,9 @@ export class VideoTimelineDialogComponent
                         this.currentTimelineTime >= start &&
                         this.currentTimelineTime < end
                     ) {
-                        const mainText = txt.text || '';
-                        if (mainText) {
-                            this.currentSubtitleInfo = {
-                                primaryText: mainText,
-                                fontFamily:
-                                    txt.fontFamily || this.currentSubtitleFont,
-                                fontSize:
-                                    txt.fontSize ||
-                                    this.currentSubtitleFontSize,
-                                bottom:
-                                    txt.bottom !== undefined
-                                        ? txt.bottom
-                                        : this.currentSubtitleBottom,
-                            };
+                        const info = this._buildSubtitleInfoFromText(txt);
+                        if (info) {
+                            this.currentSubtitleInfo = info;
                             return;
                         }
                     }
@@ -4007,7 +4030,137 @@ export class VideoTimelineDialogComponent
     toggleDisableItem(item: any) {
         if (!item) return;
         item.disabled = !item.disabled;
+        this.updateTimelineSync(true);
         this.saveData();
+        this.cd.detectChanges();
+    }
+
+    getTrackItems(
+        trackType: 'images' | 'video' | 'subtitles' | 'texts' | 'audio',
+        trackIndex: number = 0,
+    ): any[] {
+        const result: any[] = [];
+        const scenes = this.projectData?.scenes;
+        if (!Array.isArray(scenes)) return result;
+
+        for (const scene of scenes) {
+            if (!scene) continue;
+            if (trackType === 'images' && Array.isArray(scene.images)) {
+                result.push(...scene.images);
+            } else if (trackType === 'video' && Array.isArray(scene.videos)) {
+                for (const v of scene.videos) {
+                    if ((Number(v?.trackIndex) || 0) === trackIndex) {
+                        result.push(v);
+                    }
+                }
+            } else if (trackType === 'subtitles' && Array.isArray(scene.subtitles)) {
+                result.push(...scene.subtitles);
+            } else if (trackType === 'texts' && Array.isArray(scene.texts)) {
+                result.push(...scene.texts);
+            } else if (trackType === 'audio' && Array.isArray(scene.extractedAudios)) {
+                result.push(...scene.extractedAudios);
+            }
+        }
+        return result;
+    }
+
+    hasTrackItems(
+        trackType: 'images' | 'video' | 'subtitles' | 'texts' | 'audio',
+        trackIndex: number = 0,
+    ): boolean {
+        return this.getTrackItems(trackType, trackIndex).length > 0;
+    }
+
+    isTrackDisabled(
+        trackType: 'images' | 'video' | 'subtitles' | 'texts' | 'audio',
+        trackIndex: number = 0,
+    ): boolean {
+        const items = this.getTrackItems(trackType, trackIndex);
+        if (items.length === 0) return false;
+        return items.every((item) => !!item?.disabled);
+    }
+
+    toggleTrackDisabled(
+        trackType: 'images' | 'video' | 'subtitles' | 'texts' | 'audio',
+        trackIndex: number = 0,
+        event?: MouseEvent,
+    ): void {
+        if (event) {
+            event.stopPropagation();
+        }
+        const items = this.getTrackItems(trackType, trackIndex);
+        if (items.length === 0) return;
+
+        const nextDisabled = !this.isTrackDisabled(trackType, trackIndex);
+        for (const item of items) {
+            if (item) item.disabled = nextDisabled;
+        }
+
+        const scenes = this.projectData?.scenes || [];
+        if (trackType === 'video') {
+            for (let sIdx = 0; sIdx < scenes.length; sIdx++) {
+                const scene = scenes[sIdx];
+                if (!Array.isArray(scene?.videos) || !Array.isArray(scene?.extractedAudios)) {
+                    continue;
+                }
+                const trackVideos = scene.videos.filter(
+                    (v: any) => (Number(v?.trackIndex) || 0) === trackIndex,
+                );
+                for (const video of trackVideos) {
+                    const vStart = Number(video.startTime) || 0;
+                    const vEnd = vStart + (Number(video.duration) || 5);
+                    for (let aIdx = 0; aIdx < scene.extractedAudios.length; aIdx++) {
+                        const audio = scene.extractedAudios[aIdx];
+                        if (!this.isExtractedFromVideoAudio(audio)) continue;
+                        const aStart = Number(audio.startTime) || 0;
+                        const aEnd = aStart + (Number(audio.duration) || 5);
+                        if (
+                            (aStart >= vStart - 0.05 && aStart < vEnd) ||
+                            (aEnd > vStart && aEnd <= vEnd + 0.05)
+                        ) {
+                            audio.disabled = nextDisabled;
+                            if (nextDisabled) {
+                                const ws = this.wavesurfers[`waveform-${sIdx}-${aIdx}`];
+                                if (ws && ws.isPlaying()) ws.pause();
+                            }
+                        }
+                    }
+                }
+            }
+        } else if (trackType === 'subtitles' && nextDisabled) {
+            for (let sIdx = 0; sIdx < scenes.length; sIdx++) {
+                const subs = scenes[sIdx]?.subtitles || [];
+                for (let subIdx = 0; subIdx < subs.length; subIdx++) {
+                    const ws = this.wavesurfers[`waveform-sub-${sIdx}-${subIdx}`];
+                    if (ws && ws.isPlaying()) ws.pause();
+                }
+            }
+        } else if (trackType === 'audio' && nextDisabled) {
+            for (let sIdx = 0; sIdx < scenes.length; sIdx++) {
+                const audios = scenes[sIdx]?.extractedAudios || [];
+                for (let aIdx = 0; aIdx < audios.length; aIdx++) {
+                    const ws = this.wavesurfers[`waveform-${sIdx}-${aIdx}`];
+                    if (ws && ws.isPlaying()) ws.pause();
+                }
+            }
+        }
+
+        this.updateTimelineSync(true);
+        this.saveData();
+        this.cd.detectChanges();
+
+        const labelMap: Record<typeof trackType, string> = {
+            images: 'Hình ảnh',
+            video: `Track ${trackIndex + 1}`,
+            subtitles: 'Phụ đề',
+            texts: 'Text',
+            audio: 'Âm thanh',
+        };
+        this.toastr.info(
+            nextDisabled
+                ? `Đã tạm tắt toàn bộ ${labelMap[trackType]}.`
+                : `Đã bật lại toàn bộ ${labelMap[trackType]}.`,
+        );
     }
 
     addNextImageAfter(img: any, sceneIdx: number, imgIdx: number) {
@@ -5559,8 +5712,16 @@ export class VideoTimelineDialogComponent
         }
     }
 
+    private _isSyncingTimeline: boolean = false;
+
     updateTimelineSync(forceSeek: boolean = false) {
         if (!this.projectData || !this.projectData.scenes) return;
+        if (this._isSyncingTimeline) return;
+        this._isSyncingTimeline = true;
+        try {
+        if (this.playheadNeedle?.nativeElement) {
+            this.playheadNeedle.nativeElement.style.transform = `translateX(${this.currentTimelineTime * this.pixelsPerSecond}px)`;
+        }
 
         let foundVideo = null;
         let foundOverlayVideo = null;
@@ -5694,6 +5855,11 @@ export class VideoTimelineDialogComponent
                 this.loadFrameAssets();
             }
 
+            if (!foundVideo && this.mainVideoPlayer?.nativeElement) {
+                try {
+                    this.mainVideoPlayer.nativeElement.pause();
+                } catch (_) {}
+            }
             if (foundVideo && targetVideoUrl) {
                 setTimeout(() => {
                     if (
@@ -5810,6 +5976,10 @@ export class VideoTimelineDialogComponent
 
         // Handle Subtitles & Extracted Audios
         this.syncAudioWithTimeline();
+        this.updateActiveSubtitleInfo();
+        } finally {
+            this._isSyncingTimeline = false;
+        }
     }
 
     playWaveform(
@@ -7048,6 +7218,7 @@ export class VideoTimelineDialogComponent
         }
 
         this.updateLines();
+        this.cd.detectChanges();
     };
 
     onTimelineMouseUp = () => {
@@ -9319,12 +9490,19 @@ export class VideoTimelineDialogComponent
 
     markDirty() {
         this.hasUnsavedChanges = true;
+        this.updateActiveSubtitleInfo();
         this.cd.detectChanges();
     }
 
-    // Mọi thao tác chỉnh sửa chỉ đánh dấu markDirty(). Chỉ lưu khi user bấm nút hoặc gõ CTRL+S.
-    saveData(force: boolean = false) {
-        this.markDirty();
+    // Mọi thao tác chỉnh sửa đánh dấu markDirty() và đồng bộ ngay khung preview mà không phải đợi bấm Play.
+    saveData(force: boolean = false, skipSync: boolean = false) {
+        this.hasUnsavedChanges = true;
+        if (!skipSync && !this.isPlayingTimeline) {
+            this.updateTimelineSync(true);
+        } else {
+            this.updateActiveSubtitleInfo();
+        }
+        this.cd.detectChanges();
     }
 
     // Hàm lưu thực sự do người dùng chủ động kích hoạt (Bấm nút Lưu trên header hoặc nhấn CTRL+S)
@@ -12609,18 +12787,28 @@ TRẢ VỀ DUY NHẤT MẢNG JSON THEO CẤU TRÚC:
         }
 
         if (item && item.videoUrl) {
-            this.previewVideoUrl = item.videoUrl;
-            this.previewImageUrl = item.imageUrl || null;
-            this.activeVideo = item;
-            this.selectedFrame = item.frame || null;
-            if (this.selectedFrame && !this.selectedFrame.bgDataUrl) {
-                this.loadFrameAssets();
+            if (item.disabled) {
+                this.updateTimelineSync(true);
+            } else if ((Number(item.trackIndex) || 0) > 0) {
+                this.previewOverlayVideoUrl = item.videoUrl;
+                this.activeOverlayVideo = item;
+            } else {
+                this.previewVideoUrl = item.videoUrl;
+                this.previewImageUrl = item.imageUrl || null;
+                this.activeVideo = item;
+                this.selectedFrame = item.frame || null;
+                if (this.selectedFrame && !this.selectedFrame.bgDataUrl) {
+                    this.loadFrameAssets();
+                }
             }
         } else if (item && item.imageUrl && !item.videoUrl) {
-            this.previewVideoUrl = null;
-            this.previewImageUrl = item.imageUrl;
-            this.activeImage = item;
-            this.selectedFrame = null;
+            if (item.disabled) {
+                this.updateTimelineSync(true);
+            } else {
+                this.previewOverlayImageUrl = item.imageUrl;
+                this.previewImageUrl = item.imageUrl;
+                this.activeImage = item;
+            }
         }
 
         // Tự động đồng bộ context data khi chọn item
@@ -12648,7 +12836,10 @@ TRẢ VỀ DUY NHẤT MẢNG JSON THEO CẤU TRÚC:
 
         if (!item) {
             this.updateTimelineSync();
+        } else {
+            this.updateActiveSubtitleInfo();
         }
+        this.cd.detectChanges();
     }
 
     findVideoContext(
@@ -15496,6 +15687,7 @@ ${JSON.stringify(subsToTranslate, null, 2)}`;
         private router: Router,
         private dialog: MatDialog,
         private cd: ChangeDetectorRef,
+        private ngZone: NgZone,
         private _genaiService: GenaiService,
         private sanitizer: DomSanitizer,
         @Optional() @Inject(MAT_DIALOG_DATA) public dialogData: any,
@@ -16222,8 +16414,8 @@ ${JSON.stringify(subsToTranslate, null, 2)}`;
         } else {
             this.projectStore
                 .load(this.data?.username || null, this.data.uuid)
-                .then((parts) => bootProject(parts))
-                .catch(() => bootProject(null));
+                .then((parts) => this.ngZone.run(() => bootProject(parts)))
+                .catch(() => this.ngZone.run(() => bootProject(null)));
         }
 
         // Đảm bảo dự án có mặt trong registry (phục vụ các kiểm tra hasVideoProject)
@@ -16236,26 +16428,28 @@ ${JSON.stringify(subsToTranslate, null, 2)}`;
         const electron = (window as any).electron;
         if (electron && electron.onWebviewDownloadComplete) {
             electron.onWebviewDownloadComplete((res: any) => {
-                if (this.activeDownloadScene && res && res.file) {
-                    const localPath = res.file;
-                    // Gắn URL hình ảnh
-                    this.activeDownloadScene.imageUrl = localPath.startsWith(
-                        'file://',
-                    )
-                        ? localPath
-                        : `file://${localPath}`;
+                this.ngZone.run(() => {
+                    if (this.activeDownloadScene && res && res.file) {
+                        const localPath = res.file;
+                        // Gắn URL hình ảnh
+                        this.activeDownloadScene.imageUrl = localPath.startsWith(
+                            'file://',
+                        )
+                            ? localPath
+                            : `file://${localPath}`;
 
-                    // Lưu lại và báo thành công
-                    this.saveData();
-                    this.toastr.success(
-                        `Đã gán ảnh vừa tải ảnh vào Phân cảnh!`,
-                        'Tải ảnh thành công!',
-                    );
+                        // Lưu lại và báo thành công
+                        this.saveData();
+                        this.toastr.success(
+                            `Đã gán ảnh vừa tải ảnh vào Phân cảnh!`,
+                            'Tải ảnh thành công!',
+                        );
 
-                    // Xóa scene đang được chọn để tránh gắn nhầm cho các lần tải sau
-                    // và ngăn chặn lỗi hiển thị nhiều thông báo do event listener bị trùng lặp
-                    this.activeDownloadScene = null;
-                }
+                        // Xóa scene đang được chọn để tránh gắn nhầm cho các lần tải sau
+                        // và ngăn chặn lỗi hiển thị nhiều thông báo do event listener bị trùng lặp
+                        this.activeDownloadScene = null;
+                    }
+                });
             });
         }
 
@@ -16348,8 +16542,11 @@ ${JSON.stringify(subsToTranslate, null, 2)}`;
                 const firstVideo = firstScene.videos[0];
                 this.setActiveItem(firstVideo);
                 this.currentTimelineTime = firstVideo.startTime || 0;
-                this.updateTimelineSync();
+            } else {
+                this.currentTimelineTime = 0;
             }
+            this.updateTimelineSync(true);
+            this.cd.detectChanges();
         }
     }
 
@@ -16444,7 +16641,7 @@ ${JSON.stringify(subsToTranslate, null, 2)}`;
     // TƯƠNG TÁC KÉO THAY ĐỔI KÍCH THƯỚC & VỊ TRÍ (LAYER TRANSFORM & RESIZE)
     // =========================================================================
     getTransformableItem(): any {
-        if (!this.activeItem) return null;
+        if (!this.activeItem || this.activeItem.disabled) return null;
         const type = this.getItemType(this.activeItem);
         if (type === 'video' || type === 'image' || type === 'text') {
             return this.activeItem;
@@ -16455,6 +16652,7 @@ ${JSON.stringify(subsToTranslate, null, 2)}`;
     getCurrentVisibleVideo(): any {
         if (
             this.activeItem &&
+            !this.activeItem.disabled &&
             (this.activeItem.videoUrl ||
                 this.getItemType(this.activeItem) === 'video')
         ) {
@@ -16466,6 +16664,7 @@ ${JSON.stringify(subsToTranslate, null, 2)}`;
     getCurrentVisibleImage(): any {
         if (
             this.activeItem &&
+            !this.activeItem.disabled &&
             (this.activeItem.imageUrl ||
                 this.getItemType(this.activeItem) === 'image')
         ) {
