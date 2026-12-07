@@ -125,17 +125,17 @@
                                             ) {
                                                 <mat-option
                                                     [value]="item"
-                                                    class="!h-auto !py-2.5 mb-1"
+                                                    class="trend-dropdown-option"
                                                 >
-                                                    <div class="flex flex-col justify-center min-w-0 leading-snug">
-                                                        <span class="truncate font-medium text-gray-800 dark:text-gray-100 text-sm">
+                                                    <div class="flex flex-col justify-center min-w-0 leading-tight">
+                                                        <span class="truncate font-medium text-gray-800 dark:text-gray-100 text-[13.5px] leading-tight">
                                                             {{
                                                                 item.title ||
                                                                     ("app.no_title"
                                                                         | transloco)
                                                             }}
                                                         </span>
-                                                        <span class="truncate mt-0.5" style="color: #94a3b8 !important;">
+                                                        <span class="truncate mt-0.5 text-[12px] leading-tight" style="color: #94a3b8 !important;">
                                                             {{ item.ids.length }} link(s)
                                                         </span>
                                                     </div>
@@ -160,30 +160,60 @@
                                             aria-label="Number"
                                             matInput
                                             [matAutocomplete]="auto"
+                                            (keyup.enter)="onLinkInputEnter()"
                                         />
                                         <mat-icon
                                             class="icon-size-4"
                                             matPrefix
                                             [svgIcon]="'feather:link'"
                                         ></mat-icon>
+                                        @if (sitemapForm.controls['domain']?.value) {
+                                            <button
+                                                type="button"
+                                                mat-icon-button
+                                                matSuffix
+                                                aria-label="Xóa lọc theo link"
+                                                matTooltip="Xóa link & hiện tất cả bài viết"
+                                                (click)="clearLinkFilter(true); $event.stopPropagation()"
+                                            >
+                                                <mat-icon
+                                                    class="icon-size-4"
+                                                    [svgIcon]="'feather:x'"
+                                                ></mat-icon>
+                                            </button>
+                                        }
 
                                         <mat-autocomplete
                                             #auto="matAutocomplete"
+                                            (optionSelected)="
+                                                onLinkSelected(
+                                                    $event.option.value
+                                                )
+                                            "
                                         >
+                                            <mat-option
+                                                [value]="''"
+                                                class="trend-dropdown-option trend-dropdown-option--single border-b border-gray-100"
+                                            >
+                                                <span
+                                                    class="block truncate text-[13.5px] font-medium text-primary"
+                                                    >Tất cả bài viết</span
+                                                >
+                                            </mat-option>
                                             @for (item of links; track item) {
                                                 <mat-option
                                                     [value]="item.link"
-                                                    class="!h-auto !py-2.5 mb-1"
+                                                    class="trend-dropdown-option"
                                                 >
-                                                    <div class="flex flex-col justify-center min-w-0 leading-snug">
-                                                        <span class="truncate font-medium text-gray-800 dark:text-gray-100 text-sm">
+                                                    <div class="flex flex-col justify-center min-w-0 leading-tight">
+                                                        <span class="truncate font-medium text-gray-800 dark:text-gray-100 text-[13.5px] leading-tight">
                                                             {{
                                                                 item.title ||
                                                                     ("app.no_title"
                                                                         | transloco)
                                                             }}
                                                         </span>
-                                                        <span class="truncate mt-0.5" style="color: #94a3b8 !important;">
+                                                        <span class="truncate mt-0.5 text-[12px] leading-tight" style="color: #94a3b8 !important;">
                                                             {{ item.link }}
                                                         </span>
                                                     </div>
@@ -252,10 +282,17 @@
                                                 type="button"
                                                 (click)="createAllSitemap()"
                                             >
-                                                <mat-icon
-                                                    class="icon-size-5"
-                                                    svgIcon="facebook"
-                                                ></mat-icon>
+                                                @if (isNetflixLink(sitemapForm.controls['domain']?.value)) {
+                                                    <mat-icon
+                                                        class="icon-size-5"
+                                                        [svgIcon]="'feather:film'"
+                                                    ></mat-icon>
+                                                } @else {
+                                                    <mat-icon
+                                                        class="icon-size-5"
+                                                        svgIcon="facebook"
+                                                    ></mat-icon>
+                                                }
                                                 <mat-label class="ml-2">{{
                                                     "app.scan_trend" | transloco
                                                 }}</mat-label>
@@ -324,17 +361,17 @@
                                             @for (item of domains; track item) {
                                                 <mat-option
                                                     [value]="item"
-                                                    class="!h-auto !py-2.5 mb-1"
+                                                    class="trend-dropdown-option"
                                                 >
-                                                    <div class="flex flex-col justify-center min-w-0 leading-snug">
-                                                        <span class="truncate font-medium text-gray-800 dark:text-gray-100 text-sm">
+                                                    <div class="flex flex-col justify-center min-w-0 leading-tight">
+                                                        <span class="truncate font-medium text-gray-800 dark:text-gray-100 text-[13.5px] leading-tight">
                                                             {{
                                                                 cleanDomain(
                                                                     item.domain
                                                                 )
                                                             }}
                                                         </span>
-                                                        <span class="truncate mt-0.5" style="color: #94a3b8 !important;">
+                                                        <span class="truncate mt-0.5 text-[12px] leading-tight" style="color: #94a3b8 !important;">
                                                             {{
                                                                 item.name ||
                                                                     "Tiêu đề"
@@ -612,11 +649,15 @@
                             <ngx-datatable-footer>
                                 <ng-template ngx-datatable-footer-template>
                                     <div
-                                        class="flex w-full sm:items-center sm:justify-between"
+                                        class="flex w-full items-center justify-between gap-2 px-4"
                                     >
-                                        <div class="flex-1 min-w-0">
+                                        <div
+                                            class="flex-1 min-w-0 flex items-center gap-2 overflow-hidden"
+                                        >
                                             <!-- Breadcrumbs -->
-                                            <div class="page-count">
+                                            <div
+                                                class="page-count !flex-none !p-0 !h-auto !leading-normal whitespace-nowrap"
+                                            >
                                                 {{
                                                     selected.length > 0
                                                         ? selected.length +
@@ -627,11 +668,48 @@
                                                           | transloco)
                                                 }}
                                             </div>
+                                            @if (activeFilterLink) {
+                                                <span
+                                                    class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-primary-50 dark:bg-slate-800 border border-primary-200 dark:border-slate-700 text-sm text-primary min-w-0 max-w-[180px]"
+                                                    [matTooltip]="
+                                                        'Lọc theo link: ' +
+                                                        activeFilterLink
+                                                    "
+                                                >
+                                                    <mat-icon
+                                                        class="icon-size-3.5 text-primary shrink-0"
+                                                        [svgIcon]="'feather:filter'"
+                                                    ></mat-icon>
+                                                    <span
+                                                        class="truncate font-medium"
+                                                    >
+                                                        {{
+                                                            getActiveFilterLinkLabel()
+                                                        }}
+                                                    </span>
+                                                    <button
+                                                        type="button"
+                                                        class="ml-0.5 text-gray-400 hover:text-primary shrink-0 cursor-pointer inline-flex items-center"
+                                                        (click)="
+                                                            clearLinkFilter(
+                                                                false
+                                                            )
+                                                        "
+                                                        matTooltip="Bỏ lọc (hiện tất cả)"
+                                                        aria-label="Bỏ lọc theo link"
+                                                    >
+                                                        <mat-icon
+                                                            class="icon-size-3.5"
+                                                            [svgIcon]="'feather:x'"
+                                                        ></mat-icon>
+                                                    </button>
+                                                </span>
+                                            }
                                         </div>
 
                                         <!-- Actions -->
                                         <div
-                                            class="flex shrink-0 items-center pr-4"
+                                            class="flex shrink-0 items-center"
                                         >
                                             <button
                                                 color="primary"
@@ -895,19 +973,50 @@
                                         <!-- Video đã tự động tải về máy -->
                                         @if (getPreviewLocalVideo(); as localVideoUrl) {
                                             <div class="px-6 mt-6">
-                                                <video
-                                                    class="trend-video-player w-full rounded-xl bg-black"
-                                                    style="max-height: 420px;"
-                                                    controls
-                                                    playsinline
-                                                    preload="metadata"
-                                                    [src]="localVideoUrl"
-                                                    [poster]="preview.videoPoster || preview.images?.[0] || ''"
-                                                ></video>
+                                                <div
+                                                    class="trend-video-frame relative rounded-xl overflow-hidden"
+                                                    [class.trend-video-frame--selected]="selectedPreviewVideo"
+                                                >
+                                                    <video
+                                                        class="trend-video-player w-full block bg-black"
+                                                        style="max-height: 420px;"
+                                                        controls
+                                                        playsinline
+                                                        preload="metadata"
+                                                        [src]="localVideoUrl"
+                                                        [poster]="preview.videoPoster || preview.images?.[0] || ''"
+                                                    ></video>
+                                                    <button
+                                                        type="button"
+                                                        class="trend-img-select-badge trend-video-select-badge"
+                                                        [class.trend-img-select-badge--selected]="selectedPreviewVideo"
+                                                        (click)="toggleSelectPreviewVideo($event)"
+                                                        [attr.aria-label]="selectedPreviewVideo ? 'Bỏ chọn video' : 'Chọn video đăng Facebook'"
+                                                        matTooltipPosition="above"
+                                                        [matTooltip]="selectedPreviewVideo ? 'Bỏ chọn video này' : 'Chọn video này để đính kèm khi đăng Facebook'"
+                                                    >
+                                                        <mat-icon class="icon-size-3.5" [svgIcon]="'feather:check'"></mat-icon>
+                                                    </button>
+                                                </div>
                                                 <div class="trend-media-actions flex flex-wrap items-center justify-between gap-2 mt-3">
-                                                    <span class="trend-media-status text-emerald-600 dark:text-emerald-400 font-medium">
-                                                        Video đã tự động lưu cục bộ trên máy
-                                                    </span>
+                                                    <div class="flex flex-wrap items-center gap-2">
+                                                        <button
+                                                            type="button"
+                                                            class="trend-video-select-pill"
+                                                            [class.trend-video-select-pill--selected]="selectedPreviewVideo"
+                                                            (click)="toggleSelectPreviewVideo($event)"
+                                                            [matTooltip]="selectedPreviewVideo ? 'Video này sẽ được đính kèm khi bấm Share Facebook (bấm để bỏ chọn)' : 'Bấm để chọn video này khi đăng Facebook'"
+                                                        >
+                                                            <mat-icon
+                                                                class="icon-size-3.5"
+                                                                [svgIcon]="selectedPreviewVideo ? 'feather:check-circle' : 'feather:video'"
+                                                            ></mat-icon>
+                                                            <span>{{ selectedPreviewVideo ? 'Đã chọn video' : 'Chọn video' }}</span>
+                                                        </button>
+                                                        <span class="trend-media-status text-emerald-600 dark:text-emerald-400 font-medium">
+                                                            Video đã tự động lưu cục bộ trên máy
+                                                        </span>
+                                                    </div>
                                                     <div class="flex flex-wrap items-center gap-2">
                                                         @if (isStoredOnLocalDisk(localVideoUrl)) {
                                                             <button
@@ -956,7 +1065,10 @@
                                         } @else if (getPreviewVideoLink(); as fallbackVideoLink) {
                                             <!-- Không tải tự động được video -> hiển thị thẻ link gốc + thử tải lại -->
                                             <div class="px-6 mt-6">
-                                                <div class="rounded-xl border border-gray-200 dark:border-slate-700 bg-gray-50 dark:bg-slate-800 p-4 flex flex-col gap-3">
+                                                <div
+                                                    class="trend-video-frame rounded-xl border border-gray-200 dark:border-slate-700 bg-gray-50 dark:bg-slate-800 p-4 flex flex-col gap-3"
+                                                    [class.trend-video-frame--selected]="selectedPreviewVideo"
+                                                >
                                                     @if (preview.videoPoster || preview.images?.[0]) {
                                                         <img
                                                             [src]="preview.videoPoster || preview.images?.[0]"
@@ -986,6 +1098,18 @@
                                                         {{ fallbackVideoLink }}
                                                     </div>
                                                     <div class="trend-media-actions flex flex-wrap items-center gap-2">
+                                                        <button
+                                                            type="button"
+                                                            class="trend-video-select-pill"
+                                                            [class.trend-video-select-pill--selected]="selectedPreviewVideo"
+                                                            (click)="toggleSelectPreviewVideo($event)"
+                                                        >
+                                                            <mat-icon
+                                                                class="icon-size-3.5"
+                                                                [svgIcon]="selectedPreviewVideo ? 'feather:check-circle' : 'feather:video'"
+                                                            ></mat-icon>
+                                                            <span>{{ selectedPreviewVideo ? 'Đã chọn video' : 'Chọn video' }}</span>
+                                                        </button>
                                                         <button
                                                             mat-flat-button
                                                             color="primary"
@@ -1026,13 +1150,13 @@
                                             >
                                                 <div class="trend-img-toolbar flex flex-wrap items-center justify-between gap-2 mb-3">
                                                     <div class="flex flex-wrap items-center gap-2">
-                                                        @if (selectedPreviewImages.length > 0) {
+                                                        @if (getSelectedShareMediaCount() > 0) {
                                                             <span class="trend-select-count-chip">
-                                                                Đã chọn {{ selectedPreviewImages.length }}/{{ preview.images.length }} ảnh
+                                                                {{ getSelectedMediaSummaryLabel() }}
                                                             </span>
                                                         } @else {
                                                             <span class="trend-select-hint">
-                                                                Chọn nhiều ảnh để tạo ảnh AI mới
+                                                                Chọn ảnh/video để tạo ảnh AI hoặc đính kèm khi đăng Facebook
                                                             </span>
                                                         }
 
@@ -1046,7 +1170,7 @@
                                                                 Chọn tất cả
                                                             </button>
                                                         }
-                                                        @if (selectedPreviewImages.length > 0) {
+                                                        @if (getSelectedShareMediaCount() > 0) {
                                                             <button
                                                                 type="button"
                                                                 mat-button
@@ -1083,7 +1207,7 @@
                                                                 (click)="toggleSelectPreviewImage(img, $event)"
                                                                 [attr.aria-label]="isPreviewImageSelected(img) ? 'Bỏ chọn ảnh' : 'Chọn ảnh'"
                                                                 matTooltipPosition="above"
-                                                                [matTooltip]="isPreviewImageSelected(img) ? 'Bỏ chọn ảnh này' : 'Chọn ảnh làm tham chiếu'"
+                                                                [matTooltip]="isPreviewImageSelected(img) ? 'Bỏ chọn ảnh này' : 'Chọn ảnh làm tham chiếu / đăng Facebook'"
                                                             >
                                                                 @if (getPreviewImageSelectOrder(img); as selectOrder) {
                                                                     <span>{{ selectOrder }}</span>
@@ -1250,6 +1374,8 @@
                                                 class="trend-btn-fb-share"
                                                 [disabled]="isSharingFacebook || isRewritingPreview"
                                                 (click)="rewriteAndShareFacebook()"
+                                                matTooltipPosition="above"
+                                                [matTooltip]="getShareButtonTooltip()"
                                             >
                                                 @if (isSharingFacebook) {
                                                     <mat-progress-spinner
@@ -1261,7 +1387,9 @@
                                                     <span class="ml-2">{{ shareStatusText || 'Đang xử lý...' }}</span>
                                                 } @else {
                                                     <mat-icon class="icon-size-4" [svgIcon]="'facebook'"></mat-icon>
-                                                    <span class="ml-2">Share</span>
+                                                    <span class="ml-2">
+                                                        {{ getSelectedShareMediaCount() > 0 ? 'Share (' + getSelectedShareMediaCount() + ')' : 'Share' }}
+                                                    </span>
                                                 }
                                             </button>
                                         </div>

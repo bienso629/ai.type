@@ -187,6 +187,61 @@ trend {
         color: #047857;
     }
 
+    .trend-video-frame {
+        transition: box-shadow 0.16s ease, border-color 0.16s ease;
+
+        &.trend-video-frame--selected {
+            box-shadow: 0 0 0 3px #10b981, 0 8px 20px rgba(16, 185, 129, 0.22);
+            border-color: #10b981 !important;
+        }
+    }
+
+    .trend-video-select-badge {
+        top: 12px;
+        right: 12px;
+        z-index: 4;
+    }
+
+    .trend-video-select-pill {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        padding: 4px 11px;
+        border-radius: 9999px;
+        border: 1px solid #cbd5e1;
+        background: #ffffff;
+        color: #334155;
+        font-size: 13px !important;
+        font-weight: 600;
+        line-height: 1.3;
+        cursor: pointer;
+        transition: all 0.15s ease;
+
+        .mat-icon {
+            color: #475569 !important;
+        }
+
+        &:hover {
+            border-color: #10b981;
+            color: #047857;
+            background: #ecfdf5;
+
+            .mat-icon {
+                color: #047857 !important;
+            }
+        }
+
+        &.trend-video-select-pill--selected {
+            border-color: #10b981;
+            background: #d1fae5;
+            color: #065f46;
+
+            .mat-icon {
+                color: #059669 !important;
+            }
+        }
+    }
+
     .trend-img-toolbar {
         min-height: 36px;
     }
@@ -581,6 +636,36 @@ trend {
     .trend-select-count-chip {
         background: rgba(16, 185, 129, 0.22);
         color: #6ee7b7;
+    }
+
+    .trend-video-select-pill {
+        border-color: #475569;
+        background: #1e293b;
+        color: #cbd5e1;
+
+        .mat-icon {
+            color: #94a3b8 !important;
+        }
+
+        &:hover {
+            border-color: #10b981;
+            color: #6ee7b7;
+            background: rgba(16, 185, 129, 0.14);
+
+            .mat-icon {
+                color: #6ee7b7 !important;
+            }
+        }
+
+        &.trend-video-select-pill--selected {
+            border-color: #10b981;
+            background: rgba(16, 185, 129, 0.24);
+            color: #6ee7b7;
+
+            .mat-icon {
+                color: #34d399 !important;
+            }
+        }
     }
 
     .trend-select-hint {
@@ -1191,4 +1276,24 @@ trend {
 
 .used {
     color: var(--text-primary);
+}
+
+.cdk-overlay-container .mat-mdc-autocomplete-panel .mat-mdc-option.trend-dropdown-option,
+.dark .cdk-overlay-container .mat-mdc-autocomplete-panel .mat-mdc-option.trend-dropdown-option {
+    height: auto !important;
+    min-height: 44px !important;
+    padding: 7px 14px !important;
+    line-height: normal !important;
+
+    &.trend-dropdown-option--single {
+        min-height: 38px !important;
+        padding: 7px 14px !important;
+    }
+
+    .mdc-list-item__primary-text {
+        width: 100% !important;
+        min-width: 0 !important;
+        display: block !important;
+        overflow: hidden !important;
+    }
 }

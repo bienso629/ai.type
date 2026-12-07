@@ -271,6 +271,7 @@ function getArticlesDatabase(username) {
                 video_poster TEXT,
                 has_video INTEGER DEFAULT 0,
                 author_json TEXT,
+                source_url TEXT DEFAULT '',
                 username TEXT DEFAULT 'admin',
                 created_at TEXT,
                 updated_at TEXT
@@ -285,7 +286,9 @@ function getArticlesDatabase(username) {
         dbInstance.run(`ALTER TABLE local_facebook_posts ADD COLUMN original_text TEXT`, () => {});
         dbInstance.run(`ALTER TABLE local_facebook_posts ADD COLUMN is_ai_rewritten INTEGER DEFAULT 0`, () => {});
         dbInstance.run(`ALTER TABLE local_facebook_posts ADD COLUMN generated_images_json TEXT`, () => {});
+        dbInstance.run(`ALTER TABLE local_facebook_posts ADD COLUMN source_url TEXT DEFAULT ''`, () => {});
         dbInstance.run(`CREATE INDEX IF NOT EXISTS idx_local_fb_posts_facegroup ON local_facebook_posts(facegroup)`);
+        dbInstance.run(`CREATE INDEX IF NOT EXISTS idx_local_fb_posts_source_url ON local_facebook_posts(source_url)`);
         dbInstance.run(`CREATE INDEX IF NOT EXISTS idx_local_fb_posts_created_at ON local_facebook_posts(created_at)`);
 
         dbInstance.run(`
@@ -661,7 +664,7 @@ function getArticlesDatabase(username) {
                             const list = JSON.parse(raw);
                             if (Array.isArray(list) && list.length > 0) {
                                 const stmt = dbInstance.prepare(
-                                    'INSERT OR REPLACE INTO local_facebook_posts (id, uuid, used, facegroup, text, images_json, href_json, username, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+                                    'INSERT OR REPLACE INTO local_facebook_posts (id, uuid, used, facegroup, text, images_json, href_json, source_url, username, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
                                 );
                                 for (const item of list) {
                                     const id = item._id || item.id;
@@ -671,9 +674,10 @@ function getArticlesDatabase(username) {
                                     const text = item.text || '';
                                     const imagesJson = JSON.stringify(item.images || []);
                                     const hrefJson = JSON.stringify(item.href || []);
+                                    const sourceUrl = String(item.sourceUrl || item.source_url || '').trim();
                                     const createdAt = item.createdAt || new Date().toISOString();
                                     const updatedAt = item.updatedAt || createdAt;
-                                    stmt.run(id, uuidVal, used, facegroup, text, imagesJson, hrefJson, 'admin', createdAt, updatedAt);
+                                    stmt.run(id, uuidVal, used, facegroup, text, imagesJson, hrefJson, sourceUrl, 'admin', createdAt, updatedAt);
                                 }
                                 stmt.finalize();
                                 console.log(`[local-facebook-posts] Đã tự động nạp ${list.length} bài viết facebook từ backup.`);
@@ -4099,12 +4103,177 @@ function registerLocalArticlesHandlers() {
     });
 
 
+    const normalizeFacebookLinkUrl = (rawUrl) => {
+        const raw = String(rawUrl || '').trim();
+        if (!raw) return '';
+        try {
+            const withProto = /^https?:\/\//i.test(raw) ? raw : `https://${raw}`;
+            const parsed = new URL(withProto);
+            let host = parsed.hostname.toLowerCase().replace(/^(www|m|mbasic|mobile|web|touch)\./, '');
+            if (host === 'fb.com') host = 'facebook.com';
+            const pathname = (parsed.pathname || '').replace(/\/+/g, '/').replace(/\/+$/, '').toLowerCase();
+            if (pathname === '/profile.php' || pathname === '/permalink.php' || pathname === '/story.php') {
+                const idParam = parsed.searchParams.get('id');
+                const fbidParam = parsed.searchParams.get('story_fbid');
+                if (fbidParam && idParam) return `${host}${pathname}?story_fbid=${fbidParam}&id=${idParam}`;
+                if (idParam) return `${host}${pathname}?id=${idParam}`;
+            }
+            return `${host}${pathname}`;
+        } catch (_) {
+            return raw
+                .toLowerCase()
+                .replace(/^https?:\/\//, '')
+                .replace(/^(www|m|mbasic|mobile|web|touch)\./, '')
+                .replace(/^fb\.com(\/|$)/, 'facebook.com$1')
+                .split('#')[0]
+                .split('?')[0]
+                .replace(/\/+$/, '');
+        }
+    };
+
+    const matchesFacebookLinkFilter = (row, rawFilterUrl) => {
+        const target = normalizeFacebookLinkUrl(rawFilterUrl);
+        if (!target) return true;
+
+        let hrefList = [];
+        let authorObj = null;
+        try {
+            if (row.href_json) hrefList = JSON.parse(row.href_json);
+            else if (Array.isArray(row.href)) hrefList = row.href;
+        } catch (_) {}
+        try {
+            if (row.author_json) authorObj = JSON.parse(row.author_json);
+            else if (row.author && typeof row.author === 'object') authorObj = row.author;
+        } catch (_) {}
+
+        const rawUrls = [
+            ...(Array.isArray(hrefList) ? hrefList : []),
+            authorObj && authorObj.link ? authorObj.link : '',
+            row.video_url || row.videoUrl || '',
+            row.video || ''
+        ].filter((u) => typeof u === 'string' && u.trim() !== '');
+        const normUrls = rawUrls.map(normalizeFacebookLinkUrl).filter(Boolean);
+
+        const isHomeFeed = target === 'facebook.com';
+        const isGroupsFeed =
+            target === 'facebook.com/groups/feed' ||
+            target === 'facebook.com/groups' ||
+            target === 'facebook.com/groups/discover';
+        const groupMatch = !isGroupsFeed ? target.match(/^facebook\.com\/groups\/([^/?#]+)/) : null;
+        const specificGroupSlug = groupMatch ? groupMatch[1] : '';
+
+        const matchesSpecificTarget = () => {
+            if (specificGroupSlug) {
+                const groupPrefix = `facebook.com/groups/${specificGroupSlug}`;
+                if (normUrls.some((nu) => nu === groupPrefix || nu.startsWith(`${groupPrefix}/`))) {
+                    return true;
+                }
+                const escapedSlug = specificGroupSlug.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+                const vanityRe = new RegExp(`[?&]idorvanity=${escapedSlug}(?:&|$)`, 'i');
+                return rawUrls.some((u) => vanityRe.test(u));
+            }
+            return normUrls.some(
+                (nu) => nu === target || nu.startsWith(`${target}/`) || nu.startsWith(`${target}?`)
+            );
+        };
+
+        const postSource = normalizeFacebookLinkUrl(row.source_url || row.sourceUrl || '');
+        if (postSource) {
+            if (postSource === target) return true;
+            if (!isHomeFeed && !isGroupsFeed && matchesSpecificTarget()) return true;
+            return false;
+        }
+
+        // Bài viết cũ chưa có source_url: suy luận từ danh sách href / author
+        const isGroupPost =
+            normUrls.some((nu) => nu.startsWith('facebook.com/groups/')) ||
+            rawUrls.some((u) => /[?&](set=gm\.|idorvanity=)/i.test(u));
+
+        if (isGroupsFeed) {
+            return isGroupPost;
+        }
+        if (isHomeFeed) {
+            const hasAnyFbUrl = normUrls.some((nu) => nu === 'facebook.com' || nu.startsWith('facebook.com/'));
+            return !isGroupPost && hasAnyFbUrl;
+        }
+        return matchesSpecificTarget();
+    };
+
+    const extractNetflixVideoIdFromPost = (rowOrItem) => {
+        if (!rowOrItem || typeof rowOrItem !== 'object') return '';
+        const rawId = String(rowOrItem._id || rowOrItem.id || '').trim();
+        const idMatch = rawId.match(/^netflix_(\d{5,20})$/i);
+        if (idMatch) return idMatch[1];
+
+        const candidates = [];
+        if (Array.isArray(rowOrItem.href)) {
+            candidates.push(...rowOrItem.href);
+        } else if (typeof rowOrItem.href_json === 'string' && rowOrItem.href_json.includes('netflix.com')) {
+            try {
+                const parsed = JSON.parse(rowOrItem.href_json);
+                if (Array.isArray(parsed)) candidates.push(...parsed);
+            } catch (_) {
+                candidates.push(rowOrItem.href_json);
+            }
+        }
+        if (rowOrItem.video_url) candidates.push(rowOrItem.video_url);
+        if (rowOrItem.videoUrl) candidates.push(rowOrItem.videoUrl);
+        if (rowOrItem.text && String(rowOrItem.text).includes('netflix.com/')) {
+            candidates.push(String(rowOrItem.text));
+        }
+
+        for (const c of candidates) {
+            const m = String(c || '').match(/netflix\.com\/(?:[a-z]{2}(?:-[a-z]{2})?\/)?(?:title|watch)\/(\d{5,20})(?=$|[/?#\s"'\]])/i);
+            if (m) return m[1];
+        }
+        return '';
+    };
+
+    const scoreNetflixRowRichness = (r) => {
+        const text = String(r?.text || '');
+        let score = 0;
+        if (r?.is_ai_rewritten) score += 20;
+        if (text.includes('Nội dung:')) score += 10;
+        if (r?.video_local) score += 5;
+        if (String(r?.id || '').startsWith('netflix_')) score += 2;
+        score += Math.min(text.length / 200, 3);
+        return score;
+    };
+
+    const deduplicateLocalPostRows = (rows) => {
+        if (!Array.isArray(rows) || rows.length <= 1) return rows || [];
+        const bestByNetflixId = new Map();
+        for (const r of rows) {
+            const nfId = extractNetflixVideoIdFromPost(r);
+            if (!nfId) continue;
+            const prev = bestByNetflixId.get(nfId);
+            if (!prev || scoreNetflixRowRichness(r) > scoreNetflixRowRichness(prev)) {
+                bestByNetflixId.set(nfId, r);
+            }
+        }
+        if (bestByNetflixId.size === 0) return rows;
+        const emittedNf = new Set();
+        const out = [];
+        for (const r of rows) {
+            const nfId = extractNetflixVideoIdFromPost(r);
+            if (!nfId) {
+                out.push(r);
+                continue;
+            }
+            if (emittedNf.has(nfId)) continue;
+            emittedNf.add(nfId);
+            out.push(bestByNetflixId.get(nfId));
+        }
+        return out;
+    };
+
     /**
      * Lấy danh sách bài viết Facebook (FacePosts/Trend) từ SQLite local
      */
     ipcMain.handle('list-local-facebook-posts', async (event, payload) => {
         try {
-            const { keyword = '', page, facegroup } = payload || {};
+            const { keyword = '', page, facegroup, sourceUrl = '', link = '' } = payload || {};
+            const activeLinkFilter = String(sourceUrl || link || '').trim();
             const pageSize = (page && page.size) ? Number(page.size) : 25;
             const pageOffset = (page && page.pageNumber) ? Number(page.pageNumber) * pageSize : 0;
 
@@ -4125,23 +4294,40 @@ function registerLocalArticlesHandlers() {
 
             const whereSql = whereClauses.length > 0 ? `WHERE ${whereClauses.join(' AND ')}` : '';
 
-            // Đếm tổng số
-            const countRow = await new Promise((resolve) => {
-                db.get(`SELECT COUNT(*) as count FROM local_facebook_posts ${whereSql}`, params, (err, r) => resolve(r));
-            });
-            const totalElements = countRow ? countRow.count : 0;
+            let totalElements = 0;
+            let rows = [];
 
-            // Lấy trang dữ liệu
-            const rows = await new Promise((resolve, reject) => {
-                db.all(
-                    `SELECT * FROM local_facebook_posts ${whereSql} ORDER BY created_at DESC LIMIT ? OFFSET ?`,
-                    [...params, pageSize, pageOffset],
-                    (err, r) => {
-                        if (err) reject(err);
-                        else resolve(r || []);
-                    }
+            if (activeLinkFilter) {
+                const allRows = await new Promise((resolve, reject) => {
+                    db.all(
+                        `SELECT * FROM local_facebook_posts ${whereSql} ORDER BY created_at DESC`,
+                        params,
+                        (err, r) => {
+                            if (err) reject(err);
+                            else resolve(r || []);
+                        }
+                    );
+                });
+                const filteredRows = deduplicateLocalPostRows(
+                    allRows.filter((r) => matchesFacebookLinkFilter(r, activeLinkFilter))
                 );
-            });
+                totalElements = filteredRows.length;
+                rows = filteredRows.slice(pageOffset, pageOffset + pageSize);
+            } else {
+                const allRows = await new Promise((resolve, reject) => {
+                    db.all(
+                        `SELECT * FROM local_facebook_posts ${whereSql} ORDER BY created_at DESC`,
+                        params,
+                        (err, r) => {
+                            if (err) reject(err);
+                            else resolve(r || []);
+                        }
+                    );
+                });
+                const dedupedRows = deduplicateLocalPostRows(allRows);
+                totalElements = dedupedRows.length;
+                rows = dedupedRows.slice(pageOffset, pageOffset + pageSize);
+            }
 
             const docs = rows.map(r => {
                 let parsedImages = [];
@@ -4167,6 +4353,8 @@ function registerLocalArticlesHandlers() {
                     uuid: r.uuid,
                     used: r.used,
                     facegroup: r.facegroup,
+                    sourceUrl: r.source_url || '',
+                    source_url: r.source_url || '',
                     text: r.text,
                     originalText: r.original_text || null,
                     isAiRewritten: Boolean(r.is_ai_rewritten),
@@ -4216,9 +4404,48 @@ function registerLocalArticlesHandlers() {
 
             const now = new Date().toISOString();
             const uuidVal = Number(item.uuid) || Date.now();
-            const id = String(item._id || item.id || `fb_${uuidVal}_${Math.random().toString(36).slice(2, 7)}`);
+            const nfVideoId = extractNetflixVideoIdFromPost(item);
+            const id = nfVideoId
+                ? `netflix_${nfVideoId}`
+                : String(item._id || item.id || `fb_${uuidVal}_${Math.random().toString(36).slice(2, 7)}`);
             const used = item.used ? Number(item.used) : 0;
             const facegroup = item.facegroup ? String(item.facegroup) : '';
+            let sourceUrl = String(item.sourceUrl || item.source_url || '').trim();
+
+            // Dọn bản trùng cũ của cùng phim Netflix (nếu trước đây lưu bằng id ngẫu nhiên fb_...)
+            if (nfVideoId) {
+                const candidateOldRows = await new Promise((resolve) => {
+                    db.all(
+                        `SELECT id, source_url, href_json, text FROM local_facebook_posts WHERE id != ? AND (href_json LIKE ? OR text LIKE ?)`,
+                        [id, `%netflix.com/%title/${nfVideoId}%`, `%netflix.com/%title/${nfVideoId}%`],
+                        (err, r) => resolve(r || [])
+                    );
+                });
+                const duplicateIds = [];
+                for (const oldRow of candidateOldRows) {
+                    if (extractNetflixVideoIdFromPost(oldRow) === nfVideoId) {
+                        duplicateIds.push(oldRow.id);
+                        if (!sourceUrl && oldRow.source_url) {
+                            sourceUrl = String(oldRow.source_url).trim();
+                        }
+                    }
+                }
+                if (duplicateIds.length > 0) {
+                    const placeholders = duplicateIds.map(() => '?').join(',');
+                    await new Promise((resolve) => {
+                        db.run(`DELETE FROM local_facebook_posts WHERE id IN (${placeholders})`, duplicateIds, () => resolve());
+                    });
+                }
+            }
+
+            if (!sourceUrl) {
+                const existingRow = await new Promise((resolve) => {
+                    db.get('SELECT source_url FROM local_facebook_posts WHERE id = ?', [id], (err, r) => resolve(r || null));
+                });
+                if (existingRow && existingRow.source_url) {
+                    sourceUrl = String(existingRow.source_url).trim();
+                }
+            }
             const text = item.text ? String(item.text) : '';
             const originalText = item.originalText ? String(item.originalText) : null;
             const isAiRewritten = item.isAiRewritten ? 1 : 0;
@@ -4246,13 +4473,13 @@ function registerLocalArticlesHandlers() {
                     `INSERT OR REPLACE INTO local_facebook_posts (
                         id, uuid, used, facegroup, text, original_text, is_ai_rewritten,
                         images_json, generated_images_json, href_json,
-                        video, video_local, video_url, video_poster, has_video, author_json,
+                        video, video_local, video_url, video_poster, has_video, author_json, source_url,
                         username, created_at, updated_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
                     [
                         id, uuidVal, used, facegroup, text, originalText, isAiRewritten,
                         imagesJson, generatedImagesJson, hrefJson,
-                        video, videoLocal, videoUrl, videoPoster, hasVideo, authorJson,
+                        video, videoLocal, videoUrl, videoPoster, hasVideo, authorJson, sourceUrl,
                         targetUser, createdAt, updatedAt
                     ],
                     (err) => {
@@ -4269,6 +4496,8 @@ function registerLocalArticlesHandlers() {
                     _id: id,
                     id,
                     uuid: uuidVal,
+                    sourceUrl,
+                    source_url: sourceUrl,
                     text,
                     originalText,
                     isAiRewritten: Boolean(isAiRewritten),
@@ -4775,8 +5004,8 @@ function registerLocalArticlesHandlers() {
                             db.serialize(() => {
                                 const stmt = db.prepare(`
                                     INSERT OR REPLACE INTO local_facebook_posts (
-                                        id, uuid, used, facegroup, text, images_json, href_json, username, created_at, updated_at
-                                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                                        id, uuid, used, facegroup, text, images_json, href_json, source_url, username, created_at, updated_at
+                                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                                 `);
                                 for (const f of fbPosts) {
                                     const id = f._id || f.id;
@@ -4789,6 +5018,7 @@ function registerLocalArticlesHandlers() {
                                         f.text || '',
                                         JSON.stringify(f.images || []),
                                         JSON.stringify(f.href || []),
+                                        String(f.sourceUrl || f.source_url || '').trim(),
                                         username,
                                         f.createdAt || new Date().toISOString(),
                                         f.updatedAt || new Date().toISOString()
