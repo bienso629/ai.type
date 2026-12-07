@@ -87,12 +87,9 @@ export const appRoutes: Route[] = [
         component: LayoutComponent,
         resolve: { initialData: InitialDataResolver },
         children: [
-            // --- Free routes (no group required) ---
+            // --- Free routes (mở cho tài khoản Miễn phí & Pro) ---
             { path: 'ai-writer',      loadChildren: () => import('app/modules/admin/content/ai-writer/ai-writer.module').then(m => m.AIWriterModule) },
-            { path: 'voice2video',    loadChildren: () => import('app/modules/admin/content/ai-tts/ai-tts.module').then(m => m.Voice2videoModule) },
-            { path: 'ai-text2speech', loadChildren: () => import('app/modules/admin/content/ai-text2speech/ai-text2speech.module').then(m => m.AIText2SpeechModule) },
             { path: 'ai-image',       loadChildren: () => import('app/modules/admin/content/ai-image/ai-image.module').then(m => m.AIImageModule) },
-            { path: 'nodes',          loadChildren: () => import('app/modules/admin/content/ai-nodes/ai-nodes.module').then(m => m.AINodesModule) },
             { path: 'wp2md',          loadChildren: () => import('app/modules/admin/content/archives/wp2md/wp2md.module').then(m => m.WP2MDModule) },
             { path: 'dashboard',      loadChildren: () => import('app/modules/admin/account/dashboard/dashboard.module').then(m => m.DashboardModule) },
             { path: 'tools',          loadChildren: () => import('app/modules/admin/account/tools/tools.module').then(m => m.AIToolsModule) },
@@ -106,28 +103,25 @@ export const appRoutes: Route[] = [
             { path: 'links',          loadChildren: () => import('app/modules/admin/marketing/seo-links/seo-links.module').then(m => m.LinksModule) },
             { path: 'gscr',           loadChildren: () => import('app/modules/admin/marketing/seo-report/seo-report.module').then(m => m.GSCReportModule) },
 
-            // --- Routes protected by admin hoặc nhóm làm-phim ---
-            { path: 'profile',     canActivate: [PermissionGuard], data: { requiredGroup: 'làm-phim', allowAdmin: true, deniedMessage: 'Bạn bị từ chối truy cập' }, loadChildren: () => import('app/modules/admin/account/profile/profile.module').then(m => m.ProfileModule) },
+            // --- Pro routes (chỉ mở khi đã thanh toán nâng cấp tài khoản lên Pro còn hạn) ---
+            { path: 'voice2video',    canActivate: [PermissionGuard], data: { requirePro: true }, loadChildren: () => import('app/modules/admin/content/ai-tts/ai-tts.module').then(m => m.Voice2videoModule) },
+            { path: 'ai-text2speech', canActivate: [PermissionGuard], data: { requirePro: true }, loadChildren: () => import('app/modules/admin/content/ai-text2speech/ai-text2speech.module').then(m => m.AIText2SpeechModule) },
+            { path: 'import',         canActivate: [PermissionGuard], data: { requirePro: true }, loadChildren: () => import('app/modules/admin/content/sitemap/sitemap.module').then(m => m.SitemapModule) },
+            { path: 'all-tube',       canActivate: [PermissionGuard], data: { requirePro: true }, loadChildren: () => import('app/modules/admin/content/all-tube/all-tube.module').then(m => m.AllTubeModule) },
+            { path: 'profiles',       canActivate: [PermissionGuard], data: { requirePro: true }, loadChildren: () => import('app/modules/admin/marketing/gologin/gologin.module').then(m => m.ProfilesModule) },
+            { path: 'woocommerce',    canActivate: [PermissionGuard], data: { requirePro: true }, loadChildren: () => import('app/modules/admin/marketing/clone-product/export.module').then(m => m.WoocommerceExportModule) },
+            { path: 'customers',      canActivate: [PermissionGuard], data: { requirePro: true }, loadChildren: () => import('app/modules/admin/marketing/x-cms/x-cms.module').then(m => m.XCmsModule) },
+            { path: 'zalo',           canActivate: [PermissionGuard], data: { requirePro: true }, loadChildren: () => import('app/modules/admin/marketing/zalo/zalo.module').then(m => m.ZaloModule) },
 
-            // --- Routes protected by nhóm-đã-mua-ai-type ---
-            { path: 'import',      canActivate: [PermissionGuard], data: { requiredGroup: 'nhóm-đã-mua-ai-type' }, loadChildren: () => import('app/modules/admin/content/sitemap/sitemap.module').then(m => m.SitemapModule) },
-            { path: 'all-tube',    canActivate: [PermissionGuard], data: { requiredGroup: 'nhóm-đã-mua-ai-type' }, loadChildren: () => import('app/modules/admin/content/all-tube/all-tube.module').then(m => m.AllTubeModule) },
-            { path: 'profiles',    canActivate: [PermissionGuard], data: { requiredGroup: 'nhóm-đã-mua-ai-type' }, loadChildren: () => import('app/modules/admin/marketing/gologin/gologin.module').then(m => m.ProfilesModule) },
-            { path: 'woocommerce', canActivate: [PermissionGuard], data: { requiredGroup: 'nhóm-đã-mua-ai-type' }, loadChildren: () => import('app/modules/admin/marketing/clone-product/export.module').then(m => m.WoocommerceExportModule) },
-            { path: 'customers',   canActivate: [PermissionGuard], data: { requiredGroup: 'nhóm-đã-mua-ai-type' }, loadChildren: () => import('app/modules/admin/marketing/x-cms/x-cms.module').then(m => m.XCmsModule) },
-            { path: 'zalo',        canActivate: [PermissionGuard], data: { requiredGroup: 'nhóm-đã-mua-ai-type' }, loadChildren: () => import('app/modules/admin/marketing/zalo/zalo.module').then(m => m.ZaloModule) },
-
-            // --- Routes protected by nhóm-đã-mua-chatbot ---
-            { path: 'chatbot',     canActivate: [PermissionGuard], data: { requiredGroup: 'nhóm-đã-mua-chatbot' }, loadChildren: () => import('app/modules/admin/marketing/chatbot/chatbot.module').then(m => m.ChatBotModule) },
-
-            // --- Routes protected by nhóm-thu-thập-dữ-liệu ---
-            { path: 'ai-crawl',  canActivate: [PermissionGuard], data: { requiredGroup: 'nhóm-thu-thập-dữ-liệu' }, loadChildren: () => import('app/modules/admin/content/ai-crawl/ai-crawl.module').then(m => m.AIWordModule) },
-            { path: 'face2node', canActivate: [PermissionGuard], data: { requiredGroup: 'nhóm-thu-thập-dữ-liệu' }, loadChildren: () => import('app/modules/admin/marketing/trend/trend.module').then(m => m.AIFacePostModule) },
-            { path: 'data',      canActivate: [PermissionGuard], data: { requiredGroup: 'nhóm-thu-thập-dữ-liệu' }, loadChildren: () => import('app/modules/admin/marketing/bigdata/bigdata.module').then(m => m.BigDataModule) },
-
-            // --- Routes protected by nhóm-tự-động-hóa ---
-            { path: 'amxh',     canActivate: [PermissionGuard], data: { requiredGroup: 'nhóm-tự-động-hóa' }, loadChildren: () => import('app/modules/admin/marketing/n8n/n8n.module').then(m => m.AMXHModule) },
-            { path: 'schedule', redirectTo: 'amxh/schedule', pathMatch: 'full' },
+            // --- Pro + nhóm chuyên biệt ---
+            { path: 'profile',   canActivate: [PermissionGuard], data: { requirePro: true, requiredGroup: 'làm-phim', allowAdmin: true, deniedMessage: 'Bạn bị từ chối truy cập' }, loadChildren: () => import('app/modules/admin/account/profile/profile.module').then(m => m.ProfileModule) },
+            { path: 'chatbot',   canActivate: [PermissionGuard], data: { requirePro: true, requiredGroup: 'nhóm-đã-mua-chatbot' }, loadChildren: () => import('app/modules/admin/marketing/chatbot/chatbot.module').then(m => m.ChatBotModule) },
+            { path: 'nodes',     canActivate: [PermissionGuard], data: { requirePro: true, requiredGroup: 'nhóm-thu-thập-dữ-liệu' }, loadChildren: () => import('app/modules/admin/content/ai-nodes/ai-nodes.module').then(m => m.AINodesModule) },
+            { path: 'ai-crawl',  canActivate: [PermissionGuard], data: { requirePro: true, requiredGroup: 'nhóm-thu-thập-dữ-liệu' }, loadChildren: () => import('app/modules/admin/content/ai-crawl/ai-crawl.module').then(m => m.AIWordModule) },
+            { path: 'face2node', canActivate: [PermissionGuard], data: { requirePro: true, requiredGroup: 'nhóm-thu-thập-dữ-liệu' }, loadChildren: () => import('app/modules/admin/marketing/trend/trend.module').then(m => m.AIFacePostModule) },
+            { path: 'data',      canActivate: [PermissionGuard], data: { requirePro: true, requiredGroup: 'nhóm-thu-thập-dữ-liệu' }, loadChildren: () => import('app/modules/admin/marketing/bigdata/bigdata.module').then(m => m.BigDataModule) },
+            { path: 'amxh',      canActivate: [PermissionGuard], data: { requirePro: true, requiredGroup: 'nhóm-tự-động-hóa' }, loadChildren: () => import('app/modules/admin/marketing/n8n/n8n.module').then(m => m.AMXHModule) },
+            { path: 'schedule',  redirectTo: 'amxh/schedule', pathMatch: 'full' },
         ]
     },
 

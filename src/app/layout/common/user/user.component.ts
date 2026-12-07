@@ -27,13 +27,18 @@ export class UserComponent implements OnInit, OnDestroy {
     avatarLoadFailed: boolean = false;
 
     isAiAgentEnabled: boolean = false;
+    isPro: boolean = false;
     isLicenseLocked: boolean = false;
 
     private _aiAgentRefreshSeq: number = 0;
     private _unsubscribeAll: Subject<any> = new Subject<any>();
 
+    get canUseProfile(): boolean {
+        return this._userService.canAccessProfile(this.user);
+    }
+
     goto(page: string = 'settings') {
-        if (this.isLicenseLocked) {
+        if (page === 'profile' && !this.isPro) {
             this._router.navigate(['/settings'], { queryParams: { tab: 'active' } });
             return;
         }
@@ -69,7 +74,8 @@ export class UserComponent implements OnInit, OnDestroy {
         private _licenseStateService: LicenseStateService,
         private _userSettingsService: UserSettingsService
     ) {
-        this.isLicenseLocked = this._licenseStateService.isLicenseLocked();
+        this.isPro = this._licenseStateService.isPro();
+        this.isLicenseLocked = !this.isPro;
     }
 
     // -----------------------------------------------------------------------------------------------------
@@ -124,7 +130,9 @@ export class UserComponent implements OnInit, OnDestroy {
         this._licenseStateService.licenseState$
             .pipe(takeUntil(this._unsubscribeAll))
             .subscribe((state) => {
+                this.isPro = !!state.valid;
                 this.isLicenseLocked = !state.valid;
+                this._refreshAiAgentStatus(this.user || this._userService.user);
                 this._changeDetectorRef.markForCheck();
             });
     }

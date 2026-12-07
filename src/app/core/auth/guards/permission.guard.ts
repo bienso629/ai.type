@@ -9,6 +9,7 @@ import { User } from 'app/core/user/user.types';
 import { ForumService } from 'app/_services/forum';
 import { MultiAccountService } from 'app/_services/multi-account.service';
 import { AuthUtils } from 'app/core/auth/auth.utils';
+import { LicenseStateService } from 'app/core/auth/license-state.service';
 
 @Injectable({
     providedIn: 'root'
@@ -21,7 +22,8 @@ export class PermissionGuard {
         private _snackBar: MatSnackBar,
         private _toastr: ToastrService,
         private _forumService: ForumService,
-        private _multiAccountService: MultiAccountService
+        private _multiAccountService: MultiAccountService,
+        private _licenseStateService: LicenseStateService
     ) {}
 
     canActivate(route: ActivatedRouteSnapshot, _state: RouterStateSnapshot): Observable<boolean> {
@@ -33,11 +35,31 @@ export class PermissionGuard {
     }
 
     private _check(route: ActivatedRouteSnapshot): Observable<boolean> {
+        const requirePro: boolean = !!route.data?.['requirePro'];
         const requiredGroup: string = route.data?.['requiredGroup'];
         const allowAdmin: boolean = !!route.data?.['allowAdmin'];
         const deniedMessage: string = route.data?.['deniedMessage'];
 
-        // No group/role requirement — allow through
+        // 1. Kiểm tra bắt buộc gói Pro (đã thanh toán và bản quyền còn hạn)
+        if (requirePro) {
+            const evaluation = this._licenseStateService.refresh();
+            if (!evaluation.valid) {
+                const proMsg =
+                    evaluation.reason === 'expired'
+                        ? 'Bản quyền Pro đã hết hạn. Vui lòng gia hạn để tiếp tục sử dụng tính năng Pro.'
+                        : 'Tính năng này dành cho tài khoản Pro. Vui lòng thanh toán nâng cấp tài khoản lên Pro.';
+                this._toastr.warning(proMsg, 'Nâng cấp tài khoản Pro', {
+                    timeOut: 5000,
+                    positionClass: 'toast-top-center'
+                });
+                this._router.navigate(['/settings'], {
+                    queryParams: { tab: 'active' }
+                });
+                return of(false);
+            }
+        }
+
+        // 2. Không có yêu cầu nhóm/vai trò riêng -> cho phép truy cập (đã thỏa điều kiện Pro nếu có)
         if (!requiredGroup && !allowAdmin) {
             return of(true);
         }
@@ -99,17 +121,6 @@ export class PermissionGuard {
                                 this._userService.user = updatedUser;
                                 this._multiAccountService.setItem('user', updatedUser);
                                 this._multiAccountService.setItem('accessToken', AuthUtils._generateJWTToken(updatedUser));
-                                // Nếu máy chủ xác nhận tài khoản không còn trong "nhóm-đã-mua-ai-type" -> đăng xuất ngay
-                                if (
-                                    this._userService.hasPurchasedGroupDefinition(result.data.groups) &&
-                                    !this._userService.hasPurchasedGroup(updatedUser)
-                                ) {
-                                    this._userService.notifyPurchasedGroupRevoked(
-                                        updatedUser,
-                                        'Tài khoản của bạn không còn thuộc nhóm "nhóm-đã-mua-ai-type".',
-                                    );
-                                    return false;
-                                }
                                 return hasAccess(updatedUser) ? true : deny();
                             }
                             return deny();

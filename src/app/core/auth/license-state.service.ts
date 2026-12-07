@@ -99,12 +99,68 @@ export class LicenseStateService {
         return this.evaluate();
     }
 
+    public static readonly PRO_ROUTE_PREFIXES: readonly string[] = [
+        '/voice2video',
+        '/ai-text2speech',
+        '/nodes',
+        '/import',
+        '/all-tube',
+        '/profiles',
+        '/woocommerce',
+        '/customers',
+        '/zalo',
+        '/chatbot',
+        '/ai-crawl',
+        '/face2node',
+        '/data',
+        '/amxh',
+        '/schedule',
+        '/profile',
+    ];
+
     public isLicenseValid(nowMs?: number): boolean {
         return this.evaluate(nowMs).valid;
     }
 
+    /**
+     * Tài khoản có đang ở gói Pro trả phí còn hạn sử dụng hay không
+     */
+    public isPro(nowMs?: number): boolean {
+        return this.evaluate(nowMs).valid;
+    }
+
+    /**
+     * Tài khoản có đang ở chế độ Miễn phí (chưa kích hoạt / miễn phí / đã hết hạn Pro) hay không
+     */
+    public isFreeMode(nowMs?: number): boolean {
+        return !this.evaluate(nowMs).valid;
+    }
+
     public isLicenseLocked(nowMs?: number): boolean {
         return !this.evaluate(nowMs).valid;
+    }
+
+    /**
+     * Kiểm tra URL có thuộc nhóm route/tab chỉ dành cho tài khoản Pro hay không
+     */
+    public isProRoute(url: string | null | undefined): boolean {
+        if (!url) {
+            return false;
+        }
+        try {
+            const normalized = url.startsWith('/') ? url : `/${url}`;
+            const parsed = new URL(normalized, 'http://localhost');
+            const cleanPath = parsed.pathname.replace(/\/+$/, '') || '/';
+            if (cleanPath === '/settings') {
+                const tab = (parsed.searchParams.get('tab') || '').trim().toLowerCase();
+                return tab === 'plugins' || tab === 'affiliate';
+            }
+            return LicenseStateService.PRO_ROUTE_PREFIXES.some(
+                (prefix) => cleanPath === prefix || cleanPath.startsWith(`${prefix}/`),
+            );
+        } catch (_) {
+            return false;
+        }
     }
 
     /**

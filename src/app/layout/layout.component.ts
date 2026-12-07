@@ -161,16 +161,14 @@ export class LayoutComponent implements OnInit, OnDestroy {
             route = route.firstChild;
         }
 
-        const isLicenseLocked = this._licenseStateService.isLicenseLocked();
+        // 1. Set the layout from the config (áp dụng bình thường cho cả tài khoản Miễn phí và Pro)
+        this.layout = this.config.layout;
 
-        // 1. Set the layout from the config
-        this.layout = isLicenseLocked ? 'thin' : this.config.layout;
-
-        // 2. Chỉ cho phép ghi đè layout qua query param khi bản quyền đang hợp lệ (tránh lách khóa giao diện)
+        // 2. Cho phép ghi đè layout qua query param nếu có
         const layoutFromQueryParam = route.snapshot.queryParamMap.get(
             'layout',
         ) as Layout;
-        if (layoutFromQueryParam && !isLicenseLocked) {
+        if (layoutFromQueryParam) {
             this.layout = layoutFromQueryParam;
             if (this.config) {
                 this.config.layout = layoutFromQueryParam;
@@ -191,11 +189,6 @@ export class LayoutComponent implements OnInit, OnDestroy {
                 this.layout = path.routeConfig.data.layout;
             }
         });
-
-        // Nếu đang ở layout ứng dụng chính mà bản quyền bị khóa -> ép về 'thin' (layout đã khóa đầy đủ công cụ)
-        if (isLicenseLocked && this.layout !== 'empty') {
-            this.layout = 'thin';
-        }
     }
 
     /**

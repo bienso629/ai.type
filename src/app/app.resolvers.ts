@@ -64,13 +64,12 @@ export class InitialDataResolver
     resolve(route: ActivatedRouteSnapshot, state: RouterStateSnapshot): Observable<any>
     {
         // Nếu đã từng tải dữ liệu ban đầu 1 lần thành công thì trả về ngay lập tức,
-        // nhưng nếu trước đó bị khóa bản quyền (chưa chạy đồng bộ nền) và nay đã mở khóa -> chạy đồng bộ nền ngay.
+        // đồng thời đảm bảo chạy đồng bộ nền 1 lần cho tài khoản hiện tại.
         if (InitialDataResolver._cachedResult) {
             const currentUser = this._userService.user;
             if (
                 currentUser?.name &&
                 !this._multiAccountService.getItem('token_mismatch') &&
-                !this._licenseStateService.isLicenseLocked() &&
                 InitialDataResolver._backgroundSyncKey !== currentUser.name
             ) {
                 this._triggerBackgroundSync(currentUser);
@@ -87,11 +86,8 @@ export class InitialDataResolver
             this._shortcutsService.getAll()
         ]);
 
-        // Nếu tài khoản bị token_mismatch hoặc chưa kích hoạt/hết hạn bản quyền: không gọi đồng bộ dữ liệu nặng ở nền
-        if (
-            this._multiAccountService.getItem('token_mismatch') ||
-            this._licenseStateService.isLicenseLocked()
-        ) {
+        // Nếu tài khoản bị token_mismatch: không gọi đồng bộ dữ liệu nền (tài khoản Miễn phí vẫn đồng bộ hồ sơ & dữ liệu bình thường)
+        if (this._multiAccountService.getItem('token_mismatch')) {
             return baseResolvers.pipe(
                 tap(res => {
                     InitialDataResolver._cachedResult = res;
@@ -286,19 +282,6 @@ export class InitialDataResolver
                             const updatedUser = { ...activeUser, groups: freshGroups };
                             this._multiAccountService.setItem('user', updatedUser);
                             this._multiAccountService.setItem('accessToken', AuthUtils._generateJWTToken(updatedUser));
-
-                            // Nếu máy chủ xác nhận tài khoản không còn trong "nhóm-đã-mua-ai-type" -> buộc đăng xuất ngay
-                            if (
-                                this._userService.hasPurchasedGroupDefinition(result.data.groups) &&
-                                !this._userService.hasPurchasedGroup(updatedUser)
-                            ) {
-                                this._userService.notifyPurchasedGroupRevoked(
-                                    updatedUser,
-                                    'Tài khoản của bạn không còn thuộc nhóm "nhóm-đã-mua-ai-type".',
-                                );
-                                return;
-                            }
-
                             this._userService.user = updatedUser;
                         }
                     }),

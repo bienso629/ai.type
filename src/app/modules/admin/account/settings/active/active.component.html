@@ -7,11 +7,11 @@
             <!-- <div class="text-secondary mt-2">{{ 'app.auto_add_the_number_of_days_using_t' | transloco }}</div> -->
 
             <div class="text-secondary leading-8 mt-4">
-                @if (activeInfo && activeInfo.user && !isFreeLicense && !isLicenseExpired) {
+                @if (isProActive) {
                     <fuse-alert [appearance]="'outline'" [type]="'success'">
                         <div class="flex flex-col space-y-1">
                             <div class="flex items-center space-x-2 font-semibold">
-                                <span class="text-green-600">Bản quyền: Chính hãng ({{ licenseCustomerEmail }})</span>
+                                <span class="text-green-600">Gói tài khoản: Pro chính hãng ({{ licenseCustomerEmail || user?.email }})</span>
                             </div>
                             <div>
                                 {{ "app.valid_until" | transloco }}
@@ -26,7 +26,7 @@
                     <fuse-alert [appearance]="'outline'" [type]="'error'">
                         <div class="flex flex-col space-y-1">
                             <div class="flex items-center space-x-2 font-semibold">
-                                <span class="text-red-600">Bản quyền đã hết hạn ({{ licenseCustomerEmail }})</span>
+                                <span class="text-red-600">Gói Pro đã hết hạn ({{ licenseCustomerEmail || user?.email }})</span>
                             </div>
                             <div>
                                 Hết hạn lúc:
@@ -36,27 +36,18 @@
                                 }}
                             </div>
                             <div class="text-sm text-secondary">
-                                Các chức năng khác đang tạm khóa. Vui lòng gia hạn hoặc nhập License Key mới để mở khóa lại ứng dụng.
-                            </div>
-                        </div>
-                    </fuse-alert>
-                } @else if (activeInfo && activeInfo.user) {
-                    <fuse-alert [appearance]="'outline'" [type]="'warning'">
-                        <div class="flex flex-col space-y-1">
-                            <div class="flex items-center space-x-2 font-semibold">
-                                <span class="text-amber-600">Bản quyền: Chưa kích hoạt (Miễn phí)</span>
-                            </div>
-                            <div class="text-sm text-secondary">
-                                Ứng dụng chỉ cho phép sử dụng màn hình Gia hạn cho đến khi kích hoạt License Key hợp lệ.
+                                Tài khoản đã tự động chuyển về chế độ Miễn phí. Bạn vẫn sử dụng được các tính năng cơ bản — vui lòng thanh toán gia hạn hoặc nhập License Key mới để mở lại toàn bộ tính năng Pro.
                             </div>
                         </div>
                     </fuse-alert>
                 } @else {
-                    <fuse-alert [appearance]="'outline'" [type]="'warning'">
+                    <fuse-alert [appearance]="'outline'" [type]="'info'">
                         <div class="flex flex-col space-y-1">
-                            <div>{{ "app.use_license_key_to_activate" | transloco }}</div>
+                            <div class="flex items-center space-x-2 font-semibold">
+                                <span class="text-primary">Tài khoản hiện tại: Miễn phí (Free)</span>
+                            </div>
                             <div class="text-sm text-secondary">
-                                Ứng dụng chỉ cho phép sử dụng màn hình Gia hạn cho đến khi kích hoạt License Key hợp lệ.
+                                Bạn đang sử dụng chế độ Miễn phí của AI.Type (Viết bài AI, Tạo ảnh AI, Kho lưu trữ, Quản lý tên miền, Kiểm tra SEO, Báo cáo...). Thanh toán nâng cấp lên Pro hoặc nhập License Key để mở khóa toàn bộ tính năng nâng cao (Dựng video, Đọc văn bản TTS, Mì Tôm AI, AI Agent, Sitemap, Tải video, Tự động hóa...).
                             </div>
                         </div>
                     </fuse-alert>
@@ -93,9 +84,19 @@
                     >
                         <mat-icon
                             class="icon-size-5"
-                            [svgIcon]="'heroicons_outline:calendar'"
+                            [svgIcon]="
+                                isProActive || isLicenseExpired
+                                    ? 'heroicons_outline:calendar'
+                                    : 'heroicons_outline:sparkles'
+                            "
                         ></mat-icon>
-                        <mat-label class="ml-2">{{ isLicenseExpired ? 'Gia hạn ngay' : 'Thêm ngày sử dụng' }}</mat-label>
+                        <mat-label class="ml-2">{{
+                            isProActive
+                                ? 'Thêm ngày sử dụng'
+                                : isLicenseExpired
+                                  ? 'Gia hạn Pro ngay'
+                                  : 'Nâng cấp lên Pro'
+                        }}</mat-label>
                     </button>
                     <a
                         class="text-sm font-medium text-primary hover:underline cursor-pointer flex items-center"
@@ -116,7 +117,7 @@
                 <mat-label class="text-base font-medium leading-8">{{
                     isLicenseExpired
                         ? "Hoặc nhập License Key mới"
-                        : ("app.enter_license_key" | transloco)
+                        : "Đã có License Key? Nhập mã để kích hoạt Pro"
                 }}</mat-label>
                 <mat-grid-list
                     class="max-w-160 license-key-grid block relative"
@@ -243,36 +244,7 @@
                         <button mat-flat-button type="submit" [color]="'primary'">
                             {{ "app.activate_software" | transloco }}
                         </button>
-                        @if (!canShowPaymentButton) {
-                            <a
-                                class="text-sm font-medium text-primary hover:underline cursor-pointer flex items-center"
-                                (click)="restoreLicense()"
-                            >
-                                <mat-icon
-                                    class="icon-size-4 text-primary"
-                                    [svgIcon]="'feather:refresh-cw'"
-                                ></mat-icon>
-                                <mat-label class="ml-2 cursor-pointer">Khôi phục tài khoản</mat-label>
-                            </a>
-                        }
                     </div>
-                    @if (!canShowPaymentButton) {
-                        <div class="flex items-center w-full max-w-80">
-                            <div class="flex-auto mt-px border-t"></div>
-                            <span class="mx-2 text-sm text-secondary">hoặc</span>
-                            <div class="flex-auto mt-px border-t"></div>
-                        </div>
-                        <a
-                            class="text-sm font-medium text-primary hover:underline cursor-pointer flex items-center"
-                            (click)="openMomoPayment()"
-                        >
-                            <mat-icon
-                                class="icon-size-4 text-primary"
-                                [svgIcon]="'heroicons_outline:qrcode'"
-                            ></mat-icon>
-                            <mat-label class="ml-2 cursor-pointer">Thanh toán kích hoạt</mat-label>
-                        </a>
-                    }
                 </div>
             </div>
         }

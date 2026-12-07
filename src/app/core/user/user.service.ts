@@ -2,6 +2,7 @@ import { Injectable } from '@angular/core';
 import { HttpClient } from '@angular/common/http';
 import { map, Observable, ReplaySubject, Subject, tap } from 'rxjs';
 import { User } from 'app/core/user/user.types';
+import { LicenseStateService } from 'app/core/auth/license-state.service';
 
 @Injectable({
     providedIn: 'root'
@@ -20,7 +21,10 @@ export class UserService {
     /**
      * Constructor
      */
-    constructor(private _httpClient: HttpClient) {
+    constructor(
+        private _httpClient: HttpClient,
+        private _licenseStateService: LicenseStateService,
+    ) {
     }
 
     // -----------------------------------------------------------------------------------------------------
@@ -102,55 +106,34 @@ export class UserService {
         );
     }
 
+    public isPro(): boolean {
+        return this._licenseStateService.isPro();
+    }
+
     public permissionF(user: User) {
-        let cn2 = 0, cn3 = 0;
-
-        if (user.groups?.includes('nhóm-đã-mua-ai-type')) {
-            cn2++;
-        }
-
-        if (user.groups?.includes('nhóm-đã-mua-ai-type')) {
-            cn3++;
-        }
-
-        return { cn2, cn3 };
+        // Luôn hiển thị đầy đủ các trang trên Bộ công cụ để tài khoản Miễn phí dùng công cụ cơ bản (SEO, Báo cáo...)
+        // và nhìn thấy các tính năng Pro (kèm biểu tượng khóa để nâng cấp).
+        return { cn2: 1, cn3: 1 };
     }
 
     public permissionVideo(user: User): boolean {
-        // Đã bỏ giới hạn: mọi tài khoản đều được dùng block "Video đã chọn"
-        return true;
+        return this.isPro();
     }
 
     public permissionVideoDownloader(user: User): boolean {
-        if (user.groups?.includes('nhóm-đã-mua-ai-type')) {
-            return true;
-        }
-
-        return false;
+        return this.isPro();
     }
 
     public permissionDreamina(user: User): boolean {
-        if (user.groups?.includes('nhóm-đã-mua-ai-type')) {
-            return true;
-        }
-
-        return false;
+        return this.isPro();
     }
 
     public permissionText2Voice(user: User): boolean {
-        if (user.groups?.includes('nhóm-đã-mua-ai-type')) {
-            return true;
-        }
-
-        return false;
+        return this.isPro();
     }
 
     public permissionScriptCommentLike(user: User): boolean {
-        if (user.groups?.includes('nhóm-đã-mua-ai-type')) {
-            return true;
-        }
-
-        return false;
+        return this.isPro();
     }
 
     private _normalizeGroupSlug(slug: string): string {
@@ -270,26 +253,26 @@ export class UserService {
     }
 
     public canAccessProfile(user: User | null | undefined): boolean {
-        return this.isAdmin(user) || this.hasGroup(user, 'làm-phim');
+        return this.isPro() && (this.isAdmin(user) || this.hasGroup(user, 'làm-phim'));
     }
 
     public canAccessPlugins(user: User | null | undefined): boolean {
-        return this.hasGroup(user, UserService.PLUGINS_GROUP_SLUG);
+        return this.isPro() && this.hasGroup(user, UserService.PLUGINS_GROUP_SLUG);
     }
 
     public canAccessAffiliate(user: User | null | undefined): boolean {
-        return this.hasGroup(user, UserService.AFFILIATE_GROUP_SLUG);
+        return this.isPro() && this.hasGroup(user, UserService.AFFILIATE_GROUP_SLUG);
     }
 
     public canAccessDataCollection(user: User | null | undefined): boolean {
-        return this.hasGroup(user, UserService.DATA_COLLECTION_GROUP_SLUG);
+        return this.isPro() && this.hasGroup(user, UserService.DATA_COLLECTION_GROUP_SLUG);
     }
 
     public canAccessChatbot(user: User | null | undefined): boolean {
-        return this.hasGroup(user, UserService.CHATBOT_GROUP_SLUG);
+        return this.isPro() && this.hasGroup(user, UserService.CHATBOT_GROUP_SLUG);
     }
 
     public canAccessAutomation(user: User | null | undefined): boolean {
-        return this.hasGroup(user, UserService.AUTOMATION_GROUP_SLUG);
+        return this.isPro() && this.hasGroup(user, UserService.AUTOMATION_GROUP_SLUG);
     }
 }

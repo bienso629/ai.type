@@ -479,7 +479,7 @@
                     </div>
                 </div>
 
-                @if (user?.groups?.includes("nhóm-đã-mua-ai-type")) {
+                @if (isPro) {
                     <div class="w-full mt-2">
                         <!-- Device Token Api -->
                         <mat-form-field
@@ -506,7 +506,7 @@
                     </div>
                 }
 
-                @if (user?.groups?.includes("nhóm-đã-mua-ai-type")) {
+                @if (isPro) {
                     <div class="w-full mt-2">
                         <!-- Text2Speech Api -->
                         <mat-form-field
@@ -533,7 +533,7 @@
                     </div>
                 }
 
-                @if (user?.groups?.includes("nhóm-đã-mua-ai-type")) {
+                @if (isPro) {
                     <div class="w-full mt-2">
                         <!-- Text2Speech Api -->
                         <mat-form-field
@@ -560,7 +560,7 @@
                     </div>
                 }
 
-                @if (user?.groups?.includes("nhóm-đã-mua-ai-type")) {
+                @if (isPro) {
                     <div class="w-full mt-2">
                         <!-- Text2Speech Api -->
                         <mat-form-field
@@ -592,13 +592,13 @@
                 <mat-accordion class="ai-config-accordion" [multi]="false">
                     <!-- Panel 1: Cấu hình của AI (Gemini) -->
                     <mat-expansion-panel
-                        [expanded]="!accountForm.get('enableUmodelverse').value"
+                        [expanded]="!isPro || !accountForm.get('enableUmodelverse').value"
                         (opened)="selectAiProvider(false)"
                     >
                         <mat-expansion-panel-header>
                             <mat-panel-title class="flex items-center gap-2">
                                 {{ "account.ai.title" | transloco }}
-                                @if (!accountForm.get("enableUmodelverse").value) {
+                                @if (!isPro || !accountForm.get("enableUmodelverse").value) {
                                     <span
                                         class="px-2 py-0.5 rounded-full text-xs font-medium bg-primary text-on-primary"
                                         >{{ "account.ai.in_use" | transloco }}</span
@@ -669,7 +669,7 @@
                         }
                     </div>
 
-                    @if (user?.groups?.includes("nhóm-đã-mua-ai-type")) {
+                    @if (isPro) {
                         <div class="flex items-center mt-2">
                             <!-- <mat-label class="text-secondary text-base mr-4">{{ 'app.auto_keys_of_gemini_ai_studio' | transloco }}</mat-label> -->
                             <button
@@ -685,6 +685,16 @@
                                     "account.ai.add_key" | transloco
                                 }}</mat-label>
                             </button>
+                        </div>
+                    } @else {
+                        <div class="mt-2 text-sm text-secondary flex flex-wrap items-center gap-1.5">
+                            <span>Tài khoản Miễn phí sử dụng tối đa 1 Gemini API Key.</span>
+                            <a
+                                class="font-medium text-primary hover:underline cursor-pointer"
+                                (click)="goToUpgrade()"
+                            >
+                                Nâng cấp lên Pro để xoay vòng nhiều API Key
+                            </a>
                         </div>
                     }
 
@@ -720,13 +730,23 @@
 
                     <!-- Panel 2: Cấu hình AI nâng cao (Mì Tôm AI) -->
                     <mat-expansion-panel
-                        [expanded]="accountForm.get('enableUmodelverse').value"
+                        [expanded]="isPro && accountForm.get('enableUmodelverse').value"
                         (opened)="selectAiProvider(true)"
                     >
                         <mat-expansion-panel-header>
                             <mat-panel-title class="flex items-center gap-2">
                                 {{ "account.ai.advanced_title" | transloco }}
-                                @if (accountForm.get("enableUmodelverse").value) {
+                                @if (!isPro) {
+                                    <span
+                                        class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-semibold bg-amber-100 text-amber-800"
+                                    >
+                                        <mat-icon
+                                            class="icon-size-3 text-current"
+                                            [svgIcon]="'feather:lock'"
+                                        ></mat-icon>
+                                        Pro
+                                    </span>
+                                } @else if (accountForm.get("enableUmodelverse").value) {
                                     <span
                                         class="px-2 py-0.5 rounded-full text-xs font-medium bg-primary text-on-primary"
                                         >{{ "account.ai.in_use" | transloco }}</span
@@ -735,6 +755,24 @@
                             </mat-panel-title>
                         </mat-expansion-panel-header>
 
+                    @if (!isPro) {
+                        <div class="my-3 p-4 rounded-lg border border-amber-200 bg-amber-50/70 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                            <div class="text-sm text-gray-700 leading-relaxed">
+                                <div class="font-semibold text-amber-900">Tính năng dành riêng cho tài khoản Pro</div>
+                                <div>Cấu hình AI nâng cao (Mì Tôm AI / đa mô hình Text, Ảnh, Video) chỉ mở khóa khi tài khoản được nâng cấp lên Pro.</div>
+                            </div>
+                            <button
+                                mat-flat-button
+                                type="button"
+                                [color]="'primary'"
+                                class="shrink-0"
+                                (click)="goToUpgrade()"
+                            >
+                                <mat-icon class="icon-size-4" [svgIcon]="'heroicons_outline:sparkles'"></mat-icon>
+                                <span class="ml-1.5">Nâng cấp lên Pro</span>
+                            </button>
+                        </div>
+                    } @else {
                     <div class="w-full">
                         <div class="w-full mt-4">
                             <mat-form-field
@@ -907,6 +945,7 @@
                             </div>
                         </div>
                     </div>
+                    }
                     </mat-expansion-panel>
                 </mat-accordion>
             </mat-tab>

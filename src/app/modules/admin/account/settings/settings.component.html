@@ -125,24 +125,18 @@
 
                 <!-- Load settings panel -->
                 <div class="mt-8">
-                    @switch (isLicenseLocked ? "active" : selectedPanel) {
+                    @switch (selectedPanel) {
                         <!-- Account -->
                         @case ("account") {
-                            @if (!isLicenseLocked) {
-                                <settings-account></settings-account>
-                            }
+                            <settings-account></settings-account>
                         }
                         <!-- Notifications -->
                         @case ("domain") {
-                            @if (!isLicenseLocked) {
-                                <settings-domain></settings-domain>
-                            }
+                            <settings-domain></settings-domain>
                         }
                         <!-- Phong cách viết -->
                         @case ("style") {
-                            @if (!isLicenseLocked) {
-                                <settings-style></settings-style>
-                            }
+                            <settings-style></settings-style>
                         }
                         <!-- Plugins -->
                         @case ("plugins") {
@@ -152,11 +146,9 @@
                         }
                         <!-- Font chữ -->
                         @case ("font") {
-                            @if (!isLicenseLocked) {
-                                <settings-font></settings-font>
-                            }
+                            <settings-font></settings-font>
                         }
-                        <!-- Gia hạn -->
+                        <!-- Gia hạn / Nâng cấp Pro -->
                         @case ("active") {
                             <settings-active></settings-active>
                         }
@@ -168,9 +160,7 @@
                         }
                         <!-- Nạp tiền vào tài khoản -->
                         @case ("money") {
-                            @if (!isLicenseLocked) {
-                                <settings-money></settings-money>
-                            }
+                            <settings-money></settings-money>
                         }
                         <!-- Team -->
                         <!-- <ng-container *ngSwitchCase="'team'">

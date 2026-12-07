@@ -8,8 +8,10 @@ import {
     ChangeDetectionStrategy,
 } from '@angular/core';
 import { Title } from '@angular/platform-browser';
+import { Router } from '@angular/router';
 import { FuseConfigService } from '@fuse/services/config';
 import { AppConfig } from 'app/core/config/app.config';
+import { LicenseStateService } from 'app/core/auth/license-state.service';
 import { UserService } from 'app/core/user/user.service';
 import { User } from 'app/core/user/user.types';
 import type { SwiperOptions } from 'swiper/types';
@@ -17,6 +19,7 @@ import { A11y, Mousewheel, Navigation, Pagination } from 'swiper/modules';
 import { Subject, takeUntil } from 'rxjs';
 import { BreakpointObserver, Breakpoints } from '@angular/cdk/layout';
 import { FuseConfirmationService } from '@fuse/services/confirmation';
+import { ToastrService } from 'ngx-toastr';
 
 import { getSettings } from 'app/_services/user-settings.service';
 
@@ -55,6 +58,7 @@ export class AIToolsComponent implements OnInit, OnDestroy {
     isZaloInstalled: boolean = false;
     isZaloRunningBackground: boolean = false;
     isTiktokPluginActive: boolean = false;
+    isPro: boolean = false;
 
     cols: number;
     rowHeight: string = '1:1';
@@ -116,10 +120,21 @@ export class AIToolsComponent implements OnInit, OnDestroy {
         private _fuseConfirmationService: FuseConfirmationService,
         private breakpointObserver: BreakpointObserver,
         private cd: ChangeDetectorRef,
+        private _licenseStateService: LicenseStateService,
+        private _router: Router,
+        private _toastr: ToastrService,
     ) {
         this.titleService.setTitle(
             `bộ công cụ | ai.type - công cụ tạo content`,
         );
+        this.isPro = this._licenseStateService.isPro();
+
+        this._licenseStateService.licenseState$
+            .pipe(takeUntil(this._unsubscribeAll))
+            .subscribe((state) => {
+                this.isPro = state.valid;
+                this.cd.markForCheck();
+            });
 
         // Subscribe to config changes
         this._fuseConfigService.config$
@@ -190,6 +205,34 @@ export class AIToolsComponent implements OnInit, OnDestroy {
 
     get canUseAutomation(): boolean {
         return this._userService.canAccessAutomation(this.user);
+    }
+
+    get hasAffiliateGroup(): boolean {
+        return this._userService.hasGroup(this.user, UserService.AFFILIATE_GROUP_SLUG);
+    }
+
+    get hasDataCollectionGroup(): boolean {
+        return this._userService.hasGroup(this.user, UserService.DATA_COLLECTION_GROUP_SLUG);
+    }
+
+    get hasChatbotGroup(): boolean {
+        return this._userService.hasGroup(this.user, UserService.CHATBOT_GROUP_SLUG);
+    }
+
+    get hasAutomationGroup(): boolean {
+        return this._userService.hasGroup(this.user, UserService.AUTOMATION_GROUP_SLUG);
+    }
+
+    openProTool(commands: any[], queryParams?: any, featureName?: string): void {
+        if (!this.isPro) {
+            const label = featureName ? `Tính năng "${featureName}"` : 'Tính năng này';
+            this._toastr.warning(
+                `${label} dành cho tài khoản Pro. Vui lòng thanh toán nâng cấp tài khoản lên Pro để sử dụng.`,
+            );
+            this._router.navigate(['/settings'], { queryParams: { tab: 'active' } });
+            return;
+        }
+        this._router.navigate(commands, queryParams ? { queryParams } : undefined);
     }
 
     ngOnInit(): void {

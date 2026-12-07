@@ -118,11 +118,11 @@ export class AppComponent implements OnInit, OnDestroy, AfterViewInit {
         }
     };
 
-    // Toggle webview: ẩn/hiện nhanh
+    // Toggle webview: ẩn/hiện nhanh (Tính năng Pro)
     toggleWebview() {
-        if (this._authService.authenticated && this._licenseStateService.isLicenseLocked()) {
+        if (this._authService.authenticated && !this._licenseStateService.isPro()) {
             this.isWebviewVisible = false;
-            this._enforceLicenseAccess(true);
+            this._promptUpgradeForProFeature('Web Tools & Trợ lý web');
             return;
         }
         this.isWebviewVisible = !this.isWebviewVisible;
@@ -520,6 +520,19 @@ export class AppComponent implements OnInit, OnDestroy, AfterViewInit {
 
     // ===============================
 
+    private _promptUpgradeForProFeature(featureLabel: string): void {
+        this.ngZone.run(() => {
+            this.toastr.warning(
+                `${featureLabel} là tính năng dành cho tài khoản Pro. Vui lòng thanh toán nâng cấp lên Pro để mở khóa.`,
+                'Nâng cấp tài khoản Pro',
+                { timeOut: 5000 },
+            );
+            this.router.navigate(['/settings'], {
+                queryParams: { tab: 'active' },
+            });
+        });
+    }
+
     private _enforceLicenseAccess(showNotice: boolean = false, targetUrl?: string): boolean {
         if (!this._authService.authenticated || !this._userService.user) {
             return true;
@@ -531,17 +544,25 @@ export class AppComponent implements OnInit, OnDestroy, AfterViewInit {
             return true;
         }
 
-        // Đóng ngay mọi popup nổi (Gemini / WebTools) nếu đang mở khi chưa kích hoạt hoặc hết hạn
+        // Chế độ Miễn phí / hết hạn Pro: đóng mọi popup Web Tools (Pro) nếu đang mở
         if (this.isWebviewVisible) {
             this.isWebviewVisible = false;
             this.cdr.detectChanges();
         }
 
         const currentUrl = targetUrl || this.router.url || '';
-        if (
-            this._licenseStateService.isAuthRoute(currentUrl) ||
-            this._licenseStateService.isAllowedWhenLocked(currentUrl)
-        ) {
+        // Chỉ chặn khi người dùng đang đứng trên một route thuộc gói Pro; các tính năng Miễn phí vẫn hoạt động bình thường
+        if (!this._licenseStateService.isProRoute(currentUrl)) {
+            if (showNotice && evaluation.reason === 'expired' && !this._hasShownLicenseLockToast) {
+                this._hasShownLicenseLockToast = true;
+                this.ngZone.run(() => {
+                    this.toastr.info(
+                        'Bản quyền Pro đã hết hạn. Tài khoản đã tự động chuyển về chế độ Miễn phí — bạn vẫn có thể sử dụng các tính năng cơ bản hoặc gia hạn để dùng lại tính năng Pro.',
+                        'Chuyển sang chế độ Miễn phí',
+                        { timeOut: 6000 },
+                    );
+                });
+            }
             return true;
         }
 
@@ -550,9 +571,9 @@ export class AppComponent implements OnInit, OnDestroy, AfterViewInit {
                 this._hasShownLicenseLockToast = true;
                 const msg =
                     evaluation.reason === 'expired'
-                        ? 'Bản quyền của bạn đã hết hạn. Vui lòng gia hạn để tiếp tục sử dụng ứng dụng.'
-                        : 'Ứng dụng chưa được kích hoạt License Key. Vui lòng kích hoạt tại màn hình Gia hạn.';
-                this.toastr.warning(msg, 'Yêu cầu gia hạn bản quyền', {
+                        ? 'Bản quyền Pro đã hết hạn. Vui lòng gia hạn để tiếp tục sử dụng các tính năng Pro.'
+                        : 'Tính năng này dành cho tài khoản Pro. Vui lòng thanh toán nâng cấp tài khoản lên Pro.';
+                this.toastr.warning(msg, 'Yêu cầu tài khoản Pro', {
                     timeOut: 6000,
                 });
             }
@@ -811,12 +832,7 @@ export class AppComponent implements OnInit, OnDestroy, AfterViewInit {
             this._enforceLicenseAccess(true);
         }, this._licenseCheckIntervalMs);
 
-        // Lắng nghe sự kiện thu hồi quyền nhóm "nhóm-đã-mua-ai-type" từ bất kỳ Guard / Resolver / kiểm tra nền nào
-        this._userService.purchasedGroupRevoked$
-            .pipe(takeUntil(this._unsubscribeAll))
-            .subscribe(({ user, reason }) => {
-                this._forceLogoutMissingPurchasedGroup(user, reason);
-            });
+        // Chế độ Miễn phí được phép đăng nhập bình thường, không buộc đăng xuất khi không thuộc nhóm trả phí
 
         // Subscribe to user changes
         this._userService.user$
@@ -894,10 +910,10 @@ export class AppComponent implements OnInit, OnDestroy, AfterViewInit {
                 this.cdr.detectChanges();
                 return;
             }
-            if (this._authService.authenticated && this._licenseStateService.isLicenseLocked()) {
+            if (this._authService.authenticated && !this._licenseStateService.isPro()) {
                 this.isWebviewVisible = false;
                 this.cdr.detectChanges();
-                this._enforceLicenseAccess(true);
+                this._promptUpgradeForProFeature('Web Tools & Trợ lý web');
                 return;
             }
             if (e && e.detail && e.detail.forceOpen) {
@@ -924,10 +940,10 @@ export class AppComponent implements OnInit, OnDestroy, AfterViewInit {
 
         // Gửi sang Google Flow
         this._onSendToGoogleFlow = (e: any) => {
-            if (this._authService.authenticated && this._licenseStateService.isLicenseLocked()) {
+            if (this._authService.authenticated && !this._licenseStateService.isPro()) {
                 this.isWebviewVisible = false;
                 this.cdr.detectChanges();
-                this._enforceLicenseAccess(true);
+                this._promptUpgradeForProFeature('Web Tools & Trợ lý web');
                 return;
             }
             const prompt = e.detail?.prompt;
@@ -996,10 +1012,10 @@ export class AppComponent implements OnInit, OnDestroy, AfterViewInit {
 
         // Lắng nghe sự kiện mở & tự động chạy Colab GPU Bridge
         this._onOpenColabGpuBridge = (e: any) => {
-            if (this._authService.authenticated && this._licenseStateService.isLicenseLocked()) {
+            if (this._authService.authenticated && !this._licenseStateService.isPro()) {
                 this.isWebviewVisible = false;
                 this.cdr.detectChanges();
-                this._enforceLicenseAccess(true);
+                this._promptUpgradeForProFeature('Web Tools & Trợ lý web');
                 return;
             }
             this.isWebviewVisible = true;
@@ -1381,12 +1397,8 @@ if tunnel_url:
         };
         window.addEventListener('open-colab-gpu-bridge', this._onOpenColabGpuBridge);
 
-        // Lắng nghe sự kiện thu âm hệ thống
+        // Lắng nghe sự kiện thu âm hệ thống (cho phép dùng ở chế độ Miễn phí cùng AI Writer)
         this._onStartRecording = (e: any) => {
-            if (this._authService.authenticated && this._licenseStateService.isLicenseLocked()) {
-                this._enforceLicenseAccess(true);
-                return;
-            }
             this.startRecordingSystemAudio();
         };
         window.addEventListener('start-recording', this._onStartRecording);
@@ -1434,10 +1446,6 @@ if tunnel_url:
     }
 
     async startRecordingSystemAudio() {
-        if (this._authService.authenticated && this._licenseStateService.isLicenseLocked()) {
-            this._enforceLicenseAccess(true);
-            return;
-        }
         // Tự động chuyển sang màn hình AI Writer
         this.router.navigate(['/ai-writer']);
 
@@ -1871,18 +1879,6 @@ if tunnel_url:
                             result.data.groups,
                         );
                         const updatedUser: User = { ...currentUser, groups: freshGroups };
-
-                        if (!this._userService.hasPurchasedGroup(updatedUser)) {
-                            console.warn(
-                                '[Auth] Tài khoản không còn trong nhóm "nhóm-đã-mua-ai-type", tự động đăng xuất:',
-                                currentUser.name || currentUser.email,
-                            );
-                            this._forceLogoutMissingPurchasedGroup(
-                                updatedUser,
-                                'Tài khoản của bạn không còn thuộc nhóm "nhóm-đã-mua-ai-type" nên đã tự động đăng xuất.',
-                            );
-                            return;
-                        }
 
                         const prevKey = JSON.stringify([...(currentUser.groups || [])].sort());
                         const nextKey = JSON.stringify([...freshGroups].sort());

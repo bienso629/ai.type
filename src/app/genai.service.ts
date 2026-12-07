@@ -1938,8 +1938,10 @@ export class GenaiService {
         try {
             const settings = this.getSettingsFromStorage();
 
-            // Cập nhật cấu hình Mì Tôm AI
-            this._enableUmodelverse = settings.enableUmodelverse === true;
+            const isPro = this._userService.isPro();
+
+            // Cập nhật cấu hình Mì Tôm AI (chỉ kích hoạt cho tài khoản Pro còn hạn)
+            this._enableUmodelverse = isPro && settings.enableUmodelverse === true;
             this._umodelverseUrl = settings.umodelverseUrl?.trim() || '';
             this._umodelverseKey = settings.umodelverseKey?.trim() || '';
             this._umodelverseChatModel = settings.umodelverseChatModel?.trim() || '';
@@ -1971,7 +1973,9 @@ export class GenaiService {
                 this._umodelverseUrl = this._umodelverseUrl.slice(0, -1);
             }
 
-            const keys = settings.secretKey ? settings.secretKey.split(';').map((k: string) => k.trim()).filter((k: string) => k) : [];
+            const allKeys = settings.secretKey ? settings.secretKey.split(';').map((k: string) => k.trim()).filter((k: string) => k) : [];
+            // Tài khoản Miễn phí dùng tối đa 1 Gemini API Key; tài khoản Pro hỗ trợ xoay vòng nhiều key
+            const keys = isPro ? allKeys : allKeys.slice(0, 1);
 
             if (keys.length > 0) {
                 // Chọn ngẫu nhiên một key trong mảng để tránh Rate Limit (429)
@@ -1999,6 +2003,9 @@ export class GenaiService {
     }
 
     public isUModelverseEnabled(): boolean {
+        if (!this._userService.isPro()) {
+            return false;
+        }
         this.syncConfigFromStorage();
         return this._enableUmodelverse && !!this._umodelverseUrl;
     }

@@ -278,17 +278,18 @@ export class AuthSignInComponent implements OnInit, OnDestroy, AfterViewInit {
         const server = 'vn.s3';
         let finalUser = user;
 
-        // Xác minh bắt buộc tài khoản thuộc nhóm "nhóm-đã-mua-ai-type" từ máy chủ trước khi cho phép vào ứng dụng
+        // Đồng bộ danh sách nhóm tài khoản từ máy chủ (hỗ trợ cả tài khoản Miễn phí lẫn Pro, không chặn đăng nhập)
         try {
             const result: any = await firstValueFrom(
-                this._forumService.getGroups(server).pipe(take(1), timeout(25000)),
+                this._forumService.getGroups(server).pipe(take(1), timeout(8000)),
             );
             this._userService.markGroupsSynced(user);
             if (
                 result &&
                 result.success &&
                 result.data &&
-                this._userService.hasPurchasedGroupDefinition(result.data.groups)
+                Array.isArray(result.data.groups) &&
+                result.data.groups.length > 0
             ) {
                 const purchasedGroup = result.data.groups.find((g: any) =>
                     this._userService.hasPurchasedGroupDefinition([g]),
@@ -302,69 +303,9 @@ export class AuthSignInComponent implements OnInit, OnDestroy, AfterViewInit {
                     result.data.groups,
                 );
                 finalUser = { ...user, groups: freshGroups };
-
-                if (!this._userService.hasPurchasedGroup(finalUser)) {
-                    // Cập nhật lại danh sách nhóm đã gỡ khỏi cache tài khoản rồi đăng xuất ngay
-                    try {
-                        if (finalUser.email) {
-                            await this.multiAccountService.saveAccount(finalUser.email, {
-                                user: finalUser,
-                                profile: finalUser,
-                                accessToken: null,
-                            });
-                            await this.multiAccountService.forceSave();
-                        }
-                    } catch (_) {}
-                    try {
-                        await firstValueFrom(this._authService.signOut());
-                    } catch (_) {}
-
-                    this._ngZone.run(() => {
-                        this.signInForm?.enable();
-                        this.alert = {
-                            type: 'error',
-                            message:
-                                'Tài khoản của bạn không còn thuộc nhóm "nhóm-đã-mua-ai-type" nên không thể đăng nhập.',
-                        };
-                        this.showAlert = true;
-                        this._changeDetectorRef.markForCheck();
-                    });
-                    return;
-                }
-            } else if (!isSavedAccount || !this._userService.hasPurchasedGroup(user)) {
-                try {
-                    await firstValueFrom(this._authService.signOut());
-                } catch (_) {}
-                this._ngZone.run(() => {
-                    this.signInForm?.enable();
-                    this.alert = {
-                        type: 'error',
-                        message:
-                            'Không thể xác minh quyền nhóm "nhóm-đã-mua-ai-type" từ máy chủ. Vui lòng thử lại.',
-                    };
-                    this.showAlert = true;
-                    this._changeDetectorRef.markForCheck();
-                });
-                return;
             }
         } catch (_) {
-            // Nếu mất mạng khi bấm lại tài khoản đã lưu từng được xác thực trước đó thì tạm cho vào để AppComponent kiểm tra lại khi có mạng
-            if (!isSavedAccount || !this._userService.hasPurchasedGroup(user)) {
-                try {
-                    await firstValueFrom(this._authService.signOut());
-                } catch (_) {}
-                this._ngZone.run(() => {
-                    this.signInForm?.enable();
-                    this.alert = {
-                        type: 'error',
-                        message:
-                            'Không thể kết nối máy chủ để xác minh nhóm "nhóm-đã-mua-ai-type". Vui lòng thử lại.',
-                    };
-                    this.showAlert = true;
-                    this._changeDetectorRef.markForCheck();
-                });
-                return;
-            }
+            // Tiếp tục cho phép đăng nhập chế độ Miễn phí / đồng bộ nền nhóm sau khi vào ứng dụng
         }
 
         // Đánh dấu xác thực ngay lập tức để Guard và UI thông qua

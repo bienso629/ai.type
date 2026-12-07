@@ -95,25 +95,7 @@ export class AuthGuard  {
                         return of(this._router.createUrlTree(['/sign-in'], { queryParams: { redirectURL } }));
                     }
 
-                    // Nếu tài khoản đã có danh sách nhóm xác thực nhưng không thuộc "nhóm-đã-mua-ai-type" -> buộc đăng xuất
-                    const currentUser = this._userService.user;
-                    const hasSyncedGroups =
-                        !!currentUser &&
-                        ((Array.isArray(currentUser.groups) && currentUser.groups.length > 0) ||
-                            this._userService.isGroupsSyncedRecently(currentUser, 60 * 60 * 1000));
-                    if (hasSyncedGroups && !this._userService.hasPurchasedGroup(currentUser)) {
-                        this._userService.notifyPurchasedGroupRevoked(
-                            currentUser,
-                            'Tài khoản của bạn không còn thuộc nhóm "nhóm-đã-mua-ai-type".',
-                        );
-                        return of(
-                            this._router.createUrlTree(['/sign-in'], {
-                                queryParams: { reason: 'missing_purchased_group' },
-                            }),
-                        );
-                    }
-
-                    // Chờ IndexedDB nạp xong active_info trước khi đánh giá bản quyền lúc khởi động
+                    // Chờ IndexedDB nạp xong active_info để đồng bộ trạng thái Free / Pro trước khi vào màn hình hoặc PermissionGuard
                     return from(this._multiAccountService.isReady).pipe(
                         catchError(() => of(true)),
                         switchMap(() => {
@@ -121,19 +103,8 @@ export class AuthGuard  {
                             AuthGuard._cachedActiveInfoStr = this._multiAccountService.getItem('active_info') || null;
                             AuthGuard._cachedHasValidLicense = evaluation.valid;
 
-                            // Chưa kích hoạt license key hoặc license key đã hết hạn -> chỉ cho phép màn hình Gia hạn
-                            if (!evaluation.valid) {
-                                if (this._licenseStateService.isRenewalRoute(redirectURL)) {
-                                    return of(true);
-                                }
-                                return of(
-                                    this._router.createUrlTree(['/settings'], {
-                                        queryParams: { tab: 'active' },
-                                    }),
-                                );
-                            }
-
-                            // Allow the access once authenticated and licensed
+                            // Cho phép tài khoản đã đăng nhập (cả Miễn phí lẫn Pro) truy cập ứng dụng;
+                            // các route/tính năng Pro được kiểm soát riêng bởi PermissionGuard và LicenseStateService.
                             return of(true);
                         }),
                     );

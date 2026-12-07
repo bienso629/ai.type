@@ -134,9 +134,6 @@ export class CompactLayoutComponent implements OnInit, OnDestroy {
     // -----------------------------------------------------------------------------------------------------
 
     startRecording() {
-        if (this.isLicenseLocked) {
-            return;
-        }
         window.dispatchEvent(new Event('start-recording'));
     }
 
