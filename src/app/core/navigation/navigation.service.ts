@@ -63,15 +63,15 @@ export class NavigationService
                 const attachHiddenProperty = (items: FuseNavigationItem[]) => {
                     if (!items) return;
                     for (const item of items) {
-                        const isRenewalNavItem = item.id === 'admin' || item.id === 'admin.changepass';
                         if (item.id === 'admin.ai-crawl-nodes') {
                             item.hidden = () => {
-                                if (this._licenseStateService.isLicenseLocked()) return true;
+                                if (!this._licenseStateService.isPro()) return true;
                                 if (!this._currentUser || !this._currentUser.groups) return true;
                                 return !this._currentUser.groups.includes('nhóm-thu-thập-dữ-liệu');
                             };
-                        } else if (!isRenewalNavItem) {
-                            item.hidden = () => this._licenseStateService.isLicenseLocked();
+                        } else {
+                            // Khôi phục menu chính cho cả tài khoản Miễn phí và Pro
+                            item.hidden = () => false;
                         }
                         if (item.children) {
                             attachHiddenProperty(item.children);

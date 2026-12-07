@@ -68,12 +68,21 @@ export class SettingsActiveComponent implements OnInit, OnDestroy {
         return !expDate || expDate.getTime() <= Date.now();
     }
 
+    get isProActive(): boolean {
+        return !!(
+            this.activeInfo &&
+            this.activeInfo.user &&
+            !this.isFreeLicense &&
+            !this.isLicenseExpired
+        );
+    }
+
     get canShowLicenseKeyForm(): boolean {
         return this.isFreeLicense || this.isLicenseExpired;
     }
 
     get canShowPaymentButton(): boolean {
-        return !!(this.activeInfo && this.activeInfo.user && !this.isFreeLicense && this.licenseCustomerEmail);
+        return true;
     }
 
     config: AppConfig;
@@ -163,7 +172,7 @@ export class SettingsActiveComponent implements OnInit, OnDestroy {
                 .subscribe({
                     next: async (result) => {
                         if (result && result.success && result.data) {
-                            const wasLocked = this._licenseStateService.isLicenseLocked();
+                            const wasFreeMode = this._licenseStateService.isFreeMode();
                             // Gắn định danh tài khoản kích hoạt vào data để không bao giờ bị owner mismatch
                             const activatedDoc = {
                                 ...result.data,
@@ -231,7 +240,7 @@ export class SettingsActiveComponent implements OnInit, OnDestroy {
                                 ),
                             );
 
-                            if (relaunchApp || wasLocked) {
+                            if (relaunchApp || wasFreeMode) {
                                 const targetAccountId = email || this.multiAccountService.currentAccountId;
                                 if (targetAccountId) {
                                     try {
@@ -519,11 +528,7 @@ export class SettingsActiveComponent implements OnInit, OnDestroy {
 
         // Subscribe to afterClosed from the dialog reference
         dialogRef.afterClosed().subscribe((_) => {
-            if (this._licenseStateService.isLicenseLocked()) {
-                this.router.navigate(['/settings'], { queryParams: { tab: 'active' } });
-            } else {
-                this.router.navigate(['/tools']);
-            }
+            this.router.navigate(['/tools']);
         });
     }
 

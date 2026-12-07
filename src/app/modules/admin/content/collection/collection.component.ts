@@ -15,6 +15,7 @@ import {
     SelectionType,
 } from '@swimlane/ngx-datatable';
 import { UserService } from 'app/core/user/user.service';
+import { LicenseStateService } from 'app/core/auth/license-state.service';
 import { User } from 'app/core/user/user.types';
 import { CrawlService } from 'app/_services/crawl';
 import { Subject, takeUntil, firstValueFrom } from 'rxjs';
@@ -101,6 +102,7 @@ export class CollectionComponent implements OnInit, AfterViewInit, OnDestroy {
         private _blogService: BlogService,
         public _matDialog: MatDialog,
         private _fuseMediaWatcherService: FuseMediaWatcherService,
+        private _licenseStateService: LicenseStateService,
     ) {
         this.titleService.setTitle(
             `tập của bạn | ai.type - công cụ tạo content`,
@@ -116,6 +118,16 @@ export class CollectionComponent implements OnInit, AfterViewInit, OnDestroy {
                     this._userService.permissionScriptCommentLike(this.user);
 
                 this.loadCollections();
+            });
+
+        this._licenseStateService.licenseState$
+            .pipe(takeUntil(this._unsubscribeAll))
+            .subscribe(() => {
+                this.permissionText2Voice =
+                    this._userService.permissionText2Voice(this.user);
+                this.permissionScriptCommentLike =
+                    this._userService.permissionScriptCommentLike(this.user);
+                this.cd.markForCheck();
             });
     }
 

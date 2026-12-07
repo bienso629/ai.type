@@ -21,6 +21,7 @@ import { FuseLoadingService } from '@fuse/services/loading';
 import { CrawlService } from 'app/_services/crawl';
 import { BlogService } from 'app/_services/blog';
 import { UserService } from 'app/core/user/user.service';
+import { LicenseStateService } from 'app/core/auth/license-state.service';
 import { ForumService } from 'app/_services/forum';
 import { User } from 'app/core/user/user.types';
 import { ToastrService } from 'ngx-toastr';
@@ -1949,7 +1950,10 @@ ${content}`;
 
     async createImgWithDreamina(url: string, item: any, isVid: boolean = false, index: number = -1) {
         if (!this._userService.permissionDreamina(this.user)) {
-            this.toastr.error('Đây là chức năng trả phí.');
+            this.toastr.warning(
+                'Tính năng Dreamina chỉ dành cho tài khoản Pro. Vui lòng thanh toán nâng cấp tài khoản tại Cài đặt > Gia hạn.',
+                'Nâng cấp tài khoản Pro',
+            );
             return;
         }
 
@@ -3346,7 +3350,10 @@ ${content}`;
 
     async convertVideo2Post(item: any, jobId: number) {
         if (!this._userService.permissionVideo(this.user)) {
-            this.toastr.error('Đây là chức năng trả phí.');
+            this.toastr.warning(
+                'Tính năng chuyển Video thành bài viết chỉ dành cho tài khoản Pro. Vui lòng thanh toán nâng cấp tài khoản tại Cài đặt > Gia hạn.',
+                'Nâng cấp tài khoản Pro',
+            );
             return;
         }
 
@@ -8806,6 +8813,13 @@ Chỉ trả về JSON thuần túy, bắt đầu từ '{' và kết thúc bằng
     }
 
     openQuickVideoForParagraph(item: any, index: number): void {
+        if (!this._userService.permissionText2Voice(this.user)) {
+            this.toastr.warning(
+                'Tính năng tạo video chỉ dành cho tài khoản Pro. Vui lòng thanh toán nâng cấp lên Pro.',
+            );
+            this.router.navigate(['/settings'], { queryParams: { tab: 'active' } });
+            return;
+        }
         if (this.bulkVideoInProgress) {
             this.bulkVideoViewMode = 'progress';
             this.openQuickBulkVideoModalInstance();
@@ -8838,6 +8852,13 @@ Chỉ trả về JSON thuần túy, bắt đầu từ '{' và kết thúc bằng
     }
 
     openQuickBulkVideoDialog(): void {
+        if (!this._userService.permissionText2Voice(this.user)) {
+            this.toastr.warning(
+                'Tính năng tạo video chỉ dành cho tài khoản Pro. Vui lòng thanh toán nâng cấp lên Pro.',
+            );
+            this.router.navigate(['/settings'], { queryParams: { tab: 'active' } });
+            return;
+        }
         if (this.bulkVideoInProgress) {
             this.bulkVideoViewMode = 'progress';
             this.openQuickBulkVideoModalInstance();
@@ -9530,7 +9551,8 @@ ${rawCombined.slice(0, 6000)}`;
         private _pdfTextService: PdfTextService,
         public _wordpressService: WordpressService,
         public globalAgentService: GlobalAgentService,
-        private _fuseLoadingService: FuseLoadingService
+        private _fuseLoadingService: FuseLoadingService,
+        private _licenseStateService: LicenseStateService
     ) {
         this.route.params.subscribe((params: Params) => {
             if (params['uuid']) {
@@ -9628,6 +9650,16 @@ ${rawCombined.slice(0, 6000)}`;
                 this.collection();
 
 
+            });
+
+        this._licenseStateService.licenseState$
+            .pipe(takeUntil(this._unsubscribeAll))
+            .subscribe(() => {
+                this.permissionText2Voice =
+                    this._userService.permissionText2Voice(this.user);
+                this.permissionVideo =
+                    this._userService.permissionVideo(this.user);
+                this.cd.markForCheck();
             });
 
         if (window && (window as any).electron) {

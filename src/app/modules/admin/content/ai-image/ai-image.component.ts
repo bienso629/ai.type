@@ -15,6 +15,7 @@ import {
 import { DomSanitizer, Title } from '@angular/platform-browser';
 import { ChatGPTService } from 'app/_services/chatgpt';
 import { UserService } from 'app/core/user/user.service';
+import { LicenseStateService } from 'app/core/auth/license-state.service';
 import { User } from 'app/core/user/user.types';
 import { Subject, takeUntil } from 'rxjs';
 import { AppConfig } from 'app/core/config/app.config';
@@ -1345,6 +1346,7 @@ export class AIImageComponent
         private _forumService: ForumService,
         private _h: HelperService,
         private _wordpressService: WordpressService,
+        private _licenseStateService: LicenseStateService,
     ) {
         this.titleService.setTitle(`tạo hình | ai.type - công cụ tạo content`);
 
@@ -1368,14 +1370,19 @@ export class AIImageComponent
             .subscribe((user: User) => {
                 this.user = user;
 
-                if (this._userService.permissionDreamina(this.user)) {
-                    this.permissionDreamina = true;
-                }
+                this.permissionDreamina = this._userService.permissionDreamina(this.user);
 
                 this.getMyKeys();
 
                 this.fetch();
                 this.alldomains();
+            });
+
+        this._licenseStateService.licenseState$
+            .pipe(takeUntil(this._unsubscribeAll))
+            .subscribe(() => {
+                this.permissionDreamina = this._userService.permissionDreamina(this.user);
+                this.cd.markForCheck();
             });
 
         if ((window as any).electron) {

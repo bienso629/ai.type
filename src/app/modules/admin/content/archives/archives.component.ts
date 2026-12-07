@@ -17,6 +17,7 @@ import {
     SelectionType,
 } from '@swimlane/ngx-datatable';
 import { UserService } from 'app/core/user/user.service';
+import { LicenseStateService } from 'app/core/auth/license-state.service';
 import { User } from 'app/core/user/user.types';
 import { CrawlService } from 'app/_services/crawl';
 import { Clipboard } from '@angular/cdk/clipboard';
@@ -3362,6 +3363,7 @@ ${rawCombined.slice(0, 6000)}`;
         private _fuseMediaWatcherService: FuseMediaWatcherService,
         private _sanitizer: DomSanitizer,
         private _userSettingsService: UserSettingsService,
+        private _licenseStateService: LicenseStateService,
     ) {
         this.titleService.setTitle(`lưu trữ | ai.type - công cụ tạo content`);
 
@@ -3412,6 +3414,16 @@ ${rawCombined.slice(0, 6000)}`;
                 }
 
                 this.collection();
+            });
+
+        this._licenseStateService.licenseState$
+            .pipe(takeUntil(this._unsubscribeAll))
+            .subscribe(() => {
+                this.permissionText2Voice =
+                    this._userService.permissionText2Voice(this.user);
+                this.permissionScriptCommentLike =
+                    this._userService.permissionScriptCommentLike(this.user);
+                this.cd.markForCheck();
             });
 
         // Đồng bộ danh sách bài ghim (Sticky) & chế độ Lưu cục bộ từ profile.settings trên server sau khi đã có user

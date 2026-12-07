@@ -233,6 +233,7 @@ export class ThinLayoutComponent
     appUpdateState: AppUpdateState | null = null;
     isElectronEnv: boolean = false;
     activeInfo: any = {};
+    isPro: boolean = false;
     isLicenseLocked: boolean = false;
     private _recordingStateListener: any;
     private _visibilityListener: any;
@@ -273,11 +274,18 @@ export class ThinLayoutComponent
     }
 
     get enableUmodelverse(): boolean {
+        if (!this.isPro) {
+            return false;
+        }
         const settings = getSettings();
         return settings ? settings.enableUmodelverse === true : false;
     }
 
     set enableUmodelverse(value: boolean) {
+        if (!this.isPro && value) {
+            this.goToUpgradePro();
+            return;
+        }
         // [Refactor 2026-11-11] Cap nhat cache RAM roi luu len server (khong ghi local)
         const settings = { ...(getSettings() || {}), enableUmodelverse: value };
         updateUserSettingsCache(settings);
@@ -285,8 +293,15 @@ export class ThinLayoutComponent
     }
 
     toggleUmodelverse(): void {
+        if (!this.isPro) {
+            this.goToUpgradePro();
+            return;
+        }
         this.enableUmodelverse = !this.enableUmodelverse;
+    }
 
+    goToUpgradePro(): void {
+        this.router.navigate(['/settings'], { queryParams: { tab: 'active' } });
     }
 
     // -----------------------------------------------------------------------------------------------------
@@ -294,9 +309,6 @@ export class ThinLayoutComponent
     // -----------------------------------------------------------------------------------------------------
 
     startRecording() {
-        if (this.isLicenseLocked) {
-            return;
-        }
         window.dispatchEvent(new Event('start-recording'));
     }
 
@@ -322,9 +334,6 @@ export class ThinLayoutComponent
      * Mở hướng dẫn
      */
     help() {
-        if (this.isLicenseLocked) {
-            return;
-        }
         this.dialog.open(HelpComponent, {
             width: '600px',
             maxWidth: '95vw',
@@ -333,7 +342,8 @@ export class ThinLayoutComponent
     }
 
     openPopup() {
-        if (this.isLicenseLocked) {
+        if (!this.isPro) {
+            this.goToUpgradePro();
             return;
         }
         this.dialog.open(PopupComponent, {
@@ -377,7 +387,8 @@ export class ThinLayoutComponent
         if (activeInfo && activeInfo != 'null' && activeInfo != 'undefined') {
             this.activeInfo = AuthUtils._getActiveInfo(activeInfo);
         }
-        this.isLicenseLocked = this._licenseStateService.isLicenseLocked();
+        this.isPro = this._licenseStateService.isPro();
+        this.isLicenseLocked = !this.isPro;
     }
 
     ngAfterViewInit(): void {}
@@ -429,10 +440,11 @@ export class ThinLayoutComponent
                 this._changeDetectorRef.markForCheck();
             });
 
-        // Subscribe to license lock state
+        // Subscribe to license state (Free / Pro)
         this._licenseStateService.licenseState$
             .pipe(takeUntil(this._unsubscribeAll))
             .subscribe((state) => {
+                this.isPro = !!state.valid;
                 this.isLicenseLocked = !state.valid;
                 const activeInfo = this.multiAccountService.getItem('active_info');
                 if (activeInfo && activeInfo != 'null' && activeInfo != 'undefined') {

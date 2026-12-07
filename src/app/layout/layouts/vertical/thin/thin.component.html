@@ -15,13 +15,12 @@
         <!-- Logo -->
         <div
             class="flex items-center justify-center mt-2 cursor-pointer"
-            [routerLink]="isLicenseLocked ? ['/settings'] : ['/']"
-            [queryParams]="isLicenseLocked ? { tab: 'active' } : null"
+            [routerLink]="['/']"
         >
             <img
                 class="w-10"
                 src="assets/images/logo/favicon.svg"
-                [title]="isLicenseLocked ? 'Gia hạn bản quyền' : ('app.auto_back_to_homepage' | transloco)"
+                [title]="'app.auto_back_to_homepage' | transloco"
             />
         </div>
     </ng-container>
@@ -50,18 +49,18 @@
       <mat-icon class="icon-size-5" [svgIcon]="'feather:smile'"></mat-icon>
     </button> -->
 
-            @if (!isLicenseLocked) {
-                <button
-                    mat-icon-button
-                    (click)="help()"
-                    [title]="'app.auto_help' | transloco"
-                >
-                    <mat-icon
-                        class="icon-size-5"
-                        [svgIcon]="'feather:youtube'"
-                    ></mat-icon>
-                </button>
+            <button
+                mat-icon-button
+                (click)="help()"
+                [title]="'app.auto_help' | transloco"
+            >
+                <mat-icon
+                    class="icon-size-5"
+                    [svgIcon]="'feather:youtube'"
+                ></mat-icon>
+            </button>
 
+            @if (isPro) {
                 <app-ai-agent-floating-button></app-ai-agent-floating-button>
             }
 
@@ -75,7 +74,7 @@
 
         <!-- Components -->
         <div class="flex items-center pl-0 ml-auto space-x-1 sm:space-x-1">
-            @if (!isLicenseLocked) {
+            @if (isPro) {
                 <div
                     class="flex items-center px-3 hidden sm:flex"
                     [matTooltip]="
@@ -92,12 +91,26 @@
                         }}</span>
                     </mat-slide-toggle>
                 </div>
-
-                <!-- <languages></languages> -->
-                <notifications></notifications>
-                <chatgpt2s></chatgpt2s>
-                <shortcuts></shortcuts>
+            } @else {
+                <button
+                    type="button"
+                    mat-stroked-button
+                    color="primary"
+                    class="!h-8 !px-3 !min-w-0 !rounded-full mr-1 hidden sm:inline-flex items-center"
+                    (click)="goToUpgradePro()"
+                    matTooltip="Tài khoản đang ở gói Miễn phí. Thanh toán để mở khóa toàn bộ tính năng Pro."
+                >
+                    <mat-icon class="icon-size-4 mr-1" [svgIcon]="'feather:zap'"></mat-icon>
+                    <span class="text-xs font-semibold">Nâng cấp Pro</span>
+                </button>
             }
+
+            <!-- <languages></languages> -->
+            <notifications></notifications>
+            @if (isPro) {
+                <chatgpt2s></chatgpt2s>
+            }
+            <shortcuts></shortcuts>
             <!-- <fuse-fullscreen class="hidden md:block"></fuse-fullscreen> -->
             <!-- <messages></messages> -->
 
@@ -178,67 +191,61 @@
                     </button>
                 }
             }
-            @if (!isLicenseLocked) {
-                <span class="text-secondary opacity-60 hidden sm:inline">•</span>
-                <a
-                    [routerLink]="['/policy']"
-                    [title]="'app.auto_automatic_article_writing_soft' | transloco"
-                    class="underline cursor-pointer hover:text-primary"
-                    >Chính sách phần mềm</a
-                >
-            }
+            <span class="text-secondary opacity-60 hidden sm:inline">•</span>
+            <a
+                [routerLink]="['/policy']"
+                [title]="'app.auto_automatic_article_writing_soft' | transloco"
+                class="underline cursor-pointer hover:text-primary"
+                >Chính sách phần mềm</a
+            >
         </div>
     </div>
 
-    @if (!isLicenseLocked) {
-        <eco-fab-speed-dial
-            #myFab
-            [direction]="direction"
-            [animationMode]="animationMode"
-        >
-            <eco-fab-speed-dial-trigger [spin]="spin">
-                <button mat-fab [color]="'primary'" (click)="doAction('trigger')" class="!inline-flex !items-center !justify-center">
-                    <mat-icon class="spin360">edit</mat-icon>
-                </button>
-            </eco-fab-speed-dial-trigger>
+    <eco-fab-speed-dial
+        #myFab
+        [direction]="direction"
+        [animationMode]="animationMode"
+    >
+        <eco-fab-speed-dial-trigger [spin]="spin">
+            <button mat-fab [color]="'primary'" (click)="doAction('trigger')" class="!inline-flex !items-center !justify-center">
+                <mat-icon class="spin360">edit</mat-icon>
+            </button>
+        </eco-fab-speed-dial-trigger>
 
-            <eco-fab-speed-dial-actions>
-                <button
-                    mat-mini-fab
-                    [color]="isRecording ? 'warn' : 'primary'"
-                    class="!inline-flex !items-center !justify-center"
-                    (click)="startRecording()"
-                    [matTooltip]="'app.auto_system_recording' | transloco"
-                    matTooltipPosition="left"
-                >
-                    <mat-icon
-                        class="icon-size-4 m-auto"
-                        [class.animate-pulse]="isRecording"
-                        svgIcon="feather:mic"
-                    ></mat-icon>
-                </button>
+        <eco-fab-speed-dial-actions>
+            <button
+                mat-mini-fab
+                [color]="isRecording ? 'warn' : 'primary'"
+                class="!inline-flex !items-center !justify-center"
+                (click)="startRecording()"
+                [matTooltip]="'app.auto_system_recording' | transloco"
+                matTooltipPosition="left"
+            >
+                <mat-icon
+                    class="icon-size-4 m-auto"
+                    [class.animate-pulse]="isRecording"
+                    svgIcon="feather:mic"
+                ></mat-icon>
+            </button>
 
-                <!-- <button mat-mini-fab [color]="'primary'" [routerLink]="['/help']">
+            <!-- <button mat-mini-fab [color]="'primary'" [routerLink]="['/help']">
     <mat-icon class="icon-size-4 m-auto" svgIcon="feather:music"></mat-icon>
   </button> -->
 
-                <button
-                    mat-mini-fab
-                    [color]="'primary'"
-                    class="!inline-flex !items-center !justify-center"
-                    [routerLink]="['/ai-writer']"
-                >
-                    <mat-icon
-                        class="icon-size-4 m-auto"
-                        svgIcon="feather:edit-3"
-                    ></mat-icon>
-                </button>
-            </eco-fab-speed-dial-actions>
-        </eco-fab-speed-dial>
-    }
+            <button
+                mat-mini-fab
+                [color]="'primary'"
+                class="!inline-flex !items-center !justify-center"
+                [routerLink]="['/ai-writer']"
+            >
+                <mat-icon
+                    class="icon-size-4 m-auto"
+                    svgIcon="feather:edit-3"
+                ></mat-icon>
+            </button>
+        </eco-fab-speed-dial-actions>
+    </eco-fab-speed-dial>
 </div>
 
 <!-- Quick chat -->
-@if (!isLicenseLocked) {
-    <quick-chat #quickChat="quickChat"></quick-chat>
-}
+<quick-chat #quickChat="quickChat"></quick-chat>

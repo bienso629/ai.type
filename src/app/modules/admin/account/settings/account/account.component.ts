@@ -2,8 +2,10 @@ import { ChangeDetectionStrategy, ChangeDetectorRef, Component, OnInit, ViewEnca
 import { UntypedFormBuilder, UntypedFormGroup } from '@angular/forms';
 import { MatSlideToggleChange } from '@angular/material/slide-toggle';
 import { Title } from '@angular/platform-browser';
+import { Router } from '@angular/router';
 import { FuseConfigService } from '@fuse/services/config';
 import { AppConfig } from 'app/core/config/app.config';
+import { LicenseStateService } from 'app/core/auth/license-state.service';
 import { UserService } from 'app/core/user/user.service';
 import { User } from 'app/core/user/user.types';
 import { MultiAccountService } from 'app/_services/multi-account.service';
@@ -47,6 +49,7 @@ export class SettingsAccountComponent implements OnInit {
     uniqueID: String;
     fbCookiePath: String = "C:\\Users\\Wing386\\Documents\\ai.type\\cookie.json";
     isElectron: boolean = !!(window as any)?.electron;
+    isPro: boolean = false;
 
     private unsubscribeLog: () => void;
     private unsubscribeRes: () => void;
@@ -68,6 +71,17 @@ export class SettingsAccountComponent implements OnInit {
      * false = Cấu hình của AI (Gemini), true = Cấu hình AI nâng cao (Mì Tôm AI)
      */
     selectAiProvider(useMitom: boolean): void {
+        if (useMitom && !this.isPro) {
+            const ctrl = this.accountForm?.get('enableUmodelverse');
+            if (ctrl && ctrl.value) {
+                ctrl.setValue(false, { emitEvent: false });
+            }
+            this.toastr.warning(
+                'Cấu hình AI nâng cao (Mì Tôm AI) chỉ dành cho tài khoản Pro. Vui lòng thanh toán nâng cấp lên Pro.',
+            );
+            this.cd.markForCheck();
+            return;
+        }
         const ctrl = this.accountForm?.get('enableUmodelverse');
         if (!ctrl || ctrl.value === useMitom) {
             return;
@@ -75,6 +89,10 @@ export class SettingsAccountComponent implements OnInit {
         ctrl.setValue(useMitom);
         ctrl.markAsDirty();
         this.cd.markForCheck();
+    }
+
+    goToUpgrade(): void {
+        this._router.navigate(['/settings'], { queryParams: { tab: 'active' } });
     }
 
     toggleKeyVisibility(index: number): void {
@@ -101,6 +119,9 @@ export class SettingsAccountComponent implements OnInit {
                 ...currentSettings,
                 ...this.accountForm.value
             };
+            if (!this.isPro) {
+                settings.enableUmodelverse = false;
+            }
             delete settings.emailConfig_nodebbUrl;
             delete settings.emailConfig_nodebbToken;
             const editor = this.multiAccountService.getItem('editor');
@@ -285,9 +306,22 @@ export class SettingsAccountComponent implements OnInit {
         private _fuseConfirmationService: FuseConfirmationService,
         private multiAccountService: MultiAccountService,
         private cd: ChangeDetectorRef,
-        private _translocoService: TranslocoService
+        private _translocoService: TranslocoService,
+        private _licenseStateService: LicenseStateService,
+        private _router: Router,
     ) {
         this.titleService.setTitle(`cấu hình tài khoản | ai.type - công cụ tạo content`);
+        this.isPro = this._licenseStateService.isPro();
+
+        this._licenseStateService.licenseState$
+            .pipe(takeUntil(this._unsubscribeAll))
+            .subscribe((state) => {
+                this.isPro = state.valid;
+                if (!this.isPro && this.accountForm?.get('enableUmodelverse')?.value) {
+                    this.accountForm.get('enableUmodelverse')?.setValue(false, { emitEvent: false });
+                }
+                this.cd.markForCheck();
+            });
 
         // Subscribe to config changes
         this._fuseConfigService.config$
@@ -396,7 +430,7 @@ export class SettingsAccountComponent implements OnInit {
             umodelverseChatModel: [initialSettings.umodelverseChatModel || ''],
             umodelverseImageModel: [initialSettings.umodelverseImageModel || ''],
             umodelverseVideoModel: [initialSettings.umodelverseVideoModel || ''],
-            enableUmodelverse: [initialSettings.enableUmodelverse !== undefined ? initialSettings.enableUmodelverse : false],
+            enableUmodelverse: [this.isPro && initialSettings.enableUmodelverse === true],
             customCookies: [initialSettings.customCookies || ''],
             geminiTextModel: [initialSettings.geminiTextModel || ''],
             googleOAuthClientId: [initialSettings.googleOAuthClientId || ''],
@@ -500,7 +534,7 @@ export class SettingsAccountComponent implements OnInit {
             umodelverseChatModel: settings.umodelverseChatModel || '',
             umodelverseImageModel: settings.umodelverseImageModel || '',
             umodelverseVideoModel: settings.umodelverseVideoModel || '',
-            enableUmodelverse: settings.enableUmodelverse !== undefined ? settings.enableUmodelverse : false,
+            enableUmodelverse: this.isPro && settings.enableUmodelverse === true,
             customCookies: settings.customCookies || '',
             geminiTextModel: settings.geminiTextModel || '',
             googleOAuthClientId: settings.googleOAuthClientId || '',
@@ -584,6 +618,12 @@ export class SettingsAccountComponent implements OnInit {
     }
 
     addGeminiKey(): void {
+        if (!this.isPro) {
+            this.toastr.warning(
+                'Tài khoản Miễn phí chỉ sử dụng tối đa 1 Gemini API Key. Nâng cấp lên Pro để xoay vòng nhiều API Key.',
+            );
+            return;
+        }
         this.geminiKeys.unshift('');
         this.geminiKeysVisibility.unshift(false);
         this.updateSecretKey();
