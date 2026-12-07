@@ -2,13 +2,24 @@
     <!-- Header -->
     <div class="flex items-center justify-between gap-3 px-6 py-4 border-b shrink-0">
         <div class="flex items-center gap-3 min-w-0">
-            <mat-icon class="icon-size-5 text-primary shrink-0" [svgIcon]="'feather:radio'"></mat-icon>
+            <mat-icon
+                class="icon-size-5 text-primary shrink-0"
+                [svgIcon]="isSilentFashionMode ? 'feather:camera' : 'feather:radio'"
+            ></mat-icon>
             <div class="min-w-0">
                 <h2 class="text-2xl font-bold leading-tight m-0">
-                    {{ isDemo ? 'Tạo kịch bản Livestream (Demo)' : 'Tạo kịch bản Livestream sản phẩm Affiliate' }}
+                    @if (isSilentFashionMode) {
+                        {{ isDemo ? 'Tạo video Người mẫu Thời trang không thoại (Demo)' : 'Tạo video Người mẫu Thời trang không thoại' }}
+                    } @else {
+                        {{ isDemo ? 'Tạo kịch bản Livestream (Demo)' : 'Tạo kịch bản Livestream sản phẩm Affiliate' }}
+                    }
                 </h2>
                 <div class="text-lg text-secondary leading-snug mt-0.5">
-                    Mô tả công việc và thời lượng phát để tạo kịch bản chi tiết, sau đó kiểm thử trực tiếp trên Livestream Studio
+                    @if (isSilentFashionMode) {
+                        Dựng thước phim người mẫu thời trang đi lại tự nhiên, hoàn toàn không có lời thoại
+                    } @else {
+                        Mô tả công việc và thời lượng phát để tạo kịch bản chi tiết, sau đó kiểm thử trực tiếp trên Livestream Studio
+                    }
                 </div>
             </div>
         </div>
@@ -561,23 +572,84 @@
         </div>
         }
 
-        <!-- Phần 1: Mô tả công việc & Thời lượng livestream -->
+        <!-- Phần 1: Chế độ video, Mô tả công việc & Thời lượng -->
         <div class="space-y-4">
-            @if (hasLoadedDraft) {
-                <div class="flex justify-end">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+                <span class="text-lg font-semibold">Chế độ dựng video</span>
+                @if (hasLoadedDraft) {
                     <span class="text-lg px-2.5 py-0.5 rounded bg-blue-50 text-blue-700 dark:bg-blue-950/50 dark:text-blue-300 font-medium">
                         Đã nạp bản nháp gần nhất
                     </span>
-                </div>
-            }
+                }
+            </div>
 
-            <!-- Mô tả công việc livestream -->
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 video-mode-selector">
+                <button
+                    type="button"
+                    class="video-mode-card w-full flex items-center gap-3 p-3 rounded-lg text-left transition-all cursor-pointer"
+                    [class.is-active]="!isSilentFashionMode"
+                    (click)="setVideoMode('livestream')"
+                    [disabled]="isGeneratingScript || isGeneratingBackdrop || isPreparingPreview"
+                >
+                    <div class="video-mode-icon shrink-0 w-10 h-10 rounded-lg flex items-center justify-center">
+                        <mat-icon class="icon-size-5" [svgIcon]="'feather:radio'"></mat-icon>
+                    </div>
+                    <div class="min-w-0 flex-1">
+                        <div class="flex items-center justify-between gap-2">
+                            <span class="text-lg font-semibold leading-snug truncate">Livestream có thoại</span>
+                            @if (!isSilentFashionMode) {
+                                <mat-icon class="icon-size-4 text-primary shrink-0" [svgIcon]="'feather:check-circle'"></mat-icon>
+                            }
+                        </div>
+                        <div
+                            class="text-base text-secondary leading-snug mt-0.5 truncate"
+                            title="Dẫn live bán hàng, lời thoại tiếng Việt & khớp miệng"
+                        >
+                            Dẫn live bán hàng, lời thoại tiếng Việt &amp; khớp miệng
+                        </div>
+                    </div>
+                </button>
+
+                <button
+                    type="button"
+                    class="video-mode-card w-full flex items-center gap-3 p-3 rounded-lg text-left transition-all cursor-pointer"
+                    [class.is-active]="isSilentFashionMode"
+                    (click)="setVideoMode('fashion_model')"
+                    [disabled]="isGeneratingScript || isGeneratingBackdrop || isPreparingPreview"
+                >
+                    <div class="video-mode-icon shrink-0 w-10 h-10 rounded-lg flex items-center justify-center">
+                        <mat-icon class="icon-size-5" [svgIcon]="'feather:camera'"></mat-icon>
+                    </div>
+                    <div class="min-w-0 flex-1">
+                        <div class="flex items-center justify-between gap-2">
+                            <span class="text-lg font-semibold leading-snug truncate">Người mẫu thời trang (Không thoại)</span>
+                            @if (isSilentFashionMode) {
+                                <mat-icon class="icon-size-4 text-primary shrink-0" [svgIcon]="'feather:check-circle'"></mat-icon>
+                            }
+                        </div>
+                        <div
+                            class="text-base text-secondary leading-snug mt-0.5 truncate"
+                            title="Đi lại tự nhiên, xoay dáng lookbook · Không thoại, không bán hàng"
+                        >
+                            Đi lại tự nhiên, xoay dáng lookbook · Không thoại, không bán hàng
+                        </div>
+                    </div>
+                </button>
+            </div>
+
+            <!-- Mô tả công việc livestream / ý tưởng lookbook -->
             <div>
                 <mat-form-field
                     class="w-full custom-textarea fuse-mat-dense fuse-mat-emphasized-affix"
                     [subscriptSizing]="'dynamic'"
                 >
-                    <mat-label>Mô tả công việc livestream cho sản phẩm này</mat-label>
+                    <mat-label>
+                        {{
+                            isSilentFashionMode
+                                ? 'Ý tưởng quay người mẫu thời trang (không thoại)'
+                                : 'Mô tả công việc livestream cho sản phẩm này'
+                        }}
+                    </mat-label>
                     <textarea
                         matInput
                         rows="6"
@@ -587,18 +659,22 @@
                         class="brief-textarea max-h-80 px-2"
                         [(ngModel)]="brief"
                         [disabled]="isGeneratingScript || isPreparingPreview"
-                        placeholder="Ví dụ: Tập trung review công dụng thực tế, nhấn mạnh giá deal giảm sâu trong khung giờ live, hướng dẫn khách bấm vào giỏ hàng góc trái và giải đáp về freeship, bảo hành..."
+                        [placeholder]="
+                            isSilentFashionMode
+                                ? 'Ví dụ: Người mẫu đi lại tự nhiên trong studio tối giản ánh nắng nhẹ, xoay góc nghiêng 3/4 khoe trọn phom dáng và độ rũ vải, thần thái thư thái hoàn toàn không có lời thoại...'
+                                : 'Ví dụ: Tập trung review công dụng thực tế, nhấn mạnh giá deal giảm sâu trong khung giờ live, hướng dẫn khách bấm vào giỏ hàng góc trái và giải đáp về freeship, bảo hành...'
+                        "
                     ></textarea>
                 </mat-form-field>
 
                 <!-- Các nút gợi ý nhanh gọn trên 1 hàng -->
                 <div class="flex flex-wrap items-center gap-2 mt-2.5">
-                    @for (preset of briefPresets; track preset.label) {
+                    @for (preset of activeBriefPresets; track preset.label) {
                         <button
                             type="button"
                             mat-button
                             [color]="'primary'"
-                            class="!px-2.5 !min-w-0"
+                            class="!px-2.5 !min-w-0 whitespace-nowrap"
                             (click)="applyBriefPreset(preset.text)"
                             [disabled]="isGeneratingScript || isPreparingPreview"
                         >
@@ -608,11 +684,13 @@
                 </div>
             </div>
 
-            <!-- Thời lượng livestream kiểu thanh trượt (Slider) căn mốc tỷ lệ chính xác -->
+            <!-- Thời lượng video kiểu thanh trượt (Slider) căn mốc tỷ lệ chính xác -->
             <div class="pt-3 pb-2">
                 <div class="flex flex-wrap items-center justify-between gap-2 mb-1">
                     <div class="flex items-center gap-2 text-lg">
-                        <span class="font-semibold">Thời lượng livestream:</span>
+                        <span class="font-semibold">
+                            {{ isSilentFashionMode ? 'Thời lượng video lookbook:' : 'Thời lượng livestream:' }}
+                        </span>
                         <span class="px-2.5 py-0.5 rounded bg-primary-50 text-primary dark:bg-primary-900/40 font-semibold">
                             {{ durationMinutes }} phút
                         </span>
@@ -662,13 +740,15 @@
                 </div>
             </div>
 
-            <!-- Tùy chọn phong cách, giọng đọc, khung hình -->
+            <!-- Tùy chọn phong cách, giọng đọc / người mẫu, khung hình -->
             <div class="grid grid-cols-1 md:grid-cols-3 gap-4 pt-5 border-t">
                 <mat-form-field
                     class="w-full fuse-mat-dense fuse-mat-emphasized-affix"
                     [subscriptSizing]="'dynamic'"
                 >
-                    <mat-label>Phong cách dẫn live</mat-label>
+                    <mat-label>
+                        {{ isSilentFashionMode ? 'Phong cách thời trang / thẩm mỹ' : 'Phong cách dẫn live' }}
+                    </mat-label>
                     <mat-icon class="icon-size-4" matPrefix [svgIcon]="'feather:coffee'"></mat-icon>
                     <mat-select [(ngModel)]="style" [disabled]="isGeneratingScript || isPreparingPreview">
                         @if (style && !hasStyleOption(style)) {
@@ -681,46 +761,71 @@
                     </mat-select>
                 </mat-form-field>
 
-                <mat-form-field
-                    class="w-full fuse-mat-dense fuse-mat-emphasized-affix"
-                    [subscriptSizing]="'dynamic'"
-                >
-                    <mat-label>Giọng đọc kiểm thử</mat-label>
-                    <mat-icon class="icon-size-4" matPrefix [svgIcon]="'feather:mic'"></mat-icon>
-                    <mat-select
-                        [ngModel]="voice"
-                        (ngModelChange)="onVoiceChange($event)"
-                        [disabled]="!useTts || isGeneratingScript || isPreparingPreview"
+                @if (isSilentFashionMode) {
+                    <mat-form-field
+                        class="w-full fuse-mat-dense fuse-mat-emphasized-affix"
+                        [subscriptSizing]="'dynamic'"
                     >
-                        @for (v of voiceOptions; track v.value) {
-                            <mat-option [value]="v.value" [disabled]="v.value !== 'none' && !isElectronEnv">
-                                {{ v.label }}
-                            </mat-option>
-                        }
-                    </mat-select>
-                </mat-form-field>
+                        <mat-label>Người mẫu mặc định (không thoại)</mat-label>
+                        <mat-icon class="icon-size-4" matPrefix [svgIcon]="'feather:user'"></mat-icon>
+                        <mat-select
+                            [ngModel]="voice"
+                            (ngModelChange)="onVoiceChange($event)"
+                            [disabled]="isGeneratingScript || isPreparingPreview"
+                        >
+                            @for (m of modelGenderOptions; track m.value) {
+                                <mat-option [value]="m.value">{{ m.label }}</mat-option>
+                            }
+                        </mat-select>
+                    </mat-form-field>
+                } @else {
+                    <mat-form-field
+                        class="w-full fuse-mat-dense fuse-mat-emphasized-affix"
+                        [subscriptSizing]="'dynamic'"
+                    >
+                        <mat-label>Giọng đọc kiểm thử</mat-label>
+                        <mat-icon class="icon-size-4" matPrefix [svgIcon]="'feather:mic'"></mat-icon>
+                        <mat-select
+                            [ngModel]="voice"
+                            (ngModelChange)="onVoiceChange($event)"
+                            [disabled]="!useTts || isGeneratingScript || isPreparingPreview"
+                        >
+                            @for (v of voiceOptions; track v.value) {
+                                <mat-option [value]="v.value" [disabled]="v.value !== 'none' && !isElectronEnv">
+                                    {{ v.label }}
+                                </mat-option>
+                            }
+                        </mat-select>
+                    </mat-form-field>
+                }
 
                 <mat-form-field
                     class="w-full fuse-mat-dense fuse-mat-emphasized-affix"
                     [subscriptSizing]="'dynamic'"
                 >
-                    <mat-label>Khung hình kiểm thử</mat-label>
+                    <mat-label>{{ isSilentFashionMode ? 'Khung hình video' : 'Khung hình kiểm thử' }}</mat-label>
                     <mat-icon class="icon-size-4" matPrefix [svgIcon]="'feather:monitor'"></mat-icon>
                     <mat-select [(ngModel)]="aspectRatio" [disabled]="isGeneratingScript || isPreparingPreview">
-                        @for (a of aspectOptions; track a.value) {
+                        @for (a of activeAspectOptions; track a.value) {
                             <mat-option [value]="a.value">{{ a.label }}</mat-option>
                         }
                     </mat-select>
                 </mat-form-field>
             </div>
 
-            <!-- Custom Prompt cho Ảnh khung nền Livestream (hiệu ứng chữ, logo, thông tin & khuyến mãi) -->
+            <!-- Custom Prompt cho Ảnh khung nền -->
             <div class="pt-3 border-t">
                 <mat-form-field
                     class="w-full custom-textarea fuse-mat-dense fuse-mat-emphasized-affix"
                     [subscriptSizing]="'dynamic'"
                 >
-                    <mat-label>Custom Prompt cho ảnh khung nền livestream (hiệu ứng chữ, logo, thông tin &amp; khuyến mãi)</mat-label>
+                    <mat-label>
+                        {{
+                            isSilentFashionMode
+                                ? 'Custom Prompt bối cảnh & ánh sáng người mẫu lookbook (tùy chọn)'
+                                : 'Custom Prompt cho ảnh khung nền livestream (hiệu ứng chữ, logo, thông tin & khuyến mãi)'
+                        }}
+                    </mat-label>
                     <textarea
                         matInput
                         rows="3"
@@ -730,18 +835,22 @@
                         class="backdrop-prompt-textarea max-h-56 px-2"
                         [(ngModel)]="backdropCustomPrompt"
                         [disabled]="isGeneratingScript || isGeneratingBackdrop || isPreparingPreview"
-                        placeholder='Ví dụ: Gắn logo đính kèm góc trên trái kèm chữ 3D nổi bật "TẠP HÓA AI 1986", banner đỏ-vàng "DEAL SỐC 88.900Đ - GIẢM 44%", tem "FREESHIP XTRA · BẤM GIỎ HÀNG GÓC TRÁI"... (để trống nếu muốn nền sạch không chữ)'
+                        [placeholder]="
+                            isSilentFashionMode
+                                ? 'Ví dụ: Không gian studio thời trang tối giản ánh nắng nhẹ, nền sàn rộng cho người mẫu đi lại tự nhiên, tuyệt đối không bàn livestream hay chữ quảng cáo... (để trống nếu muốn nền lookbook sạch tự động)'
+                                : 'Ví dụ: Gắn logo đính kèm góc trên trái kèm chữ 3D nổi bật &quot;TẠP HÓA AI 1986&quot;, banner đỏ-vàng &quot;DEAL SỐC 88.900Đ - GIẢM 44%&quot;, tem &quot;FREESHIP XTRA · BẤM GIỎ HÀNG GÓC TRÁI&quot;... (để trống nếu muốn nền sạch không chữ)'
+                        "
                     ></textarea>
                 </mat-form-field>
 
                 <div class="flex flex-wrap items-center justify-between gap-2 mt-2">
                     <div class="flex flex-wrap items-center gap-2">
-                        @for (preset of backdropPromptPresets; track preset.label) {
+                        @for (preset of activeBackdropPromptPresets; track preset.label) {
                             <button
                                 type="button"
                                 mat-button
                                 [color]="'primary'"
-                                class="!px-2.5 !min-w-0"
+                                class="!px-2.5 !min-w-0 whitespace-nowrap"
                                 (click)="applyBackdropPromptPreset(preset.text)"
                                 [disabled]="isGeneratingScript || isGeneratingBackdrop || isPreparingPreview"
                             >
@@ -804,8 +913,8 @@
             }
 
             <!-- Nút đính kèm ảnh tham chiếu & tạo kịch bản + ảnh khung nền -->
-            <div class="flex flex-wrap items-center justify-between gap-3 pt-3 border-t">
-                <div class="flex flex-wrap items-center gap-3">
+            <div class="flex flex-wrap md:flex-nowrap items-center justify-between gap-3 pt-3 border-t">
+                <div class="flex items-center gap-2.5 min-w-0 flex-1">
                     <input
                         #refFileInput
                         type="file"
@@ -817,10 +926,14 @@
                     <button
                         type="button"
                         mat-icon-button
-                        class="btn-attach-ref relative"
+                        class="btn-attach-ref relative shrink-0"
                         (click)="refFileInput.click()"
                         [disabled]="isGeneratingScript || isGeneratingBackdrop || isPreparingPreview || referenceImages.length >= 5"
-                        matTooltip="Đính kèm ảnh tham chiếu (diễn viên, logo thương hiệu, bối cảnh phòng live hoặc góc chụp sản phẩm)"
+                        [matTooltip]="
+                            isSilentFashionMode
+                                ? 'Đính kèm ảnh tham chiếu (người mẫu, logo thương hiệu, bối cảnh chụp lookbook hoặc góc chụp trang phục)'
+                                : 'Đính kèm ảnh tham chiếu (diễn viên, logo thương hiệu, bối cảnh phòng live hoặc góc chụp sản phẩm)'
+                        "
                         aria-label="Đính kèm ảnh tham chiếu"
                     >
                         <mat-icon class="icon-size-5 text-primary" [svgIcon]="'feather:paperclip'"></mat-icon>
@@ -828,39 +941,60 @@
                             <span class="attach-count-badge">{{ referenceImages.length }}</span>
                         }
                     </button>
-                    <span class="text-lg text-secondary">
+                    <span
+                        class="text-base text-secondary truncate"
+                        [title]="
+                            isDemo && productImages.length === 0
+                                ? 'Đính kèm ảnh tham chiếu dựng ' + (isSilentFashionMode ? 'ảnh người mẫu lookbook ' : 'khung nền ') + aspectRatio + '.'
+                                : 'Ảnh sản phẩm gốc luôn được tự động kết hợp để dựng ' + (isSilentFashionMode ? 'ảnh người mẫu lookbook ' : 'khung nền ') + aspectRatio + '.'
+                        "
+                    >
                         @if (isDemo && productImages.length === 0) {
-                            Đính kèm ảnh tham chiếu dựng khung nền {{ aspectRatio }}.
+                            Đính kèm ảnh tham chiếu dựng {{ isSilentFashionMode ? 'ảnh mẫu' : 'khung nền' }} {{ aspectRatio }}.
                         } @else {
-                            Ảnh sản phẩm gốc luôn được tự động kết hợp để dựng khung nền {{ aspectRatio }}.
+                            Tự động kết hợp ảnh sản phẩm dựng {{ isSilentFashionMode ? 'ảnh mẫu' : 'khung nền' }} {{ aspectRatio }}.
                         }
                     </span>
                 </div>
-                <div class="flex flex-wrap items-center gap-3">
-                    <mat-slide-toggle
-                        class="tts-switch fuse-mat-dense"
-                        [color]="'primary'"
-                        [checked]="useTts"
-                        (change)="onUseTtsChange($event.checked)"
-                        [disabled]="!isElectronEnv || isGeneratingScript || isGeneratingBackdrop || isPreparingPreview"
-                        matTooltip="Bật để dùng TTS chuyển đổi lời thoại thành giọng đọc khi kiểm thử; tắt để chỉ chạy phụ đề hoặc giữ nguyên âm thanh video đã import"
-                    >
-                        <span class="text-lg font-medium select-none">Giọng đọc TTS</span>
-                    </mat-slide-toggle>
+                <div class="flex items-center gap-2.5 shrink-0">
+                    @if (isSilentFashionMode) {
+                        <span
+                            class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md bg-teal-50 dark:bg-teal-950/50 border border-teal-200 dark:border-teal-800 text-teal-800 dark:text-teal-200 text-base font-medium whitespace-nowrap shrink-0"
+                            matTooltip="Chế độ người mẫu thời trang tự động tắt lời thoại, tắt TTS và tắt khẩu hình nói"
+                        >
+                            <mat-icon class="icon-size-4 shrink-0" [svgIcon]="'feather:volume-x'"></mat-icon>
+                            <span>Không thoại</span>
+                        </span>
+                    } @else {
+                        <mat-slide-toggle
+                            class="tts-switch fuse-mat-dense shrink-0"
+                            [color]="'primary'"
+                            [checked]="useTts"
+                            (change)="onUseTtsChange($event.checked)"
+                            [disabled]="!isElectronEnv || isGeneratingScript || isGeneratingBackdrop || isPreparingPreview"
+                            matTooltip="Bật để dùng TTS chuyển đổi lời thoại thành giọng đọc khi kiểm thử; tắt để chỉ chạy phụ đề hoặc giữ nguyên âm thanh video đã import"
+                        >
+                            <span class="text-lg font-medium select-none whitespace-nowrap">Giọng đọc TTS</span>
+                        </mat-slide-toggle>
+                    }
 
                     <mat-form-field
-                        class="w-40 subtitle-limit-select fuse-mat-dense fuse-mat-emphasized-affix"
+                        class="w-36 subtitle-limit-select fuse-mat-dense fuse-mat-emphasized-affix shrink-0"
                         [subscriptSizing]="'dynamic'"
-                        matTooltip="Giới hạn thời gian tối đa của mỗi câu thoại"
+                        [matTooltip]="
+                            isSilentFashionMode
+                                ? 'Thời lượng tối đa cho mỗi nhịp chuyển động của người mẫu'
+                                : 'Giới hạn thời gian tối đa của mỗi câu thoại'
+                        "
                     >
                         <mat-icon class="icon-size-4" matPrefix [svgIcon]="'feather:clock'"></mat-icon>
                         <mat-select
                             [(ngModel)]="maxSubtitleSeconds"
                             [disabled]="isGeneratingScript || isGeneratingBackdrop || isPreparingPreview"
-                            aria-label="Giới hạn thời gian mỗi câu thoại"
+                            [attr.aria-label]="isSilentFashionMode ? 'Thời lượng mỗi nhịp chuyển động' : 'Giới hạn thời gian mỗi câu thoại'"
                         >
                             @for (sec of subtitleDurationOptions; track sec) {
-                                <mat-option [value]="sec">{{ sec }}s / câu</mat-option>
+                                <mat-option [value]="sec">{{ sec }}s / {{ isSilentFashionMode ? 'nhịp' : 'câu' }}</mat-option>
                             }
                         </mat-select>
                     </mat-form-field>
@@ -869,6 +1003,7 @@
                         type="button"
                         mat-flat-button
                         [color]="'primary'"
+                        class="shrink-0 whitespace-nowrap"
                         (click)="generateScript()"
                         [disabled]="isGeneratingScript || isGeneratingBackdrop || isPreparingPreview || isAnySceneVideoGenerating"
                     >
@@ -883,7 +1018,9 @@
                                     ? (generationPhaseText || 'Đang tạo kịch bản bằng AI...')
                                     : scenes.length > 0
                                       ? 'Tạo lại kịch bản'
-                                      : 'Tạo kịch bản Livestream'
+                                      : isSilentFashionMode
+                                        ? 'Tạo kịch bản Lookbook'
+                                        : 'Tạo kịch bản Livestream'
                             }}
                         </span>
                     </button>
@@ -899,7 +1036,7 @@
                         <span class="text-xl font-semibold">Kịch bản phân cảnh chi tiết</span>
                         @if (scenes.length > 0) {
                             <span class="px-2.5 py-0.5 text-lg font-semibold rounded bg-emerald-50 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300">
-                                {{ scenes.length }} phân cảnh · {{ totalScriptLines }} câu thoại · {{ formatMMSS(totalScriptSeconds) }}
+                                {{ scenes.length }} phân cảnh · {{ totalScriptLines }} {{ isSilentFashionMode ? 'nhịp quay' : 'câu thoại' }} · {{ formatMMSS(totalScriptSeconds) }}
                             </span>
                         }
                         @if (importedVideoCount > 0) {
@@ -962,7 +1099,7 @@
                                                 Video {{ importedSubtitleVideoCount }}/{{ totalScriptLines }} câu
                                             }
                                         } @else {
-                                            Ảnh khung nền Livestream
+                                            {{ isSilentFashionMode ? 'Ảnh người mẫu Lookbook' : 'Ảnh khung nền Livestream' }}
                                         }
                                     </span>
                                 </div>
@@ -999,7 +1136,11 @@
                                 >
                                     <mat-icon class="icon-size-7 text-primary animate-spin" [svgIcon]="'feather:refresh-cw'"></mat-icon>
                                     <div class="text-lg text-secondary leading-relaxed">
-                                        Đang dựng ảnh khung nền chuẩn tỉ lệ {{ aspectRatio }} (diễn viên + sản phẩm)...
+                                        {{
+                                            isSilentFashionMode
+                                                ? 'Đang dựng ảnh người mẫu lookbook chuẩn tỉ lệ ' + aspectRatio + '...'
+                                                : 'Đang dựng ảnh khung nền chuẩn tỉ lệ ' + aspectRatio + ' (diễn viên + sản phẩm)...'
+                                        }}
                                     </div>
                                     <mat-progress-bar mode="indeterminate" class="w-full"></mat-progress-bar>
                                 </div>
@@ -1213,12 +1354,12 @@
                     <!-- Cột phải: Tiêu đề, chiến lược & Danh sách các phân cảnh kịch bản -->
                     @if (scenes.length > 0) {
                         <div class="flex-1 min-w-0 w-full space-y-4">
-                            <!-- Tiêu đề phiên live -->
+                            <!-- Tiêu đề phiên live / video lookbook -->
                             <mat-form-field
                                 class="w-full fuse-mat-dense fuse-mat-emphasized-affix"
                                 [subscriptSizing]="'dynamic'"
                             >
-                                <mat-label>Tiêu đề phiên livestream</mat-label>
+                                <mat-label>{{ isSilentFashionMode ? 'Tiêu đề video Lookbook thời trang' : 'Tiêu đề phiên livestream' }}</mat-label>
                                 <input
                                     matInput
                                     type="text"
@@ -1229,7 +1370,7 @@
 
                             @if (hookSummary) {
                                 <div class="px-4 py-3 rounded-lg bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 text-lg text-amber-900 dark:text-amber-200">
-                                    <strong>Chiến lược dẫn dắt:</strong> {{ hookSummary }}
+                                    <strong>{{ isSilentFashionMode ? 'Định hướng thị giác:' : 'Chiến lược dẫn dắt:' }}</strong> {{ hookSummary }}
                                 </div>
                             }
 
@@ -1319,17 +1460,27 @@
                                                 class="w-full fuse-mat-dense fuse-mat-emphasized-affix"
                                                 [subscriptSizing]="'dynamic'"
                                             >
-                                                <mat-label>Hành động / Góc quay người dẫn live</mat-label>
+                                                <mat-label>
+                                                    {{
+                                                        isSilentFashionMode
+                                                            ? 'Bối cảnh, ánh sáng & chuyển động máy quay'
+                                                            : 'Hành động / Góc quay người dẫn live'
+                                                    }}
+                                                </mat-label>
                                                 <input
                                                     matInput
                                                     type="text"
                                                     [(ngModel)]="scene.actionCue"
                                                     [disabled]="isPreparingPreview"
-                                                    placeholder="Ghi chú thao tác/góc quay cho người dẫn live..."
+                                                    [placeholder]="
+                                                        isSilentFashionMode
+                                                            ? 'Ví dụ: Góc quay toàn thân, máy quay trượt chậm theo bước đi tự nhiên, ánh sáng mềm...'
+                                                            : 'Ghi chú thao tác/góc quay cho người dẫn live...'
+                                                    "
                                                 />
                                             </mat-form-field>
 
-                                            <!-- Các câu thoại -->
+                                            <!-- Các câu thoại / nhịp chuyển động -->
                                             <div class="space-y-3">
                                                 @for (sub of scene.subtitles; track sub.id; let li = $index) {
                                                     <div class="flex items-start gap-3">
@@ -1341,7 +1492,13 @@
                                                                 class="w-full custom-textarea fuse-mat-dense fuse-mat-emphasized-affix"
                                                                 [subscriptSizing]="'dynamic'"
                                                             >
-                                                                <mat-label>Lời thoại câu {{ li + 1 }}</mat-label>
+                                                                <mat-label>
+                                                                    {{
+                                                                        isSilentFashionMode
+                                                                            ? 'Chuyển động / Tư thế nhịp ' + (li + 1)
+                                                                            : 'Lời thoại câu ' + (li + 1)
+                                                                    }}
+                                                                </mat-label>
                                                                 <textarea
                                                                     matInput
                                                                     rows="3"
@@ -1352,7 +1509,11 @@
                                                                     [(ngModel)]="sub.text"
                                                                     (ngModelChange)="onSubtitleTextChanged(scene, sub)"
                                                                     [disabled]="isPreparingPreview"
-                                                                    placeholder="Nhập lời thoại phân cảnh..."
+                                                                    [placeholder]="
+                                                                        isSilentFashionMode
+                                                                            ? 'Mô tả dáng đi, góc xoay, cử chỉ tự nhiên của người mẫu (không thoại)...'
+                                                                            : 'Nhập lời thoại phân cảnh...'
+                                                                    "
                                                                 ></textarea>
                                                             </mat-form-field>
                                                             @if (getEffectiveHeldProductForSubtitle(scene, sub, si, li); as heldProd) {
@@ -1385,7 +1546,7 @@
                                                                         </div>
                                                                         <div class="min-w-0 flex-1 leading-snug">
                                                                             <div class="text-base font-medium truncate group-hover:text-primary transition-colors">
-                                                                                Cầm sản phẩm:
+                                                                                {{ isSilentFashionMode ? 'Trang phục / SP:' : 'Cầm sản phẩm:' }}
                                                                                 <span class="text-primary font-semibold">
                                                                                     Ảnh #{{ heldProd.index }}@if (heldProd.total > 1) {/{{ heldProd.total }}}
                                                                                 </span>
@@ -1480,7 +1641,7 @@
                                                                     class="mt-6"
                                                                     (click)="removeSubtitleLine(scene, li)"
                                                                     [disabled]="isPreparingPreview || scene.subtitles.length <= 1"
-                                                                    matTooltip="Bỏ câu thoại"
+                                                                    [matTooltip]="isSilentFashionMode ? 'Bỏ nhịp chuyển động' : 'Bỏ câu thoại'"
                                                                 >
                                                                     <mat-icon class="icon-size-4 text-secondary" [svgIcon]="'feather:minus'"></mat-icon>
                                                                 </button>
@@ -1582,7 +1743,7 @@
                                                                 getSceneDurationSec(scene) >= maxSceneDurationSec
                                                             "
                                                         >
-                                                            + Thêm câu thoại
+                                                            {{ isSilentFashionMode ? '+ Thêm nhịp chuyển động' : '+ Thêm câu thoại' }}
                                                         </button>
                                                         @if (isMitomAiEnabled) {
                                                             <button
@@ -1598,13 +1759,21 @@
                                                                     !scene.subtitles?.length
                                                                 "
                                                                 [matTooltip]="
-                                                                    'Dùng Mì Tôm AI (' +
-                                                                    mitomVideoModelLabel +
-                                                                    ') dựng video nhân vật đọc toàn bộ ' +
-                                                                    scene.subtitles.length +
-                                                                    ' lời thoại chuyển động khớp miệng (' +
-                                                                    getSceneDurationSec(scene) +
-                                                                    's)'
+                                                                    isSilentFashionMode
+                                                                        ? 'Dùng Mì Tôm AI (' +
+                                                                          mitomVideoModelLabel +
+                                                                          ') dựng video người mẫu thời trang đi lại tự nhiên KHÔNG THOẠI (' +
+                                                                          scene.subtitles.length +
+                                                                          ' nhịp chuyển động · ' +
+                                                                          getSceneDurationSec(scene) +
+                                                                          's)'
+                                                                        : 'Dùng Mì Tôm AI (' +
+                                                                          mitomVideoModelLabel +
+                                                                          ') dựng video nhân vật đọc toàn bộ ' +
+                                                                          scene.subtitles.length +
+                                                                          ' lời thoại chuyển động khớp miệng (' +
+                                                                          getSceneDurationSec(scene) +
+                                                                          's)'
                                                                 "
                                                             >
                                                                 <mat-icon
@@ -1661,9 +1830,17 @@
     <div class="flex flex-wrap items-center justify-between gap-3 px-6 py-4 border-t shrink-0 bg-gray-50/70 dark:bg-gray-900/50">
         <div class="text-lg text-secondary">
             @if (scenes.length > 0) {
-                Sẵn sàng mở <strong>Livestream Studio</strong> ở chế độ <strong>Kiểm thử</strong> trước khi phát thật.
+                @if (isSilentFashionMode) {
+                    Sẵn sàng mở <strong>trình xem trước Lookbook</strong> ở chế độ <strong>không thoại</strong>.
+                } @else {
+                    Sẵn sàng mở <strong>Livestream Studio</strong> ở chế độ <strong>Kiểm thử</strong> trước khi phát thật.
+                }
             } @else {
-                Nhập mô tả công việc và thời lượng, sau đó bấm <strong>Kiểm thử</strong> để xem trước.
+                @if (isSilentFashionMode) {
+                    Nhập ý tưởng quay người mẫu và thời lượng, sau đó bấm <strong>Kiểm thử</strong> để xem trước.
+                } @else {
+                    Nhập mô tả công việc và thời lượng, sau đó bấm <strong>Kiểm thử</strong> để xem trước.
+                }
             }
         </div>
         <div class="flex items-center gap-3">
@@ -1703,10 +1880,10 @@
                 <div class="flex items-center justify-between gap-3 px-5 py-3.5 border-b border-gray-200 dark:border-gray-800 shrink-0">
                     <div class="min-w-0">
                         <div class="text-xl font-semibold truncate">
-                            Chọn ảnh sản phẩm nhân vật cầm lên
+                            {{ isSilentFashionMode ? 'Chọn ảnh trang phục / sản phẩm nổi bật' : 'Chọn ảnh sản phẩm nhân vật cầm lên' }}
                         </div>
                         <div class="text-base text-secondary truncate">
-                            Cảnh {{ picker.sceneIndex + 1 }} · Câu {{ picker.subIndex + 1 }} — dùng trực tiếp tên file ảnh khi sao chép Prompt / dựng video
+                            Cảnh {{ picker.sceneIndex + 1 }} · {{ isSilentFashionMode ? 'Nhịp' : 'Câu' }} {{ picker.subIndex + 1 }} — dùng trực tiếp tên file ảnh khi sao chép Prompt / dựng video
                         </div>
                     </div>
                     <button
