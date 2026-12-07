@@ -7,8 +7,28 @@ import { ShopeeOfferItem } from 'app/_services/shopee-offers.service';
 export type AffiliateLivestreamStyle = string;
 export type AffiliateLivestreamVoice = 'vi-VN-HoaiMyNeural' | 'vi-VN-NamMinhNeural' | 'none';
 export type AffiliateLivestreamAspect = '9:16' | '16:9';
-export type AffiliateReferenceRole = 'actor' | 'logo' | 'background' | 'product';
+export type AffiliateReferenceRole = 'actor' | 'style' | 'logo' | 'background' | 'product';
 export type AffiliateVideoMode = 'livestream' | 'fashion_model';
+export type AffiliateVisualStyle =
+    | 'realistic'
+    | 'animation_2d'
+    | 'animation_3d'
+    | 'anime'
+    | 'chibi'
+    | 'claymation'
+    | 'custom_style';
+
+export interface AffiliateVisualDirection {
+    effectiveStyle: AffiliateVisualStyle;
+    isStylized: boolean;
+    hasStyleRef: boolean;
+    labelVi: string;
+    shortEnglishLabel: string;
+    imageStyleDirective: string;
+    imageQualityDirective: string;
+    videoStyleDirective: string;
+    scriptDirectionVi: string;
+}
 
 export interface AffiliateReferenceImage {
     id: string;
@@ -51,6 +71,7 @@ export interface AffiliateLivestreamDraft {
     offerId: string;
     product: ShopeeOfferItem;
     videoMode?: AffiliateVideoMode;
+    visualStyle?: AffiliateVisualStyle;
     brief: string;
     durationMinutes: number;
     maxSubtitleSeconds?: number;
@@ -80,6 +101,7 @@ export interface GenerateBackdropImageParams {
     product: ShopeeOfferItem;
     selectedProductImageUrl?: string;
     videoMode?: AffiliateVideoMode;
+    visualStyle?: AffiliateVisualStyle;
     brief: string;
     backdropCustomPrompt?: string;
     style: string;
@@ -103,6 +125,9 @@ export interface GenerateSceneLipSyncVideoParams {
     sceneIndex: number;
     product: ShopeeOfferItem;
     videoMode?: AffiliateVideoMode;
+    visualStyle?: AffiliateVisualStyle;
+    backdropCustomPrompt?: string;
+    referenceImages?: AffiliateReferenceImage[];
     productImages?: string[];
     productImageFileNames?: Record<string, string>;
     anchorImageUrl: string;
@@ -128,6 +153,9 @@ export interface GenerateSceneLipSyncVideoResult {
 export interface GenerateAffiliateScriptParams {
     product: ShopeeOfferItem;
     videoMode?: AffiliateVideoMode;
+    visualStyle?: AffiliateVisualStyle;
+    backdropCustomPrompt?: string;
+    referenceImages?: AffiliateReferenceImage[];
     brief: string;
     durationMinutes: number;
     maxSubtitleSeconds?: number;
@@ -180,6 +208,178 @@ export class AffiliateLivestreamService {
 
     isMitomAiEnabled(): boolean {
         return this._genaiService.isUModelverseEnabled();
+    }
+
+    /**
+     * Phân giải định hướng hình ảnh/mỹ thuật cho video Affiliate (Người thật, Hoạt hình 2D, 3D, Anime, Chibi, Đất sét hoặc Bắt chước ảnh mẫu).
+     * Tự động phát hiện khi người dùng đính kèm ảnh vai trò 'style' hoặc ghi rõ phong cách hoạt hình/hoạt họa trong prompt/mô tả.
+     */
+    resolveVisualDirection(
+        visualStyle?: AffiliateVisualStyle | string | null,
+        customPrompt?: string,
+        brief?: string,
+        referenceImages?: AffiliateReferenceImage[],
+    ): AffiliateVisualDirection {
+        const refs = Array.isArray(referenceImages) ? referenceImages : [];
+        const hasStyleRef = refs.some((r) => r?.role === 'style');
+        const normalizedExplicit = String(visualStyle || '').trim().toLowerCase() as AffiliateVisualStyle;
+        const validStyles: AffiliateVisualStyle[] = [
+            'realistic',
+            'animation_2d',
+            'animation_3d',
+            'anime',
+            'chibi',
+            'claymation',
+            'custom_style',
+        ];
+        let effectiveStyle: AffiliateVisualStyle = validStyles.includes(normalizedExplicit)
+            ? normalizedExplicit
+            : 'realistic';
+
+        const combinedHints = `${String(customPrompt || '')} ${String(brief || '')}`.toLowerCase();
+        const negatedAnimation =
+            /(?:không|đừng|tránh|tuyệt\s+đối\s+không|no|not|without)\s+(?:làm|dựng|vẽ|theo|dùng)?\s*(?:phong\s+cách\s+)?(?:hoạt\s+hình|hoạt\s+họa|cartoon|anime|chibi|3d)/i.test(
+                combinedHints,
+            );
+
+        if (effectiveStyle === 'realistic' && !negatedAnimation) {
+            if (/\b(?:chibi|q-?version)\b/i.test(combinedHints)) {
+                effectiveStyle = 'chibi';
+            } else if (/(?:claymation|đất\s*sét|stop[\s-]*motion)/i.test(combinedHints)) {
+                effectiveStyle = 'claymation';
+            } else if (/\b(?:anime|manga|ghibli|manhwa)\b/i.test(combinedHints)) {
+                effectiveStyle = 'anime';
+            } else if (
+                /(?:hoạt\s*hình\s*3d|hoạt\s*họa\s*3d|3d\s*animation|3d\s*cartoon|pixar|disney\s*3d|cgi\s*3d|phong\s*cách\s*3d)/i.test(
+                    combinedHints,
+                )
+            ) {
+                effectiveStyle = 'animation_3d';
+            } else if (
+                /(?:hoạt\s*hình|hoạt\s*họa|cartoon|2d\s*animation|vẽ\s*tay|minh\s*họa|truyện\s*tranh|comic|vector\s*art|illustrated|illustration)/i.test(
+                    combinedHints,
+                )
+            ) {
+                effectiveStyle = 'animation_2d';
+            } else if (hasStyleRef) {
+                effectiveStyle = 'custom_style';
+            }
+        }
+
+        switch (effectiveStyle) {
+            case 'animation_2d':
+                return {
+                    effectiveStyle,
+                    isStylized: true,
+                    hasStyleRef,
+                    labelVi: 'Hoạt hình 2D / Hoạt họa',
+                    shortEnglishLabel: '2D cartoon illustration / 2D animation',
+                    imageStyleDirective:
+                        '2D hand-drawn / digital cartoon animation illustration style with crisp expressive outlines, vibrant cel-shading or soft painterly 2D fills, appealing cartoon character design and proportions, and a cohesive illustrated 2D animated background.',
+                    imageQualityDirective:
+                        'High-definition 2D animated feature-film still quality, clean consistent cartoon linework, crisp cel/soft 2D shading, expressive stylized cartoon face and hands, cohesive illustrated palette — STRICTLY NO photorealistic real human skin or live-action DSLR photography',
+                    videoStyleDirective:
+                        '2D animated cartoon film aesthetic with clean consistent 2D outlines, cel-shaded colors, expressive cartoon character animation, fluid secondary motion on hair and clothing, and zero drift into photorealistic live-action human footage',
+                    scriptDirectionVi:
+                        'Sản xuất theo phong cách HOẠT HÌNH 2D / HOẠT HỌA (nhân vật hoạt hình 2D sinh động, biểu cảm và cử chỉ giàu tính hoạt họa, bối cảnh vẽ minh họa đồng bộ với sản phẩm Affiliate).',
+                };
+            case 'animation_3d':
+                return {
+                    effectiveStyle,
+                    isStylized: true,
+                    hasStyleRef,
+                    labelVi: 'Hoạt hình 3D (Pixar / Disney)',
+                    shortEnglishLabel: 'stylized 3D CGI animation (Pixar/Disney feature quality)',
+                    imageStyleDirective:
+                        'Stylized 3D CGI animated feature-film aesthetic (Pixar / Disney Animation quality) with appealing sculpted 3D character proportions, expressive stylized eyes and facial features, rich stylized subsurface materials and soft fabric shaders, and cinematic 3D animated lighting.',
+                    imageQualityDirective:
+                        'High-end 3D CGI animated film keyframe quality, appealing stylized 3D sculpted character and hands, soft global illumination, stylized PBR materials matching an animated movie — STRICTLY NO photorealistic real-life human photography',
+                    videoStyleDirective:
+                        'Feature-quality stylized 3D CGI animation (Pixar/Disney look) with smooth 3D character acting, appealing stylized proportions, rich animated lighting, and zero morphing into live-action real humans',
+                    scriptDirectionVi:
+                        'Sản xuất theo phong cách HOẠT HÌNH 3D (chất lượng phim hoạt hình Pixar/Disney, nhân vật 3D tạo hình duyên dáng, ánh sáng điện ảnh 3D, cử động mềm mại sinh động giới thiệu sản phẩm Affiliate).',
+                };
+            case 'anime':
+                return {
+                    effectiveStyle,
+                    isStylized: true,
+                    hasStyleRef,
+                    labelVi: 'Hoạt hình Anime / Manga Nhật Bản',
+                    shortEnglishLabel: 'Japanese theatrical Anime illustration',
+                    imageStyleDirective:
+                        'High-budget Japanese theatrical Anime art style with crisp fine ink lineart, clean anime cel-shading and rim highlights, luminous expressive anime eyes, stylish anime hair flow, and painterly Makoto Shinkai / studio-grade anime background art.',
+                    imageQualityDirective:
+                        'Crisp Japanese anime feature-film keyframe quality, clean fine lineart, vibrant anime cel-shading, luminous highlights, cohesive anime character and world rendering — STRICTLY NO photorealistic human skin or live-action photography',
+                    videoStyleDirective:
+                        'High-budget Japanese anime animation aesthetic with clean anime lineart, cel-shaded lighting, fluid anime hair/cloth motion, and zero conversion into live-action photorealism',
+                    scriptDirectionVi:
+                        'Sản xuất theo phong cách HOẠT HÌNH ANIME NHẬT BẢN (nét vẽ sắc sảo, ánh sáng rực rỡ kiểu phim điện ảnh anime, biểu cảm và nhịp chuyển động giàu thẩm mỹ anime).',
+                };
+            case 'chibi':
+                return {
+                    effectiveStyle,
+                    isStylized: true,
+                    hasStyleRef,
+                    labelVi: 'Hoạt hình Chibi dễ thương',
+                    shortEnglishLabel: 'cute stylized Chibi cartoon animation',
+                    imageStyleDirective:
+                        'Adorable Chibi / Q-version cartoon illustration style with super-deformed cute proportions (expressive big head, sparkling cute eyes, compact tiny body), bold clean cartoon outlines, playful cheerful color palette, and charming illustrated background.',
+                    imageQualityDirective:
+                        'Adorable polished Chibi animation keyframe quality, bold clean cartoon lines, bright cheerful shading, cute compact Chibi proportions — STRICTLY NO realistic adult human proportions or live-action photography',
+                    videoStyleDirective:
+                        'Cute bouncy Chibi / Q-version cartoon animation with playful exaggerated adorable expressions, lively cartoon motion, and consistent bold Chibi outlines throughout every frame',
+                    scriptDirectionVi:
+                        'Sản xuất theo phong cách HOẠT HÌNH CHIBI DỄ THƯƠNG (nhân vật chibi tỷ lệ đáng yêu, biểu cảm nhí nhảnh vui tươi, cử động hoạt hình sinh động thu hút người xem).',
+                };
+            case 'claymation':
+                return {
+                    effectiveStyle,
+                    isStylized: true,
+                    hasStyleRef,
+                    labelVi: 'Hoạt hình Đất sét / Stop-Motion',
+                    shortEnglishLabel: 'handcrafted 3D claymation / stop-motion animation',
+                    imageStyleDirective:
+                        'Handcrafted 3D claymation / stop-motion diorama aesthetic (Aardman / Laika studio style) with sculpted soft plasticine clay characters, subtle handmade fingerprint/matte clay texture, charming miniature physical set lighting, and tactile stylized clay props.',
+                    imageQualityDirective:
+                        'Tactile handcrafted stop-motion claymation still quality, sculpted matte clay character and miniature props, soft studio diorama lighting — STRICTLY NO real-life human photography',
+                    videoStyleDirective:
+                        'Handcrafted stop-motion claymation aesthetic with tactile sculpted clay surfaces, charming subtle stop-motion motion cadence, miniature diorama lighting, and zero drift into live-action real humans',
+                    scriptDirectionVi:
+                        'Sản xuất theo phong cách HOẠT HÌNH ĐẤT SÉT / STOP-MOTION 3D (nhân vật và bối cảnh tạo hình đất sét thủ công tỉ mỉ, chuyển động stop-motion độc đáo dễ gây ấn tượng).',
+                };
+            case 'custom_style':
+                return {
+                    effectiveStyle,
+                    isStylized: true,
+                    hasStyleRef,
+                    labelVi: 'Bắt chước theo ảnh mẫu phong cách',
+                    shortEnglishLabel: 'custom stylized art matching the attached style reference',
+                    imageStyleDirective:
+                        '100% faithful artistic imitation of the attached Style Reference image(s) and user visual instructions — replicating the exact art medium, linework/brushwork, shading technique, color palette, character stylization, and rendering aesthetic.',
+                    imageQualityDirective:
+                        'Exact 1:1 artistic medium, linework, shading, palette, and stylization faithfully copied from the attached style reference image(s) and custom prompt — DO NOT default back to generic photorealistic photography',
+                    videoStyleDirective:
+                        'Exact visual art medium, shading, linework, color palette, and character stylization locked 1:1 to the anchor frame and attached style reference across every frame without reverting to photorealistic live-action',
+                    scriptDirectionVi:
+                        'Sản xuất bám sát 100% PHONG CÁCH MỸ THUẬT từ ảnh mẫu tham chiếu và mô tả tùy chỉnh của người dùng (giữ đồng nhất tạo hình nhân vật, đường nét và bối cảnh).',
+                };
+            case 'realistic':
+            default:
+                return {
+                    effectiveStyle: 'realistic',
+                    isStylized: false,
+                    hasStyleRef,
+                    labelVi: 'Người thật / Điện ảnh',
+                    shortEnglishLabel: 'photorealistic live-action photography',
+                    imageStyleDirective:
+                        'Ultra-clean photorealistic 4K commercial photography look with natural skin tones, authentic human proportions, and realistic studio or daylight lighting.',
+                    imageQualityDirective:
+                        'Photorealistic 4K editorial/studio camera look, natural skin tones, authentic hands and realistic fabric/surface texture',
+                    videoStyleDirective:
+                        'Clean photorealistic 4K live-action video quality with authentic human motion, natural skin tones, and realistic fabric/material physics',
+                    scriptDirectionVi: '',
+                };
+        }
     }
 
     getMitomVideoModel(): string {
@@ -693,83 +893,103 @@ export class AffiliateLivestreamService {
         const { product, brief, durationMinutes } = params;
         const videoMode: AffiliateVideoMode = params.videoMode === 'fashion_model' ? 'fashion_model' : 'livestream';
         const isFashionMode = videoMode === 'fashion_model';
+        const visualDir = this.resolveVisualDirection(
+            params.visualStyle,
+            params.backdropCustomPrompt,
+            params.brief,
+            params.referenceImages,
+        );
         const mins = Math.max(1, Math.min(180, Number(durationMinutes) || 5));
         const maxLineSec = Math.max(1, Math.min(30, Math.round(Number(params.maxSubtitleSeconds) || 15)));
         const name = product.product_name || (isFashionMode ? 'Trang phục thời trang' : 'Sản phẩm ưu đãi Shopee');
         const briefText = String(brief || '').trim();
+        const subjectLabel = visualDir.isStylized ? `Nhân vật ${visualDir.labelVi.toLowerCase()}` : 'Người mẫu';
 
         if (isFashionMode) {
             const beatDur = Math.max(3, Math.min(maxLineSec, Math.round(Math.min(maxLineSec, 7))));
+            const styleSuffix = visualDir.isStylized ? ` theo đúng phong cách ${visualDir.labelVi}` : '';
             const fashionTemplates = [
                 {
-                    phase: 'Mở khung hình Lookbook',
-                    title: 'Xuất hiện tự nhiên và bước đi đầu tiên',
-                    actionCue: 'Góc quay toàn thân (full-body), ánh sáng mềm tự nhiên, máy quay giữ nhịp êm ái khoe trọn phom dáng tổng thể.',
+                    phase: visualDir.isStylized ? 'Mở khung hình Hoạt hình' : 'Mở khung hình Lookbook',
+                    title: visualDir.isStylized
+                        ? 'Nhân vật xuất hiện sinh động và khoe sản phẩm'
+                        : 'Xuất hiện tự nhiên và bước đi đầu tiên',
+                    actionCue: visualDir.isStylized
+                        ? `Khung hình toàn thân ${visualDir.labelVi}, màu sắc và nét vẽ đồng nhất ảnh mẫu, máy quay trượt êm khoe trọn tạo hình nhân vật và sản phẩm.`
+                        : 'Góc quay toàn thân (full-body), ánh sáng mềm tự nhiên, máy quay giữ nhịp êm ái khoe trọn phom dáng tổng thể.',
                     subtitles: [
                         {
-                            text: `Người mẫu xuất hiện tự nhiên trong khung hình, đứng thả lỏng khoe tổng thể phom dáng của ${name}, thần thái thư thái hoàn toàn không nói chuyện.`,
+                            text: `${subjectLabel} xuất hiện sinh động trong khung hình${styleSuffix}, đứng thả lỏng khoe trọn phom dáng và vẻ đẹp của ${name}, biểu cảm cuốn hút hoàn toàn không có lời thoại.`,
                             duration: beatDur,
                         },
                         {
-                            text: `Người mẫu chậm rãi bước tiến tự nhiên vài bước về phía ống kính, chất vải và đường cắt chuyển động mềm mại theo nhịp bước đi.`,
+                            text: `${subjectLabel} chậm rãi bước tiến tự nhiên vài bước về phía ống kính${styleSuffix}, trang phục và chi tiết sản phẩm chuyển động mềm mại theo nhịp bước đi.`,
                             duration: beatDur,
                         },
                     ],
                 },
                 {
                     phase: 'Bước đi tự nhiên & Xoay góc 3/4',
-                    title: 'Dạo bước thoải mái và lộ phom dáng góc nghiêng',
-                    actionCue: 'Máy quay trượt nhẹ ngang tầm mắt theo bước đi, làm nổi bật độ rũ và đường nét hai bên trang phục.',
+                    title: 'Di chuyển mềm mại và lộ phom dáng góc nghiêng',
+                    actionCue: visualDir.isStylized
+                        ? `Máy quay lia mượt ngang tầm mắt theo chuyển động hoạt hình, làm nổi bật đường nét và màu sắc của sản phẩm${styleSuffix}.`
+                        : 'Máy quay trượt nhẹ ngang tầm mắt theo bước đi, làm nổi bật độ rũ và đường nét hai bên trang phục.',
                     subtitles: [
                         {
-                            text: `Người mẫu đi lại tự nhiên qua không gian bối cảnh, dừng lại khẽ xoay người góc nghiêng 3/4 để lộ rõ đường nét tinh tế của ${name}.`,
+                            text: `${subjectLabel} di chuyển uyển chuyển qua không gian bối cảnh, dừng lại khẽ xoay góc nghiêng 3/4 để lộ rõ đường nét tinh tế của ${name}.`,
                             duration: beatDur,
                         },
                         {
                             text: briefText
-                                ? `Người mẫu thả dáng tự nhiên theo đúng tinh thần: ${briefText}, ánh mắt tự tin thư thái và giữ im lặng hoàn toàn.`
-                                : `Người mẫu vuốt nhẹ tà áo hoặc chỉnh nhẹ cổ áo một cách đời thường, mỉm cười rất nhẹ không mấp máy môi.`,
+                                ? `${subjectLabel} tạo dáng tự nhiên theo đúng ý tưởng: ${briefText}, ánh mắt tự tin thư thái và giữ im lặng hoàn toàn.`
+                                : `${subjectLabel} khẽ chỉnh nhẹ chi tiết sản phẩm một cách duyên dáng, mỉm cười nhẹ không mấp máy môi.`,
                             duration: beatDur,
                         },
                     ],
                 },
                 {
                     phase: 'Cận chất liệu & Chi tiết thiết kế',
-                    title: 'Nổi bật chất vải, đường may và điểm nhấn',
-                    actionCue: 'Góc trung cận (medium shot), lấy nét mượt vào bề mặt chất liệu, chi tiết thiết kế và cách phối đồ thực tế.',
+                    title: 'Nổi bật chi tiết, màu sắc và điểm nhấn',
+                    actionCue: visualDir.isStylized
+                        ? `Góc trung cận (medium shot) giữ trọn phong cách ${visualDir.labelVi}, làm rõ màu sắc, chất liệu và điểm nhấn của sản phẩm.`
+                        : 'Góc trung cận (medium shot), lấy nét mượt vào bề mặt chất liệu, chi tiết thiết kế và cách phối đồ thực tế.',
                     subtitles: [
                         {
-                            text: `Người mẫu bước gần thêm một nhịp, nghiêng nhẹ vai và cử động tay mềm mại giúp thấy rõ chất liệu và độ ôm dáng của ${name}.`,
+                            text: `${subjectLabel} bước gần thêm một nhịp, nghiêng nhẹ vai và cử động tay mềm mại giúp thấy rõ chi tiết và kiểu dáng của ${name}.`,
                             duration: beatDur,
                         },
                         {
-                            text: `Xoay nhẹ nửa vòng mượt mà khoe phom dáng mặt sau và độ rũ tự nhiên của trang phục dưới ánh sáng đời thực.`,
+                            text: `Xoay nhẹ nửa vòng mượt mà khoe phom dáng mặt sau và chuyển động tự nhiên của sản phẩm trong khung hình${styleSuffix}.`,
                             duration: beatDur,
                         },
                     ],
                 },
                 {
-                    phase: 'Tạo dáng đời thường tự nhiên',
-                    title: 'Chuyển tư thế thanh lịch và nhịp bước phóng khoáng',
-                    actionCue: 'Bố cục editorial sạch sẽ, nhịp chuyển động tự nhiên như thước phim thời trang thực thụ.',
+                    phase: 'Tạo dáng tự nhiên',
+                    title: 'Chuyển tư thế cuốn hút và nhịp bước phóng khoáng',
+                    actionCue: visualDir.isStylized
+                        ? `Bố cục khung hình sạch đẹp, chuyển động hoạt hình mượt mà đồng nhất nét vẽ và ánh sáng.`
+                        : 'Bố cục editorial sạch sẽ, nhịp chuyển động tự nhiên như thước phim thời trang thực thụ.',
                     subtitles: [
                         {
-                            text: `Người mẫu đứng thả lỏng tự nhiên một tay chạm nhẹ túi hoặc bên hông, chuyển trọng tâm cơ thể mềm mại đầy tự tin.`,
+                            text: `${subjectLabel} đứng thả lỏng tự nhiên, chuyển trọng tâm cơ thể mềm mại đầy tự tin và cuốn hút.`,
                             duration: beatDur,
                         },
                         {
-                            text: `Người mẫu bước đi chậm rãi sang ngang rồi ngoái nhìn nhẹ về phía ống kính với ánh mắt có thần, không lời thoại.`,
+                            text: `${subjectLabel} bước đi chậm rãi sang ngang rồi ngoái nhìn nhẹ về phía ống kính với ánh mắt có thần, không lời thoại.`,
                             duration: beatDur,
                         },
                     ],
                 },
                 {
-                    phase: 'Kết khung hình Lookbook',
-                    title: 'Bước lùi nhẹ và chốt dáng thanh lịch',
-                    actionCue: 'Máy quay lùi nhẹ mở rộng toàn thân, giữ không gian thoáng sạch khép lại thước phim lookbook êm ái.',
+                    phase: visualDir.isStylized ? 'Kết khung hình Hoạt hình' : 'Kết khung hình Lookbook',
+                    title: 'Bước lùi nhẹ và chốt dáng ấn tượng',
+                    actionCue: visualDir.isStylized
+                        ? `Máy quay lùi nhẹ mở rộng toàn thân, giữ không gian hoạt họa thoáng đẹp khép lại thước phim êm ái.`
+                        : 'Máy quay lùi nhẹ mở rộng toàn thân, giữ không gian thoáng sạch khép lại thước phim lookbook êm ái.',
                     subtitles: [
                         {
-                            text: `Người mẫu bước thêm một nhịp nhẹ rồi dừng lại ở góc nghiêng đẹp nhất, tôn trọn vẻ thanh lịch của ${name}.`,
+                            text: `${subjectLabel} bước thêm một nhịp nhẹ rồi dừng lại ở góc nghiêng đẹp nhất, tôn trọn vẻ nổi bật của ${name}.`,
                             duration: beatDur,
                         },
                         {
@@ -795,8 +1015,12 @@ export class AffiliateLivestreamService {
 
             const scenes = this.normalizeScenesToTargetDuration(expanded, product, mins, maxLineSec, 'fashion_model');
             return {
-                title: `Lookbook Thời Trang Không Thoại ${mins} phút - ${name}`,
-                hookSummary: `Thước phim người mẫu thời trang đi lại tự nhiên không thoại, tập trung thể hiện phom dáng, chất liệu và thần thái của ${name}.`,
+                title: visualDir.isStylized
+                    ? `Video ${visualDir.labelVi} Không Thoại ${mins} phút - ${name}`
+                    : `Lookbook Thời Trang Không Thoại ${mins} phút - ${name}`,
+                hookSummary: visualDir.isStylized
+                    ? `Thước phim ${visualDir.labelVi} không thoại sinh động, nhân vật thể hiện nổi bật vẻ đẹp và chi tiết của ${name}.`
+                    : `Thước phim người mẫu thời trang đi lại tự nhiên không thoại, tập trung thể hiện phom dáng, chất liệu và thần thái của ${name}.`,
                 scenes,
                 generatedBy: 'template',
             };
@@ -888,8 +1112,12 @@ export class AffiliateLivestreamService {
 
         const scenes = this.normalizeScenesToTargetDuration(expanded, product, mins, maxLineSec, 'livestream');
         return {
-            title: `Kịch bản Livestream ${mins} phút - ${name}`,
-            hookSummary: `Tập trung giới thiệu ${name} với mức giá ${priceStr} và dẫn dắt người xem chốt đơn qua giỏ hàng Affiliate.`,
+            title: visualDir.isStylized
+                ? `Video ${visualDir.labelVi} Livestream ${mins} phút - ${name}`
+                : `Kịch bản Livestream ${mins} phút - ${name}`,
+            hookSummary: visualDir.isStylized
+                ? `Video ${visualDir.labelVi} giới thiệu ${name} với mức giá ${priceStr}, nhân vật hoạt hình tương tác sinh động dẫn dắt chốt đơn qua giỏ hàng Affiliate.`
+                : `Tập trung giới thiệu ${name} với mức giá ${priceStr} và dẫn dắt người xem chốt đơn qua giỏ hàng Affiliate.`,
             scenes,
             generatedBy: 'template',
         };
@@ -1071,6 +1299,12 @@ Lưu ý: Không bịa đặt thông số kỹ thuật hay chứng nhận không 
     async generateScript(params: GenerateAffiliateScriptParams): Promise<GenerateAffiliateScriptResult> {
         const videoMode: AffiliateVideoMode = params.videoMode === 'fashion_model' ? 'fashion_model' : 'livestream';
         const isFashionMode = videoMode === 'fashion_model';
+        const visualDir = this.resolveVisualDirection(
+            params.visualStyle,
+            params.backdropCustomPrompt,
+            params.brief,
+            params.referenceImages,
+        );
         const mins = Math.max(1, Math.min(180, Number(params.durationMinutes) || 5));
         const maxSceneSec = this.MAX_SCENE_DURATION_SEC;
         const maxLineSec = Math.max(1, Math.min(30, Math.round(Number(params.maxSubtitleSeconds) || 15)));
@@ -1124,11 +1358,60 @@ Lưu ý: Không bịa đặt thông số kỹ thuật hay chứng nhận không 
                   .join('\n')
             : '';
         const descText = String(product.description || '').trim().slice(0, 1800);
+        const customVisualHint = String(params.backdropCustomPrompt || '').trim().slice(0, 400);
+        const allUserRefs = Array.isArray(params.referenceImages) ? params.referenceImages : [];
+        const styleRefItems = allUserRefs.filter((r) => r?.role === 'style' && r?.dataUrl);
+        const actorRefItems = allUserRefs.filter((r) => r?.role === 'actor' && r?.dataUrl);
+        const styleRefNames = styleRefItems.map((r) => r.name).filter(Boolean);
+
+        // Đính kèm tối đa 2 ảnh mẫu phong cách (hoặc 1 ảnh nhân vật khi đang ở chế độ hoạt hình) để AI viết kịch bản quan sát đúng thẩm mỹ hình ảnh
+        const scriptRefSource =
+            styleRefItems.length > 0
+                ? styleRefItems.slice(0, 2)
+                : visualDir.isStylized
+                  ? actorRefItems.slice(0, 1)
+                  : [];
+        const scriptImageParts: any[] = [];
+        for (let i = 0; i < scriptRefSource.length; i++) {
+            const refItem = scriptRefSource[i];
+            const resolved = await this.resolveImageUrlToBase64(refItem.dataUrl);
+            if (resolved?.base64) {
+                const ext = resolved.mimeType?.includes('png')
+                    ? 'png'
+                    : resolved.mimeType?.includes('webp')
+                      ? 'webp'
+                      : 'jpg';
+                scriptImageParts.push({
+                    inlineData: {
+                        data: resolved.base64,
+                        mimeType: resolved.mimeType || refItem.mimeType || 'image/jpeg',
+                    },
+                    fileName: refItem.name || `style_ref_${i + 1}.${ext}`,
+                });
+            }
+        }
+
+        const visualDirectionBlock = visualDir.isStylized
+            ? `\nĐỊNH HƯỚNG THỂ LOẠI & PHONG CÁCH HÌNH ẢNH VIDEO (BẮT BUỘC TUÂN THỦ):
+- Thể loại hình ảnh: ${visualDir.labelVi}
+- Chỉ đạo mỹ thuật & diễn xuất: ${visualDir.scriptDirectionVi}${
+                  customVisualHint ? `\n- Mô tả mỹ thuật/bối cảnh bổ sung từ người dùng: "${customVisualHint}"` : ''
+              }${
+                  styleRefNames.length > 0
+                      ? `\n- Người dùng đã đính kèm ảnh mẫu phong cách (${styleRefNames.join(', ')}) — hãy quan sát trực tiếp ảnh đính kèm để bám sát đúng nét vẽ, chất liệu hoạt hình, tạo hình nhân vật và không khí thẩm mỹ.`
+                      : scriptImageParts.length > 0
+                        ? `\n- Người dùng đã đính kèm ảnh nhân vật tham chiếu — hãy quan sát trực tiếp tạo hình và phong cách hình ảnh trong ảnh đính kèm để viết kịch bản đồng nhất.`
+                        : ''
+              }
+- Yêu cầu cho tiêu đề, tóm tắt (hookSummary), actionCue và mô tả chuyển động: PHẢI phản ánh đúng tinh thần ${visualDir.labelVi} (nhân vật hoạt hình/tạo hình đồng nhất, cử động giàu biểu cảm hoạt họa, bối cảnh vẽ/dựng 3D tương ứng — KHÔNG mặc định viết như buổi chụp ảnh người thật live-action).\n`
+            : customVisualHint
+              ? `\nMÔ TẢ BỐI CẢNH / HÌNH ẢNH BỔ SUNG TỪ NGƯỜI DÙNG: "${customVisualHint}"\n`
+              : '';
 
         const prompt = isFashionMode
-            ? `Hãy xây dựng kịch bản quay video NGƯỜI MẪU THỜI TRANG KHÔNG THOẠI (Silent Fashion Lookbook / Natural Model Film) hoàn chỉnh bằng tiếng Việt, tập trung hoàn toàn vào dáng đi tự nhiên, góc xoay, thần thái và vẻ đẹp trang phục/sản phẩm — TUYỆT ĐỐI KHÔNG PHẢI LIVESTREAM BÁN HÀNG VÀ TUYỆT ĐỐI KHÔNG CÓ LỜI THOẠI.
+            ? `Hãy xây dựng kịch bản quay video ${visualDir.isStylized ? `TRÌNH DIỄN SẢN PHẨM PHONG CÁCH ${visualDir.labelVi.toUpperCase()} KHÔNG THOẠI` : 'NGƯỜI MẪU THỜI TRANG KHÔNG THOẠI (Silent Fashion Lookbook / Natural Model Film)'} hoàn chỉnh bằng tiếng Việt, tập trung hoàn toàn vào chuyển động nhân vật tự nhiên, góc xoay, thần thái và vẻ đẹp trang phục/sản phẩm — TUYỆT ĐỐI KHÔNG PHẢI LIVESTREAM BÁN HÀNG VÀ TUYỆT ĐỐI KHÔNG CÓ LỜI THOẠI.
 
-THÔNG TIN TRANG PHỤC / SẢN PHẨM THỜI TRANG:
+THÔNG TIN TRANG PHỤC / SẢN PHẨM:
 - Tên sản phẩm: ${product.product_name}${
                 varsText ? `\n- Phân loại / Màu sắc:\n${varsText}` : ''
             }${
@@ -1136,41 +1419,41 @@ THÔNG TIN TRANG PHỤC / SẢN PHẨM THỜI TRANG:
             }${
                 descText ? `\n- MÔ TẢ CHI TIẾT:\n${descText}` : ''
             }
-
+${visualDirectionBlock}
 YÊU CẦU Ý TƯỞNG QUAY CỦA NGƯỜI DÙNG:
-"${params.brief.trim() || 'Người mẫu thời trang đi lại tự nhiên trong bối cảnh đẹp, xoay người nhẹ nhàng khoe trọn phom dáng, độ rũ và chất liệu sản phẩm, thần thái thư thái hoàn toàn không có lời thoại.'}"
+"${params.brief.trim() || (visualDir.isStylized ? `Nhân vật ${visualDir.labelVi} di chuyển và tạo dáng sinh động giới thiệu sản phẩm, biểu cảm duyên dáng hoàn toàn không có lời thoại.` : 'Người mẫu thời trang đi lại tự nhiên trong bối cảnh đẹp, xoay người nhẹ nhàng khoe trọn phom dáng, độ rũ và chất liệu sản phẩm, thần thái thư thái hoàn toàn không có lời thoại.')}"
 
-THÔNG SỐ VIDEO LOOKBOOK KHÔNG THOẠI:
+THÔNG SỐ VIDEO KHÔNG THOẠI:
 - Tổng thời lượng mục tiêu: ${mins} phút (${targetSec} giây)
 - GIỚI HẠN THỜI LƯỢNG MỖI PHÂN CẢNH: TỔNG THỜI LƯỢNG CỦA MỖI CẢNH TUYỆT ĐỐI KHÔNG VƯỢT QUÁ ${maxSceneSec} GIÂY (durationSec <= ${maxSceneSec}, tổng trường "duration" của tất cả nhịp chuyển động trong cùng 1 cảnh PHẢI <= ${maxSceneSec} giây).
 - GIỚI HẠN THỜI LƯỢNG MỖI NHỊP CHUYỂN ĐỘNG (trong mảng "subtitles"): mỗi nhịp từ ${minLineSec} đến tối đa ${maxLineSec} giây (nên chia đều tự nhiên khoảng ${Math.max(minLineSec, Math.min(maxLineSec, 6))}-${maxLineSec} giây cho mỗi động tác bước đi / xoay dáng / tạo dáng mượt mà).
-- Số phân cảnh cần chia: đúng ${sceneCount} phân cảnh nối tiếp liền mạch (mỗi cảnh <= ${maxSceneSec} giây; Mở khung hình toàn thân -> Bước đi tự nhiên & xoay góc 3/4 -> Cận chất liệu & chi tiết đường may -> Tạo dáng đời thường / dạo bước phóng khoáng -> Chốt dáng thanh lịch).
+- Số phân cảnh cần chia: đúng ${sceneCount} phân cảnh nối tiếp liền mạch (mỗi cảnh <= ${maxSceneSec} giây; Mở khung hình toàn thân -> Di chuyển tự nhiên & xoay góc 3/4 -> Cận chi tiết sản phẩm -> Tạo dáng sinh động -> Chốt khung hình ấn tượng).
 - Mỗi phân cảnh gồm khoảng ${linesPerScene} nhịp chuyển động hình ảnh sao cho tổng thời lượng cảnh nằm khoảng ${Math.min(maxSceneSec, Math.max(10, targetPerSceneSec - 5))} đến tối đa ${maxSceneSec} giây.
-- Phong cách thời trang / thẩm mỹ: ${styleName || 'Lookbook tự nhiên, thanh lịch'}
+- Phong cách thẩm mỹ: ${styleName || (visualDir.isStylized ? visualDir.labelVi : 'Lookbook tự nhiên, thanh lịch')}
 - Yêu cầu thể hiện thẩm mỹ: ${styleDesc}
 
 QUY TẮC BẮT BUỘC:
 1. TUYỆT ĐỐI KHÔNG CÓ LỜI THOẠI: Không viết bất kỳ câu chào, lời nói, lời thuyết minh hay câu bán hàng nào (cấm xưng "mình/em - cả nhà", cấm nhắc giá tiền, giỏ hàng, chốt đơn, voucher, bình luận, livestream).
-2. Mỗi phần tử trong mảng "subtitles" PHẢI là mô tả trực quan bằng tiếng Việt về CHUYỂN ĐỘNG VÀ TƯ THẾ CỦA NGƯỜI MẪU (ví dụ: bước đi tự nhiên, dừng xoay nhẹ 3/4, tay chạm nhẹ vạt áo/túi xách, quay lưng bước tiếp rồi ngoái nhìn thư thái, ánh mắt tự tin, miệng giữ khép tự nhiên hoặc mỉm cười nhẹ không nói chuyện). Không dùng gạch đầu dòng hay ký hiệu markdown.
+2. Mỗi phần tử trong mảng "subtitles" PHẢI là mô tả trực quan bằng tiếng Việt về CHUYỂN ĐỘNG VÀ TƯ THẾ CỦA ${visualDir.isStylized ? `NHÂN VẬT (${visualDir.labelVi})` : 'NGƯỜI MẪU'} (ví dụ: bước đi tự nhiên, dừng xoay nhẹ 3/4, cầm/giơ nhẹ sản phẩm hoặc chạm nhẹ vạt áo, ánh mắt tự tin, miệng giữ khép tự nhiên hoặc mỉm cười nhẹ không nói chuyện). Không dùng gạch đầu dòng hay ký hiệu markdown.
 3. MỌI nhịp trong "subtitles" PHẢI có trường "duration" nằm trong khoảng từ ${minLineSec} đến tối đa ${maxLineSec} giây, VÀ TỔNG "duration" trong 1 phân cảnh TUYỆT ĐỐI KHÔNG VƯỢT QUÁ ${maxSceneSec} giây.
-4. Mỗi phân cảnh có trường "actionCue" mô tả ngắn gọn bối cảnh, ánh sáng và chuyển động máy quay (VD: quay toàn thân, máy quay trượt chậm theo bước đi, trung cận bắt rõ chất vải, ánh sáng nắng nhẹ...).
+4. Mỗi phân cảnh có trường "actionCue" mô tả ngắn gọn bối cảnh, ánh sáng${visualDir.isStylized ? `, phong cách ${visualDir.labelVi}` : ''} và chuyển động máy quay.
 5. Chỉ trả về DUY NHẤT một đối tượng JSON hợp lệ (không thêm giải thích ngoài JSON) theo cấu trúc sau:
 {
-  "title": "Tiêu đề ngắn gọn cho video lookbook thời trang không thoại",
-  "hookSummary": "Tóm tắt 1 câu ý tưởng thị giác và thần thái người mẫu",
+  "title": "${visualDir.isStylized ? `Tiêu đề ngắn gọn cho video ${visualDir.labelVi} không thoại` : 'Tiêu đề ngắn gọn cho video lookbook thời trang không thoại'}",
+  "hookSummary": "Tóm tắt 1 câu ý tưởng thị giác và thần thái nhân vật",
   "scenes": [
     {
-      "phase": "Tên giai đoạn hình ảnh (VD: Mở khung hình Lookbook)",
+      "phase": "Tên giai đoạn hình ảnh (VD: Mở khung hình)",
       "title": "Tiêu đề phân cảnh",
       "actionCue": "Hướng dẫn góc máy, ánh sáng và chuyển động camera",
       "durationSec": ${sampleSceneDur},
       "subtitles": [
-        { "text": "Mô tả chuyển động & tư thế người mẫu nhịp 1 (không thoại)...", "duration": ${Math.min(maxLineSec, sampleSceneDur)} }${sampleLineCount >= 2 ? `,\n        { "text": "Mô tả chuyển động & tư thế người mẫu nhịp 2 (không thoại)...", "duration": ${Math.min(maxLineSec, Math.max(1, sampleSceneDur - maxLineSec))} }` : ''}
+        { "text": "Mô tả chuyển động & tư thế nhịp 1 (không thoại)...", "duration": ${Math.min(maxLineSec, sampleSceneDur)} }${sampleLineCount >= 2 ? `,\n        { "text": "Mô tả chuyển động & tư thế nhịp 2 (không thoại)...", "duration": ${Math.min(maxLineSec, Math.max(1, sampleSceneDur - maxLineSec))} }` : ''}
       ]
     }
   ]
 }`
-            : `Hãy xây dựng kịch bản livestream bán hàng tiếp thị liên kết (Shopee Affiliate) hoàn chỉnh bằng tiếng Việt tự nhiên, dễ đọc thành tiếng trực tiếp trên sóng.
+            : `Hãy xây dựng kịch bản ${visualDir.isStylized ? `video ${visualDir.labelVi} bán hàng tiếp thị liên kết (Shopee Affiliate)` : 'livestream bán hàng tiếp thị liên kết (Shopee Affiliate)'} hoàn chỉnh bằng tiếng Việt tự nhiên, dễ đọc thành tiếng trực tiếp.
 
 THÔNG TIN SẢN PHẨM AFFILIATE:
 - Tên sản phẩm: ${product.product_name}
@@ -1186,32 +1469,32 @@ THÔNG TIN SẢN PHẨM AFFILIATE:
         }${
             descText ? `\n- MÔ TẢ SẢN PHẨM TỪ SHOP:\n${descText}` : ''
         }
-
-YÊU CẦU CÔNG VIỆC LIVESTREAM CỦA NGƯỜI DÙNG:
+${visualDirectionBlock}
+YÊU CẦU CÔNG VIỆC CỦA NGƯỜI DÙNG:
 "${params.brief.trim() || 'Giới thiệu sản phẩm, nhấn mạnh công dụng nổi bật, tạo độ tin cậy và kêu gọi người xem bấm vào giỏ hàng đặt mua.'}"
 
-THÔNG SỐ PHIÊN LIVESTREAM:
+THÔNG SỐ VIDEO / PHIÊN LIVESTREAM:
 - Tổng thời lượng mục tiêu: ${mins} phút (${targetSec} giây)
 - GIỚI HẠN THỜI LƯỢNG MỖI PHÂN CẢNH: TỔNG THỜI LƯỢNG CỦA MỖI CẢNH TUYỆT ĐỐI KHÔNG VƯỢT QUÁ ${maxSceneSec} GIÂY (durationSec <= ${maxSceneSec}, tổng trường "duration" của tất cả các câu thoại trong cùng 1 cảnh PHẢI <= ${maxSceneSec} giây).
 - GIỚI HẠN THỜI LƯỢNG MỖI CÂU THOẠI: tối đa KHÔNG VƯỢT QUÁ ${maxLineSec} giây/câu. Tốc độ đọc livestream tiếng Việt tự nhiên khoảng 3.5 - 3.8 từ/giây, vì vậy để tận dụng sát khung ${maxLineSec} giây mà không bị thừa thời gian trống, hãy viết mỗi câu thoại đủ ý khoảng ${minWordsPerLine} đến ${maxWordsPerLine} từ tiếng Việt (có thể gồm 2 vế mạch lạc); nếu một câu ngắn hơn thì PHẢI gán đúng số giây đọc thực tế (~số từ / 3.6), TUYỆT ĐỐI không viết câu ngắn 15-20 từ rồi gán duration ${maxLineSec} giây.
 - Số phân cảnh cần chia: đúng ${sceneCount} phân cảnh ngắn gọn, nối tiếp mạch lạc (mỗi cảnh <= ${maxSceneSec} giây; Mở đầu hút view -> Giới thiệu & Công dụng -> Demo/Trải nghiệm/So sánh -> Giải đáp thắc mắc Q&A -> Đẩy ưu đãi & Chốt đơn giỏ hàng; nếu nhiều cảnh thì tổ chức nhiều nhịp demo/tương tác/chốt đơn tự nhiên)
 - Mỗi phân cảnh gồm khoảng ${linesPerScene} câu thoại tự nhiên, súc tích sao cho tổng thời lượng cảnh nằm khoảng ${Math.min(maxSceneSec, Math.max(10, targetPerSceneSec - 5))} đến tối đa ${maxSceneSec} giây.
-- Phong cách dẫn live: ${styleName || 'Mặc định tự nhiên'}
+- Phong cách dẫn: ${styleName || 'Mặc định tự nhiên'}
 - Yêu cầu thể hiện phong cách: ${styleDesc}
 
 QUY TẮC BẮT BUỘC:
-1. Lời thoại phải giống người bán hàng livestream thật tại Việt Nam (xưng "mình/em" - "cả nhà/mọi người/anh chị"), KHÔNG dùng gạch đầu dòng hay ký hiệu markdown trong lời thoại, KHÔNG nhắc đến tỷ lệ hoa hồng affiliate với khách xem live.
+1. Lời thoại phải tự nhiên, thu hút người xem Việt Nam (xưng "mình/em" - "cả nhà/mọi người/anh chị"), KHÔNG dùng gạch đầu dòng hay ký hiệu markdown trong lời thoại, KHÔNG nhắc đến tỷ lệ hoa hồng affiliate với khách xem.
 2. MỌI câu thoại trong "subtitles" PHẢI có trường "duration" nằm trong khoảng từ ${minLineSec} đến tối đa ${maxLineSec} giây (TUYỆT ĐỐI không câu nào vượt quá ${maxLineSec} giây), VÀ TỔNG "duration" của các câu thoại trong 1 phân cảnh TUYỆT ĐỐI KHÔNG VƯỢT QUÁ ${maxSceneSec} giây.
-3. Mỗi phân cảnh có trường "actionCue" mô tả ngắn gọn hành động của người dẫn live (giơ sản phẩm, zoom cận cảnh, chỉ giỏ hàng, đọc comment...).
+3. Mỗi phân cảnh có trường "actionCue" mô tả ngắn gọn hành động của ${visualDir.isStylized ? `nhân vật ${visualDir.labelVi}` : 'người dẫn live'} (giơ sản phẩm, zoom cận cảnh, cử chỉ sinh động, chỉ giỏ hàng...).
 4. Chỉ trả về DUY NHẤT một đối tượng JSON hợp lệ (không thêm giải thích ngoài JSON) theo cấu trúc sau:
 {
-  "title": "Tiêu đề ngắn gọn cho phiên livestream",
-  "hookSummary": "Tóm tắt 1 câu chiến lược hút view và chốt đơn",
+  "title": "${visualDir.isStylized ? `Tiêu đề ngắn gọn cho video ${visualDir.labelVi} giới thiệu sản phẩm` : 'Tiêu đề ngắn gọn cho phiên livestream'}",
+  "hookSummary": "Tóm tắt 1 câu chiến lược hình ảnh hút view và chốt đơn",
   "scenes": [
     {
       "phase": "Tên giai đoạn (VD: Mở đầu hút view)",
       "title": "Tiêu đề phân cảnh",
-      "actionCue": "Hướng dẫn hành động/góc quay cho người live",
+      "actionCue": "Hướng dẫn hành động/góc quay",
       "durationSec": ${sampleSceneDur},
       "subtitles": [
         { "text": "Lời thoại câu 1...", "duration": ${Math.min(maxLineSec, sampleSceneDur)} }${sampleLineCount >= 2 ? `,\n        { "text": "Lời thoại câu 2...", "duration": ${Math.min(maxLineSec, Math.max(1, sampleSceneDur - maxLineSec))} }` : ''}
@@ -1223,11 +1506,15 @@ QUY TẮC BẮT BUỘC:
         try {
             const response: any = await this._genaiService.generateContent({
                 model: 'gemini-3.8-flash',
-                contents: [{ role: 'user', parts: [{ text: prompt }] }],
+                contents: [{ role: 'user', parts: [{ text: prompt }, ...scriptImageParts] }],
                 config: {
                     systemInstruction: isFashionMode
-                        ? 'Bạn là đạo diễn phim thời trang (Fashion Film / Lookbook Director) chuyên thiết kế kịch bản người mẫu đi lại tự nhiên không có lời thoại. Luôn trả về JSON thuần hợp lệ, không kèm văn bản giải thích ngoài JSON.'
-                        : 'Bạn là đạo diễn kịch bản livestream thương mại điện tử hàng đầu Việt Nam. Luôn trả về JSON thuần hợp lệ, không kèm văn bản giải thích ngoài JSON.',
+                        ? visualDir.isStylized
+                            ? `Bạn là đạo diễn phim ${visualDir.labelVi} chuyên thiết kế kịch bản trình diễn sản phẩm không lời thoại giàu thẩm mỹ và cảm xúc. Luôn trả về JSON thuần hợp lệ, không kèm văn bản giải thích ngoài JSON.`
+                            : 'Bạn là đạo diễn phim thời trang (Fashion Film / Lookbook Director) chuyên thiết kế kịch bản người mẫu đi lại tự nhiên không có lời thoại. Luôn trả về JSON thuần hợp lệ, không kèm văn bản giải thích ngoài JSON.'
+                        : visualDir.isStylized
+                          ? `Bạn là đạo diễn kịch bản video ${visualDir.labelVi} bán hàng tiếp thị liên kết hàng đầu Việt Nam. Luôn trả về JSON thuần hợp lệ, không kèm văn bản giải thích ngoài JSON.`
+                          : 'Bạn là đạo diễn kịch bản livestream thương mại điện tử hàng đầu Việt Nam. Luôn trả về JSON thuần hợp lệ, không kèm văn bản giải thích ngoài JSON.',
                     responseMimeType: 'application/json',
                     skipTTS: true,
                     disableThinking: true,
@@ -1247,8 +1534,12 @@ QUY TẮC BẮT BUỘC:
                         title: String(
                             parsed.title ||
                                 (isFashionMode
-                                    ? `Lookbook Không Thoại ${mins} phút - ${product.product_name}`
-                                    : `Livestream ${mins} phút - ${product.product_name}`),
+                                    ? visualDir.isStylized
+                                        ? `Video ${visualDir.labelVi} Không Thoại ${mins} phút - ${product.product_name}`
+                                        : `Lookbook Không Thoại ${mins} phút - ${product.product_name}`
+                                    : visualDir.isStylized
+                                      ? `Video ${visualDir.labelVi} ${mins} phút - ${product.product_name}`
+                                      : `Livestream ${mins} phút - ${product.product_name}`),
                         ).trim(),
                         hookSummary: String(parsed.hookSummary || '').trim(),
                         scenes,
@@ -1555,15 +1846,22 @@ QUY TẮC BẮT BUỘC:
     }
 
     /**
-     * Tạo ảnh khung nền livestream chuẩn tỉ lệ (9:16 hoặc 16:9) kết hợp:
-     * - Diễn viên / MC (từ ảnh tham chiếu đính kèm nếu có)
+     * Tạo ảnh khung nền livestream / lookbook / hoạt hình chuẩn tỉ lệ (9:16 hoặc 16:9) kết hợp:
+     * - Định hướng phong cách mỹ thuật (Người thật, Hoạt hình 2D, 3D, Anime, Chibi, Đất sét hoặc Bắt chước 100% ảnh mẫu phong cách)
+     * - Diễn viên / Nhân vật (từ ảnh tham chiếu đính kèm nếu có)
      * - Sản phẩm affiliate thật (từ ảnh sản phẩm gốc + ảnh tham chiếu sản phẩm)
-     * - Bối cảnh phòng livestream (sao chép đúng 100% bố cục, góc máy, tỉ lệ cơ thể và không gian từ ảnh Bối cảnh nếu người dùng đính kèm)
+     * - Bối cảnh (sao chép bố cục, góc máy, tỉ lệ cơ thể và không gian từ ảnh Bối cảnh nếu người dùng đính kèm)
      */
     async generateLivestreamBackdropImage(
         params: GenerateBackdropImageParams,
     ): Promise<GenerateBackdropImageResult> {
         const isFashionMode = params.videoMode === 'fashion_model';
+        const visualDir = this.resolveVisualDirection(
+            params.visualStyle,
+            params.backdropCustomPrompt,
+            params.brief,
+            params.referenceImages,
+        );
         const requestParts: any[] = [];
         const refDescriptions: string[] = [];
         let refIndex = 0;
@@ -1586,10 +1884,11 @@ QUY TẮC BẮT BUỘC:
             }
         }
 
-        // 2. Giải mã và đánh số toàn bộ ảnh tham chiếu người dùng đính kèm (Diễn viên / Logo / Bối cảnh / Sản phẩm phụ) trước khi dựng prompt
+        // 2. Giải mã và đánh số toàn bộ ảnh tham chiếu người dùng đính kèm (Diễn viên / Phong cách / Logo / Bối cảnh / Sản phẩm phụ) trước khi dựng prompt
         const userRefs = Array.isArray(params.referenceImages) ? params.referenceImages : [];
         const resolvedUserRefs: Array<{ refIndex: number; ref: AffiliateReferenceImage }> = [];
         const actorRefIndices: number[] = [];
+        const styleRefIndices: number[] = [];
         const bgRefIndices: number[] = [];
         const logoRefIndices: number[] = [];
 
@@ -1606,6 +1905,8 @@ QUY TẮC BẮT BUỘC:
             resolvedUserRefs.push({ refIndex, ref });
             if (ref.role === 'actor') {
                 actorRefIndices.push(refIndex);
+            } else if (ref.role === 'style') {
+                styleRefIndices.push(refIndex);
             } else if (ref.role === 'logo') {
                 logoRefIndices.push(refIndex);
             } else if (ref.role === 'background') {
@@ -1614,8 +1915,10 @@ QUY TẮC BẮT BUỘC:
         }
 
         const hasActorRef = actorRefIndices.length > 0;
+        const hasStyleRef = styleRefIndices.length > 0;
         const hasBgRef = bgRefIndices.length > 0;
         const hasLogoRef = logoRefIndices.length > 0;
+        const isStylized = visualDir.isStylized || hasStyleRef;
 
         const formatRefList = (indices: number[], fallback: string): string => {
             if (indices.length === 0) return fallback;
@@ -1625,19 +1928,49 @@ QUY TẮC BẮT BUỘC:
 
         const productRefLabel = productRefIndex ? `Reference Image #${productRefIndex}` : 'the featured Shopee product';
         const actorRefLabel = formatRefList(actorRefIndices, 'the attached actor reference');
+        const styleRefLabel = formatRefList(styleRefIndices, 'the attached style reference');
         const bgRefLabel = formatRefList(bgRefIndices, 'the attached background reference');
         const logoRefLabel = formatRefList(logoRefIndices, 'the attached logo reference');
+        const activeStylePhrase = hasStyleRef
+            ? `the EXACT artistic/animation style of ${styleRefLabel} (${visualDir.labelVi})`
+            : visualDir.shortEnglishLabel;
 
         if (productRefIndex) {
             refDescriptions.push(
-                `- Reference Image #${productRefIndex}: THE REAL SHOPEE AFFILIATE PRODUCT ("${params.product.product_name}"). CRITICAL 1:1 PRODUCT FIDELITY SOURCE: Inspect the MAIN HERO PRODUCT in this image (ignore surrounding Shopee promotional text/badges/size icons) and replicate its EXACT hero colorway, exact silhouette/cut, exact neckline/collar/cap/lid/hardware/trim details, exact fabric/surface texture, and exact proportions faithfully. DO NOT substitute a different colorway, DO NOT redesign the shape/collar/fit, and DO NOT replace it with a generic lookalike.`,
+                isStylized
+                    ? `- Reference Image #${productRefIndex}: THE REAL SHOPEE AFFILIATE PRODUCT ("${params.product.product_name}"). CRITICAL 1:1 PRODUCT IDENTITY INSIDE ANIMATED WORLD: Inspect the MAIN HERO PRODUCT in this image (ignore surrounding Shopee promotional text/badges/size icons) and faithfully preserve its EXACT recognizable hero colorway, exact silhouette/cut/shape, exact book cover/packaging/label design or collar/trim/hardware details, and exact proportions — WHILE seamlessly rendering its outlines, shading, highlights, and palette in ${activeStylePhrase} so it harmonizes naturally inside the animated artwork. DO NOT substitute a different product or colorway, AND STRICTLY DO NOT let this real-life product photo pull the character or background back into photorealistic human photography.`
+                    : `- Reference Image #${productRefIndex}: THE REAL SHOPEE AFFILIATE PRODUCT ("${params.product.product_name}"). CRITICAL 1:1 PRODUCT FIDELITY SOURCE: Inspect the MAIN HERO PRODUCT in this image (ignore surrounding Shopee promotional text/badges/size icons) and replicate its EXACT hero colorway, exact silhouette/cut, exact neckline/collar/cap/lid/hardware/trim details, exact fabric/surface texture, and exact proportions faithfully. DO NOT substitute a different colorway, DO NOT redesign the shape/collar/fit, and DO NOT replace it with a generic lookalike.`,
             );
         }
 
         for (const item of resolvedUserRefs) {
             const { refIndex: idx, ref } = item;
-            if (ref.role === 'actor') {
-                if (hasBgRef) {
+            if (ref.role === 'style') {
+                const styleCharacterGuidance = !hasActorRef
+                    ? ` Since no separate actor reference is attached, if Reference Image #${idx} depicts a clear recognizable character (including a multi-pose character turnaround sheet), ALSO adopt that exact animated character design as the single main presenter/model (extracting ONLY ONE naturally posed character and removing all sheet text headers, character names, and grid dividers); if Reference Image #${idx} shows only scenery/objects/art style with no main character, design a cohesive Vietnamese animated character matching its exact style.`
+                    : ` If Reference Image #${idx} is a character turnaround sheet or multi-panel sheet, imitate ONLY its artistic rendering style (NEVER copy sheet text headers, character name captions, or multi-pose grid layouts into the final frame).`;
+                refDescriptions.push(
+                    `- Reference Image #${idx}: THE MASTER VISUAL ART STYLE & ANIMATION BLUEPRINT (${ref.name}). CRITICAL 1:1 STYLE IMITATION (HIGHEST ARTISTIC PRIORITY — OVERRIDES ALL PHOTOREALISM): Study and faithfully replicate the EXACT art style of Reference Image #${idx} across the ENTIRE output image — matching its exact art medium (2D cartoon, 3D Pixar/Disney CGI, Japanese Anime, Chibi, Claymation, watercolor/painterly, or vector illustration), exact linework/outline thickness, exact cel-shading or 3D shading/texture technique, exact color palette and lighting mood, exact character facial/eye/body proportions & stylization, and exact background illustration aesthetic.${styleCharacterGuidance}`,
+                );
+            } else if (ref.role === 'actor') {
+                if (isStylized) {
+                    const stylizedActorTransfer = hasStyleRef
+                        ? `If Reference Image #${idx} is already an animated/illustrated character (or a multi-view character turnaround sheet), keep its exact recognizable face, glasses, hair, and design while harmonizing its rendering 1:1 with ${styleRefLabel}; if Reference Image #${idx} is a real-life human photo, translate this exact person's recognizable likeness (face, glasses, hairstyle, silhouette) into an animated character rendered strictly in ${styleRefLabel}'s exact art style. Extract ONLY ONE single naturally posed character and remove any turnaround-sheet grids, duplicate poses, green screen, or name text labels — STRICTLY NEVER render as a photorealistic real human.`
+                        : `If Reference Image #${idx} is already an animated/illustrated/cartoon character (or a multi-view character turnaround sheet), STRICTLY PRESERVE its exact animated character design, proportions, linework, shading, face, glasses, and cartoon/3D rendering style (extracting ONLY ONE single naturally posed character and removing all turnaround-sheet grids, duplicate poses, green screen, or name text labels — STRICTLY NEVER convert this animated character into a photorealistic real human!). If Reference Image #${idx} is a real-life human photo, stylize this exact person's recognizable likeness into an appealing animated character rendered strictly in ${visualDir.shortEnglishLabel}.`;
+                    if (hasBgRef) {
+                        refDescriptions.push(
+                            isFashionMode
+                                ? `- Reference Image #${idx}: THE ANIMATED MAIN CHARACTER / MODEL (${ref.name}). ${stylizedActorTransfer} Give the character a calm, expressive stylized lookbook expression (mouth naturally closed or soft gentle smile — NOT speaking). Place this single animated character into the EXACT subject position, scale, stance, and camera framing of ${bgRefLabel} (replacing any person in ${bgRefLabel} with this single animated character — NEVER duplicate characters)${isWearable ? `. REPLACE their outfit with the exact primary hero garment from ${productRefLabel} rendered in the same animated style` : ''}.`
+                                : `- Reference Image #${idx}: THE ANIMATED HOST / PRESENTER CHARACTER (${ref.name}). ${stylizedActorTransfer} Give the animated character a warm, lively engaging expression toward the camera. Place this single animated character into the EXACT subject position, scale, stance, and camera framing of ${bgRefLabel} (replacing any person in ${bgRefLabel} with this single animated character — NEVER duplicate characters)${isWearable ? `. REPLACE their outfit with the exact primary hero garment from ${productRefLabel} rendered in the same animated style` : ''}.`,
+                        );
+                    } else {
+                        refDescriptions.push(
+                            isFashionMode
+                                ? `- Reference Image #${idx}: THE ANIMATED MAIN CHARACTER / MODEL (${ref.name}). ${stylizedActorTransfer} Give the character a poised, appealing animated showcase expression (mouth relaxed/closed or gentle smile — NOT talking)${isWearable ? ` (REPLACE their original outfit with the exact featured garment from ${productRefLabel} rendered cohesively in the same animated style)` : ' and place them naturally in the cohesive animated showcase setting'}.`
+                                : `- Reference Image #${idx}: THE ANIMATED HOST / PRESENTER CHARACTER (${ref.name}). ${stylizedActorTransfer} Give the character a cheerful, charismatic animated expression as the main presenter${isWearable ? ` (REPLACE their original outfit with the exact featured garment from ${productRefLabel} rendered cohesively in the same animated style)` : ' and place them naturally in the cohesive animated studio'}.`,
+                        );
+                    }
+                } else if (hasBgRef) {
                     refDescriptions.push(
                         isFashionMode
                             ? `- Reference Image #${idx}: THE FASHION MODEL (${ref.name}). Preserve this exact person's facial identity, hairstyle, skin tone, and natural body proportions as the main fashion model with a calm, candid editorial expression (mouth naturally closed or soft gentle smile — NOT speaking). Place this exact model into the EXACT subject position, body scale, stance, and camera framing of ${bgRefLabel} (if ${bgRefLabel} already shows a person/model, seamlessly replace ONLY that single person's face/hair/identity with this model — NEVER duplicate people and NEVER alter or crop the body framing of ${bgRefLabel}; remove any green screen or character-sheet background)${isWearable ? `. REPLACE their outfit with the exact primary hero garment from ${productRefLabel}` : ''}.`
@@ -1653,78 +1986,140 @@ QUY TẮC BẮT BUỘC:
             } else if (ref.role === 'logo') {
                 refDescriptions.push(
                     isFashionMode
-                        ? `- Reference Image #${idx}: THE BRAND LOGO (${ref.name}). MANDATORY LOGO GRAPHIC: Integrate this EXACT logo graphic cleanly and subtly onto the fashion lookbook frame (as a refined minimal corner emblem as requested in the Custom Prompt), preserving its exact artwork and colors without distorting it.`
-                        : `- Reference Image #${idx}: THE BRAND / CHANNEL LOGO (${ref.name}). MANDATORY LOGO GRAPHIC: Integrate this EXACT logo graphic crisply and faithfully onto the livestream broadcast frame (for example as a sleek corner badge, header emblem, or studio brand badge as requested in the Custom Graphic Prompt), preserving its exact artwork, colors, and clean silhouette without distorting it.`,
+                        ? `- Reference Image #${idx}: THE BRAND LOGO (${ref.name}). MANDATORY LOGO GRAPHIC: Integrate this EXACT logo graphic cleanly and subtly onto the frame (as a refined minimal corner emblem as requested in the Custom Prompt), preserving its exact artwork and colors without distorting it.`
+                        : `- Reference Image #${idx}: THE BRAND / CHANNEL LOGO (${ref.name}). MANDATORY LOGO GRAPHIC: Integrate this EXACT logo graphic crisply and faithfully onto the broadcast frame (for example as a sleek corner badge, header emblem, or studio brand badge as requested in the Custom Graphic Prompt), preserving its exact artwork, colors, and clean silhouette without distorting it.`,
                 );
             } else if (ref.role === 'background') {
                 refDescriptions.push(
-                    `- Reference Image #${idx}: THE MASTER SCENE, CAMERA FRAMING & BACKGROUND TEMPLATE (${ref.name}). CRITICAL 1:1 SCENE & COMPOSITION LOCK (HIGHEST LAYOUT PRIORITY): Replicate this EXACT photograph verbatim as the master template — identical camera distance, identical lens angle and perspective, identical shot framing and body visibility (if Reference Image #${idx} shows a full-body or three-quarter standing person with BOTH upper body and lower body visible, you MUST keep BOTH upper body and lower body fully visible at the exact same scale and position), identical open foreground/floor area, identical room architecture, walls, floor, props, mannequins/racks, furniture, lighting, and color palette. STRICTLY DO NOT zoom in, DO NOT crop waist-up, and DO NOT invent or insert any presenter table, desk, counter, extra furniture, or pile of folded items that does not already exist in Reference Image #${idx}.`,
+                    isStylized
+                        ? `- Reference Image #${idx}: THE MASTER SCENE COMPOSITION & BACKGROUND LAYOUT TEMPLATE (${ref.name}). CRITICAL 1:1 COMPOSITION LOCK RENDERED IN TARGET ANIMATION STYLE: Replicate the EXACT camera distance, lens perspective, shot framing, body visibility (keep both upper and lower body visible if shown in Reference Image #${idx}), open foreground/floor area, room architecture, walls, floor, props, furniture, and lighting composition from Reference Image #${idx} — WHILE rendering the entire environment seamlessly in ${activeStylePhrase} (NOT photorealistic live-action photography). STRICTLY DO NOT zoom in, DO NOT crop waist-up, and DO NOT invent any presenter table, desk, or extra furniture absent in Reference Image #${idx}.`
+                        : `- Reference Image #${idx}: THE MASTER SCENE, CAMERA FRAMING & BACKGROUND TEMPLATE (${ref.name}). CRITICAL 1:1 SCENE & COMPOSITION LOCK (HIGHEST LAYOUT PRIORITY): Replicate this EXACT photograph verbatim as the master template — identical camera distance, identical lens angle and perspective, identical shot framing and body visibility (if Reference Image #${idx} shows a full-body or three-quarter standing person with BOTH upper body and lower body visible, you MUST keep BOTH upper body and lower body fully visible at the exact same scale and position), identical open foreground/floor area, identical room architecture, walls, floor, props, mannequins/racks, furniture, lighting, and color palette. STRICTLY DO NOT zoom in, DO NOT crop waist-up, and DO NOT invent or insert any presenter table, desk, counter, extra furniture, or pile of folded items that does not already exist in Reference Image #${idx}.`,
                 );
             } else {
                 refDescriptions.push(
-                    `- Reference Image #${idx}: ADDITIONAL REAL PRODUCT ANGLE / DETAIL (${ref.name}). Use together with ${productRefLabel} to preserve exact 1:1 product appearance.`,
+                    isStylized
+                        ? `- Reference Image #${idx}: ADDITIONAL REAL PRODUCT ANGLE / DETAIL (${ref.name}). Use together with ${productRefLabel} to keep 1:1 recognizable product details while rendering the product naturally in ${activeStylePhrase}.`
+                        : `- Reference Image #${idx}: ADDITIONAL REAL PRODUCT ANGLE / DETAIL (${ref.name}). Use together with ${productRefLabel} to preserve exact 1:1 product appearance.`,
                 );
             }
         }
 
         const isVertical = params.aspectRatio === '9:16';
-        const aspectText = isFashionMode
+        const aspectText = isStylized
             ? isVertical
-                ? 'strict vertical 9:16 portrait editorial fashion lookbook composition (1080x1920, clean mobile fashion reel / lookbook frame)'
-                : 'strict horizontal 16:9 widescreen editorial fashion film composition (1920x1080, cinematic lookbook frame)'
-            : isVertical
-              ? 'strict vertical 9:16 portrait composition (1080x1920, Shopee Live / TikTok Live mobile broadcast frame)'
-              : 'strict horizontal 16:9 widescreen composition (1920x1080, YouTube / Facebook Live desktop studio frame)';
+                ? `strict vertical 9:16 portrait ${visualDir.shortEnglishLabel} showcase frame (1080x1920, clean mobile vertical animated reel/video frame)`
+                : `strict horizontal 16:9 widescreen ${visualDir.shortEnglishLabel} showcase frame (1920x1080, cinematic animated video frame)`
+            : isFashionMode
+              ? isVertical
+                  ? 'strict vertical 9:16 portrait editorial fashion lookbook composition (1080x1920, clean mobile fashion reel / lookbook frame)'
+                  : 'strict horizontal 16:9 widescreen editorial fashion film composition (1920x1080, cinematic lookbook frame)'
+              : isVertical
+                ? 'strict vertical 9:16 portrait composition (1080x1920, Shopee Live / TikTok Live mobile broadcast frame)'
+                : 'strict horizontal 16:9 widescreen composition (1920x1080, YouTube / Facebook Live desktop studio frame)';
 
-        const defaultActorDesc = isFashionMode
-            ? params.voice === 'vi-VN-NamMinhNeural'
-                ? 'a stylish, poised young Vietnamese male fashion model with natural runway/editorial posture'
-                : 'a stylish, poised young Vietnamese female fashion model with natural editorial posture'
-            : params.voice === 'vi-VN-NamMinhNeural'
-              ? 'a charismatic, well-groomed young Vietnamese male livestream host'
-              : 'a charming, radiant young Vietnamese female livestream host';
+        const defaultActorDesc = isStylized
+            ? isFashionMode
+                ? params.voice === 'vi-VN-NamMinhNeural'
+                    ? `an appealing, poised young Vietnamese male animated character rendered strictly in ${activeStylePhrase}`
+                    : `an appealing, poised young Vietnamese female animated character rendered strictly in ${activeStylePhrase}`
+                : params.voice === 'vi-VN-NamMinhNeural'
+                  ? `a charismatic, expressive young Vietnamese male animated host character rendered strictly in ${activeStylePhrase}`
+                  : `a charming, expressive young Vietnamese female animated host character rendered strictly in ${activeStylePhrase}`
+            : isFashionMode
+              ? params.voice === 'vi-VN-NamMinhNeural'
+                  ? 'a stylish, poised young Vietnamese male fashion model with natural runway/editorial posture'
+                  : 'a stylish, poised young Vietnamese female fashion model with natural editorial posture'
+              : params.voice === 'vi-VN-NamMinhNeural'
+                ? 'a charismatic, well-groomed young Vietnamese male livestream host'
+                : 'a charming, radiant young Vietnamese female livestream host';
 
-        const actorInstruction = isFashionMode
-            ? hasBgRef
+        const stylizedDefaultSubject = hasStyleRef
+            ? `ONE single animated character (if ${styleRefLabel} depicts a recognizable character or character turnaround sheet, faithfully use THAT EXACT animated character extracted as ONE clean single pose with zero sheet labels/grids; otherwise design ${defaultActorDesc})`
+            : `ONE ${defaultActorDesc}`;
+
+        const actorInstruction = isStylized
+            ? isFashionMode
+                ? hasBgRef
+                    ? isWearable
+                        ? hasActorRef
+                            ? `Render ONE single animated character based on ${actorRefLabel} strictly in ${activeStylePhrase} (preserving its animated character design if already illustrated, or stylizing its likeness if photorealistic — NEVER converting into a real human photograph), placed in the exact subject position, scale, stance, and full/upper+lower body visibility of ${bgRefLabel}, with a calm poised silent expression (mouth closed or gentle smile, NOT talking). The character MUST WEAR THE EXACT PRIMARY HERO GARMENT from ${productRefLabel} (exact hero color, silhouette, neckline/collar, sleeve length, rendered cohesively in ${activeStylePhrase}). Do NOT invent any foreground presenter table or livestream clutter.`
+                            : `Feature ${stylizedDefaultSubject} positioned in the exact spot, scale, stance, and full/upper+lower body visibility of ${bgRefLabel}, with a calm silent animated expression (mouth closed/relaxed, NOT talking) while WEARING THE EXACT PRIMARY HERO GARMENT from ${productRefLabel} rendered cohesively in ${activeStylePhrase}. STRICTLY NO presenter desk or livestream clutter.`
+                        : hasActorRef
+                          ? `Render ONE single animated character based on ${actorRefLabel} strictly in ${activeStylePhrase} (preserving its animated design if already illustrated, NEVER converting to real-life human photography), placed in the exact subject spot, scale, stance, and full/upper+lower body visibility of ${bgRefLabel}, posing/walking naturally with a calm silent expression (NOT talking) while naturally holding, wearing, or showcasing the EXACT primary hero item from ${productRefLabel} rendered cohesively in ${activeStylePhrase}. STRICTLY NO presenter desk or livestream props.`
+                          : `Feature ${stylizedDefaultSubject} positioned in the exact spot, scale, stance, and full/upper+lower body visibility of ${bgRefLabel}, posing/walking naturally with a calm silent expression (NOT talking) while naturally holding, wearing, or showcasing the EXACT primary hero item from ${productRefLabel} rendered cohesively in ${activeStylePhrase}. STRICTLY NO presenter desk or livestream props.`
+                    : isWearable
+                      ? hasActorRef
+                          ? `Render ONE single animated character based on ${actorRefLabel} strictly in ${activeStylePhrase} (preserving its exact cartoon/animated design if ${actorRefLabel} is already illustrated, extracting ONLY ONE pose from any character turnaround sheet with ZERO sheet labels/grids, and NEVER turning it into a photorealistic real human!), standing or mid-stride in a relaxed full-body or three-quarter animated showcase pose with generous open floor space, calm confident silent expression (mouth closed or gentle smile, NOT speaking). The character MUST WEAR THE EXACT PRIMARY HERO GARMENT from ${productRefLabel} rendered seamlessly in ${activeStylePhrase}. STRICTLY NO presenter table, NO studio desk, and NO livestream gestures.`
+                          : `Feature ${stylizedDefaultSubject} standing or mid-stride in a relaxed full-body or three-quarter animated showcase pose with generous open floor space, calm confident silent expression (mouth closed/relaxed, NOT talking), WEARING THE EXACT PRIMARY HERO GARMENT from ${productRefLabel} rendered seamlessly in ${activeStylePhrase}. STRICTLY NO presenter table or livestream broadcast clutter.`
+                      : hasActorRef
+                        ? `Render ONE single animated character based on ${actorRefLabel} strictly in ${activeStylePhrase} (preserving its exact cartoon/animated character design if ${actorRefLabel} is already illustrated, extracting ONLY ONE single naturally posed character from any turnaround sheet with ZERO text headers or grid panels, and NEVER turning it into a real-life human photograph!), standing or walking gracefully in a clean full-body or three-quarter animated composition with a calm silent expression (mouth relaxed/closed, NOT speaking), naturally holding, wearing, or showcasing the EXACT primary hero item from ${productRefLabel} rendered cohesively in ${activeStylePhrase}. STRICTLY NO presenter desk or livestream sales gestures.`
+                        : `Feature ${stylizedDefaultSubject} in stylish cohesive animated attire, standing or walking gracefully in a full-body or three-quarter animated showcase pose with a calm silent expression (NOT speaking), naturally holding, wearing, or showcasing the EXACT primary hero item from ${productRefLabel} rendered cohesively in ${activeStylePhrase}. STRICTLY NO presenter desk or livestream sales clutter.`
+                : hasBgRef
+                  ? isWearable
+                      ? hasActorRef
+                          ? `Render ONE single animated host character based on ${actorRefLabel} strictly in ${activeStylePhrase} (preserving its animated design if illustrated, NEVER converting to a photorealistic real human), placed in the exact subject position, scale, stance, and body visibility of ${bgRefLabel}, smiling warmly toward the camera while WEARING THE EXACT PRIMARY HERO GARMENT from ${productRefLabel} rendered seamlessly in ${activeStylePhrase}. Do NOT invent any foreground table/desk absent in ${bgRefLabel}.`
+                          : `Feature ${stylizedDefaultSubject} positioned in the exact subject spot, scale, stance, and body visibility of ${bgRefLabel}, smiling warmly toward the camera while WEARING THE EXACT PRIMARY HERO GARMENT from ${productRefLabel} rendered seamlessly in ${activeStylePhrase}. STRICTLY DO NOT add any presenter desk absent in ${bgRefLabel}.`
+                      : hasActorRef
+                        ? `Render ONE single animated host character based on ${actorRefLabel} strictly in ${activeStylePhrase} (preserving its animated design if illustrated, NEVER converting to a photorealistic real human), placed in the exact subject spot, scale, stance, and body visibility of ${bgRefLabel}, smiling warmly toward the camera while naturally holding or presenting the EXACT primary hero product from ${productRefLabel} rendered cohesively in ${activeStylePhrase}. STRICTLY DO NOT invent any foreground table absent in ${bgRefLabel}.`
+                        : `Feature ${stylizedDefaultSubject} positioned in the exact spot, scale, stance, and body visibility of ${bgRefLabel}, smiling warmly toward the camera while naturally holding or presenting the EXACT primary hero product from ${productRefLabel} rendered cohesively in ${activeStylePhrase}. STRICTLY DO NOT invent any foreground table absent in ${bgRefLabel}.`
+                  : isWearable
+                    ? hasActorRef
+                        ? `Render ONE single animated host character based on ${actorRefLabel} strictly in ${activeStylePhrase} (preserving its exact animated character design if illustrated, extracting ONLY ONE pose from any character sheet with ZERO sheet labels/grids, and NEVER turning it into a real human photograph!), smiling warmly toward the camera while WEARING THE EXACT PRIMARY HERO GARMENT from ${productRefLabel} rendered cohesively in ${activeStylePhrase}.`
+                        : `Feature ${stylizedDefaultSubject}, smiling warmly toward the camera while WEARING THE EXACT PRIMARY HERO GARMENT from ${productRefLabel} rendered cohesively in ${activeStylePhrase}.`
+                    : hasActorRef
+                      ? `Render ONE single animated host character based on ${actorRefLabel} strictly in ${activeStylePhrase} (preserving its exact animated character design if illustrated, extracting ONLY ONE pose from any character sheet with ZERO sheet labels/grids, and NEVER turning it into a real human photograph!), smiling warmly toward the camera while holding or presenting the EXACT primary hero product from ${productRefLabel} clearly near chest/desk height, rendered cohesively in ${activeStylePhrase}.`
+                      : `Feature ${stylizedDefaultSubject} in neat stylized studio attire, smiling warmly toward the camera while naturally holding or presenting the EXACT primary hero product from ${productRefLabel} in hand or on a clean stylized presenter table, rendered cohesively in ${activeStylePhrase}.`
+            : isFashionMode
+              ? hasBgRef
+                  ? isWearable
+                      ? hasActorRef
+                          ? `Replace the subject in ${bgRefLabel} (or position the fashion model in the exact subject spot and framing of ${bgRefLabel} if empty) using the EXACT face, hairstyle, skin tone, and identity from ${actorRefLabel}, standing/walking naturally with the EXACT same body scale, stance, and full/upper+lower body visibility shown in ${bgRefLabel}, with a relaxed poised lookbook expression (mouth closed or gentle effortless smile, NOT speaking or livestream presenting). There must be only ONE model matching ${bgRefLabel}'s layout. The model MUST BE WEARING THE EXACT PRIMARY HERO GARMENT from ${productRefLabel} (exact hero color, exact fit/silhouette, exact neckline/collar placket construction, exact sleeve length, exact fabric texture — completely replacing the original outfit from both ${actorRefLabel} and ${bgRefLabel}). If the hero product is an upper-body garment and ${bgRefLabel} shows both upper and lower body, keep the lower body completely visible in tasteful matching bottoms consistent with ${bgRefLabel}. Do NOT invent any foreground presenter table, desk, or sales clutter.`
+                          : `Match the EXACT subject position, body scale, natural fashion stance, and full/upper+lower body visibility of ${bgRefLabel} (featuring ${defaultActorDesc} if ${bgRefLabel} contains no person), with a calm, candid editorial expression (mouth relaxed/closed, NOT speaking) while WEARING THE EXACT PRIMARY HERO GARMENT from ${productRefLabel} (exact hero color, exact fit/silhouette, exact neckline/collar construction, exact sleeve length, exact fabric texture). Keep the lower body naturally styled if visible in ${bgRefLabel}. STRICTLY DO NOT add any presenter desk, livestream table, or sales props.`
+                      : hasActorRef
+                        ? `Replace the subject in ${bgRefLabel} (or position the fashion model in the exact subject spot and framing of ${bgRefLabel} if empty) using the EXACT person from ${actorRefLabel}, preserving the EXACT body scale, stance, and full/upper+lower body visibility shown in ${bgRefLabel}, posing/walking naturally as a fashion model with a calm editorial expression (NOT speaking) while naturally wearing, carrying, or styling the EXACT primary hero item from ${productRefLabel} at realistic real-world scale. STRICTLY DO NOT invent any presenter table or livestream props.`
+                        : `Feature ${defaultActorDesc} positioned in the EXACT spot, body scale, stance, and full/upper+lower body visibility of ${bgRefLabel}, posing/walking naturally with a calm editorial expression (NOT speaking) while naturally wearing, carrying, or styling the EXACT primary hero item from ${productRefLabel} at realistic real-world scale. STRICTLY DO NOT invent any presenter table or livestream props.`
+                  : isWearable
+                    ? hasActorRef
+                        ? `The fashion model MUST have the exact face, hairstyle, and identity from ${actorRefLabel}, standing or caught in a relaxed, natural fashion-walk stance (full-body or three-quarter view with clear open floor space for natural walking), calm confident editorial expression with mouth relaxed/closed or soft gentle smile (NOT talking, NOT presenting like a livestream host). The model MUST BE WEARING THE EXACT PRIMARY HERO GARMENT from ${productRefLabel} (exact hero color, exact fit/silhouette, exact neckline/collar placket construction, exact sleeve length, exact fabric texture — replacing the reference's original outfit completely), paired seamlessly with tasteful minimalist bottoms and footwear matching the editorial look. STRICTLY NO presenter table, NO studio desk, NO folded clothes pile, and NO livestream host gestures.`
+                        : `Feature ${defaultActorDesc} standing or mid-stride in a relaxed, natural fashion-walk stance (full-body or three-quarter view with generous open walkway space), calm poised editorial expression with mouth relaxed/closed (NOT speaking or livestream selling), WEARING THE EXACT PRIMARY HERO GARMENT from ${productRefLabel} (exact hero color, exact fit/silhouette, exact neckline/collar construction, exact sleeve length, exact fabric texture) styled effortlessly with clean cohesive bottoms and footwear. STRICTLY NO presenter table, NO studio desk, and NO livestream broadcast clutter.`
+                    : hasActorRef
+                      ? `The fashion model MUST be the exact person from ${actorRefLabel}, standing or walking naturally in a clean full-body or three-quarter editorial fashion composition with a calm, poised expression (mouth relaxed/closed, NOT speaking), effortlessly wearing, carrying, or styling the EXACT primary hero item from ${productRefLabel} at realistic real-world scale. STRICTLY NO presenter desk or livestream sales gestures.`
+                      : `Feature ${defaultActorDesc} in refined modern minimalist fashion attire, standing or walking naturally in a full-body or three-quarter lookbook stance with a calm editorial expression (NOT speaking), effortlessly wearing, carrying, or styling the EXACT primary hero item from ${productRefLabel} at realistic real-world scale. STRICTLY NO presenter desk or livestream sales clutter.`
+              : hasBgRef
                 ? isWearable
                     ? hasActorRef
-                        ? `Replace the subject in ${bgRefLabel} (or position the fashion model in the exact subject spot and framing of ${bgRefLabel} if empty) using the EXACT face, hairstyle, skin tone, and identity from ${actorRefLabel}, standing/walking naturally with the EXACT same body scale, stance, and full/upper+lower body visibility shown in ${bgRefLabel}, with a relaxed poised lookbook expression (mouth closed or gentle effortless smile, NOT speaking or livestream presenting). There must be only ONE model matching ${bgRefLabel}'s layout. The model MUST BE WEARING THE EXACT PRIMARY HERO GARMENT from ${productRefLabel} (exact hero color, exact fit/silhouette, exact neckline/collar placket construction, exact sleeve length, exact fabric texture — completely replacing the original outfit from both ${actorRefLabel} and ${bgRefLabel}). If the hero product is an upper-body garment and ${bgRefLabel} shows both upper and lower body, keep the lower body completely visible in tasteful matching bottoms consistent with ${bgRefLabel}. Do NOT invent any foreground presenter table, desk, or sales clutter.`
-                        : `Match the EXACT subject position, body scale, natural fashion stance, and full/upper+lower body visibility of ${bgRefLabel} (featuring ${defaultActorDesc} if ${bgRefLabel} contains no person), with a calm, candid editorial expression (mouth relaxed/closed, NOT speaking) while WEARING THE EXACT PRIMARY HERO GARMENT from ${productRefLabel} (exact hero color, exact fit/silhouette, exact neckline/collar construction, exact sleeve length, exact fabric texture). Keep the lower body naturally styled if visible in ${bgRefLabel}. STRICTLY DO NOT add any presenter desk, livestream table, or sales props.`
+                        ? `Replace the subject in ${bgRefLabel} (or position the host in the exact subject spot and framing of ${bgRefLabel} if empty) using the EXACT face, hairstyle, skin tone, and identity from ${actorRefLabel}, standing/posing with the EXACT same body scale, stance, and full/upper+lower body visibility shown in ${bgRefLabel}, smiling warmly toward the camera (there must be only ONE host matching ${bgRefLabel}'s layout — never duplicate people). The host MUST BE WEARING THE EXACT PRIMARY HERO GARMENT from ${productRefLabel} (exact hero color, exact fit/silhouette, exact neckline/collar placket construction, exact sleeve length, exact fabric texture — completely replacing the original outfit from both ${actorRefLabel} and ${bgRefLabel}). If the featured hero product is an upper-body garment (top/shirt) and ${bgRefLabel} shows both upper and lower body, keep the lower body completely visible and naturally dressed in matching bottoms consistent with ${bgRefLabel}'s styling (e.g. matching shorts, skirt, or pants as seen in ${bgRefLabel}). Do NOT keep the actor reference's old outfit, do NOT hold a stiff boxy cutout shirt, do NOT invent any foreground table/desk or clothing rack, and DO NOT place folded extra color variants on any invented table.`
+                        : `Match the EXACT subject position, body scale, pose, and full/upper+lower body visibility of ${bgRefLabel} (featuring ${defaultActorDesc} if ${bgRefLabel} contains no person, or preserving the subject framing and stance of ${bgRefLabel}), smiling warmly toward the camera while WEARING THE EXACT PRIMARY HERO GARMENT from ${productRefLabel} (exact hero color, exact fit/silhouette, exact neckline/collar construction, exact sleeve length, exact fabric texture). If the featured hero product is an upper-body garment and ${bgRefLabel} shows both upper and lower body, keep the lower body completely visible in matching bottoms consistent with ${bgRefLabel}. STRICTLY DO NOT add any presenter desk, table, extra clothing rack, or pile of folded variants that does not exist in ${bgRefLabel}.`
                     : hasActorRef
-                      ? `Replace the subject in ${bgRefLabel} (or position the fashion model in the exact subject spot and framing of ${bgRefLabel} if empty) using the EXACT person from ${actorRefLabel}, preserving the EXACT body scale, stance, and full/upper+lower body visibility shown in ${bgRefLabel}, posing/walking naturally as a fashion model with a calm editorial expression (NOT speaking) while naturally wearing, carrying, or styling the EXACT primary hero item from ${productRefLabel} at realistic real-world scale. STRICTLY DO NOT invent any presenter table or livestream props.`
-                      : `Feature ${defaultActorDesc} positioned in the EXACT spot, body scale, stance, and full/upper+lower body visibility of ${bgRefLabel}, posing/walking naturally with a calm editorial expression (NOT speaking) while naturally wearing, carrying, or styling the EXACT primary hero item from ${productRefLabel} at realistic real-world scale. STRICTLY DO NOT invent any presenter table or livestream props.`
+                      ? `Replace the subject in ${bgRefLabel} (or position the host in the exact subject spot and framing of ${bgRefLabel} if empty) using the EXACT person from ${actorRefLabel}, preserving the EXACT body scale, stance, and full/upper+lower body visibility shown in ${bgRefLabel}, naturally smiling toward the camera while holding or presenting the EXACT primary hero product from ${productRefLabel} clearly in hand at realistic real-world scale. STRICTLY DO NOT invent any foreground presenter table, desk, or counter that does not exist in ${bgRefLabel}.`
+                      : `Feature ${defaultActorDesc} positioned in the EXACT spot, body scale, stance, and full/upper+lower body visibility of ${bgRefLabel}, smiling warmly toward the camera while naturally holding or presenting the EXACT primary hero product from ${productRefLabel} in hand at realistic real-world scale. STRICTLY DO NOT invent any foreground presenter table, desk, or counter that does not exist in ${bgRefLabel}.`
                 : isWearable
                   ? hasActorRef
-                      ? `The fashion model MUST have the exact face, hairstyle, and identity from ${actorRefLabel}, standing or caught in a relaxed, natural fashion-walk stance (full-body or three-quarter view with clear open floor space for natural walking), calm confident editorial expression with mouth relaxed/closed or soft gentle smile (NOT talking, NOT presenting like a livestream host). The model MUST BE WEARING THE EXACT PRIMARY HERO GARMENT from ${productRefLabel} (exact hero color, exact fit/silhouette, exact neckline/collar placket construction, exact sleeve length, exact fabric texture — replacing the reference's original outfit completely), paired seamlessly with tasteful minimalist bottoms and footwear matching the editorial look. STRICTLY NO presenter table, NO studio desk, NO folded clothes pile, and NO livestream host gestures.`
-                      : `Feature ${defaultActorDesc} standing or mid-stride in a relaxed, natural fashion-walk stance (full-body or three-quarter view with generous open walkway space), calm poised editorial expression with mouth relaxed/closed (NOT speaking or livestream selling), WEARING THE EXACT PRIMARY HERO GARMENT from ${productRefLabel} (exact hero color, exact fit/silhouette, exact neckline/collar construction, exact sleeve length, exact fabric texture) styled effortlessly with clean cohesive bottoms and footwear. STRICTLY NO presenter table, NO studio desk, and NO livestream broadcast clutter.`
+                      ? `The main host MUST have the exact face, hairstyle, and identity from ${actorRefLabel}, smiling warmly toward the camera, and MUST BE WEARING THE EXACT PRIMARY HERO GARMENT from ${productRefLabel} (exact hero color, exact fit/silhouette, exact neckline/collar placket construction, exact sleeve length, exact fabric texture — replacing the actor reference's original clothes completely). Do NOT keep the actor's old outfit and do NOT hold a stiff boxy cutout shirt in front of them; if ${productRefLabel} displays secondary color variants, those extra colors may be neatly folded on the presenter desk or hung on a tidy clothing rack nearby.`
+                      : `Feature ${defaultActorDesc}, smiling warmly toward the camera while WEARING THE EXACT PRIMARY HERO GARMENT from ${productRefLabel} (exact hero color, exact fit/silhouette, exact neckline/collar construction, exact sleeve length, exact fabric texture). Any extra color variants shown in ${productRefLabel} may be neatly folded on the desk or hanging on a garment rack beside them.`
                   : hasActorRef
-                    ? `The fashion model MUST be the exact person from ${actorRefLabel}, standing or walking naturally in a clean full-body or three-quarter editorial fashion composition with a calm, poised expression (mouth relaxed/closed, NOT speaking), effortlessly wearing, carrying, or styling the EXACT primary hero item from ${productRefLabel} at realistic real-world scale. STRICTLY NO presenter desk or livestream sales gestures.`
-                    : `Feature ${defaultActorDesc} in refined modern minimalist fashion attire, standing or walking naturally in a full-body or three-quarter lookbook stance with a calm editorial expression (NOT speaking), effortlessly wearing, carrying, or styling the EXACT primary hero item from ${productRefLabel} at realistic real-world scale. STRICTLY NO presenter desk or livestream sales clutter.`
-            : hasBgRef
-              ? isWearable
-                  ? hasActorRef
-                      ? `Replace the subject in ${bgRefLabel} (or position the host in the exact subject spot and framing of ${bgRefLabel} if empty) using the EXACT face, hairstyle, skin tone, and identity from ${actorRefLabel}, standing/posing with the EXACT same body scale, stance, and full/upper+lower body visibility shown in ${bgRefLabel}, smiling warmly toward the camera (there must be only ONE host matching ${bgRefLabel}'s layout — never duplicate people). The host MUST BE WEARING THE EXACT PRIMARY HERO GARMENT from ${productRefLabel} (exact hero color, exact fit/silhouette, exact neckline/collar placket construction, exact sleeve length, exact fabric texture — completely replacing the original outfit from both ${actorRefLabel} and ${bgRefLabel}). If the featured hero product is an upper-body garment (top/shirt) and ${bgRefLabel} shows both upper and lower body, keep the lower body completely visible and naturally dressed in matching bottoms consistent with ${bgRefLabel}'s styling (e.g. matching shorts, skirt, or pants as seen in ${bgRefLabel}). Do NOT keep the actor reference's old outfit, do NOT hold a stiff boxy cutout shirt, do NOT invent any foreground table/desk or clothing rack, and DO NOT place folded extra color variants on any invented table.`
-                      : `Match the EXACT subject position, body scale, pose, and full/upper+lower body visibility of ${bgRefLabel} (featuring ${defaultActorDesc} if ${bgRefLabel} contains no person, or preserving the subject framing and stance of ${bgRefLabel}), smiling warmly toward the camera while WEARING THE EXACT PRIMARY HERO GARMENT from ${productRefLabel} (exact hero color, exact fit/silhouette, exact neckline/collar construction, exact sleeve length, exact fabric texture). If the featured hero product is an upper-body garment and ${bgRefLabel} shows both upper and lower body, keep the lower body completely visible in matching bottoms consistent with ${bgRefLabel}. STRICTLY DO NOT add any presenter desk, table, extra clothing rack, or pile of folded variants that does not exist in ${bgRefLabel}.`
-                  : hasActorRef
-                    ? `Replace the subject in ${bgRefLabel} (or position the host in the exact subject spot and framing of ${bgRefLabel} if empty) using the EXACT person from ${actorRefLabel}, preserving the EXACT body scale, stance, and full/upper+lower body visibility shown in ${bgRefLabel}, naturally smiling toward the camera while holding or presenting the EXACT primary hero product from ${productRefLabel} clearly in hand at realistic real-world scale. STRICTLY DO NOT invent any foreground presenter table, desk, or counter that does not exist in ${bgRefLabel}.`
-                    : `Feature ${defaultActorDesc} positioned in the EXACT spot, body scale, stance, and full/upper+lower body visibility of ${bgRefLabel}, smiling warmly toward the camera while naturally holding or presenting the EXACT primary hero product from ${productRefLabel} in hand at realistic real-world scale. STRICTLY DO NOT invent any foreground presenter table, desk, or counter that does not exist in ${bgRefLabel}.`
-              : isWearable
-                ? hasActorRef
-                    ? `The main host MUST have the exact face, hairstyle, and identity from ${actorRefLabel}, smiling warmly toward the camera, and MUST BE WEARING THE EXACT PRIMARY HERO GARMENT from ${productRefLabel} (exact hero color, exact fit/silhouette, exact neckline/collar placket construction, exact sleeve length, exact fabric texture — replacing the actor reference's original clothes completely). Do NOT keep the actor's old outfit and do NOT hold a stiff boxy cutout shirt in front of them; if ${productRefLabel} displays secondary color variants, those extra colors may be neatly folded on the presenter desk or hung on a tidy clothing rack nearby.`
-                    : `Feature ${defaultActorDesc}, smiling warmly toward the camera while WEARING THE EXACT PRIMARY HERO GARMENT from ${productRefLabel} (exact hero color, exact fit/silhouette, exact neckline/collar construction, exact sleeve length, exact fabric texture). Any extra color variants shown in ${productRefLabel} may be neatly folded on the desk or hanging on a garment rack beside them.`
-                : hasActorRef
-                  ? `The main host MUST be the exact person shown in ${actorRefLabel}, naturally smiling toward the camera while holding or presenting the EXACT primary hero product from ${productRefLabel} clearly near chest/desk height at realistic real-world scale.`
-                  : `Feature ${defaultActorDesc} in neat modern studio attire, smiling warmly toward the camera while naturally holding or presenting the EXACT primary hero product from ${productRefLabel} in hand or on a clean presenter table at realistic real-world scale.`;
+                    ? `The main host MUST be the exact person shown in ${actorRefLabel}, naturally smiling toward the camera while holding or presenting the EXACT primary hero product from ${productRefLabel} clearly near chest/desk height at realistic real-world scale.`
+                    : `Feature ${defaultActorDesc} in neat modern studio attire, smiling warmly toward the camera while naturally holding or presenting the EXACT primary hero product from ${productRefLabel} in hand or on a clean presenter table at realistic real-world scale.`;
 
-        const productFidelityInstruction = isWearable
-            ? `MANDATORY 1:1 GARMENT FIDELITY FOR "${params.product?.product_name || 'the garment'}": Copy the MAIN HERO garment from ${productRefLabel} (the primary garment worn by the model or largest featured garment in the Shopee listing) onto the ${isFashionMode ? 'fashion model' : 'host'} with exact accuracy — identical primary color, identical neckline/collar placket shape and trim width, identical sleeve length, identical slim/tailored fit, and identical ribbed/woven fabric texture. NEVER swap the hero color to a random color, NEVER widen or alter the silhouette into a loose boxy tee, and NEVER change the neckline cut.${hasBgRef || isFashionMode ? ` Display the hero garment naturally worn on the ${isFashionMode ? 'model' : 'host'} — DO NOT invent a table/desk or lay out extra folded product variants in the foreground.` : ''}`
-            : `MANDATORY 1:1 PRODUCT FIDELITY FOR "${params.product?.product_name || 'the product'}": Copy the MAIN HERO physical product from ${productRefLabel} with exact accuracy — identical color, identical shape and dimensions, identical lid/cap/handle/accessories/buttons, identical surface material/texture, and realistic physical scale ${hasBgRef || isFashionMode ? `styled or held naturally by the ${isFashionMode ? 'model' : 'host'} (NEVER inventing a livestream desk or counter)` : 'in hands or on the desk'}. Strip only floating Shopee promotional banners/icons around the product, NEVER redesign or alter the product itself.`;
+        const productFidelityInstruction = isStylized
+            ? isWearable
+                ? `MANDATORY 1:1 GARMENT IDENTITY IN ANIMATED ART STYLE FOR "${params.product?.product_name || 'the garment'}": Faithfully preserve the MAIN HERO garment from ${productRefLabel} onto the animated character — exact hero color, exact silhouette/cut, exact collar/neckline, exact sleeve length, and recognizable pattern/trim — rendered cleanly in ${activeStylePhrase} so the garment integrates harmoniously with the animated character. NEVER swap colors or redesign the garment, and NEVER let the real photo revert the character into a live-action human.`
+                : `MANDATORY 1:1 PRODUCT IDENTITY IN ANIMATED ART STYLE FOR "${params.product?.product_name || 'the product'}": Faithfully preserve the MAIN HERO product from ${productRefLabel} — exact color, exact shape and proportions, recognizable cover art/packaging/label/cap/accessories — held or showcased naturally by the animated character ${hasBgRef || isFashionMode ? '(NEVER inventing a livestream desk or counter)' : 'in hand or on a stylized presenter desk'}, rendered cohesively in ${activeStylePhrase} so the product matches the lighting, linework, and palette of the animated scene without reverting the character or scene to photorealism. Strip only floating Shopee promotional banners/icons around the product.`
+            : isWearable
+              ? `MANDATORY 1:1 GARMENT FIDELITY FOR "${params.product?.product_name || 'the garment'}": Copy the MAIN HERO garment from ${productRefLabel} (the primary garment worn by the model or largest featured garment in the Shopee listing) onto the ${isFashionMode ? 'fashion model' : 'host'} with exact accuracy — identical primary color, identical neckline/collar placket shape and trim width, identical sleeve length, identical slim/tailored fit, and identical ribbed/woven fabric texture. NEVER swap the hero color to a random color, NEVER widen or alter the silhouette into a loose boxy tee, and NEVER change the neckline cut.${hasBgRef || isFashionMode ? ` Display the hero garment naturally worn on the ${isFashionMode ? 'model' : 'host'} — DO NOT invent a table/desk or lay out extra folded product variants in the foreground.` : ''}`
+              : `MANDATORY 1:1 PRODUCT FIDELITY FOR "${params.product?.product_name || 'the product'}": Copy the MAIN HERO physical product from ${productRefLabel} with exact accuracy — identical color, identical shape and dimensions, identical lid/cap/handle/accessories/buttons, identical surface material/texture, and realistic physical scale ${hasBgRef || isFashionMode ? `styled or held naturally by the ${isFashionMode ? 'model' : 'host'} (NEVER inventing a livestream desk or counter)` : 'in hands or on the desk'}. Strip only floating Shopee promotional banners/icons around the product, NEVER redesign or alter the product itself.`;
 
         const bgInstruction = hasBgRef
-            ? `STRICT 1:1 FAITHFUL REPLICA OF ${bgRefLabel} (HIGHEST SCENE FIDELITY): Reproduce the EXACT environment, room architecture, walls, floor, open foreground space, camera distance, shot framing, full/partial body visibility (both upper body and lower body if visible in ${bgRefLabel}), props, racks/mannequins, furniture, lighting direction, and color palette directly from ${bgRefLabel}. Every room and prop detail must faithfully mirror ${bgRefLabel}. STRICTLY FORBIDDEN: DO NOT add a foreground livestream table, presenter desk, counter, folded-product pile, or any new furniture/objects that are NOT physically present in ${bgRefLabel}; DO NOT crop closer or obstruct the subject's lower body behind an invented table.`
-            : isFashionMode
-              ? 'Clean, airy editorial fashion lookbook setting: minimalist daylight fashion studio, contemporary boutique corridor, or softly sunlit modern architectural interior with smooth open floor space allowing natural walking and full-body movement, soft natural daylight and shallow depth of field. STRICTLY NO livestream presenter desk, NO e-commerce studio clutter, NO ring-light glare, NO sales banners.'
-              : 'Modern bright Vietnamese e-commerce livestream studio background: clean soft-focus lifestyle room, warm LED accent lights, tidy display shelves with subtle depth-of-field bokeh, flattering studio ring-light on the host and crisp highlights on the product.';
+            ? isStylized
+                ? `STRICT 1:1 SCENE LAYOUT FROM ${bgRefLabel} RENDERED IN ${activeStylePhrase.toUpperCase()}: Preserve the exact room architecture, walls, floor, open foreground space, camera distance, shot framing, full/partial body visibility, props, and furniture arrangement from ${bgRefLabel}, fully illustrated/rendered in ${activeStylePhrase} so the character and background share one unified animated aesthetic. STRICTLY FORBIDDEN: DO NOT add a foreground livestream table, presenter desk, counter, or new furniture absent in ${bgRefLabel}; DO NOT revert to live-action photography.`
+                : `STRICT 1:1 FAITHFUL REPLICA OF ${bgRefLabel} (HIGHEST SCENE FIDELITY): Reproduce the EXACT environment, room architecture, walls, floor, open foreground space, camera distance, shot framing, full/partial body visibility (both upper body and lower body if visible in ${bgRefLabel}), props, racks/mannequins, furniture, lighting direction, and color palette directly from ${bgRefLabel}. Every room and prop detail must faithfully mirror ${bgRefLabel}. STRICTLY FORBIDDEN: DO NOT add a foreground livestream table, presenter desk, counter, folded-product pile, or any new furniture/objects that are NOT physically present in ${bgRefLabel}; DO NOT crop closer or obstruct the subject's lower body behind an invented table.`
+            : isStylized
+              ? isFashionMode
+                  ? `Cohesive illustrated/animated showcase environment rendered strictly in ${activeStylePhrase}: airy stylized minimalist studio, charming illustrated street/cafe, or stylish animated boutique (following any setting cues from the user prompt) with open floor space for natural animated movement and harmonious stylized lighting. STRICTLY NO photorealistic DSLR photography, NO livestream presenter desk, NO e-commerce studio clutter, NO unrequested sales banners.`
+                  : `Polished animated e-commerce showcase studio background rendered strictly in ${activeStylePhrase}: inviting stylized room, warm animated accent lights, tidy illustrated display shelves, flattering stylized key lighting on the animated host and crisp focal highlights on the product. STRICTLY NO photorealistic live-action photography.`
+              : isFashionMode
+                ? 'Clean, airy editorial fashion lookbook setting: minimalist daylight fashion studio, contemporary boutique corridor, or softly sunlit modern architectural interior with smooth open floor space allowing natural walking and full-body movement, soft natural daylight and shallow depth of field. STRICTLY NO livestream presenter desk, NO e-commerce studio clutter, NO ring-light glare, NO sales banners.'
+                : 'Modern bright Vietnamese e-commerce livestream studio background: clean soft-focus lifestyle room, warm LED accent lights, tidy display shelves with subtle depth-of-field bokeh, flattering studio ring-light on the host and crisp highlights on the product.';
 
         const styleSummary = [params.style, params.styleDescription].filter(Boolean).join(' - ').slice(0, 320);
         const briefSummary = String(params.brief || '').trim().slice(0, 400);
@@ -1741,10 +2136,12 @@ QUY TẮC BẮT BUỘC:
         const allowLogoGraphic = hasLogoRef || userRequestedLogoInPrompt;
 
         const framingInstruction = hasBgRef
-            ? `STRICT 1:1 REPLICA OF ${bgRefLabel} (OVERRIDES ALL DEFAULT CONVENTIONS): Copy the EXACT camera distance, lens perspective, shot framing, subject scale, and body visibility of ${bgRefLabel}. If ${bgRefLabel} shows a person with BOTH upper body and lower body visible (full-body or three-quarter standing/posing shot), the output MUST preserve that EXACT full upper+lower body visibility and distance — NEVER crop waist-up and NEVER zoom in. Replicate the exact room, floor, background props, and open foreground space of ${bgRefLabel} verbatim. Fit the complete scene of ${bgRefLabel} naturally into the ${params.aspectRatio} canvas by seamlessly extending existing floor/ceiling/wall edges if the aspect ratios differ slightly, instead of cropping the subject. STRICTLY PROHIBITED: DO NOT invent or insert any foreground presenter table, livestream desk, counter, stand, or pile of folded products/clothes if none exists in ${bgRefLabel}.${hasCustomGraphics ? ` Position any requested custom ${allowLogoGraphic ? 'logo, header, or promo graphics' : 'header or promo graphics'} cleanly along safe upper/corner edges without altering the scene geometry or obscuring the subject or product.` : ''}`
+            ? `STRICT 1:1 REPLICA OF ${bgRefLabel} (OVERRIDES ALL DEFAULT CONVENTIONS): Copy the EXACT camera distance, lens perspective, shot framing, subject scale, and body visibility of ${bgRefLabel}. If ${bgRefLabel} shows a person with BOTH upper body and lower body visible (full-body or three-quarter standing/posing shot), the output MUST preserve that EXACT full upper+lower body visibility and distance — NEVER crop waist-up and NEVER zoom in. Replicate the exact room, floor, background props, and open foreground space of ${bgRefLabel} verbatim${isStylized ? ` (rendered seamlessly in ${activeStylePhrase})` : ''}. Fit the complete scene of ${bgRefLabel} naturally into the ${params.aspectRatio} canvas by seamlessly extending existing floor/ceiling/wall edges if the aspect ratios differ slightly, instead of cropping the subject. STRICTLY PROHIBITED: DO NOT invent or insert any foreground presenter table, livestream desk, counter, stand, or pile of folded products/clothes if none exists in ${bgRefLabel}.${hasCustomGraphics ? ` Position any requested custom ${allowLogoGraphic ? 'logo, header, or promo graphics' : 'header or promo graphics'} cleanly along safe upper/corner edges without altering the scene geometry or obscuring the subject or product.` : ''}`
             : isFashionMode
-              ? `Clean full-body or three-quarter editorial fashion lookbook shot showing the fashion model naturally framed with generous open floor/walkway space so the model can walk, turn, and move effortlessly in subsequent silent video motion. STRICTLY NO foreground presenter desk, livestream table, counter, or sales broadcast clutter.${hasCustomGraphics ? ` Keep any explicitly requested minimal ${allowLogoGraphic ? 'brand logo or editorial typography' : 'editorial typography'} discreet along safe outer margins without obstructing the model or outfit.` : ''}`
-              : `Medium-close livestream broadcast shot from waist/hip up, host centered slightly above midline with a neat presenter desk in the foreground, leaving balanced studio headroom${hasCustomGraphics ? (allowLogoGraphic ? ' for the requested brand header, logo, and promotion graphics' : ' for the requested headline and promotion graphics') : ' and clean breathing space near the bottom for live captions and product pin overlays'}.`;
+              ? isStylized
+                  ? `Clean full-body or three-quarter animated showcase shot showing the animated character naturally framed with generous open floor/walkway space so the character can walk, turn, and move expressively in subsequent silent animated video motion. STRICTLY NO foreground presenter desk, livestream table, counter, or sales broadcast clutter.${hasCustomGraphics ? ` Keep any explicitly requested minimal ${allowLogoGraphic ? 'brand logo or clean typography' : 'clean typography'} discreet along safe outer margins without obstructing the character or product.` : ''}`
+                  : `Clean full-body or three-quarter editorial fashion lookbook shot showing the fashion model naturally framed with generous open floor/walkway space so the model can walk, turn, and move effortlessly in subsequent silent video motion. STRICTLY NO foreground presenter desk, livestream table, counter, or sales broadcast clutter.${hasCustomGraphics ? ` Keep any explicitly requested minimal ${allowLogoGraphic ? 'brand logo or editorial typography' : 'editorial typography'} discreet along safe outer margins without obstructing the model or outfit.` : ''}`
+              : `Medium-close ${isStylized ? 'animated showcase' : 'livestream broadcast'} shot from waist/hip up, ${isStylized ? 'animated host' : 'host'} centered slightly above midline with a neat presenter desk in the foreground, leaving balanced headroom${hasCustomGraphics ? (allowLogoGraphic ? ' for the requested brand header, logo, and promotion graphics' : ' for the requested headline and promotion graphics') : ' and clean breathing space near the bottom for live captions and product pin overlays'}.`;
 
         const salePriceText =
             Number(params.product?.price) > 0
@@ -1777,7 +2174,11 @@ QUY TẮC BẮT BUỘC:
 
         const customGraphicsSection = hasCustomGraphics
             ? `\n6. ${allowLogoGraphic ? 'CUSTOM GRAPHIC OVERLAYS, TYPOGRAPHY EFFECTS, BRAND LOGO & PROMOTION DESIGN' : 'CUSTOM GRAPHIC OVERLAYS, TYPOGRAPHY EFFECTS & PROMOTION DESIGN'} (MANDATORY — HIGHEST VISUAL PRIORITY):
-- USER CUSTOM PROMPT INSTRUCTIONS (EXECUTE FAITHFULLY): "${customBackdropPrompt || 'Integrate the attached brand logo cleanly in the upper corner of the livestream broadcast frame with polished commercial typography.'}"
+- USER CUSTOM PROMPT INSTRUCTIONS (EXECUTE FAITHFULLY): "${customBackdropPrompt || 'Integrate the attached brand logo cleanly in the upper corner of the frame with polished commercial typography.'}"${
+                  isStylized
+                      ? `\n- STYLE HARMONIZATION FOR CUSTOM PROMPT: Render every setting, prop, lighting cue, and typography element described in the User Custom Prompt strictly in ${activeStylePhrase} — NEVER let environment words like "studio", "street", "cafe", or "boutique" pull the image back into photorealistic live-action photography.`
+                      : ''
+              }
 - VERIFIED PRODUCT & DEAL FACTS (use exact figures if displaying prices/discounts): ${verifiedFacts || 'Use details specified in the user custom prompt'}
 - GRAPHIC & TYPOGRAPHY EXECUTION RULES:
   * Render ONLY the explicitly requested Vietnamese text, ${allowLogoGraphic || userRequestedShopNameInPrompt ? 'brand/shop names, ' : ''}promotional headlines, price tags, discount badges, voucher/freeship ribbons, and 3D / metallic / neon / glossy typography effects with professional commercial e-commerce broadcast graphic design quality (sharp strokes, clean drop shadows, vibrant contrast, cohesive studio palette).
@@ -1795,17 +2196,23 @@ QUY TẮC BẮT BUỘC:
             ? `- Render ONLY the intentional ${allowLogoGraphic ? 'brand logo, ' : ''}typography effects, product info, and promotional banners/badges explicitly requested in Section 6 (Custom Graphic Overlays) with crisp commercial Vietnamese graphic design. STRICTLY DO NOT ${allowLogoGraphic ? '' : 'invent or draw any brand logo, circular corner emblem, shop badge, or unrequested shop name, and DO NOT '}copy unrequested shop corner logos, white square brand stickers/watermarks, messy size-chart tables, fake live chat comment lists, or split-screen collages from ${productRefLabel}.`
             : `- ABSOLUTELY NO floating overlaid text, NO invented or AI-generated brand logos, NO circular corner emblems, NO shop name badges or channel watermarks, NO unrequested shop corner logos or white brand stickers from ${productRefLabel}, NO Shopee promo banners, NO price tags, NO size charts, NO watermarks, NO live chat UI icons, NO borders, NO split-screen collages (keep only authentic details physically belonging on the product itself).`;
 
-        const selfCheckChecks: string[] = [
-            `the product hero color, exact cut/shape, collar/neckline/lid/accessories, and proportions faithfully match ${productRefLabel}`,
-        ];
+        const selfCheckChecks: string[] = [];
+        if (isStylized) {
+            selfCheckChecks.push(
+                `the ENTIRE image (character face/body, clothing, background, lighting, and harmonized product rendering) strictly matches ${activeStylePhrase} with ZERO drift into photorealistic live-action human photography, and shows ONLY ONE single character (ZERO multi-pose turnaround grids, duplicate figures, or character-sheet text captions)`,
+            );
+        }
+        selfCheckChecks.push(
+            `the product hero color, exact cut/shape, collar/neckline/lid/cover/accessories, and proportions faithfully match ${productRefLabel}`,
+        );
         if (hasBgRef) {
             selfCheckChecks.push(
-                `the scene composition, camera distance, exact full/upper+lower body visibility, room walls/floor/props, and lighting faithfully match ${bgRefLabel} 1:1 — specifically confirming that ZERO unrequested foreground table, presenter desk, counter, or folded-item pile was invented if absent in ${bgRefLabel}, and that the host's lower body was NOT cropped or hidden behind an invented table`,
+                `the scene composition, camera distance, exact full/upper+lower body visibility, room walls/floor/props, and lighting faithfully match ${bgRefLabel} 1:1 — specifically confirming that ZERO unrequested foreground table, presenter desk, counter, or folded-item pile was invented if absent in ${bgRefLabel}, and that the subject's lower body was NOT cropped or hidden behind an invented table`,
             );
         }
         if (hasCustomGraphics) {
             selfCheckChecks.push(
-                `every requested Vietnamese word/diacritic, text effect${allowLogoGraphic ? ', logo graphic' : ''}, and promotional banner from the Custom Prompt is rendered cleanly, accurately spelled, and does not cover the host's face or product`,
+                `every requested Vietnamese word/diacritic, text effect${allowLogoGraphic ? ', logo graphic' : ''}, and promotional banner from the Custom Prompt is rendered cleanly, accurately spelled, and does not cover the character's face or product`,
             );
         }
         if (!allowLogoGraphic) {
@@ -1813,34 +2220,59 @@ QUY TẮC BẮT BUỘC:
                 `ZERO unrequested brand logos, circular corner emblems, shop icons, or seller shop name watermarks were invented or placed anywhere in the frame`,
             );
         }
-        const selfCheckRule = `- CRITICAL SELF-CHECK: After generating the image, inspect it carefully against ${productRefLabel}${hasBgRef ? `, ${bgRefLabel}` : ''}${hasLogoRef ? `, ${logoRefLabel}` : ''}${hasCustomGraphics ? ', and the User Custom Prompt' : ''}. Verify that ${selfCheckChecks.map((c, i) => `(${String.fromCharCode(97 + i)}) ${c}`).join('; AND ')}; if anything noticeably differs, refine and regenerate once before returning the final file path.`;
+        const selfCheckRule = `- CRITICAL SELF-CHECK: After generating the image, inspect it carefully against ${productRefLabel}${hasStyleRef ? `, ${styleRefLabel}` : ''}${hasActorRef ? `, ${actorRefLabel}` : ''}${hasBgRef ? `, ${bgRefLabel}` : ''}${hasLogoRef ? `, ${logoRefLabel}` : ''}${hasCustomGraphics ? ', and the User Custom Prompt' : ''}. Verify that ${selfCheckChecks.map((c, i) => `(${String.fromCharCode(97 + i)}) ${c}`).join('; AND ')}; if anything noticeably differs, refine and regenerate once before returning the final file path.`;
 
-        const openingLine = isFashionMode
-            ? hasBgRef
-                ? `Create ONE ultra-clean, photorealistic ${params.aspectRatio} editorial fashion lookbook keyframe image that STRICTLY REPLICATES the exact scene, camera framing, body visibility, open floor space, and environment of ${bgRefLabel} while featuring the fashion model naturally wearing/styling the exact item from ${productRefLabel}, ready for silent walking & posing AI video production.`
-                : 'Create ONE ultra-clean, photorealistic editorial fashion lookbook master keyframe image featuring a natural fashion model ready for silent walking/posing AI video production (NOT a livestream broadcast).'
-            : hasBgRef
-              ? `Create ONE ultra-clean, photorealistic ${params.aspectRatio} keyframe image that STRICTLY REPLICATES the exact scene, camera framing, body visibility, open foreground space, and environment of ${bgRefLabel} while featuring the host showcasing the Shopee product from ${productRefLabel}, ready for AI video production.`
-              : 'Create ONE ultra-clean, photorealistic commercial e-commerce livestream studio master keyframe image ready for AI video production.';
+        const openingLine = isStylized
+            ? isFashionMode
+                ? hasBgRef
+                    ? `Create ONE ultra-clean, high-definition ${params.aspectRatio} ${visualDir.shortEnglishLabel} animated showcase keyframe image${hasStyleRef ? ` STRICTLY IMITATING the exact art style of ${styleRefLabel} 1:1` : ''} that preserves the scene layout, camera framing, body visibility, and open floor space of ${bgRefLabel} (rendered cohesively in ${activeStylePhrase}) while featuring ONE animated character showcasing/wearing the exact item from ${productRefLabel}, ready for silent animated AI video production. STRICTLY NO photorealistic real-life human photography.`
+                    : `Create ONE ultra-clean, high-definition ${params.aspectRatio} ${visualDir.shortEnglishLabel} animated showcase master keyframe image${hasStyleRef ? ` STRICTLY IMITATING the exact art style of ${styleRefLabel} 1:1` : ''} featuring ONE appealing animated character ready for silent animated AI video production (STRICTLY NOT a live-action real-human photograph and NOT a livestream broadcast).`
+                : hasBgRef
+                  ? `Create ONE ultra-clean, high-definition ${params.aspectRatio} ${visualDir.shortEnglishLabel} animated showcase keyframe image${hasStyleRef ? ` STRICTLY IMITATING the exact art style of ${styleRefLabel} 1:1` : ''} that preserves the scene layout, camera framing, body visibility, and environment of ${bgRefLabel} (rendered cohesively in ${activeStylePhrase}) while featuring ONE animated host showcasing the Shopee product from ${productRefLabel}, ready for animated AI video production. STRICTLY NO photorealistic live-action human photography.`
+                  : `Create ONE ultra-clean, high-definition ${params.aspectRatio} ${visualDir.shortEnglishLabel} animated e-commerce studio master keyframe image${hasStyleRef ? ` STRICTLY IMITATING the exact art style of ${styleRefLabel} 1:1` : ''} ready for animated AI video production. STRICTLY NO photorealistic live-action human photography.`
+            : isFashionMode
+              ? hasBgRef
+                  ? `Create ONE ultra-clean, photorealistic ${params.aspectRatio} editorial fashion lookbook keyframe image that STRICTLY REPLICATES the exact scene, camera framing, body visibility, open floor space, and environment of ${bgRefLabel} while featuring the fashion model naturally wearing/styling the exact item from ${productRefLabel}, ready for silent walking & posing AI video production.`
+                  : 'Create ONE ultra-clean, photorealistic editorial fashion lookbook master keyframe image featuring a natural fashion model ready for silent walking/posing AI video production (NOT a livestream broadcast).'
+              : hasBgRef
+                ? `Create ONE ultra-clean, photorealistic ${params.aspectRatio} keyframe image that STRICTLY REPLICATES the exact scene, camera framing, body visibility, open foreground space, and environment of ${bgRefLabel} while featuring the host showcasing the Shopee product from ${productRefLabel}, ready for AI video production.`
+                : 'Create ONE ultra-clean, photorealistic commercial e-commerce livestream studio master keyframe image ready for AI video production.';
+
+        const visualStyleBlock = isStylized
+            ? `\nMANDATORY VISUAL ART DIRECTION & ANIMATION STYLE (HIGHEST ARTISTIC PRIORITY — OVERRIDES ALL PHOTOREALISM):
+- Target Direction: ${visualDir.labelVi} (${visualDir.shortEnglishLabel}).
+${
+    hasStyleRef
+        ? `- PRIMARY STYLE AUTHORITY (${styleRefLabel}): STRICTLY IMITATE the EXACT artistic medium, linework/outline style, shading/cel-shading or 3D rendering technique, color palette, character proportions, facial/eye stylization, and background art aesthetic of ${styleRefLabel} 1:1. Whenever any generic description differs from ${styleRefLabel}, ALWAYS match ${styleRefLabel} verbatim!
+- Complementary Style Guidance: ${visualDir.imageStyleDirective}`
+        : `- Style Execution Directive: ${visualDir.imageStyleDirective}`
+}
+- ABSOLUTE ANTI-PHOTOREALISM LOCK: Render the ENTIRE frame — character face, skin/shading, hair, outfit, background environment, lighting, and product integration — strictly in this unified animated/stylized art medium. STRICTLY FORBIDDEN to generate real-life human skin pores, real human photography, or DSLR live-action footage.
+- SINGLE-SCENE EXTRACTION RULE: If any attached actor or style reference image is a multi-pose character turnaround sheet or collage with labels, output ONLY ONE unified scene containing ONE single naturally posed character — NEVER copy turnaround grids, duplicate characters, or sheet name captions.\n`
+            : '';
+
+        const qualityLine = isStylized
+            ? `- ${visualDir.imageQualityDirective}${hasStyleRef ? `, strictly imitating ${styleRefLabel} 1:1` : ''}${hasBgRef ? `, while maintaining the composition and lighting mood of ${bgRefLabel}` : ''}.`
+            : `- ${isFashionMode ? `Photorealistic 4K editorial fashion photography look, natural skin tones, realistic fabric drape and organic posture, ${hasBgRef ? `lighting and color tone faithfully matching ${bgRefLabel}` : 'soft natural daylight editorial lighting'}` : `Photorealistic 4K DSLR broadcast camera look, natural skin tones, authentic hands, ${hasBgRef ? `lighting and color tone faithfully matching ${bgRefLabel}` : 'balanced studio key + fill lighting'}`}.`;
 
         const promptText = `${openingLine}
 
 MANDATORY COMPOSITION & ASPECT RATIO:
 - Aspect Ratio: ${aspectText}.
 - Framing: ${framingInstruction}
-
+${visualStyleBlock}
 ATTACHED REFERENCE IMAGES (PASS ALL REFERENCE IMAGE FILES DIRECTLY TO THE IMAGE GENERATOR):
 ${refDescriptions.length > 0 ? refDescriptions.join('\n') : `- Product to showcase: "${params.product?.product_name || 'Affiliate product'}"`}
 
 SUBJECTS & SCENE REQUIREMENTS:
-1. ${isFashionMode ? 'FASHION MODEL' : 'HOST / ACTOR'}: ${actorInstruction}
+1. ${isStylized ? (isFashionMode ? 'ANIMATED CHARACTER / MODEL' : 'ANIMATED HOST / CHARACTER') : isFashionMode ? 'FASHION MODEL' : 'HOST / ACTOR'}: ${actorInstruction}
 2. FEATURED PRODUCT (HIGHEST PRIORITY — MUST MATCH PRODUCT 1:1): ${productFidelityInstruction}
-3. ${isFashionMode ? 'LOOKBOOK SETTING' : 'STUDIO BACKGROUND'}${hasBgRef ? ' & EXACT SCENE LAYOUT (MUST MATCH ' + bgRefLabel.toUpperCase() + ' 1:1)' : ''}: ${bgInstruction}
-4. MOOD & ${isFashionMode ? 'FASHION AESTHETIC' : 'PRESENTATION STYLE'}: ${styleSummary || (isFashionMode ? 'Effortless, authentic high-fashion editorial lookbook — natural poise, relaxed silent presence' : 'Energetic, trustworthy Vietnamese live-commerce broadcast')}.
-${briefSummary ? `5. ${isFashionMode ? 'FASHION LOOKBOOK BRIEF CONTEXT' : 'LIVESTREAM BRIEF CONTEXT'}: ${briefSummary}` : ''}${customGraphicsSection}
+3. ${isFashionMode ? (isStylized ? 'ANIMATED SHOWCASE SETTING' : 'LOOKBOOK SETTING') : isStylized ? 'ANIMATED STUDIO BACKGROUND' : 'STUDIO BACKGROUND'}${hasBgRef ? ' & EXACT SCENE LAYOUT (MUST MATCH ' + bgRefLabel.toUpperCase() + ' 1:1)' : ''}: ${bgInstruction}
+4. MOOD & ${isFashionMode ? 'VISUAL AESTHETIC' : 'PRESENTATION STYLE'}: ${styleSummary || (isStylized ? `${visualDir.labelVi} — expressive, appealing, cohesive animated visual storytelling` : isFashionMode ? 'Effortless, authentic high-fashion editorial lookbook — natural poise, relaxed silent presence' : 'Energetic, trustworthy Vietnamese live-commerce broadcast')}.
+${briefSummary ? `5. ${isFashionMode ? 'SHOWCASE BRIEF CONTEXT' : 'LIVESTREAM BRIEF CONTEXT'}: ${briefSummary}` : ''}${customGraphicsSection}
 
 STRICT QUALITY & VERIFICATION RULES:
-- ${isFashionMode ? `Photorealistic 4K editorial fashion photography look, natural skin tones, realistic fabric drape and organic posture, ${hasBgRef ? `lighting and color tone faithfully matching ${bgRefLabel}` : 'soft natural daylight editorial lighting'}` : `Photorealistic 4K DSLR broadcast camera look, natural skin tones, authentic hands, ${hasBgRef ? `lighting and color tone faithfully matching ${bgRefLabel}` : 'balanced studio key + fill lighting'}`}.
+${qualityLine}
 ${textOverlayRule}
 ${selfCheckRule}`;
 
@@ -1979,11 +2411,21 @@ ${selfCheckRule}`;
         includeDirectSpeechRule: boolean;
         partIndex?: number;
         totalParts?: number;
+        visualDirection?: AffiliateVisualDirection;
+        styleRefNames?: string[];
     }): string {
-        const voicePersona =
-            params.voice === 'vi-VN-NamMinhNeural'
-                ? 'a charismatic young Vietnamese male livestream host'
-                : 'a charming young Vietnamese female livestream host';
+        const isStylized = !!params.visualDirection?.isStylized;
+        const styleRefHint =
+            params.styleRefNames && params.styleRefNames.length > 0
+                ? ` and faithfully imitating the attached style reference (${params.styleRefNames.join(', ')})`
+                : '';
+        const voicePersona = isStylized
+            ? params.voice === 'vi-VN-NamMinhNeural'
+                ? `a charismatic young Vietnamese male animated host character (${params.visualDirection!.shortEnglishLabel})`
+                : `a charming young Vietnamese female animated host character (${params.visualDirection!.shortEnglishLabel})`
+            : params.voice === 'vi-VN-NamMinhNeural'
+              ? 'a charismatic young Vietnamese male livestream host'
+              : 'a charming young Vietnamese female livestream host';
         const actionText = String(params.actionCue || '').trim();
         const styleText = String(params.style || '').trim().slice(0, 100);
         const heldInstruction = String(params.heldProductInstruction || '').trim();
@@ -1995,11 +2437,17 @@ ${selfCheckRule}`;
                 ? ` (Part ${params.partIndex + 1}/${params.totalParts})`
                 : '';
 
-        const lines: string[] = [
-            `Continuous single-take studio product showcase video${partLabel} continuing directly from ${anchorRefLabel}.`,
-            `Keep the studio backdrop, framing, all four frame corners, lighting, and existing graphics from ${anchorRefLabel} completely steady and unchanged with no camera cuts. Do not add any new corner badges, white boxes, stickers, extra text, or extra background elements onto the frame; only the featured product item held in hand is showcased.`,
-            `The presenter (${voicePersona}) looks naturally into the camera, speaking Vietnamese clearly with smooth, natural mouth movement, warm smile, and natural hand gestures showcasing "${params.productName || 'the featured product'}".`,
-        ];
+        const lines: string[] = isStylized
+            ? [
+                  `Continuous single-take ${params.visualDirection!.shortEnglishLabel} animated product showcase video${partLabel} continuing directly from ${anchorRefLabel}.`,
+                  `MANDATORY ANIMATION STYLE LOCK: Strictly maintain ${params.visualDirection!.videoStyleDirective}${styleRefHint} across every single frame, preserving the exact animated character design, outlines/linework, shading, color palette, backdrop, lighting, and existing graphics from ${anchorRefLabel} with no camera cuts — STRICTLY FORBIDDEN to drift or morph into photorealistic live-action human footage.`,
+                  `The animated presenter (${voicePersona}) looks naturally into the camera, speaking Vietnamese clearly with expressive animated mouth synchronization, warm lively expressions, and fluid animated hand gestures showcasing "${params.productName || 'the featured product'}".`,
+              ]
+            : [
+                  `Continuous single-take studio product showcase video${partLabel} continuing directly from ${anchorRefLabel}.`,
+                  `Keep the studio backdrop, framing, all four frame corners, lighting, and existing graphics from ${anchorRefLabel} completely steady and unchanged with no camera cuts. Do not add any new corner badges, white boxes, stickers, extra text, or extra background elements onto the frame; only the featured product item held in hand is showcased.`,
+                  `The presenter (${voicePersona}) looks naturally into the camera, speaking Vietnamese clearly with smooth, natural mouth movement, warm smile, and natural hand gestures showcasing "${params.productName || 'the featured product'}".`,
+              ];
         if (heldInstruction) {
             lines.push(heldInstruction);
         }
@@ -2022,7 +2470,11 @@ ${selfCheckRule}`;
                 'Speech & post-speech behavior: Match lip movement accurately to the exact spoken audio. Whenever speaking finishes and video duration remains, stop lip movement completely, maintain a bright joyful smile, and continue lively, upbeat gestures showcasing the product toward the camera until the clip ends.',
             );
         }
-        lines.push(`Clean 4K studio broadcast look with natural hands holding the product. Keep all existing graphics in ${anchorRefLabel} crisp and static, ignore any corner logos or white boxes from product reference images, and do not add new subtitles, watermarks, or split screens.`);
+        lines.push(
+            isStylized
+                ? `${params.visualDirection!.videoStyleDirective}. Keep all existing graphics in ${anchorRefLabel} crisp and static, ignore any corner logos or white boxes from product reference images, and do not add new subtitles, watermarks, or split screens.`
+                : `Clean 4K studio broadcast look with natural hands holding the product. Keep all existing graphics in ${anchorRefLabel} crisp and static, ignore any corner logos or white boxes from product reference images, and do not add new subtitles, watermarks, or split screens.`,
+        );
         return lines.join('\n');
     }
 
@@ -2036,30 +2488,48 @@ ${selfCheckRule}`;
         heldProductInstruction?: string;
         partIndex?: number;
         totalParts?: number;
+        visualDirection?: AffiliateVisualDirection;
+        styleRefNames?: string[];
     }): string {
-        const modelPersona =
-            params.voice === 'vi-VN-NamMinhNeural'
-                ? 'a poised, stylish young Vietnamese male fashion model'
-                : 'a poised, stylish young Vietnamese female fashion model';
+        const isStylized = !!params.visualDirection?.isStylized;
+        const styleRefHint =
+            params.styleRefNames && params.styleRefNames.length > 0
+                ? ` and faithfully imitating the attached style reference (${params.styleRefNames.join(', ')})`
+                : '';
+        const modelPersona = isStylized
+            ? params.voice === 'vi-VN-NamMinhNeural'
+                ? `a poised, appealing young Vietnamese male animated character (${params.visualDirection!.shortEnglishLabel})`
+                : `a poised, appealing young Vietnamese female animated character (${params.visualDirection!.shortEnglishLabel})`
+            : params.voice === 'vi-VN-NamMinhNeural'
+              ? 'a poised, stylish young Vietnamese male fashion model'
+              : 'a poised, stylish young Vietnamese female fashion model';
         const actionText = String(params.actionCue || '').trim();
         const styleText = String(params.style || '').trim().slice(0, 100);
         const motionText = String(params.motionDirections || '').replace(/\s+/g, ' ').trim().slice(0, 1200);
         const heldInstruction = String(params.heldProductInstruction || '').trim();
         const anchorRefLabel = params.anchorFileName
             ? `the anchor image "${params.anchorFileName}"`
-            : 'the fashion lookbook anchor image';
+            : isStylized
+              ? 'the animated showcase anchor image'
+              : 'the fashion lookbook anchor image';
         const partLabel =
             params.totalParts && params.totalParts > 1 && typeof params.partIndex === 'number'
                 ? ` (Part ${params.partIndex + 1}/${params.totalParts})`
                 : '';
 
-        const lines: string[] = [
-            `Continuous single-take SILENT editorial fashion lookbook video${partLabel} continuing smoothly from ${anchorRefLabel}.`,
-            `Preserve the exact model identity, facial features, hairstyle, outfit/garment silhouette, fabric color and texture, environment, lighting, and natural proportions from ${anchorRefLabel} with zero sudden cuts or distortion.`,
-            `The fashion model (${modelPersona}) walks, turns, and poses effortlessly and naturally like a real fashion lookbook shoot showcasing "${params.productName || 'the featured fashion outfit'}", allowing realistic fabric drape, natural body weight shifts, relaxed hand movement, and smooth cinematic motion.`,
-        ];
+        const lines: string[] = isStylized
+            ? [
+                  `Continuous single-take SILENT ${params.visualDirection!.shortEnglishLabel} animated product showcase video${partLabel} continuing smoothly from ${anchorRefLabel}.`,
+                  `MANDATORY ANIMATION STYLE LOCK: Strictly preserve ${params.visualDirection!.videoStyleDirective}${styleRefHint} across every single frame — keeping the exact animated character design, face, hairstyle, outlines/linework, shading, color palette, outfit/product appearance, and animated background from ${anchorRefLabel} with zero sudden cuts and ZERO morphing into photorealistic live-action humans.`,
+                  `The animated character (${modelPersona}) walks, turns, interacts, and poses smoothly and expressively showcasing "${params.productName || 'the featured product'}" with fluid animated motion, appealing secondary movement on hair/clothing, and cinematic animation timing.`,
+              ]
+            : [
+                  `Continuous single-take SILENT editorial fashion lookbook video${partLabel} continuing smoothly from ${anchorRefLabel}.`,
+                  `Preserve the exact model identity, facial features, hairstyle, outfit/garment silhouette, fabric color and texture, environment, lighting, and natural proportions from ${anchorRefLabel} with zero sudden cuts or distortion.`,
+                  `The fashion model (${modelPersona}) walks, turns, and poses effortlessly and naturally like a real fashion lookbook shoot showcasing "${params.productName || 'the featured fashion outfit'}", allowing realistic fabric drape, natural body weight shifts, relaxed hand movement, and smooth cinematic motion.`,
+              ];
         if (motionText) {
-            lines.push(`Model movement & posing beat: ${motionText}`);
+            lines.push(`${isStylized ? 'Character animation & posing beat' : 'Model movement & posing beat'}: ${motionText}`);
         }
         if (heldInstruction) {
             lines.push(heldInstruction);
@@ -2068,13 +2538,17 @@ ${selfCheckRule}`;
             lines.push(`Camera & setting direction: ${actionText}.`);
         }
         if (styleText) {
-            lines.push(`Fashion aesthetic & mood: ${styleText}.`);
+            lines.push(`${isStylized ? 'Visual mood & aesthetic' : 'Fashion aesthetic & mood'}: ${styleText}.`);
         }
         lines.push(
-            'CRITICAL SILENT FASHION FILM RULE: The model MUST REMAIN COMPLETELY SILENT throughout the entire clip. STRICTLY NO speaking, NO talking, NO dialogue, NO lip movement, NO mouth opening to talk, NO voiceover, NO livestream host sales gestures, and NO pointing at invisible cart buttons. Keep the model\'s mouth naturally closed or softly relaxed in a calm, confident editorial expression.',
+            isStylized
+                ? 'CRITICAL SILENT ANIMATION RULE: The animated character MUST REMAIN COMPLETELY SILENT throughout the entire clip. STRICTLY NO speaking, NO talking, NO dialogue, NO lip movement, NO mouth opening to speak, NO voiceover, and NO livestream host gestures. Keep the character\'s mouth naturally closed or softly smiling with expressive eyes and graceful animated motion.'
+                : 'CRITICAL SILENT FASHION FILM RULE: The model MUST REMAIN COMPLETELY SILENT throughout the entire clip. STRICTLY NO speaking, NO talking, NO dialogue, NO lip movement, NO mouth opening to talk, NO voiceover, NO livestream host sales gestures, and NO pointing at invisible cart buttons. Keep the model\'s mouth naturally closed or softly relaxed in a calm, confident editorial expression.',
         );
         lines.push(
-            `Clean 4K editorial fashion film look with smooth natural camera tracking or steady lookbook framing. Keep existing backdrop elements consistent with ${anchorRefLabel}, and do not add any subtitles, text overlays, promotional badges, stickers, watermarks, or split screens.`,
+            isStylized
+                ? `${params.visualDirection!.videoStyleDirective} with smooth animated camera tracking or steady framing. Keep existing backdrop elements consistent with ${anchorRefLabel}, and do not add any subtitles, text overlays, promotional badges, stickers, watermarks, or split screens.`
+                : `Clean 4K editorial fashion film look with smooth natural camera tracking or steady lookbook framing. Keep existing backdrop elements consistent with ${anchorRefLabel}, and do not add any subtitles, text overlays, promotional badges, stickers, watermarks, or split screens.`,
         );
         return lines.join('\n');
     }
@@ -2142,6 +2616,16 @@ ${selfCheckRule}`;
         }
 
         const isFashionMode = params.videoMode === 'fashion_model';
+        const visualDir = this.resolveVisualDirection(
+            params.visualStyle,
+            params.backdropCustomPrompt,
+            params.scene?.actionCue,
+            params.referenceImages,
+        );
+        const styleRefItems = (Array.isArray(params.referenceImages) ? params.referenceImages : []).filter(
+            (r) => r?.role === 'style' && r?.dataUrl,
+        );
+        const styleRefNames = styleRefItems.map((r) => r.name).filter(Boolean);
         const activeSubs = (params.scene?.subtitles || []).filter((s) => String(s?.text || '').trim().length > 0);
         if (activeSubs.length === 0) {
             throw new Error(
@@ -2280,9 +2764,24 @@ ${selfCheckRule}`;
                         ? measuredTotalAudioSec
                         : activeSubs.reduce((acc, s) => acc + (Number(s.duration) || 5), 0);
 
+                // Giải mã tối đa 1 ảnh mẫu phong cách (nếu người dùng đính kèm) để khóa đồng nhất nét vẽ/phong cách hoạt hình
+                const resolvedStyleRefs: Array<{ dataUri: string; name: string }> = [];
+                for (const sRef of styleRefItems.slice(0, 1)) {
+                    try {
+                        const resStyle = await this.resolveImageUrlToBase64(sRef.dataUrl);
+                        if (resStyle?.base64) {
+                            const dataUri = `data:${resStyle.mimeType || sRef.mimeType || 'image/jpeg'};base64,${resStyle.base64}`;
+                            if (dataUri !== anchorDataUri) {
+                                resolvedStyleRefs.push({ dataUri, name: sRef.name || 'style_ref.jpg' });
+                            }
+                        }
+                    } catch (_) {}
+                }
+
                 // Giải mã tối đa 2 ảnh sản phẩm cụ thể nhân vật cần cầm lên để truyền làm ảnh tham chiếu qua reference_image
+                const maxHeldRefs = resolvedStyleRefs.length > 0 ? 2 : 2;
                 const resolvedHeldProductRefs: Array<{ dataUri: string; index: number; fileName: string; label: string }> = [];
-                for (const item of sceneHeldItems.slice(0, 2)) {
+                for (const item of sceneHeldItems.slice(0, maxHeldRefs)) {
                     if (item.url === params.anchorImageUrl) continue;
                     try {
                         const resImg = await this.resolveImageUrlToBase64(item.url);
@@ -2308,11 +2807,15 @@ ${selfCheckRule}`;
                             return `"${ref.fileName}"${detail}`;
                         })
                         .join(' and ');
-                    heldProductInstruction = `Product in hand: The presenter naturally picks up and holds only the physical product item from ${descList} toward the camera showing accurate colors, shape, and fabric texture, without copying any corner logos, white stickers, text overlays, or background elements from ${descList} onto the livestream frame.`;
+                    heldProductInstruction = visualDir.isStylized
+                        ? `Product in hand: The animated presenter naturally picks up and holds the physical product item from ${descList} rendered seamlessly in the exact same ${visualDir.shortEnglishLabel} art style, keeping accurate colors and shape without copying any corner logos, white stickers, text overlays, or reverting to photorealism.`
+                        : `Product in hand: The presenter naturally picks up and holds only the physical product item from ${descList} toward the camera showing accurate colors, shape, and fabric texture, without copying any corner logos, white stickers, text overlays, or background elements from ${descList} onto the livestream frame.`;
                 }
 
                 report(
-                    `Đang dựng video khớp miệng ~${Math.round(estTotalSec)}s (${activeSubs.length} câu thoại) bằng Mì Tôm AI (${targetModel})...`,
+                    visualDir.isStylized
+                        ? `Đang dựng video ${visualDir.labelVi} khớp miệng ~${Math.round(estTotalSec)}s (${activeSubs.length} câu thoại) bằng Mì Tôm AI (${targetModel})...`
+                        : `Đang dựng video khớp miệng ~${Math.round(estTotalSec)}s (${activeSubs.length} câu thoại) bằng Mì Tôm AI (${targetModel})...`,
                 );
 
                 const basePrompt = this.buildLivestreamLipSyncBasePrompt({
@@ -2325,10 +2828,12 @@ ${selfCheckRule}`;
                     voice: params.voice,
                     heldProductInstruction,
                     includeDirectSpeechRule: false,
+                    visualDirection: visualDir,
+                    styleRefNames,
                 });
 
                 const referenceImages: any[] =
-                    resolvedHeldProductRefs.length > 0
+                    resolvedHeldProductRefs.length > 0 || resolvedStyleRefs.length > 0
                         ? [
                               {
                                   referenceType: 'CHARACTER_REFERENCE',
@@ -2336,6 +2841,11 @@ ${selfCheckRule}`;
                               },
                               ...resolvedHeldProductRefs.map((ref) => ({
                                   referenceType: 'CHARACTER_REFERENCE',
+                                  image: { imageBytes: ref.dataUri },
+                              })),
+                              ...resolvedStyleRefs.map((ref) => ({
+                                  referenceType: 'STYLE_REFERENCE',
+                                  characterName: ref.name,
                                   image: { imageBytes: ref.dataUri },
                               })),
                               ...audioRefs,
@@ -2446,8 +2956,12 @@ ${selfCheckRule}`;
 
             report(
                 isFashionMode
-                    ? `Đang dựng video người mẫu thời trang không thoại${partSuffix} (${activeSubs.length} nhịp chuyển động) bằng Mì Tôm AI (${targetModel})...`
-                    : `Đang dựng video khớp miệng${partSuffix} cho ${activeSubs.length} câu thoại bằng Mì Tôm AI (${targetModel})...`,
+                    ? visualDir.isStylized
+                        ? `Đang dựng video ${visualDir.labelVi} không thoại${partSuffix} (${activeSubs.length} nhịp chuyển động) bằng Mì Tôm AI (${targetModel})...`
+                        : `Đang dựng video người mẫu thời trang không thoại${partSuffix} (${activeSubs.length} nhịp chuyển động) bằng Mì Tôm AI (${targetModel})...`
+                    : visualDir.isStylized
+                      ? `Đang dựng video ${visualDir.labelVi} khớp miệng${partSuffix} cho ${activeSubs.length} câu thoại bằng Mì Tôm AI (${targetModel})...`
+                      : `Đang dựng video khớp miệng${partSuffix} cho ${activeSubs.length} câu thoại bằng Mì Tôm AI (${targetModel})...`,
             );
 
             const grpHeldLabels = grp.subs
@@ -2457,8 +2971,8 @@ ${selfCheckRule}`;
             const segHeldInstruction =
                 uniqueGrpHeldLabels.length > 0
                     ? isFashionMode
-                        ? `Featured garment/item styling focus: Naturally showcase the specific fashion piece (${uniqueGrpHeldLabels.join(', ')}) as the model walks, turns, and poses smoothly without talking.`
-                        : `Product showcase in hand: The host naturally holds up and showcases the specific product variant (${uniqueGrpHeldLabels.join(', ')}) clearly toward the camera while speaking.`
+                        ? `Featured item styling focus: Naturally showcase the specific item (${uniqueGrpHeldLabels.join(', ')}) as the ${visualDir.isStylized ? 'animated character' : 'model'} moves, turns, and poses smoothly without talking.`
+                        : `Product showcase in hand: The ${visualDir.isStylized ? 'animated host' : 'host'} naturally holds up and showcases the specific product variant (${uniqueGrpHeldLabels.join(', ')}) clearly toward the camera while speaking.`
                     : '';
 
             const segPrompt = isFashionMode
@@ -2472,6 +2986,8 @@ ${selfCheckRule}`;
                       heldProductInstruction: segHeldInstruction,
                       partIndex: gIdx,
                       totalParts: segmentGroups.length,
+                      visualDirection: visualDir,
+                      styleRefNames,
                   })
                 : this.buildLivestreamLipSyncBasePrompt({
                       productName: params.product?.product_name || '',
@@ -2486,6 +3002,8 @@ ${selfCheckRule}`;
                       includeDirectSpeechRule: true,
                       partIndex: gIdx,
                       totalParts: segmentGroups.length,
+                      visualDirection: visualDir,
+                      styleRefNames,
                   });
 
             const outMeta: { url?: string | null; duration?: number; generateAudio?: boolean } = {
@@ -2615,6 +3133,7 @@ ${selfCheckRule}`;
             username: options.username || 'admin',
             sourceType: 'affiliate_livestream',
             videoMode: draft.videoMode || 'livestream',
+            visualStyle: draft.visualStyle || 'realistic',
             isPreviewMode: options.previewMode,
             returnUrl: options.returnUrl,
             offerId: draft.offerId,

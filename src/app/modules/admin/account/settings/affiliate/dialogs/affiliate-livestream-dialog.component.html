@@ -637,6 +637,74 @@
                 </button>
             </div>
 
+            <!-- Định hướng thể loại & phong cách hình ảnh video (Người thật / Hoạt hình / Bắt chước ảnh mẫu) -->
+            <div class="visual-style-panel p-3.5 rounded-lg border space-y-2.5">
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                    <div class="flex flex-wrap items-center gap-2 min-w-0">
+                        <span class="text-lg font-semibold">Định hướng hình ảnh video</span>
+                        @if (visualStyle === 'realistic' && isStylizedVisualMode) {
+                            <span class="visual-style-badge px-2 py-0.5 rounded text-sm font-semibold">
+                                Tự nhận diện: {{ effectiveVisualDirection.labelVi }}
+                            </span>
+                        } @else if (styleReferenceCount > 0) {
+                            <span class="visual-style-badge px-2 py-0.5 rounded text-sm font-semibold">
+                                Bắt chước {{ styleReferenceCount }} ảnh mẫu phong cách
+                            </span>
+                        }
+                    </div>
+                    <div class="flex items-center gap-1.5 shrink-0">
+                        <input
+                            #styleRefFileInput
+                            type="file"
+                            accept="image/*"
+                            multiple
+                            class="hidden"
+                            (change)="onStyleReferenceFilesSelected($event)"
+                        />
+                        <button
+                            type="button"
+                            mat-stroked-button
+                            [color]="'primary'"
+                            class="btn-attach-style-ref !h-8 !px-2.5 !text-base"
+                            (click)="styleRefFileInput.click()"
+                            [disabled]="isGeneratingScript || isGeneratingBackdrop || isPreparingPreview || referenceImages.length >= 5"
+                            matTooltip="Đính kèm ảnh hoạt hình / minh họa mẫu (tự gắn vai trò Phong cách) để chương trình bắt chước đúng nét vẽ, màu sắc và tạo hình"
+                        >
+                            <mat-icon class="icon-size-4" [svgIcon]="'feather:image'"></mat-icon>
+                            <span class="ml-1.5">Ảnh mẫu phong cách</span>
+                        </button>
+                    </div>
+                </div>
+
+                <div class="flex flex-wrap items-center gap-2">
+                    @for (opt of visualStyleOptions; track opt.value) {
+                        <button
+                            type="button"
+                            class="visual-style-chip inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-base font-medium transition-all cursor-pointer"
+                            [class.is-active]="visualStyle === opt.value"
+                            (click)="setVisualStyle(opt.value)"
+                            [disabled]="isGeneratingScript || isGeneratingBackdrop || isPreparingPreview"
+                            [matTooltip]="opt.desc"
+                        >
+                            <mat-icon class="icon-size-4 shrink-0" [svgIcon]="opt.icon"></mat-icon>
+                            <span>{{ opt.label }}</span>
+                        </button>
+                    }
+                </div>
+
+                @if (isStylizedVisualMode) {
+                    <div class="text-base text-secondary leading-snug">
+                        @if (styleReferenceCount > 0) {
+                            Hệ thống sẽ bắt chước sát 1:1 nét vẽ, màu sắc, chất liệu và tạo hình từ ảnh vai trò <strong>Phong cách</strong> đã đính kèm cho cả kịch bản, ảnh neo và video.
+                        } @else if (visualStyle === 'custom_style') {
+                            Hãy bấm <strong>Ảnh mẫu phong cách</strong> ở góc phải (hoặc đổi nhãn ảnh đính kèm bên dưới sang <strong>Phong cách</strong>) để chương trình bắt chước chuẩn xác.
+                        } @else {
+                            Đang định hướng <strong>{{ effectiveVisualDirection.labelVi }}</strong> cho toàn bộ kịch bản, ảnh neo và video. Bạn có thể đính kèm thêm <strong>Ảnh mẫu phong cách</strong> để chương trình bắt chước nét vẽ chuẩn hơn nữa.
+                        }
+                    </div>
+                }
+            </div>
+
             <!-- Mô tả công việc livestream / ý tưởng lookbook -->
             <div>
                 <mat-form-field
@@ -872,7 +940,7 @@
                 </div>
             </div>
 
-            <!-- Ảnh tham chiếu đính kèm (Diễn viên / Logo / Bối cảnh / Sản phẩm) -->
+            <!-- Ảnh tham chiếu đính kèm (Diễn viên / Phong cách / Logo / Bối cảnh / Sản phẩm) -->
             @if (referenceImages.length > 0) {
                 <div class="pt-2 space-y-2">
                     <div class="flex items-center justify-between gap-2 text-lg text-secondary">
@@ -900,9 +968,10 @@
                                 <button
                                     type="button"
                                     class="ref-role-pill text-base font-medium cursor-pointer"
+                                    [class.is-style-role]="ref.role === 'style'"
                                     (click)="cycleReferenceRole(ref)"
                                     [disabled]="isGeneratingScript || isGeneratingBackdrop || isPreparingPreview"
-                                    matTooltip="Bấm để đổi vai trò: Diễn viên / Logo / Bối cảnh / Sản phẩm"
+                                    matTooltip="Bấm để đổi vai trò: Diễn viên / Phong cách / Logo / Bối cảnh / Sản phẩm"
                                 >
                                     {{ getReferenceRoleLabel(ref.role) }}
                                 </button>
@@ -931,8 +1000,8 @@
                         [disabled]="isGeneratingScript || isGeneratingBackdrop || isPreparingPreview || referenceImages.length >= 5"
                         [matTooltip]="
                             isSilentFashionMode
-                                ? 'Đính kèm ảnh tham chiếu (người mẫu, logo thương hiệu, bối cảnh chụp lookbook hoặc góc chụp trang phục)'
-                                : 'Đính kèm ảnh tham chiếu (diễn viên, logo thương hiệu, bối cảnh phòng live hoặc góc chụp sản phẩm)'
+                                ? 'Đính kèm ảnh tham chiếu (diễn viên/nhân vật, mẫu phong cách hoạt hình, logo thương hiệu, bối cảnh hoặc góc chụp sản phẩm)'
+                                : 'Đính kèm ảnh tham chiếu (diễn viên/nhân vật, mẫu phong cách hoạt hình, logo thương hiệu, bối cảnh phòng live hoặc góc chụp sản phẩm)'
                         "
                         aria-label="Đính kèm ảnh tham chiếu"
                     >
@@ -1099,7 +1168,13 @@
                                                 Video {{ importedSubtitleVideoCount }}/{{ totalScriptLines }} câu
                                             }
                                         } @else {
-                                            {{ isSilentFashionMode ? 'Ảnh người mẫu Lookbook' : 'Ảnh khung nền Livestream' }}
+                                            {{
+                                                isStylizedVisualMode
+                                                    ? 'Ảnh neo ' + effectiveVisualDirection.labelVi
+                                                    : isSilentFashionMode
+                                                      ? 'Ảnh người mẫu Lookbook'
+                                                      : 'Ảnh khung nền Livestream'
+                                            }}
                                         }
                                     </span>
                                 </div>
@@ -1137,9 +1212,11 @@
                                     <mat-icon class="icon-size-7 text-primary animate-spin" [svgIcon]="'feather:refresh-cw'"></mat-icon>
                                     <div class="text-lg text-secondary leading-relaxed">
                                         {{
-                                            isSilentFashionMode
-                                                ? 'Đang dựng ảnh người mẫu lookbook chuẩn tỉ lệ ' + aspectRatio + '...'
-                                                : 'Đang dựng ảnh khung nền chuẩn tỉ lệ ' + aspectRatio + ' (diễn viên + sản phẩm)...'
+                                            isStylizedVisualMode
+                                                ? 'Đang dựng ảnh ' + effectiveVisualDirection.labelVi + ' chuẩn tỉ lệ ' + aspectRatio + '...'
+                                                : isSilentFashionMode
+                                                  ? 'Đang dựng ảnh người mẫu lookbook chuẩn tỉ lệ ' + aspectRatio + '...'
+                                                  : 'Đang dựng ảnh khung nền chuẩn tỉ lệ ' + aspectRatio + ' (diễn viên + sản phẩm)...'
                                         }}
                                     </div>
                                     <mat-progress-bar mode="indeterminate" class="w-full"></mat-progress-bar>
