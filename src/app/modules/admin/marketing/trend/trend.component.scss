@@ -751,6 +751,35 @@ trend {
         color: #059669 !important;
     }
 
+    button.trend-ai-attach-icon-btn.mat-mdc-icon-button {
+        --mdc-icon-button-state-layer-size: 30px;
+        width: 30px !important;
+        min-width: 30px !important;
+        height: 30px !important;
+        padding: 0 !important;
+        border-radius: 6px !important;
+        border: 1px solid rgba(5, 150, 105, 0.35) !important;
+        background: rgba(5, 150, 105, 0.08) !important;
+        color: #059669 !important;
+        display: inline-flex !important;
+        align-items: center !important;
+        justify-content: center !important;
+        transition: all 0.15s ease;
+
+        .mat-icon {
+            color: #059669 !important;
+        }
+
+        &:hover:not(:disabled) {
+            background: rgba(5, 150, 105, 0.16) !important;
+            border-color: #059669 !important;
+        }
+
+        &:disabled {
+            opacity: 0.45 !important;
+        }
+    }
+
     .trend-ai-ref-strip {
         display: flex;
         flex-wrap: wrap;
@@ -766,6 +795,10 @@ trend {
         border: 2px solid #10b981;
         background: #f1f5f9;
         flex-shrink: 0;
+
+        &.trend-ai-ref-item--attached {
+            border-color: #7c3aed;
+        }
 
         img {
             width: 100%;
@@ -790,6 +823,10 @@ trend {
         align-items: center;
         justify-content: center;
         box-shadow: 0 1px 4px rgba(0, 0, 0, 0.3);
+
+        &.trend-ai-ref-order--attached {
+            background: #7c3aed;
+        }
     }
 
     .trend-ai-ref-remove {
@@ -1217,6 +1254,21 @@ trend {
 
     .trend-ai-result-title {
         color: #6ee7b7;
+    }
+
+    button.trend-ai-attach-icon-btn.mat-mdc-icon-button {
+        border-color: rgba(52, 211, 153, 0.42) !important;
+        background: rgba(16, 185, 129, 0.16) !important;
+        color: #6ee7b7 !important;
+
+        .mat-icon {
+            color: #6ee7b7 !important;
+        }
+
+        &:hover:not(:disabled) {
+            background: rgba(16, 185, 129, 0.28) !important;
+            border-color: #34d399 !important;
+        }
     }
 
     .trend-ai-style-count {

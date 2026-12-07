@@ -576,6 +576,42 @@
                 box-shadow: 0 0 0 1px rgba(13, 148, 136, 0.2);
             }
         }
+
+        .visual-style-attach-icon-btn {
+            width: 34px;
+            height: 34px;
+            padding: 0;
+            border-color: rgba(13, 148, 136, 0.42);
+            background-color: rgba(13, 148, 136, 0.08);
+            color: var(--fuse-primary, #0d9488);
+
+            &:hover:not(:disabled) {
+                background-color: rgba(13, 148, 136, 0.16);
+                border-color: var(--fuse-primary, #0d9488);
+            }
+
+            &.has-style-ref {
+                border-color: rgba(124, 58, 237, 0.5);
+                background-color: rgba(124, 58, 237, 0.12);
+                color: #6d28d9;
+            }
+
+            .style-attach-count-badge {
+                position: absolute;
+                top: -6px;
+                right: -6px;
+                min-width: 17px;
+                height: 17px;
+                padding: 0 4px;
+                border-radius: 9999px;
+                background-color: #7c3aed;
+                color: #ffffff;
+                font-size: 10px;
+                font-weight: 700;
+                line-height: 17px;
+                text-align: center;
+            }
+        }
     }
 
     .picker-variation-pill {
@@ -632,6 +668,23 @@
                 background-color: rgba(20, 184, 166, 0.2);
                 color: #5eead4;
                 box-shadow: 0 0 0 1px rgba(20, 184, 166, 0.32);
+            }
+        }
+
+        .visual-style-attach-icon-btn {
+            border-color: rgba(20, 184, 166, 0.45);
+            background-color: rgba(20, 184, 166, 0.14);
+            color: #5eead4;
+
+            &:hover:not(:disabled) {
+                background-color: rgba(20, 184, 166, 0.24);
+                border-color: var(--fuse-primary, #14b8a6);
+            }
+
+            &.has-style-ref {
+                border-color: rgba(167, 139, 250, 0.55);
+                background-color: rgba(124, 58, 237, 0.24);
+                color: #ddd6fe;
             }
         }
     }

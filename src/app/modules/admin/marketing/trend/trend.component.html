@@ -1410,7 +1410,7 @@
             <div>
                 <h2 class="trend-ai-dialog-title">Tạo ảnh AI từ các ảnh đã chọn</h2>
                 <p class="trend-ai-dialog-subtitle">
-                    Đang dùng {{ selectedPreviewImages.length }} ảnh tham chiếu{{ selectedPreviewImages.length > 8 ? ' (AI dùng tối đa 8 ảnh đầu tiên)' : '' }}
+                    Đang dùng {{ getTotalAiReferenceImageCount() }} ảnh tham chiếu{{ getTotalAiReferenceImageCount() > 8 ? ' (AI dùng tối đa 8 ảnh đầu tiên)' : '' }}
                 </p>
             </div>
             <button
@@ -1427,21 +1427,43 @@
         <mat-dialog-content class="trend-ai-dialog-body">
             <div class="trend-ai-section">
                 <div class="trend-ai-section-head">
-                    <span class="trend-ai-section-label">Ảnh tham chiếu đã chọn ({{ selectedPreviewImages.length }})</span>
-                    @if (selectedPreviewImages.length > 0) {
+                    <span class="trend-ai-section-label">Ảnh tham chiếu đã chọn ({{ getTotalAiReferenceImageCount() }})</span>
+                    <div class="flex items-center gap-1">
+                        <input
+                            #trendAiRefFileInput
+                            type="file"
+                            accept="image/*"
+                            multiple
+                            class="hidden"
+                            (change)="onAttachAiRefFilesSelected($event)"
+                        />
                         <button
                             type="button"
-                            mat-button
-                            class="trend-select-util-btn"
-                            [disabled]="isGeneratingAiImage"
-                            (click)="clearSelectedPreviewImages()"
+                            mat-icon-button
+                            class="trend-ai-attach-icon-btn"
+                            [disabled]="isGeneratingAiImage || getTotalAiReferenceImageCount() >= 8"
+                            (click)="trendAiRefFileInput.click()"
+                            matTooltipPosition="above"
+                            matTooltip="Đính kèm thêm ảnh tham chiếu từ máy (tối đa 8 ảnh)"
+                            aria-label="Đính kèm ảnh tham chiếu"
                         >
-                            Xóa chọn
+                            <mat-icon class="icon-size-4" [svgIcon]="'feather:paperclip'"></mat-icon>
                         </button>
-                    }
+                        @if (getTotalAiReferenceImageCount() > 0) {
+                            <button
+                                type="button"
+                                mat-button
+                                class="trend-select-util-btn"
+                                [disabled]="isGeneratingAiImage"
+                                (click)="clearDialogAiReferenceImages()"
+                            >
+                                Xóa chọn
+                            </button>
+                        }
+                    </div>
                 </div>
 
-                @if (selectedPreviewImages.length > 0) {
+                @if (getTotalAiReferenceImageCount() > 0) {
                     <div class="trend-ai-ref-strip">
                         @for (selImg of selectedPreviewImages; track $index + '_' + selImg; let idx = $index) {
                             <div class="trend-ai-ref-item">
@@ -1458,10 +1480,25 @@
                                 </button>
                             </div>
                         }
+                        @for (attImg of attachedAiRefImages; track attImg.id; let aIdx = $index) {
+                            <div class="trend-ai-ref-item trend-ai-ref-item--attached" [matTooltip]="attImg.name">
+                                <img [src]="attImg.dataUrl" [alt]="attImg.name" />
+                                <span class="trend-ai-ref-order trend-ai-ref-order--attached">{{ selectedPreviewImages.length + aIdx + 1 }}</span>
+                                <button
+                                    type="button"
+                                    class="trend-ai-ref-remove"
+                                    [disabled]="isGeneratingAiImage"
+                                    (click)="removeAttachedAiRefImage(attImg.id, $event)"
+                                    matTooltip="Gỡ ảnh đính kèm này"
+                                >
+                                    <mat-icon class="icon-size-3" [svgIcon]="'feather:x'"></mat-icon>
+                                </button>
+                            </div>
+                        }
                     </div>
                 } @else {
                     <div class="trend-ai-empty-ref">
-                        Chưa có ảnh nào được chọn. Hãy đóng hộp thoại và chọn ít nhất 1 ảnh.
+                        Chưa có ảnh tham chiếu nào. Hãy bấm nút kẹp ghim phía trên để đính kèm ảnh từ máy hoặc chọn ảnh từ bài viết.
                     </div>
                 }
             </div>
@@ -1580,7 +1617,7 @@
                     type="button"
                     mat-flat-button
                     class="trend-btn-create-image"
-                    [disabled]="selectedPreviewImages.length === 0 || !customImagePrompt.trim()"
+                    [disabled]="getTotalAiReferenceImageCount() === 0 || !customImagePrompt.trim()"
                     (click)="generateImageFromSelected()"
                 >
                     <mat-icon class="icon-size-4" [svgIcon]="'feather:image'"></mat-icon>

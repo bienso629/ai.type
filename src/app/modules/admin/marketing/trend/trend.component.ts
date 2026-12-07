@@ -114,10 +114,11 @@ export class AIFacePostComponent
     rewrittenPostsMap: Record<string, string> = {};
     selectedPreviewImages: string[] = [];
     selectedPreviewVideo: boolean = false;
+    attachedAiRefImages: Array<{ id: string; name: string; dataUrl: string; mimeType: string }> = [];
     generatedPreviewImages: Set<string> = new Set();
     customImagePrompt: string = '';
     customImageAspectRatio: string = '1:1';
-    readonly imageAspectRatios: string[] = ['1:1', '4:5', '3:4', '16:9', '9:16'];
+    readonly imageAspectRatios: string[] = ['1:1', '4:3', '4:5', '3:4', '16:9', '9:16'];
     isGeneratingAiImage: boolean = false;
     aiImageGenError: string = '';
     lastGeneratedAiImageUrl: string = '';
@@ -1341,6 +1342,7 @@ export class AIFacePostComponent
         this.isPreviewRewritten = false;
         this.selectedPreviewImages = [];
         this.selectedPreviewVideo = false;
+        this.attachedAiRefImages = [];
         this.aiImageGenError = '';
         this.lastGeneratedAiImageUrl = '';
 
@@ -1912,10 +1914,105 @@ export class AIFacePostComponent
         this.cd.markForCheck();
     }
 
+    getTotalAiReferenceImageCount(): number {
+        return this.selectedPreviewImages.length + this.attachedAiRefImages.length;
+    }
+
+    async onAttachAiRefFilesSelected(event: Event): Promise<void> {
+        const input = event.target as HTMLInputElement | null;
+        const files = input?.files;
+        if (!files || files.length === 0) return;
+
+        const maxTotal = 8;
+        const remaining = maxTotal - this.getTotalAiReferenceImageCount();
+        if (remaining <= 0) {
+            this.toastr.warning(`Chỉ hỗ trợ tối đa ${maxTotal} ảnh tham chiếu.`);
+            if (input) input.value = '';
+            return;
+        }
+
+        const picked = Array.from(files).slice(0, remaining);
+        if (files.length > remaining) {
+            this.toastr.info(`Đã thêm ${remaining} ảnh đầu tiên (tối đa ${maxTotal} ảnh tham chiếu).`);
+        }
+
+        for (const file of picked) {
+            if (!file.type.startsWith('image/')) continue;
+            try {
+                const rawDataUrl = await new Promise<string>((resolve, reject) => {
+                    const reader = new FileReader();
+                    reader.onload = () => resolve(String(reader.result || ''));
+                    reader.onerror = () => reject(new Error('Không đọc được tệp ảnh.'));
+                    reader.readAsDataURL(file);
+                });
+
+                let finalDataUrl = rawDataUrl;
+                let finalMime = file.type || 'image/jpeg';
+
+                try {
+                    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+                        const el = new Image();
+                        el.onload = () => resolve(el);
+                        el.onerror = () => reject(new Error('Ảnh không hợp lệ.'));
+                        el.src = rawDataUrl;
+                    });
+                    const maxDim = 1536;
+                    let w = img.naturalWidth || img.width;
+                    let h = img.naturalHeight || img.height;
+                    if (w > maxDim || h > maxDim) {
+                        const ratio = Math.min(maxDim / w, maxDim / h);
+                        w = Math.max(1, Math.round(w * ratio));
+                        h = Math.max(1, Math.round(h * ratio));
+                        const canvas = document.createElement('canvas');
+                        canvas.width = w;
+                        canvas.height = h;
+                        const ctx = canvas.getContext('2d');
+                        if (ctx) {
+                            ctx.drawImage(img, 0, 0, w, h);
+                            finalDataUrl = canvas.toDataURL('image/jpeg', 0.9);
+                            finalMime = 'image/jpeg';
+                        }
+                    }
+                } catch (_) {}
+
+                this.attachedAiRefImages = [
+                    ...this.attachedAiRefImages,
+                    {
+                        id: `ai_ref_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+                        name: file.name || 'reference.png',
+                        dataUrl: finalDataUrl,
+                        mimeType: finalMime,
+                    },
+                ];
+                this.cd.markForCheck();
+            } catch (err: any) {
+                this.toastr.warning(`Không thể đọc ảnh "${file.name}": ${err?.message || 'Lỗi không xác định'}`);
+            }
+        }
+
+        if (input) input.value = '';
+        this.cd.markForCheck();
+    }
+
+    removeAttachedAiRefImage(id: string, event?: Event): void {
+        if (event) {
+            event.preventDefault();
+            event.stopPropagation();
+        }
+        this.attachedAiRefImages = this.attachedAiRefImages.filter((item) => item.id !== id);
+        this.cd.markForCheck();
+    }
+
+    clearDialogAiReferenceImages(): void {
+        this.selectedPreviewImages = [];
+        this.attachedAiRefImages = [];
+        this.cd.markForCheck();
+    }
+
     fillPromptSuggestionFromPost(): void {
         const plain = this.getPlainPreviewText();
         const snippet = plain ? plain.replace(/\s+/g, ' ').slice(0, 220) : '';
-        const count = this.selectedPreviewImages.length;
+        const count = this.getTotalAiReferenceImageCount();
         this.customImagePrompt = snippet
             ? `Tạo một hình ảnh quảng cáo chất lượng cao dựa trên ${count} ảnh tham chiếu đã chọn, giữ đúng sản phẩm/chủ thể chính, bố cục thu hút phù hợp với nội dung: "${snippet}"`
             : `Tạo một hình ảnh mới chuyên nghiệp, sắc nét, ánh sáng đẹp và bố cục thu hút dựa trên ${count} ảnh tham chiếu đã chọn, giữ đúng chủ thể chính.`;
@@ -2132,8 +2229,8 @@ export class AIFacePostComponent
 
     async generateImageFromSelected(): Promise<void> {
         if (this.isGeneratingAiImage) return;
-        if (this.selectedPreviewImages.length === 0) {
-            this.toastr.warning('Vui lòng chọn ít nhất 1 hình ảnh tham chiếu.');
+        if (this.getTotalAiReferenceImageCount() === 0) {
+            this.toastr.warning('Vui lòng chọn hoặc đính kèm ít nhất 1 hình ảnh tham chiếu.');
             return;
         }
         const promptInput = (this.customImagePrompt || '').trim();
@@ -2155,18 +2252,29 @@ export class AIFacePostComponent
         try {
             const refParts: any[] = [];
             const refLabels: string[] = [];
-            const selectedList = this.selectedPreviewImages.slice(0, 8);
+            const combinedRefs: Array<{ url: string; label?: string }> = [
+                ...this.selectedPreviewImages.map((url) => ({ url })),
+                ...this.attachedAiRefImages.map((att) => ({
+                    url: att.dataUrl,
+                    label: `tệp đính kèm "${att.name}"`,
+                })),
+            ].slice(0, 8);
 
-            for (let i = 0; i < selectedList.length; i++) {
-                const inline = await this._loadImageUrlAsInlineData(selectedList[i]);
+            for (let i = 0; i < combinedRefs.length; i++) {
+                const item = combinedRefs[i];
+                const inline = await this._loadImageUrlAsInlineData(item.url);
                 if (inline) {
                     refParts.push({ inlineData: inline });
-                    refLabels.push(`- Ảnh tham chiếu ${refParts.length}`);
+                    refLabels.push(
+                        item.label
+                            ? `- Ảnh tham chiếu ${refParts.length} (${item.label})`
+                            : `- Ảnh tham chiếu ${refParts.length}`,
+                    );
                 }
             }
 
             if (refParts.length === 0) {
-                throw new Error('Không thể đọc dữ liệu từ các hình ảnh đã chọn. Hãy thử tải ảnh về máy hoặc chọn ảnh khác.');
+                throw new Error('Không thể đọc dữ liệu từ các hình ảnh tham chiếu. Hãy thử tải ảnh về máy hoặc chọn ảnh khác.');
             }
 
             const aspectRatio = this.customImageAspectRatio || '1:1';
@@ -2181,7 +2289,7 @@ export class AIFacePostComponent
                 '',
                 'QUY TẮC BẮT BUỘC:',
                 `- Tỉ lệ khung hình bắt buộc: ${aspectRatio}.`,
-                '- Tận dụng chính xác đặc điểm chủ thể, sản phẩm, màu sắc hoặc phong cách từ các ảnh tham chiếu phù hợp với yêu cầu của người dùng.',
+                '- Bám sát chính xác đặc điểm chủ thể, nhân vật, sản phẩm, bảng màu, nét vẽ và phong cách từ các ảnh tham chiếu đính kèm (đặc biệt là các tệp ảnh tham chiếu người dùng vừa đính kèm thêm) phù hợp với yêu cầu của người dùng.',
                 '- Xuất hình ảnh sắc nét, tự nhiên, không chèn watermark hoặc chữ vô nghĩa.',
             ].join('\n');
 

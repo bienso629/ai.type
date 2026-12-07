@@ -639,41 +639,17 @@
 
             <!-- Định hướng thể loại & phong cách hình ảnh video (Người thật / Hoạt hình / Bắt chước ảnh mẫu) -->
             <div class="visual-style-panel p-3.5 rounded-lg border space-y-2.5">
-                <div class="flex flex-wrap items-center justify-between gap-2">
-                    <div class="flex flex-wrap items-center gap-2 min-w-0">
-                        <span class="text-lg font-semibold">Định hướng hình ảnh video</span>
-                        @if (visualStyle === 'realistic' && isStylizedVisualMode) {
-                            <span class="visual-style-badge px-2 py-0.5 rounded text-sm font-semibold">
-                                Tự nhận diện: {{ effectiveVisualDirection.labelVi }}
-                            </span>
-                        } @else if (styleReferenceCount > 0) {
-                            <span class="visual-style-badge px-2 py-0.5 rounded text-sm font-semibold">
-                                Bắt chước {{ styleReferenceCount }} ảnh mẫu phong cách
-                            </span>
-                        }
-                    </div>
-                    <div class="flex items-center gap-1.5 shrink-0">
-                        <input
-                            #styleRefFileInput
-                            type="file"
-                            accept="image/*"
-                            multiple
-                            class="hidden"
-                            (change)="onStyleReferenceFilesSelected($event)"
-                        />
-                        <button
-                            type="button"
-                            mat-stroked-button
-                            [color]="'primary'"
-                            class="btn-attach-style-ref !h-8 !px-2.5 !text-base"
-                            (click)="styleRefFileInput.click()"
-                            [disabled]="isGeneratingScript || isGeneratingBackdrop || isPreparingPreview || referenceImages.length >= 5"
-                            matTooltip="Đính kèm ảnh hoạt hình / minh họa mẫu (tự gắn vai trò Phong cách) để chương trình bắt chước đúng nét vẽ, màu sắc và tạo hình"
-                        >
-                            <mat-icon class="icon-size-4" [svgIcon]="'feather:image'"></mat-icon>
-                            <span class="ml-1.5">Ảnh mẫu phong cách</span>
-                        </button>
-                    </div>
+                <div class="flex flex-wrap items-center gap-2 min-w-0">
+                    <span class="text-lg font-semibold">Định hướng hình ảnh video</span>
+                    @if (visualStyle === 'realistic' && isStylizedVisualMode) {
+                        <span class="visual-style-badge px-2 py-0.5 rounded text-sm font-semibold">
+                            Tự nhận diện: {{ effectiveVisualDirection.labelVi }}
+                        </span>
+                    } @else if (styleReferenceCount > 0) {
+                        <span class="visual-style-badge px-2 py-0.5 rounded text-sm font-semibold">
+                            Bắt chước {{ styleReferenceCount }} ảnh mẫu phong cách
+                        </span>
+                    }
                 </div>
 
                 <div class="flex flex-wrap items-center gap-2">
@@ -690,6 +666,28 @@
                             <span>{{ opt.label }}</span>
                         </button>
                     }
+                    <input
+                        #styleRefFileInput
+                        type="file"
+                        accept="image/*"
+                        multiple
+                        class="hidden"
+                        (change)="onStyleReferenceFilesSelected($event)"
+                    />
+                    <button
+                        type="button"
+                        class="visual-style-chip visual-style-attach-icon-btn relative inline-flex items-center justify-center rounded-md transition-all cursor-pointer"
+                        [class.has-style-ref]="styleReferenceCount > 0"
+                        (click)="styleRefFileInput.click()"
+                        [disabled]="isGeneratingScript || isGeneratingBackdrop || isPreparingPreview || referenceImages.length >= 5"
+                        matTooltip="Đính kèm ảnh mẫu phong cách (tự gắn vai trò Phong cách để bắt chước đúng nét vẽ, màu sắc và tạo hình)"
+                        aria-label="Đính kèm ảnh mẫu phong cách"
+                    >
+                        <mat-icon class="icon-size-4 shrink-0" [svgIcon]="'feather:paperclip'"></mat-icon>
+                        @if (styleReferenceCount > 0) {
+                            <span class="style-attach-count-badge">{{ styleReferenceCount }}</span>
+                        }
+                    </button>
                 </div>
 
                 @if (isStylizedVisualMode) {
@@ -697,9 +695,9 @@
                         @if (styleReferenceCount > 0) {
                             Hệ thống sẽ bắt chước sát 1:1 nét vẽ, màu sắc, chất liệu và tạo hình từ ảnh vai trò <strong>Phong cách</strong> đã đính kèm cho cả kịch bản, ảnh neo và video.
                         } @else if (visualStyle === 'custom_style') {
-                            Hãy bấm <strong>Ảnh mẫu phong cách</strong> ở góc phải (hoặc đổi nhãn ảnh đính kèm bên dưới sang <strong>Phong cách</strong>) để chương trình bắt chước chuẩn xác.
+                            Hãy bấm biểu tượng kẹp ghim ở cuối dãy nút trên (hoặc đổi nhãn ảnh đính kèm bên dưới sang <strong>Phong cách</strong>) để chương trình bắt chước chuẩn xác.
                         } @else {
-                            Đang định hướng <strong>{{ effectiveVisualDirection.labelVi }}</strong> cho toàn bộ kịch bản, ảnh neo và video. Bạn có thể đính kèm thêm <strong>Ảnh mẫu phong cách</strong> để chương trình bắt chước nét vẽ chuẩn hơn nữa.
+                            Đang định hướng <strong>{{ effectiveVisualDirection.labelVi }}</strong> cho toàn bộ kịch bản, ảnh neo và video. Bạn có thể bấm biểu tượng kẹp ghim cạnh dãy nút trên để đính kèm ảnh mẫu phong cách bắt chước chuẩn hơn.
                         }
                     </div>
                 }
