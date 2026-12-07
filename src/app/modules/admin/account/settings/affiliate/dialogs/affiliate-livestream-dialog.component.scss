@@ -280,6 +280,13 @@
         border-radius: 4px;
         padding: 2px 8px;
         line-height: 1.3;
+
+        &.is-style-role {
+            border-color: rgba(124, 58, 237, 0.45);
+            background: rgba(124, 58, 237, 0.12);
+            color: #6d28d9;
+            font-weight: 600;
+        }
     }
 
     .product-gallery-refresh-btn {
@@ -535,6 +542,42 @@
         }
     }
 
+    .visual-style-panel {
+        background-color: rgba(248, 250, 252, 0.85);
+        border-color: rgba(148, 163, 184, 0.35);
+
+        .visual-style-badge {
+            background-color: rgba(124, 58, 237, 0.12);
+            color: #6d28d9;
+            border: 1px solid rgba(124, 58, 237, 0.28);
+        }
+
+        .visual-style-chip {
+            border: 1px solid rgba(148, 163, 184, 0.42);
+            background-color: #ffffff;
+            color: #334155;
+
+            &:hover:not(:disabled) {
+                border-color: var(--fuse-primary, #0d9488);
+                color: var(--fuse-primary, #0d9488);
+                background-color: rgba(13, 148, 136, 0.05);
+            }
+
+            &:disabled {
+                opacity: 0.55;
+                cursor: not-allowed;
+            }
+
+            &.is-active {
+                border-color: var(--fuse-primary, #0d9488);
+                background-color: rgba(13, 148, 136, 0.12);
+                color: var(--fuse-primary, #0d9488);
+                font-weight: 600;
+                box-shadow: 0 0 0 1px rgba(13, 148, 136, 0.2);
+            }
+        }
+    }
+
     .picker-variation-pill {
         border: 1px solid rgba(148, 163, 184, 0.45);
         background: transparent;
@@ -555,6 +598,44 @@
 }
 
 .dark .affiliate-livestream-dialog {
+    .ref-role-pill {
+        &.is-style-role {
+            border-color: rgba(167, 139, 250, 0.5);
+            background: rgba(124, 58, 237, 0.24);
+            color: #ddd6fe;
+        }
+    }
+
+    .visual-style-panel {
+        background-color: rgba(15, 23, 42, 0.48);
+        border-color: rgba(148, 163, 184, 0.24);
+
+        .visual-style-badge {
+            background-color: rgba(124, 58, 237, 0.24);
+            color: #ddd6fe;
+            border-color: rgba(167, 139, 250, 0.4);
+        }
+
+        .visual-style-chip {
+            border-color: rgba(148, 163, 184, 0.28);
+            background-color: rgba(30, 41, 59, 0.65);
+            color: #e2e8f0;
+
+            &:hover:not(:disabled) {
+                border-color: var(--fuse-primary, #14b8a6);
+                color: var(--fuse-primary, #14b8a6);
+                background-color: rgba(20, 184, 166, 0.12);
+            }
+
+            &.is-active {
+                border-color: var(--fuse-primary, #14b8a6);
+                background-color: rgba(20, 184, 166, 0.2);
+                color: #5eead4;
+                box-shadow: 0 0 0 1px rgba(20, 184, 166, 0.32);
+            }
+        }
+    }
+
     .video-mode-selector {
         .video-mode-card {
             border-color: rgba(148, 163, 184, 0.25);
