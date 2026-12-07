@@ -56,21 +56,10 @@
             <span
                 class="flex flex-col items-start text-left leading-tight w-full"
             >
-                <span class="flex items-center gap-2 w-full">
-                    <span
-                        class="text-xs font-semibold text-green-600 dark:text-green-400 text-left"
-                        >{{ "user.location" | transloco }} {{ user.server }}</span
-                    >
-                    @if (isPro) {
-                        <span class="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-emerald-100 text-emerald-700 dark:bg-emerald-900/50 dark:text-emerald-300">
-                            Pro
-                        </span>
-                    } @else {
-                        <span class="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-amber-100 text-amber-700 dark:bg-amber-900/50 dark:text-amber-300">
-                            Miễn phí
-                        </span>
-                    }
-                </span>
+                <span
+                    class="text-xs font-semibold text-green-600 dark:text-green-400 text-left"
+                    >{{ "user.location" | transloco }} {{ user.server }}</span
+                >
                 <span
                     class="mt-1 font-medium text-slate-800 dark:text-slate-100 truncate text-left w-full"
                     >{{ user.email }}</span
@@ -89,13 +78,8 @@
             <span>{{ "user.settings" | transloco }}</span>
         </button>
         <button (click)="gotoRenewal()" mat-menu-item>
-            <mat-icon
-                [ngClass]="isPro ? '' : 'text-amber-600'"
-                [svgIcon]="isPro ? 'feather:calendar' : 'feather:zap'"
-            ></mat-icon>
-            <span [ngClass]="isPro ? '' : 'font-semibold text-amber-600'">
-                {{ isPro ? ('app.renewal' | transloco) : 'Nâng cấp lên Pro' }}
-            </span>
+            <mat-icon [svgIcon]="'feather:calendar'"></mat-icon>
+            <span>{{ "app.renewal" | transloco }}</span>
         </button>
         <button mat-menu-item [matMenuTriggerFor]="userStatus">
             <mat-icon

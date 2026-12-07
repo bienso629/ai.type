@@ -50,7 +50,7 @@
 				<div class="d-flex align-items-center gap-2">
 					{{{ if brand:logo }}}
 					<a component="brand/anchor" href="{{{ if brand:logo:url }}}{brand:logo:url}{{{ else }}}{config.relative_path}/{{{ end }}}" class="weibo-top-logo-link d-inline-flex align-items-center text-decoration-none">
-						<img component="brand/logo" alt="{{{ if brand:logo:alt }}}{brand:logo:alt}{{{ else }}}{{tx("global:header.brand-logo")}}{{{ end }}}" class="{brand:logo:display} rounded-md weibo-header-logo" src="{brand:logo}?{config.cache-buster}" width="32" height="32" />
+						<img component="brand/logo" alt="{{{ if brand:logo:alt }}}{brand:logo:alt}{{{ else }}}{{tx("global:header.brand-logo")}}{{{ end }}}" class="{brand:logo:display} rounded-md weibo-header-logo" src="{{{ if brandLogoSmall }}}{brandLogoSmall}{{{ else }}}{brand:logo}?{config.cache-buster}{{{ end }}}" width="26" height="26" />
 					</a>
 					{{{ end }}}
 					<a href="{config.relative_path}/" class="weibo-tab-link text-decoration-none fs-6 fw-bold {{{ if isFriendsFeed }}}text-muted pb-2{{{ else }}}{{{ if (template.name == "recent") }}}text-body border-bottom border-primary border-3 pb-2{{{ else }}}text-muted pb-2{{{ end }}}{{{ end }}}">Thế giới</a>

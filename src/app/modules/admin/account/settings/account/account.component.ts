@@ -51,6 +51,10 @@ export class SettingsAccountComponent implements OnInit {
     isElectron: boolean = !!(window as any)?.electron;
     isPro: boolean = false;
 
+    get canUsePurchasedPro(): boolean {
+        return this.isPro && this._userService.hasPurchasedGroup(this.user);
+    }
+
     private unsubscribeLog: () => void;
     private unsubscribeRes: () => void;
 
@@ -71,17 +75,6 @@ export class SettingsAccountComponent implements OnInit {
      * false = Cấu hình của AI (Gemini), true = Cấu hình AI nâng cao (Mì Tôm AI)
      */
     selectAiProvider(useMitom: boolean): void {
-        if (useMitom && !this.isPro) {
-            const ctrl = this.accountForm?.get('enableUmodelverse');
-            if (ctrl && ctrl.value) {
-                ctrl.setValue(false, { emitEvent: false });
-            }
-            this.toastr.warning(
-                'Cấu hình AI nâng cao (Mì Tôm AI) chỉ dành cho tài khoản Pro. Vui lòng thanh toán nâng cấp lên Pro.',
-            );
-            this.cd.markForCheck();
-            return;
-        }
         const ctrl = this.accountForm?.get('enableUmodelverse');
         if (!ctrl || ctrl.value === useMitom) {
             return;
@@ -119,9 +112,6 @@ export class SettingsAccountComponent implements OnInit {
                 ...currentSettings,
                 ...this.accountForm.value
             };
-            if (!this.isPro) {
-                settings.enableUmodelverse = false;
-            }
             delete settings.emailConfig_nodebbUrl;
             delete settings.emailConfig_nodebbToken;
             const editor = this.multiAccountService.getItem('editor');
@@ -317,9 +307,6 @@ export class SettingsAccountComponent implements OnInit {
             .pipe(takeUntil(this._unsubscribeAll))
             .subscribe((state) => {
                 this.isPro = state.valid;
-                if (!this.isPro && this.accountForm?.get('enableUmodelverse')?.value) {
-                    this.accountForm.get('enableUmodelverse')?.setValue(false, { emitEvent: false });
-                }
                 this.cd.markForCheck();
             });
 
@@ -430,7 +417,7 @@ export class SettingsAccountComponent implements OnInit {
             umodelverseChatModel: [initialSettings.umodelverseChatModel || ''],
             umodelverseImageModel: [initialSettings.umodelverseImageModel || ''],
             umodelverseVideoModel: [initialSettings.umodelverseVideoModel || ''],
-            enableUmodelverse: [this.isPro && initialSettings.enableUmodelverse === true],
+            enableUmodelverse: [initialSettings.enableUmodelverse !== undefined ? initialSettings.enableUmodelverse : false],
             customCookies: [initialSettings.customCookies || ''],
             geminiTextModel: [initialSettings.geminiTextModel || ''],
             googleOAuthClientId: [initialSettings.googleOAuthClientId || ''],
@@ -534,7 +521,7 @@ export class SettingsAccountComponent implements OnInit {
             umodelverseChatModel: settings.umodelverseChatModel || '',
             umodelverseImageModel: settings.umodelverseImageModel || '',
             umodelverseVideoModel: settings.umodelverseVideoModel || '',
-            enableUmodelverse: this.isPro && settings.enableUmodelverse === true,
+            enableUmodelverse: settings.enableUmodelverse !== undefined ? settings.enableUmodelverse : false,
             customCookies: settings.customCookies || '',
             geminiTextModel: settings.geminiTextModel || '',
             googleOAuthClientId: settings.googleOAuthClientId || '',
@@ -618,7 +605,7 @@ export class SettingsAccountComponent implements OnInit {
     }
 
     addGeminiKey(): void {
-        if (!this.isPro) {
+        if (!this.canUsePurchasedPro) {
             this.toastr.warning(
                 'Tài khoản Miễn phí chỉ sử dụng tối đa 1 Gemini API Key. Nâng cấp lên Pro để xoay vòng nhiều API Key.',
             );

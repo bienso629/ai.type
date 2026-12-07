@@ -82,13 +82,30 @@ export class SettingsActiveComponent implements OnInit, OnDestroy {
     }
 
     get canShowPaymentButton(): boolean {
-        return true;
+        return !!(this.activeInfo && this.activeInfo.user && !this.isFreeLicense && this.licenseCustomerEmail);
     }
 
     config: AppConfig;
     user: User;
     uuid = new DeviceUUID().get();
     du = new DeviceUUID().parse();
+    readonly telegramSupportUrl: string = 'https://web.telegram.org/k/#@AITypeSupport_bot';
+
+    openTelegramSupport(): void {
+        const isElectron = !!(window as any).electron || !!(window as any).electronAPI;
+        if (isElectron) {
+            window.dispatchEvent(
+                new CustomEvent('open-web-tool', {
+                    detail: {
+                        name: 'Hỗ trợ Telegram',
+                        url: this.telegramSupportUrl,
+                    },
+                }),
+            );
+            return;
+        }
+        window.open(this.telegramSupportUrl, '_blank', 'noopener,noreferrer');
+    }
 
     private _unsubscribeAll: Subject<any> = new Subject<any>();
 

@@ -7505,7 +7505,17 @@ ${currentClipJson}
     }
   }
 
+  get canUseColabGpu(): boolean {
+    return this.userService.canAccessPlugins(this.userService.user);
+  }
+
   async refreshColabGpuStatus(): Promise<boolean> {
+    if (!this.canUseColabGpu) {
+      this.isColabGpuConnected = false;
+      this.colabGpuName = '';
+      this.cdr.markForCheck();
+      return false;
+    }
     try {
       const api = (window as any).electronAPI;
       if (typeof api?.checkColabGpuStatus === 'function') {
@@ -7520,6 +7530,12 @@ ${currentClipJson}
   }
 
   async startColabGpuForMocap(silent = false): Promise<boolean> {
+    if (!this.canUseColabGpu) {
+      if (!silent) {
+        this.toastr.warning('Chỉ tài khoản thuộc nhóm "nhóm-sử-dụng-plugins" mới được phép sử dụng Colab GPU.', 'Colab GPU');
+      }
+      return false;
+    }
     if (this.isColabGpuStarting) return false;
     const api = (window as any).electronAPI;
     if (typeof api?.startColabGpu !== 'function') {

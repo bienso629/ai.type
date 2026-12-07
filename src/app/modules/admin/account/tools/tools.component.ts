@@ -207,6 +207,10 @@ export class AIToolsComponent implements OnInit, OnDestroy {
         return this._userService.canAccessAutomation(this.user);
     }
 
+    get hasPurchasedGroup(): boolean {
+        return this._userService.hasPurchasedGroup(this.user);
+    }
+
     get hasAffiliateGroup(): boolean {
         return this._userService.hasGroup(this.user, UserService.AFFILIATE_GROUP_SLUG);
     }

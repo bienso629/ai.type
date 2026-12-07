@@ -1940,8 +1940,8 @@ export class GenaiService {
 
             const isPro = this._userService.isPro();
 
-            // Cập nhật cấu hình Mì Tôm AI (chỉ kích hoạt cho tài khoản Pro còn hạn)
-            this._enableUmodelverse = isPro && settings.enableUmodelverse === true;
+            // Cập nhật cấu hình Mì Tôm AI (dùng độc lập theo cấu hình người dùng, không phụ thuộc gói tài khoản)
+            this._enableUmodelverse = settings.enableUmodelverse === true;
             this._umodelverseUrl = settings.umodelverseUrl?.trim() || '';
             this._umodelverseKey = settings.umodelverseKey?.trim() || '';
             this._umodelverseChatModel = settings.umodelverseChatModel?.trim() || '';
@@ -2003,9 +2003,6 @@ export class GenaiService {
     }
 
     public isUModelverseEnabled(): boolean {
-        if (!this._userService.isPro()) {
-            return false;
-        }
         this.syncConfigFromStorage();
         return this._enableUmodelverse && !!this._umodelverseUrl;
     }
@@ -2697,10 +2694,12 @@ export class GenaiService {
         // SỬA ẢNH qua AI Agent: nhét chỉ thị cứng buộc chỉnh sửa trực tiếp từ ảnh đính kèm và gọi ngay image-generator xuất file ảnh
         if (isImageEditAgent) {
             finalPrompt =
-                'Bắt buộc CHỈNH SỬA HÌNH ẢNH NGAY LẬP TỨC dựa trên tệp ảnh gốc người dùng đính kèm (gọi trực tiếp công cụ hoặc subagent image-generator, truyền đầy đủ đường dẫn tệp ảnh gốc đính kèm để chỉnh sửa; giữ nguyên chủ thể chính và chi tiết sản phẩm/nhân vật, chỉ thay đổi đúng theo yêu cầu; TUYỆT ĐỐI KHÔNG hỏi lại xác nhận và KHÔNG chỉ trả lời văn bản). Sau khi sửa xong, trả về đường dẫn tệp ảnh kết quả theo cú pháp ![image](file:///đường/dẫn/tuyệt/đối).\n\nYêu cầu chỉnh sửa: ' +
+                'Bắt buộc CHỈNH SỬA HÌNH ẢNH NGAY LẬP TỨC dựa trên tệp ảnh gốc người dùng đính kèm (gọi trực tiếp subagent image-generator, truyền đầy đủ đường dẫn tệp ảnh gốc đính kèm để chỉnh sửa; giữ nguyên chủ thể chính và chi tiết sản phẩm/nhân vật, chỉ thay đổi đúng theo yêu cầu; KHÔNG chạy lệnh shell/ls tìm tệp và để image-generator tự lưu vào thư mục artifact mặc định; TUYỆT ĐỐI KHÔNG hỏi lại xác nhận và KHÔNG chỉ trả lời văn bản). Nếu công cụ generate_image báo lỗi máy chủ quá tải (HTTP 503 UNAVAILABLE / No capacity / 429 / quota), chỉ thử lại tối đa 1 lần sau 3-5 giây rồi dừng ngay và báo nguyên văn mã lỗi (KHÔNG hẹn giờ chờ lâu). Sau khi sửa xong, trả về đường dẫn tệp ảnh kết quả theo cú pháp ![image](file:///đường/dẫn/tuyệt/đối).\n\nYêu cầu chỉnh sửa: ' +
                 finalPrompt;
         } else if (isImageRequest) {
-            finalPrompt = 'Bắt buộc TẠO ẢNH NGAY LẬP TỨC (gọi trực tiếp công cụ hoặc subagent image-generator để sinh tệp ảnh hoàn chỉnh, TUYỆT ĐỐI KHÔNG hỏi lại xác nhận và KHÔNG chỉ viết prompt văn bản). Sau khi tạo xong, trả về đường dẫn tệp ảnh kết quả theo cú pháp ![image](file:///đường/dẫn/tuyệt/đối).\n\n' + finalPrompt;
+            finalPrompt =
+                'Bắt buộc TẠO ẢNH NGAY LẬP TỨC (gọi trực tiếp subagent image-generator để sinh tệp ảnh hoàn chỉnh; nếu không có mục [ATTACHED FILES] thì KHÔNG chạy lệnh shell/ls tìm tệp; để image-generator tự lưu vào thư mục artifact mặc định, TUYỆT ĐỐI KHÔNG hỏi lại xác nhận và KHÔNG chỉ viết prompt văn bản). Nếu công cụ generate_image báo lỗi máy chủ quá tải (HTTP 503 UNAVAILABLE / No capacity / 429 / quota), chỉ thử lại tối đa 1 lần sau 3-5 giây rồi dừng ngay và báo nguyên văn mã lỗi (KHÔNG hẹn giờ chờ lâu). Sau khi tạo xong, trả về đường dẫn tệp ảnh kết quả theo cú pháp ![image](file:///đường/dẫn/tuyệt/đối).\n\n' +
+                finalPrompt;
         }
 
         const configRatio = (params.config as any)?.aspectRatio || (params.config as any)?.imageConfig?.aspectRatio;
@@ -2748,9 +2747,9 @@ export class GenaiService {
                 sysContent = (params.config.systemInstruction as any).parts.map((p: any) => p.text).join('\n');
             }
         } else if (isImageEditAgent) {
-            sysContent = 'Bạn là chuyên gia chỉnh sửa hình ảnh bằng AI. Khi nhận yêu cầu sửa ảnh: (1) Đọc kỹ tệp ảnh gốc đính kèm (và ảnh tham khảo nếu có) bằng read_file; (2) Gọi ngay công cụ/subagent image-generator kèm đường dẫn tuyệt đối của tệp ảnh gốc đính kèm để thực hiện đúng yêu cầu chỉnh sửa (giữ nguyên chủ thể chính, chất lượng sắc nét, không hỏi xác nhận); (3) Trả về đường dẫn tệp ảnh kết quả ở dạng ![image](file:///đường/dẫn/tệp).';
+            sysContent = 'Bạn là chuyên gia chỉnh sửa hình ảnh bằng AI. Khi nhận yêu cầu sửa ảnh: (1) Nếu có mục [ATTACHED FILES], đọc kỹ tệp ảnh gốc đính kèm bằng read_file (nếu không có thì KHÔNG chạy lệnh shell/ls); (2) Gọi ngay subagent image-generator kèm đường dẫn tuyệt đối của các tệp ảnh đính kèm để thực hiện đúng yêu cầu chỉnh sửa (để image-generator tự lưu vào thư mục artifact mặc định, giữ nguyên chủ thể chính, không hỏi xác nhận); (3) Nếu generate_image báo HTTP 503 UNAVAILABLE / No capacity / 429 / quota thì chỉ thử lại tối đa 1 lần sau tối đa 5 giây rồi dừng ngay và báo rõ mã lỗi; (4) Khi tạo xong, trả về đường dẫn tệp ảnh kết quả ở dạng ![image](file:///đường/dẫn/tệp).';
         } else if (isImageRequest) {
-            sysContent = 'Bạn là chuyên gia tạo hình ảnh thương mại điện tử chuẩn xác 1:1. Khi nhận yêu cầu tạo ảnh: (1) Đọc kỹ tất cả tệp ảnh tham chiếu đính kèm bằng read_file và phân tích chuẩn xác màu sắc chính, phom dáng, chi tiết cổ áo/nắp/kiểu dáng của sản phẩm gốc; (2) Truyền đầy đủ đường dẫn tất cả tệp ảnh tham chiếu sang công cụ/subagent image-generator để tạo tệp ảnh ngay lập tức (không hỏi xác nhận, không tự ý đổi màu hay phom sản phẩm gốc); (3) Sau khi tạo xong, mở tệp ảnh kết quả kiểm tra đối chiếu với ảnh sản phẩm tham chiếu — nếu sản phẩm bị sai màu/sai dáng/sai chi tiết thì tạo lại 1 lần cho khớp; (4) Trả về đường dẫn tệp ảnh cuối cùng ở dạng ![image](file:///đường/dẫn/tệp).';
+            sysContent = 'Bạn là chuyên gia tạo hình ảnh thương mại điện tử và sáng tạo nội dung chuẩn xác 1:1. Khi nhận yêu cầu tạo ảnh: (1) Nếu có mục [ATTACHED FILES], đọc kỹ tất cả tệp ảnh tham chiếu đính kèm bằng read_file và phân tích chuẩn xác gương mặt/màu sắc/phom dáng/chi tiết gốc — nếu KHÔNG có [ATTACHED FILES] thì KHÔNG chạy lệnh shell/ls khám phá thư mục, chuyển thẳng sang bước 2; (2) Truyền đầy đủ đường dẫn các tệp ảnh tham chiếu (nếu có) sang subagent image-generator để tạo tệp ảnh ngay lập tức (để image-generator tự lưu vào thư mục artifact mặc định, không yêu cầu lưu đè đường dẫn ngoài, không hỏi xác nhận); (3) Nếu generate_image báo lỗi HTTP 503 UNAVAILABLE / No capacity / 429 / quota thì chỉ thử lại tối đa 1 lần sau tối đa 5 giây — nếu vẫn lỗi thì dừng ngay và báo nguyên văn mã lỗi (tuyệt đối không hẹn giờ chờ kéo dài); (4) Nếu có ảnh tham chiếu và ảnh tạo ra bị sai màu/sai dáng/sai chi tiết rõ rệt thì tạo lại 1 lần cho khớp; (5) Trả về đường dẫn tệp ảnh cuối cùng ở dạng ![image](file:///đường/dẫn/tệp).';
         } else if (isStructuredJsonPrompt) {
             sysContent = 'Trả lời trực tiếp và chính xác theo đúng định dạng người dùng yêu cầu. Không chạy lệnh shell, không liệt kê thư mục hay tạo tệp ngoài yêu cầu.';
         } else {
@@ -2982,7 +2981,6 @@ export class GenaiService {
             }
             const usedEngName = String(cliRes.engine || cliEngine || 'cli').toUpperCase();
             this.lastUsedProvider = `AI Agent cục bộ (${usedEngName} CLI${cliRes.model ? ' · ' + cliRes.model : ''})`;
-            console.log(`[GenaiService] Thành công qua ${this.lastUsedProvider}`);
 
             if (cliRes.conversationId) {
                 conversationId = cliRes.conversationId;
@@ -3040,8 +3038,8 @@ export class GenaiService {
             };
 
             // 1. Nạp ảnh từ ổ đĩa cục bộ khi AGY/Claude CLI trả về markdown image ![alt](...) hoặc markdown link [file.jpg](file:///...)
-            // Bỏ qua đường dẫn tạm /tmp/ai-type-cli-agent/ (ảnh đầu vào) và ưu tiên ảnh kết quả sau cùng nếu AI Agent tự kiểm tra và tạo lại.
-            const isTempInputPath = (p: string): boolean => /\/tmp\/ai-type-cli-agent\//i.test(p.replace(/\\/g, '/'));
+            // Bỏ qua đường dẫn tạm ai-type-cli-agent/ (ảnh đầu vào) và ưu tiên ảnh kết quả sau cùng nếu AI Agent tự kiểm tra và tạo lại.
+            const isTempInputPath = (p: string): boolean => /(?:^|[\\/])ai-type-cli-agent[\\/]/i.test(String(p || ''));
             const mdImageRegex = /(!?)\[[^\]]*\]\((file:\/\/\/?|\/|[a-zA-Z]:[\\/])([^\)]+?\.(?:png|jpe?g|webp|gif)(?:\?[^\)]*)?)\)/gi;
             const mdMatches = Array.from(replyText.matchAll(mdImageRegex));
             for (const m of mdMatches) {
@@ -3082,9 +3080,26 @@ export class GenaiService {
                 }
             }
 
-            // 3. Dự phòng khi yêu cầu tạo ảnh: bắt đường dẫn ảnh tuyệt đối hoặc file:// nằm trong văn bản/backtick (ưu tiên ảnh sau cùng)
+            // 3. Dự phòng khi yêu cầu tạo ảnh: bắt đường dẫn trong backtick (hỗ trợ khoảng trắng) hoặc đường dẫn ảnh tuyệt đối / file:// trong văn bản (ưu tiên ảnh sau cùng)
             if (isImageRequest && !imageBase64 && replyText) {
-                const barePathRegex = /(?:file:\/\/\/?|\/|[a-zA-Z]:[\\/])[^\s"'`<>()\[\]]+\.(?:png|jpe?g|webp)/gi;
+                const backtickPathRegex = /`((?:file:\/\/\/?|\/|[a-zA-Z]:[\\/])[^`\r\n]+?\.(?:png|jpe?g|webp|gif))`/gi;
+                const backtickMatches = Array.from(replyText.matchAll(backtickPathRegex)).reverse();
+                for (const bm of backtickMatches) {
+                    const candidatePath = normalizeLocalPath('', bm[1]);
+                    if (isTempInputPath(candidatePath)) continue;
+                    try {
+                        const b64 = await readLocalBase64(candidatePath);
+                        if (b64) {
+                            imageBase64 = b64;
+                            imageMimeType = detectImageMime(candidatePath);
+                            break;
+                        }
+                    } catch (_) {}
+                }
+            }
+
+            if (isImageRequest && !imageBase64 && replyText) {
+                const barePathRegex = /(?:file:\/\/\/?|\/|[a-zA-Z]:[\\/])[^\s"'`<>()\[\]]+\.(?:png|jpe?g|webp|gif)/gi;
                 const bareMatches = Array.from(replyText.matchAll(barePathRegex)).reverse();
                 for (const bm of bareMatches) {
                     const candidatePath = normalizeLocalPath('', bm[0]);
@@ -3094,6 +3109,23 @@ export class GenaiService {
                         if (b64) {
                             imageBase64 = b64;
                             imageMimeType = detectImageMime(candidatePath);
+                            break;
+                        }
+                    } catch (_) {}
+                }
+            }
+
+            // 4. Dự phòng trực tiếp từ Electron: quét tệp ảnh vừa sinh trong thư mục artifact của phiên AGY nếu AI Agent quên in đường dẫn trong văn bản
+            if (isImageRequest && !imageBase64 && Array.isArray(cliRes.generatedImagePaths) && cliRes.generatedImagePaths.length > 0) {
+                for (const rawGeneratedPath of cliRes.generatedImagePaths) {
+                    const candidatePath = normalizeLocalPath('', String(rawGeneratedPath || ''));
+                    if (!candidatePath || isTempInputPath(candidatePath)) continue;
+                    try {
+                        const b64 = await readLocalBase64(candidatePath);
+                        if (b64) {
+                            imageBase64 = b64;
+                            imageMimeType = detectImageMime(candidatePath);
+                            console.log('[AI Agent] Đã tự động nạp ảnh từ thư mục artifact của phiên CLI:', candidatePath);
                             break;
                         }
                     } catch (_) {}
@@ -3156,13 +3188,33 @@ export class GenaiService {
             }
 
             if (isImageRequest && !imageBase64) {
-                console.warn('[AI Agent] Yêu cầu tạo ảnh nhưng AI Agent không trả về tệp ảnh cục bộ nào. Chuyển sang tầng dự phòng.');
-                throw new Error('AI Agent cục bộ chưa tạo được tệp hình ảnh.');
+                const replySummary = (replyText || '').replace(/\s+/g, ' ').trim();
+                let failDetail = '';
+                if (/503|UNAVAILABLE|no capacity|overloaded|high demand/i.test(replySummary)) {
+                    failDetail = 'Máy chủ sinh ảnh của AI Agent (gemini-3.1-flash-image) đang quá tải hết tài nguyên (HTTP 503 UNAVAILABLE).';
+                } else if (/429|RESOURCE_EXHAUSTED|quota|rate limit/i.test(replySummary)) {
+                    failDetail = 'Dịch vụ sinh ảnh của AI Agent đã chạm giới hạn hạn mức (HTTP 429 / Quota).';
+                } else if (/safety|policy|blocked|prohibited|violat/i.test(replySummary)) {
+                    failDetail = 'Yêu cầu tạo ảnh bị bộ lọc chính sách an toàn của AI Agent từ chối.';
+                } else if (replySummary) {
+                    failDetail = replySummary.slice(0, 220);
+                }
+                console.warn(
+                    '[AI Agent] Yêu cầu tạo ảnh nhưng AI Agent không trả về tệp ảnh cục bộ nào. Chuyển sang tầng dự phòng.',
+                    failDetail || '(phản hồi rỗng)'
+                );
+                throw new Error(
+                    failDetail
+                        ? `AI Agent cục bộ chưa tạo được tệp hình ảnh: ${failDetail}`
+                        : 'AI Agent cục bộ chưa tạo được tệp hình ảnh.'
+                );
             }
 
             if (!replyText.trim() && !imageBase64 && !videoBase64) {
                 throw new Error('AI Agent cục bộ phản hồi rỗng hoặc chưa nhận được kết quả.');
             }
+
+            console.log(`[GenaiService] Thành công qua ${this.lastUsedProvider}`);
 
             return {
                 get text() {
@@ -3999,6 +4051,9 @@ export class GenaiService {
             overrideModel === 'gemini-3-pro-image' ||
             overrideModel === 'imagen-3.0-generate-002' ||
             overrideModel === 'agent' ||
+            overrideModel === 'AI Agent' ||
+            overrideModel === 'default' ||
+            (overrideModel && /^claude-/i.test(overrideModel)) ||
             (overrideModel && overrideModel.includes('gemini-') && !overrideModel.includes('image'))
         ) {
             overrideModel = null;
@@ -4149,7 +4204,7 @@ export class GenaiService {
                         // Với tác vụ chỉnh sửa ảnh trực tiếp, nếu proxy không thực hiện được qua Gemini Compatible Interface thì ném lỗi ngay
                         // để hệ thống tự động fallback sang Tầng 3 (Gemini Studio API Key trực tiếp của Google) với inlineData gốc,
                         // TUYỆT ĐỐI KHÔNG fallback sang OpenAI text-to-image /images/generations vì sẽ làm mất ảnh gốc và sinh ra người/nội dung mới hoàn toàn!
-                        throw new Error(`UModelverse Gemini Image Edit thất bại (Mã lỗi ${geminiResponse.status}): ${errMsg}`);
+                        throw new Error(`Mì Tôm AI Gemini Image Edit thất bại (Mã lỗi ${geminiResponse.status}): ${errMsg}`);
                     }
                     // Nếu proxy UModelverse không hỗ trợ endpoint Gemini Native /v1beta/models, chuyển activeModel sang model hình ảnh Mì Tôm AI (hoặc dall-e-3) để tiếp tục thử OpenAI format
                     if (this._umodelverseImageModel && this._umodelverseImageModel !== activeModel) {

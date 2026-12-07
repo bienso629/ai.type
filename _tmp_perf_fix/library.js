@@ -181,6 +181,7 @@ const HOME_CRITICAL_CSS = [
     '#content{display:flex;flex-direction:column;align-items:center;width:100%;max-width:100%;padding:8px 8px 0;gap:16px}',
     '.row.flex-fill{display:flex;flex-direction:column;width:100%;max-width:100%;margin:0;padding:0}',
     'li.weibo-post{display:flex;flex-direction:column;position:relative;background:transparent!important;border:none!important;padding:16px 0;margin:16px 0}',
+    'li.weibo-post:nth-child(n+3){content-visibility:auto;contain-intrinsic-size:1px 550px}',
     '.weibo-post .card-body{padding:0;background:transparent!important}',
     '.weibo-post-author{display:flex;align-items:center;padding:0 20px;margin-bottom:8px;min-height:40px}',
     '.weibo-post-author .avatar{width:40px;height:40px;border-radius:50%;object-fit:cover;display:block}',
@@ -892,6 +893,14 @@ plugin.filterMiddlewareRenderHeader = async function (hookData) {
     // 1a. Inline Critical CSS + nạp bất đồng bộ client-darkly.css trên Trang chủ / để xóa sạch 890ms chặn hiển thị
     if (isHomePage) {
         td.homeCriticalCss = HOME_CRITICAL_CSS;
+    }
+
+    // 1a-logo. Dùng bản WebP 78x78 (~2KB) cho logo 26x26 trên thanh topbar thay vì file PNG 121KB
+    if (td['brand:logo'] && String(td['brand:logo']).includes('site-logo.png')) {
+        const logoMeta = getLocalAssetMeta('/assets/uploads/feed-webp/site-logo-78.webp');
+        if (logoMeta && logoMeta.ver) {
+            td.brandLogoSmall = `/assets/uploads/feed-webp/site-logo-78.webp?${logoMeta.ver}`;
+        }
     }
 
     // 1b. Preload ảnh LCP đầu tiên trên trang chủ / chuyên mục trang 1 ngay đầu <head> (trước CSS, giữ fetchpriority="high")

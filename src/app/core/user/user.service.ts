@@ -111,29 +111,46 @@ export class UserService {
     }
 
     public permissionF(user: User) {
-        // Luôn hiển thị đầy đủ các trang trên Bộ công cụ để tài khoản Miễn phí dùng công cụ cơ bản (SEO, Báo cáo...)
-        // và nhìn thấy các tính năng Pro (kèm biểu tượng khóa để nâng cấp).
-        return { cn2: 1, cn3: 1 };
+        let cn2 = 0, cn3 = 0;
+
+        if (
+            this.hasPurchasedGroup(user) ||
+            this.hasGroup(user, UserService.CHATBOT_GROUP_SLUG) ||
+            this.hasGroup(user, UserService.DATA_COLLECTION_GROUP_SLUG) ||
+            this.hasGroup(user, UserService.AUTOMATION_GROUP_SLUG)
+        ) {
+            cn2++;
+        }
+
+        if (
+            this.hasPurchasedGroup(user) ||
+            this.hasGroup(user, UserService.AUTOMATION_GROUP_SLUG) ||
+            this.hasGroup(user, UserService.AFFILIATE_GROUP_SLUG)
+        ) {
+            cn3++;
+        }
+
+        return { cn2, cn3 };
     }
 
     public permissionVideo(user: User): boolean {
-        return this.isPro();
+        return this.isPro() && this.hasPurchasedGroup(user);
     }
 
     public permissionVideoDownloader(user: User): boolean {
-        return this.isPro();
+        return this.isPro() && this.hasPurchasedGroup(user);
     }
 
     public permissionDreamina(user: User): boolean {
-        return this.isPro();
+        return this.isPro() && this.hasPurchasedGroup(user);
     }
 
     public permissionText2Voice(user: User): boolean {
-        return this.isPro();
+        return this.isPro() && this.hasPurchasedGroup(user);
     }
 
     public permissionScriptCommentLike(user: User): boolean {
-        return this.isPro();
+        return this.isPro() && this.hasPurchasedGroup(user);
     }
 
     private _normalizeGroupSlug(slug: string): string {

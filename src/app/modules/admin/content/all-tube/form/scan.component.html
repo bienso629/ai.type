@@ -242,13 +242,17 @@
             <mat-step
                 [label]="
                     ('app.videos_found' | transloco) +
-                    (items.length > 0 ? ' (' + items.length + ')' : '')
+                    (items.length > 0
+                        ? videoSearchKeyword.trim()
+                            ? ' (' + filteredItems.length + '/' + items.length + ')'
+                            : ' (' + items.length + ')'
+                        : '')
                 "
             >
                 <!-- CONTENT GOES HERE -->
                 <div class="flex flex-col h-full pt-2">
-                    <!-- Thanh chọn nhanh kênh đã lưu & làm mới từ YouTube -->
-                    @if (savedChannels.length > 0 || activeChannel || isScanning) {
+                    <!-- Thanh chọn nhanh kênh đã lưu, tìm kiếm & làm mới từ YouTube -->
+                    @if (savedChannels.length > 0 || activeChannel || isScanning || items.length > 0) {
                         <div
                             class="flex flex-wrap items-center justify-between gap-3 mb-3 px-3.5 py-2.5 rounded-lg bg-slate-50 border border-slate-200"
                         >
@@ -307,7 +311,11 @@
                                             Đã lưu CSDL
                                         </span>
                                         <span class="font-medium text-slate-700">
-                                            {{ items.length }} video
+                                            @if (videoSearchKeyword.trim()) {
+                                                {{ filteredItems.length }}/{{ items.length }} video
+                                            } @else {
+                                                {{ items.length }} video
+                                            }
                                         </span>
                                         @if (activeChannel.lastScannedAt) {
                                             <span class="text-slate-400">•</span>
@@ -321,10 +329,50 @@
                                             </span>
                                         }
                                     </div>
+                                } @else if (items.length > 0) {
+                                    <span class="text-base font-medium text-slate-700">
+                                        @if (videoSearchKeyword.trim()) {
+                                            {{ filteredItems.length }}/{{ items.length }} video
+                                        } @else {
+                                            {{ items.length }} video
+                                        }
+                                    </span>
                                 }
                             </div>
 
-                            <div class="flex items-center gap-2 shrink-0">
+                            <div class="flex flex-wrap items-center gap-2 shrink-0">
+                                <mat-form-field
+                                    class="w-64 sm:w-72 md:w-80 fuse-mat-dense field-hidden-subscript"
+                                >
+                                    <mat-icon
+                                        matPrefix
+                                        class="icon-size-4 text-slate-400"
+                                        [svgIcon]="'feather:search'"
+                                    ></mat-icon>
+                                    <input
+                                        matInput
+                                        [(ngModel)]="videoSearchKeyword"
+                                        (ngModelChange)="onVideoSearchChange($event)"
+                                        (keydown.escape)="clearVideoSearch()"
+                                        placeholder="Tìm video theo từ khóa, Video ID..."
+                                        autocomplete="off"
+                                    />
+                                    @if (videoSearchKeyword) {
+                                        <button
+                                            type="button"
+                                            mat-icon-button
+                                            matSuffix
+                                            (click)="clearVideoSearch()"
+                                            matTooltip="Xóa từ khóa tìm kiếm"
+                                        >
+                                            <mat-icon
+                                                class="icon-size-4 text-slate-400"
+                                                [svgIcon]="'feather:x'"
+                                            ></mat-icon>
+                                        </button>
+                                    }
+                                </mat-form-field>
+
                                 @if (activeChannel?.channelUrl || channel) {
                                     <button
                                         mat-flat-button
@@ -369,7 +417,8 @@
                         [footerHeight]="50"
                         [rowHeight]="getRowHeight"
                         rowHeight="auto"
-                        [rows]="items"
+                        [rows]="filteredItems"
+                        [messages]="datatableMessages"
                         [selected]="selected"
                         [selectionType]="SelectionType.checkbox"
                         [selectAllRowsOnPage]="false"

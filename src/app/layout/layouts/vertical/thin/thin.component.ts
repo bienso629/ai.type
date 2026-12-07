@@ -274,18 +274,11 @@ export class ThinLayoutComponent
     }
 
     get enableUmodelverse(): boolean {
-        if (!this.isPro) {
-            return false;
-        }
         const settings = getSettings();
         return settings ? settings.enableUmodelverse === true : false;
     }
 
     set enableUmodelverse(value: boolean) {
-        if (!this.isPro && value) {
-            this.goToUpgradePro();
-            return;
-        }
         // [Refactor 2026-11-11] Cap nhat cache RAM roi luu len server (khong ghi local)
         const settings = { ...(getSettings() || {}), enableUmodelverse: value };
         updateUserSettingsCache(settings);
@@ -293,10 +286,6 @@ export class ThinLayoutComponent
     }
 
     toggleUmodelverse(): void {
-        if (!this.isPro) {
-            this.goToUpgradePro();
-            return;
-        }
         this.enableUmodelverse = !this.enableUmodelverse;
     }
 

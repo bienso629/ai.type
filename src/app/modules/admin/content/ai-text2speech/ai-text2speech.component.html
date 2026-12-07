@@ -10,14 +10,14 @@
                     class="text-emerald-500 icon-size-6"
                 ></mat-icon>
                 <span>Tạo giọng đọc</span>
-                @if (isColabConnected) {
+                @if (canUseColabGpu && isColabConnected) {
                     <span class="inline-flex items-center px-2 py-0.5 rounded text-xs font-semibold bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-300 ml-2">
                         Colab GPU Online
                     </span>
                 }
             </div>
             <div class="flex items-center gap-3">
-                @if (isColabPluginActive) {
+                @if (canUseColabGpu && isColabPluginActive) {
                     <div
                         class="flex items-center px-2 py-1 bg-gray-50 dark:bg-gray-800/80 rounded-lg border border-gray-200/60 dark:border-gray-700/60"
                         [matTooltip]="

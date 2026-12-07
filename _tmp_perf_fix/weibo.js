@@ -1034,22 +1034,92 @@ window.addEventListener('message', function (event) {
         scheduleCheck();
     }
 
-    // Chuyển Video Facade trên Feed thành iframe phát thật ngay khi người dùng nhấn Play
+    // Chuyển Video Facade trên Feed thành iframe phát thật:
+    // - YouTube: nhấn 1 lần phát ngay (?autoplay=1)
+    // - Facebook (plugins/video.php bỏ qua autoplay): tự động nâng cấp âm thầm sang iframe thật
+    //   ngay khi người dùng tương tác thật (cuộn/di chuột/chạm) và video vào gần khung nhìn,
+    //   để bấm 1 lần là phát ngay mà vẫn giữ 0 iframe Facebook lúc tải đầu (PageSpeed Insights).
+    function hydrateFacebookFacade(facadeEl, fromClick) {
+        if (!facadeEl || !facadeEl.parentNode) return;
+        if (facadeEl.getAttribute('data-fb-hydrating') === '1') return;
+        var src = facadeEl.getAttribute('data-iframe-src') || '';
+        if (!src) return;
+        facadeEl.setAttribute('data-fb-hydrating', '1');
+
+        var box = facadeEl.closest('.weibo-fb-embed');
+        var parent = facadeEl.parentNode;
+
+        var playSrc = src;
+        if (fromClick && !/[?&]autoplay=/.test(playSrc)) {
+            playSrc += (playSrc.indexOf('?') !== -1 ? '&' : '?') + 'autoplay=true';
+        }
+
+        var addedRelative = false;
+        if (parent && window.getComputedStyle(parent).position === 'static') {
+            parent.style.position = 'relative';
+            addedRelative = true;
+        }
+
+        var iframe = document.createElement('iframe');
+        iframe.src = playSrc;
+        iframe.frameBorder = '0';
+        iframe.setAttribute('scrolling', 'no');
+        iframe.setAttribute('allowfullscreen', 'true');
+        iframe.setAttribute('allow', 'autoplay; clipboard-write; encrypted-media; picture-in-picture; web-share');
+        iframe.style.cssText = 'border:none;overflow:hidden;width:100%;border-radius:8px;display:block;';
+
+        // Giữ poster phủ lên trên trong lúc iframe đang nạp để không nháy trắng hay giật khung
+        facadeEl.style.position = 'absolute';
+        facadeEl.style.inset = '0';
+        facadeEl.style.width = '100%';
+        facadeEl.style.height = '100%';
+        facadeEl.style.zIndex = '2';
+        facadeEl.style.transition = 'opacity 0.22s ease';
+
+        parent.insertBefore(iframe, facadeEl);
+
+        var cleaned = false;
+        function revealIframe() {
+            if (cleaned) return;
+            cleaned = true;
+            facadeEl.style.pointerEvents = 'none';
+            facadeEl.style.opacity = '0';
+            setTimeout(function () {
+                if (facadeEl && facadeEl.parentNode) {
+                    facadeEl.parentNode.removeChild(facadeEl);
+                }
+                if (addedRelative && parent && !parent.classList.contains('weibo-video-floating')) {
+                    parent.style.position = '';
+                }
+            }, 240);
+        }
+
+        iframe.addEventListener('load', function () {
+            setTimeout(revealIframe, 120);
+        }, { once: true });
+        setTimeout(revealIframe, 2000);
+
+        if (fromClick && box) {
+            activateBox(box);
+        }
+    }
+
     function activateVideoFacade(facadeEl) {
         if (!facadeEl || !facadeEl.parentNode) return;
         var src = facadeEl.getAttribute('data-iframe-src') || '';
         if (!src) return;
         var provider = facadeEl.getAttribute('data-video-provider') || '';
-        var box = facadeEl.closest('.weibo-fb-embed, .weibo-yt-embed');
 
+        if (provider === 'fb') {
+            hydrateFacebookFacade(facadeEl, true);
+            return;
+        }
+
+        var box = facadeEl.closest('.weibo-fb-embed, .weibo-yt-embed');
         var playSrc = src;
         if (provider === 'yt') {
             if (!/[?&]autoplay=/.test(playSrc)) {
                 playSrc += (playSrc.indexOf('?') !== -1 ? '&' : '?') + 'autoplay=1';
-            }
-        } else if (provider === 'fb') {
-            if (!/[?&]autoplay=/.test(playSrc)) {
-                playSrc += (playSrc.indexOf('?') !== -1 ? '&' : '?') + 'autoplay=true';
             }
         }
 
@@ -1057,16 +1127,10 @@ window.addEventListener('message', function (event) {
         iframe.src = playSrc;
         iframe.frameBorder = '0';
         iframe.setAttribute('allowfullscreen', 'true');
-        if (provider === 'yt') {
-            iframe.title = 'YouTube video player';
-            iframe.setAttribute('allow', 'accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share');
-            iframe.setAttribute('referrerpolicy', 'strict-origin-when-cross-origin');
-            iframe.style.cssText = 'width: 100%; aspect-ratio: 16/9; border-radius: 8px;';
-        } else {
-            iframe.setAttribute('scrolling', 'no');
-            iframe.setAttribute('allow', 'autoplay; clipboard-write; encrypted-media; picture-in-picture; web-share');
-            iframe.style.cssText = 'border:none;overflow:hidden;width:100%;border-radius:8px;';
-        }
+        iframe.title = 'YouTube video player';
+        iframe.setAttribute('allow', 'accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share');
+        iframe.setAttribute('referrerpolicy', 'strict-origin-when-cross-origin');
+        iframe.style.cssText = 'width: 100%; aspect-ratio: 16/9; border-radius: 8px;';
 
         facadeEl.parentNode.replaceChild(iframe, facadeEl);
         bindYoutubeListeners();
@@ -1088,6 +1152,99 @@ window.addEventListener('message', function (event) {
                 activateVideoFacade(this);
             }
         });
+
+    // Tự động nâng cấp âm thầm các Facebook Video Facade gần khung nhìn sau tương tác thật đầu tiên
+    var fbHydrationArmed = false;
+    var fbObserver = null;
+
+    function observeFacebookFacades() {
+        if (!fbHydrationArmed) return;
+        var facades = document.querySelectorAll('.weibo-video-facade[data-video-provider="fb"]:not([data-fb-hydrating="1"])');
+        if (!facades.length) return;
+
+        if ('IntersectionObserver' in window) {
+            if (!fbObserver) {
+                fbObserver = new IntersectionObserver(function (entries) {
+                    entries.forEach(function (entry) {
+                        if (entry.isIntersecting) {
+                            fbObserver.unobserve(entry.target);
+                            hydrateFacebookFacade(entry.target, false);
+                        }
+                    });
+                }, { rootMargin: '500px 0px', threshold: 0.01 });
+            }
+            facades.forEach(function (el) {
+                if (el.getAttribute('data-fb-observed') === '1') return;
+                el.setAttribute('data-fb-observed', '1');
+                fbObserver.observe(el);
+            });
+        } else {
+            for (var i = 0; i < Math.min(2, facades.length); i++) {
+                hydrateFacebookFacade(facades[i], false);
+            }
+        }
+    }
+
+    (function initFacebookAutoHydration() {
+        var mmX = null;
+        var mmY = null;
+        var mmReady = false;
+        function enableMouseMove() {
+            setTimeout(function () { mmReady = true; }, 450);
+        }
+        if (document.readyState === 'complete') {
+            enableMouseMove();
+        } else {
+            window.addEventListener('load', enableMouseMove, { once: true });
+        }
+
+        var immediateEvs = ['pointerdown', 'touchstart', 'keydown', 'wheel'];
+
+        function armHydration(e) {
+            if (fbHydrationArmed) return;
+            if (e && e.isTrusted === false) return;
+            if (e && e.type === 'scroll' && (window.scrollY || window.pageYOffset || 0) < 15) return;
+            fbHydrationArmed = true;
+            immediateEvs.forEach(function (ev) { window.removeEventListener(ev, armHydration, true); });
+            window.removeEventListener('scroll', armHydration, true);
+            window.removeEventListener('mousemove', onRealMouseMove, true);
+            observeFacebookFacades();
+        }
+
+        function onRealMouseMove(e) {
+            if (fbHydrationArmed || !mmReady || !e || e.isTrusted === false) return;
+            if (mmX === null) { mmX = e.clientX; mmY = e.clientY; return; }
+            if (Math.abs(e.clientX - mmX) + Math.abs(e.clientY - mmY) >= 25) {
+                armHydration(e);
+            }
+        }
+
+        immediateEvs.forEach(function (ev) {
+            window.addEventListener(ev, armHydration, { passive: true, capture: true, once: true });
+        });
+        window.addEventListener('scroll', armHydration, { passive: true, capture: true });
+        window.addEventListener('mousemove', onRealMouseMove, { passive: true, capture: true });
+
+        $(window).off('.weiboFbHydrate')
+            .on('action:ajaxify.end.weiboFbHydrate action:topics.loaded.weiboFbHydrate', function () {
+                if (fbHydrationArmed) {
+                    setTimeout(observeFacebookFacades, 120);
+                }
+            });
+
+        var contentEl = document.getElementById('content');
+        if (contentEl && 'MutationObserver' in window) {
+            var moTimer = null;
+            var mo = new MutationObserver(function () {
+                if (!fbHydrationArmed || moTimer) return;
+                moTimer = setTimeout(function () {
+                    moTimer = null;
+                    observeFacebookFacades();
+                }, 200);
+            });
+            mo.observe(contentEl, { childList: true, subtree: true });
+        }
+    })();
 
     function checkActiveIframe() {
         var ae = document.activeElement;

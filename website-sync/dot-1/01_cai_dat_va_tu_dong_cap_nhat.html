@@ -1,5 +1,5 @@
 <!-- wp:quote -->
-<blockquote class="wp-block-quote"><p><strong>Áp dụng từ phiên bản:</strong> AI Type v1.3.19 trở lên | <strong>Nền tảng hỗ trợ:</strong> Windows 10/11 (NSIS &amp; Microsoft Store), macOS (Apple Silicon &amp; Intel), Ubuntu / Linux<br><strong>Vị trí cập nhật trong ứng dụng:</strong> Thanh chân trang (Footer) -&gt; nút <strong>Kiểm tra cập nhật</strong></p></blockquote>
+<blockquote class="wp-block-quote"><p><strong>Áp dụng từ phiên bản:</strong> AI Type v1.3.25 | <strong>Nền tảng hỗ trợ:</strong> Windows 10/11 (NSIS &amp; Microsoft Store), macOS (Apple Silicon arm64), Ubuntu / Linux (64-bit)<br><strong>Vị trí cập nhật trong ứng dụng:</strong> Thanh chân trang (Footer) -&gt; nút <strong>Kiểm tra cập nhật</strong></p></blockquote>
 <!-- /wp:quote -->
 
 <!-- wp:heading -->
@@ -27,7 +27,7 @@
 <!-- /wp:list -->
 
 <!-- wp:table -->
-<figure class="wp-block-table"><table><thead><tr><th>Hệ điều hành</th><th>Định dạng bộ cài</th><th>Yêu cầu khuyến nghị</th></tr></thead><tbody><tr><td><strong>Windows</strong></td><td>Bộ cài truyền thống <code>.exe</code> (NSIS) hoặc gói <strong>Microsoft Store</strong> (<code>.appx</code> / MSIX)</td><td>Windows 10 / Windows 11 (64-bit), RAM tối thiểu 8GB, trống từ 2GB ổ cứng</td></tr><tr><td><strong>macOS</strong></td><td>Tệp cài đặt <code>.dmg</code> hoặc gói nén <code>.zip</code></td><td>macOS hỗ trợ chip Apple Silicon (M1/M2/M3/M4) và Intel x64</td></tr><tr><td><strong>Ubuntu / Linux</strong></td><td>Tệp <code>.AppImage</code>, gói <code>.deb</code> hoặc script cài đặt Ubuntu</td><td>Ubuntu 20.04 LTS trở lên (64-bit), có quyền chạy AppImage / <code>dpkg</code></td></tr></tbody></table></figure>
+<figure class="wp-block-table"><table><thead><tr><th>Hệ điều hành</th><th>Định dạng bộ cài</th><th>Yêu cầu khuyến nghị</th></tr></thead><tbody><tr><td><strong>Windows</strong></td><td>Bộ cài truyền thống <code>.exe</code> (NSIS) hoặc gói <strong>Microsoft Store</strong> (<code>.appx</code> / MSIX)</td><td>Windows 10 / Windows 11 (64-bit), RAM tối thiểu 8GB, trống từ 2GB ổ cứng</td></tr><tr><td><strong>macOS</strong></td><td>Tệp cài đặt <code>.dmg</code> hoặc gói nén <code>.zip</code></td><td>macOS hỗ trợ chip Apple Silicon (M1 / M2 / M3 / M4 — arm64)</td></tr><tr><td><strong>Ubuntu / Linux</strong></td><td>Tệp <code>.AppImage</code>, gói <code>.deb</code> hoặc script cài đặt Ubuntu</td><td>Ubuntu 20.04 LTS trở lên (64-bit), có quyền chạy AppImage / <code>dpkg</code></td></tr></tbody></table></figure>
 <!-- /wp:table -->
 
 <!-- wp:heading -->
@@ -56,7 +56,7 @@
 
 <!-- wp:list {"ordered":true} -->
 <ol class="wp-block-list"><!-- wp:list-item -->
-<li>Tải tệp <code>.dmg</code> (hoặc <code>.zip</code>) tương ứng với kiến trúc máy (Apple Silicon arm64 hoặc Intel).</li>
+<li>Tải tệp <code>.dmg</code> (hoặc <code>.zip</code>) dành cho máy Mac chip Apple Silicon (<code>arm64</code>).</li>
 <!-- /wp:list-item --><!-- wp:list-item -->
 <li>Mở tệp <code>.dmg</code>, kéo biểu tượng <strong>AI.Type</strong> thả vào thư mục <strong>Applications</strong>. <em>Lưu ý quan trọng:</em> luôn mở ứng dụng từ thư mục <strong>Applications</strong> (không chạy trực tiếp trong ổ đĩa ảo <code>.dmg</code> hoặc thư mục Downloads để tránh cơ chế <code>AppTranslocation</code> làm cản trở cập nhật tự động).</li>
 <!-- /wp:list-item --><!-- wp:list-item -->
@@ -75,7 +75,7 @@
 <!-- /wp:list -->
 
 <!-- wp:code -->
-<pre class="wp-block-code"><code>sudo apt install ./AI.Type-*.deb</code></pre>
+<pre class="wp-block-code"><code>sudo apt install ./typing_1.3.25_amd64.deb</code></pre>
 <!-- /wp:code -->
 
 <!-- wp:list {"ordered":true,"start":2} -->
@@ -98,7 +98,7 @@
 
 <!-- wp:list {"ordered":true} -->
 <ol class="wp-block-list"><!-- wp:list-item -->
-<li>Nhìn xuống <strong>thanh chân trang (Footer)</strong> ở cạnh dưới ứng dụng, ngay bên phải số phiên bản (ví dụ: <code>1.3.19</code>).</li>
+<li>Nhìn xuống <strong>thanh chân trang (Footer)</strong> ở cạnh dưới ứng dụng, ngay bên phải số phiên bản (ví dụ: <code>1.3.25</code>).</li>
 <!-- /wp:list-item --><!-- wp:list-item -->
 <li>Khi có bản phát hành mới, hệ thống tự hiển thị huy hiệu màu xanh lá <strong>Cập nhật v...</strong>. Bạn cũng có thể bấm thủ công vào nút <strong>Kiểm tra cập nhật</strong> bất kỳ lúc nào.</li>
 <!-- /wp:list-item --><!-- wp:list-item -->

@@ -65,6 +65,10 @@ export class AIText2SpeechComponent
     isColabPluginActive: boolean = false;
     isColabConnecting: boolean = false;
 
+    get canUseColabGpu(): boolean {
+        return this._userService.canAccessPlugins(this.user || this._userService.user);
+    }
+
     private _unsubscribeAll: Subject<any> = new Subject<any>();
 
     constructor(
@@ -97,6 +101,12 @@ export class AIText2SpeechComponent
             .pipe(takeUntil(this._unsubscribeAll))
             .subscribe((user: User) => {
                 this.user = user;
+                if (!this.canUseColabGpu) {
+                    this.isColabPluginActive = false;
+                    this.isColabConnected = false;
+                    this.voiceList = this.voiceList.filter(v => !v.id.startsWith('omnivoice-'));
+                }
+                this.cd.markForCheck();
             });
 
         // Create the form
@@ -130,6 +140,11 @@ export class AIText2SpeechComponent
     }
 
     async checkColabStatus() {
+        if (!this.canUseColabGpu) {
+            this.isColabPluginActive = false;
+            await this.updateColabVoices(false);
+            return;
+        }
         try {
             let connected = false;
             let pluginActive = false;
@@ -180,9 +195,10 @@ export class AIText2SpeechComponent
     }
 
     async updateColabVoices(connected: boolean) {
-        this.isColabConnected = connected;
+        const effectiveConnected = this.canUseColabGpu && connected;
+        this.isColabConnected = effectiveConnected;
 
-        if (connected) {
+        if (effectiveConnected) {
             let omniVoices: any[] = [];
             if ((window as any).electron && (window as any).electron.invoke) {
                 try {
@@ -222,6 +238,10 @@ export class AIText2SpeechComponent
     }
 
     async toggleColabGpu(enable: boolean) {
+        if (!this.canUseColabGpu) {
+            this.toastr.warning('Chỉ tài khoản thuộc nhóm "nhóm-sử-dụng-plugins" mới được phép sử dụng Colab GPU.', 'Colab GPU');
+            return;
+        }
         if (this.isColabConnecting) return;
 
         if (enable) {
@@ -232,6 +252,7 @@ export class AIText2SpeechComponent
     }
 
     async stopColabBridge() {
+        if (!this.canUseColabGpu) return;
         if (this.isColabConnecting) return;
 
         this.isColabConnecting = true;
@@ -260,6 +281,10 @@ export class AIText2SpeechComponent
     }
 
     async openColabBridge() {
+        if (!this.canUseColabGpu) {
+            this.toastr.warning('Chỉ tài khoản thuộc nhóm "nhóm-sử-dụng-plugins" mới được phép sử dụng Colab GPU.', 'Colab GPU');
+            return;
+        }
         if (this.isColabConnecting) return;
 
         if (!(window as any).electronAPI || !(window as any).electronAPI.startColabGpu) {
