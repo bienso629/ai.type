@@ -1377,6 +1377,7 @@ export class AffiliateLivestreamDialogComponent implements OnInit, OnDestroy {
                     const bgRes = await this._livestreamService.generateLivestreamBackdropImage({
                         product: this.product,
                         selectedProductImageUrl: this.selectedProductImageUrl || this.product.image_url,
+                        productImages: this.productImages,
                         videoMode: this.videoMode,
                         visualStyle: this.visualStyle,
                         brief: this.brief,
@@ -4555,6 +4556,7 @@ export class AffiliateLivestreamDialogComponent implements OnInit, OnDestroy {
             const res = await this._livestreamService.generateLivestreamBackdropImage({
                 product: this.product,
                 selectedProductImageUrl: this.selectedProductImageUrl || this.product.image_url,
+                productImages: this.productImages,
                 videoMode: this.videoMode,
                 visualStyle: this.visualStyle,
                 brief: this.brief,
@@ -4719,6 +4721,7 @@ export class AffiliateLivestreamDialogComponent implements OnInit, OnDestroy {
                 const bgRes = await this._livestreamService.generateLivestreamBackdropImage({
                     product: this.product,
                     selectedProductImageUrl: this.selectedProductImageUrl || this.product.image_url,
+                    productImages: this.productImages,
                     videoMode: this.videoMode,
                     visualStyle: this.visualStyle,
                     brief: this.brief,
