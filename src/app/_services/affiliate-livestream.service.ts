@@ -100,6 +100,7 @@ export interface AffiliateLivestreamDraft {
 export interface GenerateBackdropImageParams {
     product: ShopeeOfferItem;
     selectedProductImageUrl?: string;
+    productImages?: string[];
     videoMode?: AffiliateVideoMode;
     visualStyle?: AffiliateVisualStyle;
     brief: string;
@@ -1672,22 +1673,28 @@ QUY TẮC BẮT BUỘC:
                 el.src = rawDataUrl;
             });
 
-            const maxDim = 1280;
+            const maxDim = 2048;
             let w = img.naturalWidth || img.width;
             let h = img.naturalHeight || img.height;
-            if (w > maxDim || h > maxDim) {
-                const ratio = Math.min(maxDim / w, maxDim / h);
-                w = Math.round(w * ratio);
-                h = Math.round(h * ratio);
-            }
-            const canvas = document.createElement('canvas');
-            canvas.width = Math.max(1, w);
-            canvas.height = Math.max(1, h);
-            const ctx = canvas.getContext('2d');
-            if (ctx) {
-                ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-                finalDataUrl = canvas.toDataURL('image/jpeg', 0.88);
-                finalMime = 'image/jpeg';
+            const needsResize = w > maxDim || h > maxDim;
+            const isOversizedRaw = rawDataUrl.length > 4_800_000;
+            if (needsResize || isOversizedRaw) {
+                if (needsResize) {
+                    const ratio = Math.min(maxDim / w, maxDim / h);
+                    w = Math.round(w * ratio);
+                    h = Math.round(h * ratio);
+                }
+                const canvas = document.createElement('canvas');
+                canvas.width = Math.max(1, w);
+                canvas.height = Math.max(1, h);
+                const ctx = canvas.getContext('2d');
+                if (ctx) {
+                    ctx.imageSmoothingEnabled = true;
+                    ctx.imageSmoothingQuality = 'high';
+                    ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+                    finalDataUrl = canvas.toDataURL('image/jpeg', 0.94);
+                    finalMime = 'image/jpeg';
+                }
             }
         } catch (_) {
             // Giữ nguyên rawDataUrl nếu canvas không xử lý được
@@ -1806,7 +1813,7 @@ QUY TẮC BẮT BUỘC:
                     img.crossOrigin = 'anonymous';
                     img.onload = () => {
                         try {
-                            const maxDim = 1024;
+                            const maxDim = 2048;
                             let w = img.naturalWidth || img.width;
                             let h = img.naturalHeight || img.height;
                             if (w > maxDim || h > maxDim) {
@@ -1819,8 +1826,10 @@ QUY TẮC BẮT BUỘC:
                             canvas.height = Math.max(1, h);
                             const ctx = canvas.getContext('2d');
                             if (!ctx) return resolve(null);
+                            ctx.imageSmoothingEnabled = true;
+                            ctx.imageSmoothingQuality = 'high';
                             ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-                            const out = canvas.toDataURL('image/jpeg', 0.9);
+                            const out = canvas.toDataURL('image/jpeg', 0.95);
                             resolve(out.split(',')[1] || null);
                         } catch (_c) {
                             resolve(null);
@@ -1867,14 +1876,17 @@ QUY TẮC BẮT BUỘC:
         let refIndex = 0;
         const isWearable = this.isWearableApparelProduct(params.product?.product_name || '');
 
-        // 1. Luôn tự động gắn ảnh sản phẩm Affiliate thật trước để AI giữ đúng ngoại hình sản phẩm
+        // 1. Luôn tự động gắn ảnh sản phẩm Affiliate thật trước + tối đa 3 ảnh góc chụp / cận chi tiết sản phẩm khác để AI dựng chuẩn mọi góc cạnh, bề mặt và chữ in trên sản phẩm
         let productRefIndex: number | null = null;
-        const primaryProductImgUrl = params.selectedProductImageUrl || params.product?.image_url;
+        const extraProductRefIndices: number[] = [];
+        const primaryProductImgUrl = String(params.selectedProductImageUrl || params.product?.image_url || '').trim();
+        const attachedProductUrlSet = new Set<string>();
         if (primaryProductImgUrl) {
             const prodImg = await this.resolveImageUrlToBase64(primaryProductImgUrl);
             if (prodImg?.base64) {
                 refIndex += 1;
                 productRefIndex = refIndex;
+                attachedProductUrlSet.add(primaryProductImgUrl);
                 requestParts.push({
                     inlineData: {
                         data: prodImg.base64,
@@ -1882,6 +1894,29 @@ QUY TẮC BẮT BUỘC:
                     },
                 });
             }
+        }
+        const candidateExtraProductUrls = Array.from(
+            new Set(
+                [
+                    ...(Array.isArray(params.productImages) ? params.productImages : []),
+                    ...(Array.isArray(params.product?.images) ? params.product.images : []),
+                ]
+                    .map((u) => String(u || '').trim())
+                    .filter((u) => u && !attachedProductUrlSet.has(u)),
+            ),
+        ).slice(0, 3);
+        for (const extraUrl of candidateExtraProductUrls) {
+            const extraImg = await this.resolveImageUrlToBase64(extraUrl);
+            if (!extraImg?.base64) continue;
+            refIndex += 1;
+            extraProductRefIndices.push(refIndex);
+            attachedProductUrlSet.add(extraUrl);
+            requestParts.push({
+                inlineData: {
+                    data: extraImg.base64,
+                    mimeType: extraImg.mimeType || 'image/jpeg',
+                },
+            });
         }
 
         // 2. Giải mã và đánh số toàn bộ ảnh tham chiếu người dùng đính kèm (Diễn viên / Phong cách / Logo / Bối cảnh / Sản phẩm phụ) trước khi dựng prompt
@@ -1938,9 +1973,18 @@ QUY TẮC BẮT BUỘC:
         if (productRefIndex) {
             refDescriptions.push(
                 isStylized
-                    ? `- Reference Image #${productRefIndex}: THE REAL SHOPEE AFFILIATE PRODUCT ("${params.product.product_name}"). CRITICAL 1:1 PRODUCT IDENTITY INSIDE ANIMATED WORLD: Inspect the MAIN HERO PRODUCT in this image (ignore surrounding Shopee promotional text/badges/size icons) and faithfully preserve its EXACT recognizable hero colorway, exact silhouette/cut/shape, exact book cover/packaging/label design or collar/trim/hardware details, and exact proportions — WHILE seamlessly rendering its outlines, shading, highlights, and palette in ${activeStylePhrase} so it harmonizes naturally inside the animated artwork. DO NOT substitute a different product or colorway, AND STRICTLY DO NOT let this real-life product photo pull the character or background back into photorealistic human photography.`
-                    : `- Reference Image #${productRefIndex}: THE REAL SHOPEE AFFILIATE PRODUCT ("${params.product.product_name}"). CRITICAL 1:1 PRODUCT FIDELITY SOURCE: Inspect the MAIN HERO PRODUCT in this image (ignore surrounding Shopee promotional text/badges/size icons) and replicate its EXACT hero colorway, exact silhouette/cut, exact neckline/collar/cap/lid/hardware/trim details, exact fabric/surface texture, and exact proportions faithfully. DO NOT substitute a different colorway, DO NOT redesign the shape/collar/fit, and DO NOT replace it with a generic lookalike.`,
+                    ? `- Reference Image #${productRefIndex}: THE REAL SHOPEE AFFILIATE PRODUCT ("${params.product.product_name}"). CRITICAL 1:1 PRODUCT IDENTITY & ULTRA-SHARP MICRO-DETAIL INSIDE ANIMATED WORLD: Inspect the MAIN HERO PRODUCT in this image (ignore surrounding Shopee promotional text/badges/size icons) and faithfully preserve its EXACT recognizable hero colorway, exact silhouette/cut/shape, exact corners/edges/bevels/spine/seams, exact book cover/packaging/label graphics & crisp legible printed typography, and exact proportions — WHILE seamlessly rendering its outlines, shading, highlights, and palette in ${activeStylePhrase} so it harmonizes naturally inside the animated artwork. NEVER blur, soften, melt, or misspell printed details on the product, DO NOT substitute a different product or colorway, AND STRICTLY DO NOT let this real-life product photo pull the character or background back into photorealistic human photography.`
+                    : `- Reference Image #${productRefIndex}: THE REAL SHOPEE AFFILIATE PRODUCT ("${params.product.product_name}"). CRITICAL 1:1 PRODUCT FIDELITY & ULTRA-SHARP MICRO-DETAIL SOURCE: Inspect the MAIN HERO PRODUCT in this image (ignore surrounding Shopee promotional text/badges/size icons) and replicate its EXACT hero colorway, exact silhouette/cut, exact sharp edges/corners/bevels/spine/seams, exact neckline/collar/cap/lid/hardware/trim details, exact printed packaging/book-cover typography (100% legible and accurately spelled), exact fabric/surface texture, and exact proportions faithfully. DO NOT substitute a different colorway, DO NOT redesign or soften details, and DO NOT replace it with a generic lookalike.`,
             );
+        }
+        if (extraProductRefIndices.length > 0) {
+            extraProductRefIndices.forEach((pIdx, eNum) => {
+                refDescriptions.push(
+                    isStylized
+                        ? `- Reference Image #${pIdx}: ADDITIONAL REAL PRODUCT ANGLE / CLOSE-UP DETAIL #${eNum + 1} FOR "${params.product.product_name}". Cross-reference closely with ${productRefLabel} to capture EVERY structural angle, sharp corner, side/edge contour, surface texture, artwork, and crisp printed typography on the product accurately — rendered cleanly in ${activeStylePhrase} with razor-sharp 4K clarity for downstream video generation (ignore surrounding Shopee badges/price tags).`
+                        : `- Reference Image #${pIdx}: ADDITIONAL REAL PRODUCT ANGLE / CLOSE-UP DETAIL #${eNum + 1} FOR "${params.product.product_name}". Cross-reference closely with ${productRefLabel} to capture EVERY structural angle, sharp edge, bevel, seam, material texture, and razor-sharp legible label/cover detail accurately at 4K master fidelity for downstream video generation (ignore surrounding Shopee badges/price tags).`,
+                );
+            });
         }
 
         for (const item of resolvedUserRefs) {
@@ -2007,15 +2051,15 @@ QUY TẮC BẮT BUỘC:
         const isVertical = params.aspectRatio === '9:16';
         const aspectText = isStylized
             ? isVertical
-                ? `strict vertical 9:16 portrait ${visualDir.shortEnglishLabel} showcase frame (1080x1920, clean mobile vertical animated reel/video frame)`
-                : `strict horizontal 16:9 widescreen ${visualDir.shortEnglishLabel} showcase frame (1920x1080, cinematic animated video frame)`
+                ? `strict vertical 9:16 portrait MAXIMUM 4K UHD ${visualDir.shortEnglishLabel} showcase frame (2160x3840 native 4K master keyframe for crisp AI video production)`
+                : `strict horizontal 16:9 widescreen MAXIMUM 4K UHD ${visualDir.shortEnglishLabel} showcase frame (3840x2160 native 4K master keyframe for crisp AI video production)`
             : isFashionMode
               ? isVertical
-                  ? 'strict vertical 9:16 portrait editorial fashion lookbook composition (1080x1920, clean mobile fashion reel / lookbook frame)'
-                  : 'strict horizontal 16:9 widescreen editorial fashion film composition (1920x1080, cinematic lookbook frame)'
+                  ? 'strict vertical 9:16 portrait MAXIMUM 4K UHD editorial fashion lookbook composition (2160x3840 native 4K master keyframe for crisp AI video production)'
+                  : 'strict horizontal 16:9 widescreen MAXIMUM 4K UHD editorial fashion film composition (3840x2160 native 4K master keyframe for crisp AI video production)'
               : isVertical
-                ? 'strict vertical 9:16 portrait composition (1080x1920, Shopee Live / TikTok Live mobile broadcast frame)'
-                : 'strict horizontal 16:9 widescreen composition (1920x1080, YouTube / Facebook Live desktop studio frame)';
+                ? 'strict vertical 9:16 portrait MAXIMUM 4K UHD composition (2160x3840 native 4K master broadcast keyframe for crisp AI video production)'
+                : 'strict horizontal 16:9 widescreen MAXIMUM 4K UHD composition (3840x2160 native 4K master studio keyframe for crisp AI video production)';
 
         const defaultActorDesc = isStylized
             ? isFashionMode
@@ -2101,13 +2145,15 @@ QUY TẮC BẮT BUỘC:
                     ? `The main host MUST be the exact person shown in ${actorRefLabel}, naturally smiling toward the camera while holding or presenting the EXACT primary hero product from ${productRefLabel} clearly near chest/desk height at realistic real-world scale.`
                     : `Feature ${defaultActorDesc} in neat modern studio attire, smiling warmly toward the camera while naturally holding or presenting the EXACT primary hero product from ${productRefLabel} in hand or on a clean presenter table at realistic real-world scale.`;
 
+        const productDetailLockSuffix = ` MAXIMUM 4K SHARPNESS & MULTI-ANGLE PRECISION FOR VIDEO ANCHOR: Render every edge, corner, bevel, spine, seam, contour, surface texture, graphic artwork, and printed Vietnamese/English lettering on the product with razor-sharp tack focus and 100% geometric accuracy — ZERO blur, ZERO smudged or garbled product text, ZERO softened edges, so downstream AI video generation stays crystal-sharp and faithful from every angle.`;
+
         const productFidelityInstruction = isStylized
             ? isWearable
-                ? `MANDATORY 1:1 GARMENT IDENTITY IN ANIMATED ART STYLE FOR "${params.product?.product_name || 'the garment'}": Faithfully preserve the MAIN HERO garment from ${productRefLabel} onto the animated character — exact hero color, exact silhouette/cut, exact collar/neckline, exact sleeve length, and recognizable pattern/trim — rendered cleanly in ${activeStylePhrase} so the garment integrates harmoniously with the animated character. NEVER swap colors or redesign the garment, and NEVER let the real photo revert the character into a live-action human.`
-                : `MANDATORY 1:1 PRODUCT IDENTITY IN ANIMATED ART STYLE FOR "${params.product?.product_name || 'the product'}": Faithfully preserve the MAIN HERO product from ${productRefLabel} — exact color, exact shape and proportions, recognizable cover art/packaging/label/cap/accessories — held or showcased naturally by the animated character ${hasBgRef || isFashionMode ? '(NEVER inventing a livestream desk or counter)' : 'in hand or on a stylized presenter desk'}, rendered cohesively in ${activeStylePhrase} so the product matches the lighting, linework, and palette of the animated scene without reverting the character or scene to photorealism. Strip only floating Shopee promotional banners/icons around the product.`
+                ? `MANDATORY 1:1 GARMENT IDENTITY IN ANIMATED ART STYLE FOR "${params.product?.product_name || 'the garment'}": Faithfully preserve the MAIN HERO garment from ${productRefLabel}${extraProductRefIndices.length > 0 ? ` and ${formatRefList(extraProductRefIndices, '')}` : ''} onto the animated character — exact hero color, exact silhouette/cut, exact collar/neckline, exact sleeve length, and recognizable pattern/trim — rendered cleanly in ${activeStylePhrase} so the garment integrates harmoniously with the animated character. NEVER swap colors or redesign the garment, and NEVER let the real photo revert the character into a live-action human.${productDetailLockSuffix}`
+                : `MANDATORY 1:1 PRODUCT IDENTITY IN ANIMATED ART STYLE FOR "${params.product?.product_name || 'the product'}": Faithfully preserve the MAIN HERO product from ${productRefLabel}${extraProductRefIndices.length > 0 ? ` and ${formatRefList(extraProductRefIndices, '')}` : ''} — exact color, exact shape and proportions, sharp corners/edges/angles, recognizable cover art/packaging/label/cap/accessories — held or showcased naturally by the animated character ${hasBgRef || isFashionMode ? '(NEVER inventing a livestream desk or counter)' : 'in hand or on a stylized presenter desk'}, rendered cohesively in ${activeStylePhrase} so the product matches the lighting, linework, and palette of the animated scene without reverting the character or scene to photorealism. Strip only floating Shopee promotional banners/icons around the product.${productDetailLockSuffix}`
             : isWearable
-              ? `MANDATORY 1:1 GARMENT FIDELITY FOR "${params.product?.product_name || 'the garment'}": Copy the MAIN HERO garment from ${productRefLabel} (the primary garment worn by the model or largest featured garment in the Shopee listing) onto the ${isFashionMode ? 'fashion model' : 'host'} with exact accuracy — identical primary color, identical neckline/collar placket shape and trim width, identical sleeve length, identical slim/tailored fit, and identical ribbed/woven fabric texture. NEVER swap the hero color to a random color, NEVER widen or alter the silhouette into a loose boxy tee, and NEVER change the neckline cut.${hasBgRef || isFashionMode ? ` Display the hero garment naturally worn on the ${isFashionMode ? 'model' : 'host'} — DO NOT invent a table/desk or lay out extra folded product variants in the foreground.` : ''}`
-              : `MANDATORY 1:1 PRODUCT FIDELITY FOR "${params.product?.product_name || 'the product'}": Copy the MAIN HERO physical product from ${productRefLabel} with exact accuracy — identical color, identical shape and dimensions, identical lid/cap/handle/accessories/buttons, identical surface material/texture, and realistic physical scale ${hasBgRef || isFashionMode ? `styled or held naturally by the ${isFashionMode ? 'model' : 'host'} (NEVER inventing a livestream desk or counter)` : 'in hands or on the desk'}. Strip only floating Shopee promotional banners/icons around the product, NEVER redesign or alter the product itself.`;
+              ? `MANDATORY 1:1 GARMENT FIDELITY FOR "${params.product?.product_name || 'the garment'}": Copy the MAIN HERO garment from ${productRefLabel}${extraProductRefIndices.length > 0 ? ` and ${formatRefList(extraProductRefIndices, '')}` : ''} (the primary garment worn by the model or largest featured garment in the Shopee listing) onto the ${isFashionMode ? 'fashion model' : 'host'} with exact accuracy — identical primary color, identical neckline/collar placket shape and trim width, identical sleeve length, identical slim/tailored fit, and identical ribbed/woven fabric texture. NEVER swap the hero color to a random color, NEVER widen or alter the silhouette into a loose boxy tee, and NEVER change the neckline cut.${hasBgRef || isFashionMode ? ` Display the hero garment naturally worn on the ${isFashionMode ? 'model' : 'host'} — DO NOT invent a table/desk or lay out extra folded product variants in the foreground.` : ''}${productDetailLockSuffix}`
+              : `MANDATORY 1:1 PRODUCT FIDELITY FOR "${params.product?.product_name || 'the product'}": Copy the MAIN HERO physical product from ${productRefLabel}${extraProductRefIndices.length > 0 ? ` and ${formatRefList(extraProductRefIndices, '')}` : ''} with exact accuracy — identical color, identical shape and dimensions, identical sharp edges/corners/spine/lid/cap/handle/accessories/buttons, identical surface material/texture, and realistic physical scale ${hasBgRef || isFashionMode ? `styled or held naturally by the ${isFashionMode ? 'model' : 'host'} (NEVER inventing a livestream desk or counter)` : 'in hands or on the desk'}. Strip only floating Shopee promotional banners/icons around the product, NEVER redesign or alter the product itself.${productDetailLockSuffix}`;
 
         const bgInstruction = hasBgRef
             ? isStylized
@@ -2203,7 +2249,7 @@ QUY TẮC BẮT BUỘC:
             );
         }
         selfCheckChecks.push(
-            `the product hero color, exact cut/shape, collar/neckline/lid/cover/accessories, and proportions faithfully match ${productRefLabel}`,
+            `the product hero color, exact cut/shape, EVERY corner/edge/angle, collar/neckline/lid/cover/accessories, surface details, and ALL printed product typography are rendered at MAXIMUM 4K tack-sharp clarity and 100% faithfully match ${productRefLabel}${extraProductRefIndices.length > 0 ? ` and ${formatRefList(extraProductRefIndices, '')}` : ''} with zero blur or garbled text`,
         );
         if (hasBgRef) {
             selfCheckChecks.push(
@@ -2252,8 +2298,8 @@ ${
             : '';
 
         const qualityLine = isStylized
-            ? `- ${visualDir.imageQualityDirective}${hasStyleRef ? `, strictly imitating ${styleRefLabel} 1:1` : ''}${hasBgRef ? `, while maintaining the composition and lighting mood of ${bgRefLabel}` : ''}.`
-            : `- ${isFashionMode ? `Photorealistic 4K editorial fashion photography look, natural skin tones, realistic fabric drape and organic posture, ${hasBgRef ? `lighting and color tone faithfully matching ${bgRefLabel}` : 'soft natural daylight editorial lighting'}` : `Photorealistic 4K DSLR broadcast camera look, natural skin tones, authentic hands, ${hasBgRef ? `lighting and color tone faithfully matching ${bgRefLabel}` : 'balanced studio key + fill lighting'}`}.`;
+            ? `- MAXIMUM 4K UHD MASTER KEYFRAME QUALITY: ${visualDir.imageQualityDirective}${hasStyleRef ? `, strictly imitating ${styleRefLabel} 1:1` : ''}${hasBgRef ? `, while maintaining the composition and lighting mood of ${bgRefLabel}` : ''}. Ultra-crisp fine linework, razor-sharp product edges/corners/angles and 100% legible printed product details ready for high-definition AI video generation.`
+            : `- MAXIMUM 4K UHD MASTER KEYFRAME QUALITY: ${isFashionMode ? `Ultra-sharp 4K UHD editorial fashion photography look, natural skin tones, realistic fabric weave/drape and tack-sharp micro-detail on every product edge, seam, corner, and printed label, ${hasBgRef ? `lighting and color tone faithfully matching ${bgRefLabel}` : 'soft natural daylight editorial lighting'}` : `Ultra-sharp 4K UHD DSLR broadcast master keyframe look, natural skin tones, authentic hands, tack-sharp micro-detail on every product edge, angle, surface texture, and printed label, ${hasBgRef ? `lighting and color tone faithfully matching ${bgRefLabel}` : 'balanced studio key + fill lighting'}`}.`;
 
         const promptText = `${openingLine}
 
@@ -2285,9 +2331,11 @@ ${selfCheckRule}`;
                 aspectRatio: params.aspectRatio,
                 responseModalities: ['TEXT', 'IMAGE'],
                 skipTTS: true,
+                resolution: '4k',
+                quality: '4K',
                 imageConfig: {
                     aspectRatio: params.aspectRatio,
-                    imageSize: '2K',
+                    imageSize: '4K',
                 },
             } as any,
         });
