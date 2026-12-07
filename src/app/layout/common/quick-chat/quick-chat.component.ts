@@ -35,7 +35,14 @@ export interface ToolItem {
     icon?: string;
 }
 
+export const TELEGRAM_SUPPORT_TOOL: ToolItem = {
+    id: 'telegram-support',
+    name: 'Hỗ trợ Telegram',
+    url: 'https://web.telegram.org/k/#@AITypeSupport_bot',
+};
+
 export const DEFAULT_WEB_TOOLS: ToolItem[] = [
+    TELEGRAM_SUPPORT_TOOL,
     {
         id: '1',
         name: 'Gemini',
@@ -115,8 +122,9 @@ export class QuickChatComponent implements OnInit, AfterViewInit, OnDestroy {
                     const cleaned = settings.tools_urls
                         .filter((t: any) => t && t.name !== 'Google Labs')
                         .map((t: any) => ({ ...t }));
-                    this.tools = cleaned;
-                    this.multiAccountService.setItem('tools_urls', cleaned);
+                    const ensured = this.ensureDefaultTelegramTool(cleaned);
+                    this.tools = ensured.list;
+                    this.multiAccountService.setItem('tools_urls', ensured.list);
                     this.cd.detectChanges();
                 } else if (settings && Object.keys(settings).length > 0 && !Array.isArray(settings.tools_urls)) {
                     // Nếu tài khoản trên server chưa có tools_urls nhưng máy đang có danh sách riêng -> đẩy lên server luôn
@@ -184,6 +192,31 @@ export class QuickChatComponent implements OnInit, AfterViewInit, OnDestroy {
         saveSettingsPartial({ tools_urls: cloned }, this.getCurrentUsername());
     }
 
+    private ensureDefaultTelegramTool(list: ToolItem[]): { list: ToolItem[]; changed: boolean } {
+        const cloned = (list || []).map((t) => ({ ...t }));
+        let changed = false;
+
+        const existingIdx = cloned.findIndex((t) => {
+            const name = String(t?.name || '').trim().toLowerCase();
+            const url = String(t?.url || '').trim().toLowerCase();
+            return (
+                t?.id === TELEGRAM_SUPPORT_TOOL.id ||
+                name === TELEGRAM_SUPPORT_TOOL.name.toLowerCase() ||
+                url.includes('aitypesupport_bot')
+            );
+        });
+
+        if (existingIdx === -1) {
+            cloned.unshift({ ...TELEGRAM_SUPPORT_TOOL });
+            changed = true;
+        } else if (/^https?:\/\/t\.me\/aitypesupport_bot\/?$/i.test(String(cloned[existingIdx].url || '').trim())) {
+            cloned[existingIdx].url = TELEGRAM_SUPPORT_TOOL.url;
+            changed = true;
+        }
+
+        return { list: cloned, changed };
+    }
+
     loadTools(): void {
         const serverSettings = getSettings();
         let savedTools =
@@ -206,6 +239,12 @@ export class QuickChatComponent implements OnInit, AfterViewInit, OnDestroy {
         if (!Array.isArray(savedTools) || savedTools.length === 0) {
             savedTools = DEFAULT_WEB_TOOLS.map((t) => ({ ...t }));
             this.multiAccountService.setItem('tools_urls', savedTools);
+        } else {
+            const ensured = this.ensureDefaultTelegramTool(savedTools);
+            savedTools = ensured.list;
+            if (ensured.changed) {
+                this.multiAccountService.setItem('tools_urls', savedTools);
+            }
         }
         this.tools = savedTools.map((t: any) => ({ ...t }));
     }

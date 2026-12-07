@@ -277,6 +277,51 @@ function cleanupTempDir(tempDir) {
     } catch (_) {}
 }
 
+/**
+ * Quét các tệp ảnh vừa được tạo mới trong phiên AGY (thư mục artifact brain/<conversationId> và agent-workspace)
+ * để làm đường dẫn dự phòng khi AI Agent tạo xong ảnh nhưng không in đúng định dạng file:/// trong văn bản trả về.
+ */
+function collectNewlyGeneratedImagePaths(conversationId, cwd, sinceMs) {
+    const dirsToScan = [];
+    if (conversationId && typeof conversationId === 'string') {
+        const safeId = conversationId.trim().replace(/[^a-zA-Z0-9._-]/g, '');
+        if (safeId) {
+            dirsToScan.push(path.join(os.homedir(), '.gemini', 'antigravity-cli', 'brain', safeId));
+        }
+    }
+    if (cwd) {
+        dirsToScan.push(cwd);
+    }
+
+    const found = [];
+    const seen = new Set();
+    const minMtime = Math.max(0, Number(sinceMs || 0) - 2000);
+
+    for (const dir of dirsToScan) {
+        try {
+            if (!dir || !fs.existsSync(dir)) continue;
+            const entries = fs.readdirSync(dir, { withFileTypes: true });
+            for (const entry of entries) {
+                if (!entry.isFile()) continue;
+                if (entry.name.startsWith('.')) continue;
+                if (!/\.(png|jpe?g|webp|gif)$/i.test(entry.name)) continue;
+                const fullPath = path.join(dir, entry.name);
+                if (seen.has(fullPath)) continue;
+                try {
+                    const st = fs.statSync(fullPath);
+                    if (st.size > 1024 && st.mtimeMs >= minMtime) {
+                        seen.add(fullPath);
+                        found.push({ path: fullPath, mtimeMs: st.mtimeMs });
+                    }
+                } catch (_) {}
+            }
+        } catch (_) {}
+    }
+
+    found.sort((a, b) => b.mtimeMs - a.mtimeMs);
+    return found.slice(0, 6).map((item) => item.path);
+}
+
 function stripMarkdownForTts(text) {
     return String(text || '')
         .replace(/```[\s\S]*?```/g, ' ')
@@ -413,10 +458,12 @@ function spawnSingleCliRun({
     tempDir,
     savedPaths,
     ttsEmitter,
-    timeoutMs
+    timeoutMs,
+    isImageRequest
 }) {
     return new Promise((resolve) => {
         const cwd = getAgentWorkspaceDir();
+        const runStartedAt = Date.now();
         const env = buildChildEnv();
         const isWinScript = process.platform === 'win32' && /\.(cmd|bat)$/i.test(binaryPath);
         const normalizedModel = normalizeModelForEngine(model, engine);
@@ -728,12 +775,17 @@ function spawnSingleCliRun({
                 });
             }
 
+            const generatedImagePaths = isImageRequest
+                ? collectNewlyGeneratedImagePaths(detectedConversationId, cwd, runStartedAt)
+                : [];
+
             return resolve({
                 success: true,
                 engine,
                 model: normalizedModel,
                 result: finalText,
-                conversationId: detectedConversationId || undefined
+                conversationId: detectedConversationId || undefined,
+                generatedImagePaths
             });
         };
 
@@ -811,8 +863,9 @@ async function runLocalCliAgent(event, payload = {}) {
     );
 
     const disableThinking = payload.disableThinking === true;
+    const isImageRequest = payload.isImageRequest === true;
     const tStart = Date.now();
-    appendCliLog(`START req=${requestId} pref=${preferredEngine} rawModel=${rawModel || 'default'} order=${engineOrder.join(',')} files=${Array.isArray(payload.files) ? payload.files.length : 0} disableThinking=${disableThinking}`);
+    appendCliLog(`START req=${requestId} pref=${preferredEngine} rawModel=${rawModel || 'default'} order=${engineOrder.join(',')} files=${Array.isArray(payload.files) ? payload.files.length : 0} isImage=${isImageRequest} disableThinking=${disableThinking}`);
 
     let lastRes = null;
     try {
@@ -850,7 +903,8 @@ async function runLocalCliAgent(event, payload = {}) {
                     tempDir,
                     savedPaths,
                     ttsEmitter,
-                    timeoutMs
+                    timeoutMs,
+                    isImageRequest
                 });
 
                 // Nếu resume phiên cũ lỗi -> tự khởi tạo phiên mới 1 lần
@@ -874,7 +928,8 @@ async function runLocalCliAgent(event, payload = {}) {
                         tempDir,
                         savedPaths,
                         ttsEmitter,
-                        timeoutMs
+                        timeoutMs,
+                        isImageRequest
                     });
                 }
 
@@ -905,7 +960,8 @@ async function runLocalCliAgent(event, payload = {}) {
             appendCliLog(`FALLBACK_ENGINE req=${requestId} from=${eng} to=${engineOrder[i + 1]} err=${String(res.error || '').slice(0, 180)}`);
         }
 
-        appendCliLog(`END req=${requestId} ok=${!!(lastRes && lastRes.success)} eng=${lastRes?.engine || 'none'} model=${lastRes?.model || ''} ms=${Date.now() - tStart} err=${String(lastRes?.error || '').slice(0, 200)}`);
+        const genImgCount = Array.isArray(lastRes?.generatedImagePaths) ? lastRes.generatedImagePaths.length : 0;
+        appendCliLog(`END req=${requestId} ok=${!!(lastRes && lastRes.success)} eng=${lastRes?.engine || 'none'} model=${lastRes?.model || ''} imgs=${genImgCount} ms=${Date.now() - tStart} err=${String(lastRes?.error || '').slice(0, 200)}`);
 
         if (lastRes && lastRes.success) {
             ttsEmitter.flush();

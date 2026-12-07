@@ -2340,10 +2340,32 @@ export class NodeEditorComponent
                     finalPrompt += ' --ar 1:1';
                 }
 
+                const charParts: any[] = [{ text: finalPrompt }];
+                const charAttachedImages = (this.attachedFiles || []).filter(
+                    (f) =>
+                        f?.base64 &&
+                        String(f?.mimeType || '').startsWith('image/'),
+                );
+                if (charAttachedImages.length > 0) {
+                    charParts[0].text +=
+                        '\n[Yêu cầu bắt buộc: Dựa sát vào tệp ảnh tham chiếu đính kèm để giữ chính xác gương mặt, đường nét, kiểu tóc và đặc điểm nhận diện của nhân vật đồng nhất trên mọi góc nhìn.]';
+                    for (const attachedFile of charAttachedImages) {
+                        charParts.push({
+                            inlineData: {
+                                data: attachedFile.base64,
+                                mimeType: attachedFile.mimeType,
+                            },
+                            fileName: attachedFile.file?.name,
+                            referenceType:
+                                attachedFile.referenceType || 'CHARACTER',
+                        });
+                    }
+                }
+
                 const response = await this.genaiService.generateContent({
                     model: this.selectedModel || 'gemini-3.8-flash',
                     contents: [
-                        { role: 'user', parts: [{ text: finalPrompt }] },
+                        { role: 'user', parts: charParts },
                     ],
                     config: {
                         aspectRatio: '1:1',

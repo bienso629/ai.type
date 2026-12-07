@@ -90,6 +90,7 @@ export const appRoutes: Route[] = [
             // --- Free routes (mở cho tài khoản Miễn phí & Pro) ---
             { path: 'ai-writer',      loadChildren: () => import('app/modules/admin/content/ai-writer/ai-writer.module').then(m => m.AIWriterModule) },
             { path: 'ai-image',       loadChildren: () => import('app/modules/admin/content/ai-image/ai-image.module').then(m => m.AIImageModule) },
+            { path: 'import',         loadChildren: () => import('app/modules/admin/content/sitemap/sitemap.module').then(m => m.SitemapModule) },
             { path: 'wp2md',          loadChildren: () => import('app/modules/admin/content/archives/wp2md/wp2md.module').then(m => m.WP2MDModule) },
             { path: 'dashboard',      loadChildren: () => import('app/modules/admin/account/dashboard/dashboard.module').then(m => m.DashboardModule) },
             { path: 'tools',          loadChildren: () => import('app/modules/admin/account/tools/tools.module').then(m => m.AIToolsModule) },
@@ -106,7 +107,6 @@ export const appRoutes: Route[] = [
             // --- Pro routes (chỉ mở khi đã thanh toán nâng cấp tài khoản lên Pro còn hạn) ---
             { path: 'voice2video',    canActivate: [PermissionGuard], data: { requirePro: true }, loadChildren: () => import('app/modules/admin/content/ai-tts/ai-tts.module').then(m => m.Voice2videoModule) },
             { path: 'ai-text2speech', canActivate: [PermissionGuard], data: { requirePro: true }, loadChildren: () => import('app/modules/admin/content/ai-text2speech/ai-text2speech.module').then(m => m.AIText2SpeechModule) },
-            { path: 'import',         canActivate: [PermissionGuard], data: { requirePro: true }, loadChildren: () => import('app/modules/admin/content/sitemap/sitemap.module').then(m => m.SitemapModule) },
             { path: 'all-tube',       canActivate: [PermissionGuard], data: { requirePro: true }, loadChildren: () => import('app/modules/admin/content/all-tube/all-tube.module').then(m => m.AllTubeModule) },
             { path: 'profiles',       canActivate: [PermissionGuard], data: { requirePro: true }, loadChildren: () => import('app/modules/admin/marketing/gologin/gologin.module').then(m => m.ProfilesModule) },
             { path: 'woocommerce',    canActivate: [PermissionGuard], data: { requirePro: true }, loadChildren: () => import('app/modules/admin/marketing/clone-product/export.module').then(m => m.WoocommerceExportModule) },

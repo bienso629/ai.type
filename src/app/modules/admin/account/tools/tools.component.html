@@ -86,45 +86,32 @@
                                                 </div>
                                             </mat-grid-tile>
                                         }
-                                        <mat-grid-tile
-                                            class="rounded-lg border-b hover:bg-gray-50 border border-opacity-100 hover:border hover:border-opacity-90 cursor-pointer bg-card"
-                                            [ngClass]="{ 'opacity-85': !isPro }"
-                                            (click)="openProTool(['/import'], null, 'Sitemap')"
-                                        >
-                                            <div
-                                                class="flex flex-col items-center text-center p-1 sm:p-4 w-full h-full justify-center"
+                                        @if (user.reputation >= 0) {
+                                            <mat-grid-tile
+                                                class="rounded-lg border-b hover:bg-gray-50 border border-opacity-100 hover:border hover:border-opacity-90 cursor-pointer bg-card"
+                                                [routerLink]="['/import']"
                                             >
-                                                <mat-icon
-                                                    class="icon-size-4 sm:icon-size-5 shrink-0"
-                                                    [svgIcon]="'feather:git-merge'"
-                                                ></mat-icon>
-                                                <mat-label class="mt-2 text-xs sm:text-md text-center leading-tight">{{
-                                                        "app.sitemap"
-                                                            | transloco
-                                                    }}</mat-label
-                                                >
-                                                <p class="mt-1 text-[11px] sm:text-sm px-2 sm:px-4 line-clamp-2 sm:line-clamp-3 text-center text-secondary leading-snug">
-                                                    {{
-                                                        "app.tools_sitemap_desc"
-                                                            | transloco
-                                                    }}
-                                                </p>
-                                            </div>
-                                            @if (isPro) {
                                                 <div
-                                                    class="border-t border-l text-[10px] sm:text-xs rounded-tl-lg px-1.5 py-0.5 absolute bottom-0 right-0 text-green-600"
+                                                    class="flex flex-col items-center text-center p-1 sm:p-4 w-full h-full justify-center"
                                                 >
-                                                    {{ "app.activate" | transloco }}
+                                                    <mat-icon
+                                                        class="icon-size-4 sm:icon-size-5 shrink-0"
+                                                        [svgIcon]="'feather:git-merge'"
+                                                    ></mat-icon>
+                                                    <mat-label class="mt-2 text-xs sm:text-md text-center leading-tight">{{
+                                                            "app.sitemap"
+                                                                | transloco
+                                                        }}</mat-label
+                                                    >
+                                                    <p class="mt-1 text-[11px] sm:text-sm px-2 sm:px-4 line-clamp-2 sm:line-clamp-3 text-center text-secondary leading-snug">
+                                                        {{
+                                                            "app.tools_sitemap_desc"
+                                                                | transloco
+                                                        }}
+                                                    </p>
                                                 </div>
-                                            } @else {
-                                                <div
-                                                    class="border-t border-l text-[10px] sm:text-xs rounded-tl-lg px-1.5 py-0.5 absolute bottom-0 right-0 flex items-center gap-1 bg-amber-50 text-amber-700 font-semibold"
-                                                >
-                                                    <mat-icon class="icon-size-3 text-current" [svgIcon]="'feather:lock'"></mat-icon>
-                                                    Pro
-                                                </div>
-                                            }
-                                        </mat-grid-tile>
+                                            </mat-grid-tile>
+                                        }
                                         @if (user.reputation >= 0) {
                                             <mat-grid-tile
                                                 class="rounded-lg border-b hover:bg-gray-50 border border-opacity-100 hover:border hover:border-opacity-90 cursor-pointer bg-card"
@@ -205,7 +192,6 @@
                                         @if (hasChatbotGroup) {
                                             <mat-grid-tile
                                                 class="rounded-lg hover:bg-gray-50 border border-opacity-100 hover:border hover:border-opacity-90 cursor-pointer bg-card"
-                                                [ngClass]="{ 'opacity-85': !isPro }"
                                                 (click)="openProTool(['/chatbot'], null, 'Chatbot')"
                                             >
                                                 <div
@@ -227,65 +213,63 @@
                                                         }}
                                                     </p>
                                                 </div>
-                                                @if (isPro) {
-                                                    <div
-                                                        class="border-t border-l text-[10px] sm:text-xs rounded-tl-lg px-1.5 py-0.5 absolute bottom-0 right-0 text-green-600"
-                                                    >
-                                                        {{ "app.activate" | transloco }}
-                                                    </div>
-                                                } @else {
-                                                    <div
-                                                        class="border-t border-l text-[10px] sm:text-xs rounded-tl-lg px-1.5 py-0.5 absolute bottom-0 right-0 flex items-center gap-1 bg-amber-50 text-amber-700 font-semibold"
-                                                    >
-                                                        <mat-icon class="icon-size-3 text-current" [svgIcon]="'feather:lock'"></mat-icon>
-                                                        Pro
-                                                    </div>
-                                                }
-                                            </mat-grid-tile>
-                                        }
-                                        <mat-grid-tile
-                                            class="rounded-lg hover:bg-gray-50 border border-opacity-100 hover:border hover:border-opacity-90 cursor-pointer bg-card"
-                                            [ngClass]="{ 'opacity-85': !isPro }"
-                                            (click)="openProTool(['/all-tube'], null, 'Tải video')"
-                                        >
-                                            <div
-                                                class="flex flex-col items-center text-center p-1 sm:p-4 w-full h-full justify-center"
-                                            >
-                                                <mat-icon
-                                                    class="icon-size-4 sm:icon-size-5 shrink-0"
-                                                    [svgIcon]="'feather:youtube'"
-                                                ></mat-icon>
-                                                <mat-label class="mt-2 text-xs sm:text-md text-center leading-tight">{{
-                                                        "app.download"
-                                                            | transloco
-                                                    }}</mat-label
-                                                >
-                                                <p class="mt-1 text-[11px] sm:text-sm px-2 sm:px-4 line-clamp-2 sm:line-clamp-3 text-center text-secondary leading-snug">
-                                                    {{
-                                                        "app.download_all_videos_from"
-                                                            | transloco
-                                                    }}
-                                                </p>
-                                            </div>
-                                            @if (isPro) {
                                                 <div
-                                                    class="border-t border-l text-[10px] sm:text-xs rounded-tl-lg px-1.5 py-0.5 absolute bottom-0 right-0 text-green-600"
+                                                    class="border-t border-l text-[10px] sm:text-xs rounded-tl-lg px-1.5 py-0.5 absolute bottom-0 right-0 flex items-center gap-1"
+                                                    [class.text-green-600]="isPro"
+                                                    [class.text-gray-400]="!isPro"
                                                 >
+                                                    @if (!isPro) {
+                                                        <mat-icon
+                                                            class="icon-size-3 text-gray-400"
+                                                            [svgIcon]="'feather:lock'"
+                                                        ></mat-icon>
+                                                    }
                                                     {{ "app.activate" | transloco }}
                                                 </div>
-                                            } @else {
+                                            </mat-grid-tile>
+                                        }
+                                        @if (hasPurchasedGroup) {
+                                            <mat-grid-tile
+                                                class="rounded-lg hover:bg-gray-50 border border-opacity-100 hover:border hover:border-opacity-90 cursor-pointer bg-card"
+                                                (click)="openProTool(['/all-tube'], null, 'Tải video')"
+                                            >
                                                 <div
-                                                    class="border-t border-l text-[10px] sm:text-xs rounded-tl-lg px-1.5 py-0.5 absolute bottom-0 right-0 flex items-center gap-1 bg-amber-50 text-amber-700 font-semibold"
+                                                    class="flex flex-col items-center text-center p-1 sm:p-4 w-full h-full justify-center"
                                                 >
-                                                    <mat-icon class="icon-size-3 text-current" [svgIcon]="'feather:lock'"></mat-icon>
-                                                    Pro
+                                                    <mat-icon
+                                                        class="icon-size-4 sm:icon-size-5 shrink-0"
+                                                        [svgIcon]="'feather:youtube'"
+                                                    ></mat-icon>
+                                                    <mat-label class="mt-2 text-xs sm:text-md text-center leading-tight">{{
+                                                            "app.download"
+                                                                | transloco
+                                                        }}</mat-label
+                                                    >
+                                                    <p class="mt-1 text-[11px] sm:text-sm px-2 sm:px-4 line-clamp-2 sm:line-clamp-3 text-center text-secondary leading-snug">
+                                                        {{
+                                                            "app.download_all_videos_from"
+                                                                | transloco
+                                                        }}
+                                                    </p>
                                                 </div>
-                                            }
-                                        </mat-grid-tile>
+                                                <div
+                                                    class="border-t border-l text-[10px] sm:text-xs rounded-tl-lg px-1.5 py-0.5 absolute bottom-0 right-0 flex items-center gap-1"
+                                                    [class.text-green-600]="isPro"
+                                                    [class.text-gray-400]="!isPro"
+                                                >
+                                                    @if (!isPro) {
+                                                        <mat-icon
+                                                            class="icon-size-3 text-gray-400"
+                                                            [svgIcon]="'feather:lock'"
+                                                        ></mat-icon>
+                                                    }
+                                                    {{ "app.activate" | transloco }}
+                                                </div>
+                                            </mat-grid-tile>
+                                        }
                                         @if (hasDataCollectionGroup) {
                                             <mat-grid-tile
                                                 class="rounded-lg hover:bg-gray-50 border border-opacity-100 hover:border hover:border-opacity-90 cursor-pointer bg-card"
-                                                [ngClass]="{ 'opacity-85': !isPro }"
                                                 (click)="openProTool(['/face2node'], null, 'Xu hướng')"
                                             >
                                                 <div
@@ -306,26 +290,24 @@
                                                         }}
                                                     </p>
                                                 </div>
-                                                @if (isPro) {
-                                                    <div
-                                                        class="border-t border-l text-[10px] sm:text-xs rounded-tl-lg px-1.5 py-0.5 absolute bottom-0 right-0 flex items-center gap-1 text-green-600"
-                                                    >
-                                                        {{ "app.activate" | transloco }}
-                                                    </div>
-                                                } @else {
-                                                    <div
-                                                        class="border-t border-l text-[10px] sm:text-xs rounded-tl-lg px-1.5 py-0.5 absolute bottom-0 right-0 flex items-center gap-1 bg-amber-50 text-amber-700 font-semibold"
-                                                    >
-                                                        <mat-icon class="icon-size-3 text-current" [svgIcon]="'feather:lock'"></mat-icon>
-                                                        Pro
-                                                    </div>
-                                                }
+                                                <div
+                                                    class="border-t border-l text-[10px] sm:text-xs rounded-tl-lg px-1.5 py-0.5 absolute bottom-0 right-0 flex items-center gap-1"
+                                                    [class.text-green-600]="isPro"
+                                                    [class.text-gray-400]="!isPro"
+                                                >
+                                                    @if (!isPro) {
+                                                        <mat-icon
+                                                            class="icon-size-3 text-gray-400"
+                                                            [svgIcon]="'feather:lock'"
+                                                        ></mat-icon>
+                                                    }
+                                                    {{ "app.activate" | transloco }}
+                                                </div>
                                             </mat-grid-tile>
                                         }
                                         @if (hasDataCollectionGroup) {
                                             <mat-grid-tile
                                                 class="rounded-lg hover:bg-gray-50 border border-opacity-100 hover:border hover:border-opacity-90 cursor-pointer bg-card"
-                                                [ngClass]="{ 'opacity-85': !isPro }"
                                                 (click)="openProTool(['/ai-crawl'], null, 'Thu thập dữ liệu')"
                                             >
                                                 <div
@@ -346,57 +328,56 @@
                                                         }}
                                                     </p>
                                                 </div>
-                                                @if (isPro) {
-                                                    <div
-                                                        class="border-t border-l text-[10px] sm:text-xs rounded-tl-lg px-1.5 py-0.5 absolute bottom-0 right-0 flex items-center gap-1 text-green-600"
-                                                    >
-                                                        {{ "app.activate" | transloco }}
-                                                    </div>
-                                                } @else {
-                                                    <div
-                                                        class="border-t border-l text-[10px] sm:text-xs rounded-tl-lg px-1.5 py-0.5 absolute bottom-0 right-0 flex items-center gap-1 bg-amber-50 text-amber-700 font-semibold"
-                                                    >
-                                                        <mat-icon class="icon-size-3 text-current" [svgIcon]="'feather:lock'"></mat-icon>
-                                                        Pro
-                                                    </div>
-                                                }
+                                                <div
+                                                    class="border-t border-l text-[10px] sm:text-xs rounded-tl-lg px-1.5 py-0.5 absolute bottom-0 right-0 flex items-center gap-1"
+                                                    [class.text-green-600]="isPro"
+                                                    [class.text-gray-400]="!isPro"
+                                                >
+                                                    @if (!isPro) {
+                                                        <mat-icon
+                                                            class="icon-size-3 text-gray-400"
+                                                            [svgIcon]="'feather:lock'"
+                                                        ></mat-icon>
+                                                    }
+                                                    {{ "app.activate" | transloco }}
+                                                </div>
                                             </mat-grid-tile>
                                         }
 
-                                        <mat-grid-tile
-                                            class="rounded-lg hover:bg-gray-50 border border-opacity-100 hover:border hover:border-opacity-90 cursor-pointer bg-card"
-                                            [ngClass]="{ 'opacity-85': !isPro }"
-                                            (click)="openProTool(['/schedule'], null, 'Lịch viết bài')"
-                                        >
-                                            <div
-                                                class="flex flex-col items-center text-center p-1 sm:p-4 w-full h-full justify-center"
+                                        @if (hasAutomationGroup) {
+                                            <mat-grid-tile
+                                                class="rounded-lg hover:bg-gray-50 border border-opacity-100 hover:border hover:border-opacity-90 cursor-pointer bg-card"
+                                                (click)="openProTool(['/schedule'], null, 'Lịch viết bài')"
                                             >
-                                                <mat-icon
-                                                    class="icon-size-4 sm:icon-size-5 shrink-0"
-                                                    [svgIcon]="'feather:calendar'"
-                                                ></mat-icon>
-                                                <mat-label class="mt-2 text-xs sm:text-md text-center leading-tight">Lịch viết bài</mat-label
-                                                >
-                                                <p class="mt-1 text-[11px] sm:text-sm px-2 sm:px-4 line-clamp-2 sm:line-clamp-3 text-center text-secondary leading-snug">
-                                                    Lên tác vụ viết bài chi tiết
-                                                    cho website theo thời gian
-                                                </p>
-                                            </div>
-                                            @if (isPro) {
                                                 <div
-                                                    class="border-t border-l text-[10px] sm:text-xs rounded-tl-lg px-1.5 py-0.5 absolute bottom-0 right-0 text-green-600"
+                                                    class="flex flex-col items-center text-center p-1 sm:p-4 w-full h-full justify-center"
                                                 >
+                                                    <mat-icon
+                                                        class="icon-size-4 sm:icon-size-5 shrink-0"
+                                                        [svgIcon]="'feather:calendar'"
+                                                    ></mat-icon>
+                                                    <mat-label class="mt-2 text-xs sm:text-md text-center leading-tight">Lịch viết bài</mat-label
+                                                    >
+                                                    <p class="mt-1 text-[11px] sm:text-sm px-2 sm:px-4 line-clamp-2 sm:line-clamp-3 text-center text-secondary leading-snug">
+                                                        Lên tác vụ viết bài chi tiết
+                                                        cho website theo thời gian
+                                                    </p>
+                                                </div>
+                                                <div
+                                                    class="border-t border-l text-[10px] sm:text-xs rounded-tl-lg px-1.5 py-0.5 absolute bottom-0 right-0 flex items-center gap-1"
+                                                    [class.text-green-600]="isPro"
+                                                    [class.text-gray-400]="!isPro"
+                                                >
+                                                    @if (!isPro) {
+                                                        <mat-icon
+                                                            class="icon-size-3 text-gray-400"
+                                                            [svgIcon]="'feather:lock'"
+                                                        ></mat-icon>
+                                                    }
                                                     {{ "app.activate" | transloco }}
                                                 </div>
-                                            } @else {
-                                                <div
-                                                    class="border-t border-l text-[10px] sm:text-xs rounded-tl-lg px-1.5 py-0.5 absolute bottom-0 right-0 flex items-center gap-1 bg-amber-50 text-amber-700 font-semibold"
-                                                >
-                                                    <mat-icon class="icon-size-3 text-current" [svgIcon]="'feather:lock'"></mat-icon>
-                                                    Pro
-                                                </div>
-                                            }
-                                        </mat-grid-tile>
+                                            </mat-grid-tile>
+                                        }
                                     </mat-grid-list>
                                 </div>
                             </div>
@@ -424,10 +405,9 @@
                                         [rowHeight]="rowHeight"
                                     >
 
-                                        @if (isZaloInstalled) {
+                                        @if (isZaloInstalled && hasPurchasedGroup) {
                                             <mat-grid-tile
                                                 class="rounded-lg hover:bg-gray-50 border border-opacity-100 hover:border hover:border-opacity-90 cursor-pointer bg-card"
-                                                [ngClass]="{ 'opacity-85': !isPro }"
                                                 (click)="openProTool(['/zalo'], null, 'Quản lý Zalo')"
                                             >
                                                 <div
@@ -445,113 +425,111 @@
                                                         nhắn Zalo trực tiếp.
                                                     </p>
                                                 </div>
-                                                @if (isPro) {
-                                                    <div
-                                                        class="border-t border-l text-[10px] sm:text-xs rounded-tl-lg px-1.5 py-0.5 absolute bottom-0 right-0 text-green-600"
-                                                    >
-                                                        {{ "app.activate" | transloco }}
-                                                    </div>
-                                                } @else {
-                                                    <div
-                                                        class="border-t border-l text-[10px] sm:text-xs rounded-tl-lg px-1.5 py-0.5 absolute bottom-0 right-0 flex items-center gap-1 bg-amber-50 text-amber-700 font-semibold"
-                                                    >
-                                                        <mat-icon class="icon-size-3 text-current" [svgIcon]="'feather:lock'"></mat-icon>
-                                                        Pro
-                                                    </div>
-                                                }
-                                            </mat-grid-tile>
-                                        }
-                                        <mat-grid-tile
-                                            class="rounded-lg hover:bg-gray-50 border border-opacity-100 hover:border hover:border-opacity-90 cursor-pointer bg-card"
-                                            [ngClass]="{ 'opacity-85': !isPro }"
-                                            (click)="openProTool(['/profiles'], null, 'Tăng traffic')"
-                                        >
-                                            <div
-                                                class="flex flex-col items-center text-center p-1 sm:p-4 w-full h-full justify-center"
-                                            >
-                                                <mat-icon
-                                                    class="icon-size-4 sm:icon-size-5 shrink-0"
-                                                    [svgIcon]="'feather:trending-up'"
-                                                ></mat-icon>
-                                                <mat-label class="mt-2 text-xs sm:text-md text-center leading-tight">{{
-                                                        "app.increase_traffic"
-                                                            | transloco
-                                                    }}</mat-label
-                                                >
-                                                <p class="mt-1 text-[11px] sm:text-sm px-2 sm:px-4 line-clamp-2 sm:line-clamp-3 text-center text-secondary leading-snug">
-                                                    {{
-                                                        "app.improve_keyword_quality_and"
-                                                            | transloco
-                                                    }}
-                                                </p>
-                                            </div>
-                                            @if (isPro) {
                                                 <div
-                                                    class="border-t border-l text-[10px] sm:text-xs rounded-tl-lg px-1.5 py-0.5 absolute bottom-0 right-0 text-green-600"
+                                                    class="border-t border-l text-[10px] sm:text-xs rounded-tl-lg px-1.5 py-0.5 absolute bottom-0 right-0 flex items-center gap-1"
+                                                    [class.text-green-600]="isPro"
+                                                    [class.text-gray-400]="!isPro"
                                                 >
+                                                    @if (!isPro) {
+                                                        <mat-icon
+                                                            class="icon-size-3 text-gray-400"
+                                                            [svgIcon]="'feather:lock'"
+                                                        ></mat-icon>
+                                                    }
                                                     {{ "app.activate" | transloco }}
                                                 </div>
-                                            } @else {
+                                            </mat-grid-tile>
+                                        }
+                                        @if (hasPurchasedGroup) {
+                                            <mat-grid-tile
+                                                class="rounded-lg hover:bg-gray-50 border border-opacity-100 hover:border hover:border-opacity-90 cursor-pointer bg-card"
+                                                (click)="openProTool(['/profiles'], null, 'Tăng traffic')"
+                                            >
                                                 <div
-                                                    class="border-t border-l text-[10px] sm:text-xs rounded-tl-lg px-1.5 py-0.5 absolute bottom-0 right-0 flex items-center gap-1 bg-amber-50 text-amber-700 font-semibold"
+                                                    class="flex flex-col items-center text-center p-1 sm:p-4 w-full h-full justify-center"
                                                 >
-                                                    <mat-icon class="icon-size-3 text-current" [svgIcon]="'feather:lock'"></mat-icon>
-                                                    Pro
+                                                    <mat-icon
+                                                        class="icon-size-4 sm:icon-size-5 shrink-0"
+                                                        [svgIcon]="'feather:trending-up'"
+                                                    ></mat-icon>
+                                                    <mat-label class="mt-2 text-xs sm:text-md text-center leading-tight">{{
+                                                            "app.increase_traffic"
+                                                                | transloco
+                                                        }}</mat-label
+                                                    >
+                                                    <p class="mt-1 text-[11px] sm:text-sm px-2 sm:px-4 line-clamp-2 sm:line-clamp-3 text-center text-secondary leading-snug">
+                                                        {{
+                                                            "app.improve_keyword_quality_and"
+                                                                | transloco
+                                                        }}
+                                                    </p>
                                                 </div>
-                                            }
-                                        </mat-grid-tile>
-                                        <mat-grid-tile
-                                            class="rounded-lg hover:bg-gray-50 border border-opacity-100 hover:border hover:border-opacity-90 cursor-pointer bg-card"
-                                            [routerLink]="['/links']"
-                                        >
-                                            <div
-                                                class="flex flex-col items-center text-center p-1 sm:p-4 w-full h-full justify-center"
-                                            >
-                                                <mat-icon
-                                                    class="icon-size-4 sm:icon-size-5 shrink-0"
-                                                    [svgIcon]="'mat_outline:ads_click'"
-                                                ></mat-icon>
-                                                <mat-label class="mt-2 text-xs sm:text-md text-center leading-tight">{{
-                                                        "app.check_seo"
-                                                            | transloco
-                                                    }}</mat-label
+                                                <div
+                                                    class="border-t border-l text-[10px] sm:text-xs rounded-tl-lg px-1.5 py-0.5 absolute bottom-0 right-0 flex items-center gap-1"
+                                                    [class.text-green-600]="isPro"
+                                                    [class.text-gray-400]="!isPro"
                                                 >
-                                                <p class="mt-1 text-[11px] sm:text-sm px-2 sm:px-4 line-clamp-2 sm:line-clamp-3 text-center text-secondary leading-snug">
-                                                    {{
-                                                        "app.your_great_link_collection"
-                                                            | transloco
-                                                    }}
-                                                </p>
-                                            </div>
-                                        </mat-grid-tile>
-                                        <mat-grid-tile
-                                            class="rounded-lg hover:bg-gray-50 border border-opacity-100 hover:border hover:border-opacity-90 cursor-pointer bg-card"
-                                            [routerLink]="['/gscr']"
-                                        >
-                                            <div
-                                                class="flex flex-col items-center text-center p-1 sm:p-4 w-full h-full justify-center"
+                                                    @if (!isPro) {
+                                                        <mat-icon
+                                                            class="icon-size-3 text-gray-400"
+                                                            [svgIcon]="'feather:lock'"
+                                                        ></mat-icon>
+                                                    }
+                                                    {{ "app.activate" | transloco }}
+                                                </div>
+                                            </mat-grid-tile>
+                                            <mat-grid-tile
+                                                class="rounded-lg hover:bg-gray-50 border border-opacity-100 hover:border hover:border-opacity-90 cursor-pointer bg-card"
+                                                [routerLink]="['/links']"
                                             >
-                                                <mat-icon
-                                                    class="icon-size-4 sm:icon-size-5 shrink-0"
-                                                    [svgIcon]="'feather:pie-chart'"
-                                                ></mat-icon>
-                                                <mat-label class="mt-2 text-xs sm:text-md text-center leading-tight">{{
-                                                        "app.report"
-                                                            | transloco
-                                                    }}</mat-label
+                                                <div
+                                                    class="flex flex-col items-center text-center p-1 sm:p-4 w-full h-full justify-center"
                                                 >
-                                                <p class="mt-1 text-[11px] sm:text-sm px-2 sm:px-4 line-clamp-2 sm:line-clamp-3 text-center text-secondary leading-snug">
-                                                    {{
-                                                        "app.report_analytics_desc"
-                                                            | transloco
-                                                    }}
-                                                </p>
-                                            </div>
-                                        </mat-grid-tile>
+                                                    <mat-icon
+                                                        class="icon-size-4 sm:icon-size-5 shrink-0"
+                                                        [svgIcon]="'mat_outline:ads_click'"
+                                                    ></mat-icon>
+                                                    <mat-label class="mt-2 text-xs sm:text-md text-center leading-tight">{{
+                                                            "app.check_seo"
+                                                                | transloco
+                                                        }}</mat-label
+                                                    >
+                                                    <p class="mt-1 text-[11px] sm:text-sm px-2 sm:px-4 line-clamp-2 sm:line-clamp-3 text-center text-secondary leading-snug">
+                                                        {{
+                                                            "app.your_great_link_collection"
+                                                                | transloco
+                                                        }}
+                                                    </p>
+                                                </div>
+                                            </mat-grid-tile>
+                                            <mat-grid-tile
+                                                class="rounded-lg hover:bg-gray-50 border border-opacity-100 hover:border hover:border-opacity-90 cursor-pointer bg-card"
+                                                [routerLink]="['/gscr']"
+                                            >
+                                                <div
+                                                    class="flex flex-col items-center text-center p-1 sm:p-4 w-full h-full justify-center"
+                                                >
+                                                    <mat-icon
+                                                        class="icon-size-4 sm:icon-size-5 shrink-0"
+                                                        [svgIcon]="'feather:pie-chart'"
+                                                    ></mat-icon>
+                                                    <mat-label class="mt-2 text-xs sm:text-md text-center leading-tight">{{
+                                                            "app.report"
+                                                                | transloco
+                                                        }}</mat-label
+                                                    >
+                                                    <p class="mt-1 text-[11px] sm:text-sm px-2 sm:px-4 line-clamp-2 sm:line-clamp-3 text-center text-secondary leading-snug">
+                                                        {{
+                                                            "app.report_analytics_desc"
+                                                                | transloco
+                                                        }}
+                                                    </p>
+                                                </div>
+                                            </mat-grid-tile>
+                                        }
                                         @if (isTiktokPluginActive && hasAutomationGroup) {
                                             <mat-grid-tile
                                                 class="rounded-lg hover:bg-gray-50 border border-opacity-100 hover:border hover:border-opacity-90 cursor-pointer bg-card"
-                                                [ngClass]="{ 'opacity-85': !isPro }"
                                                 (click)="openProTool(['/amxh'], null, 'Tăng tương tác')"
                                             >
                                                 <div
@@ -573,26 +551,24 @@
                                                         }}
                                                     </p>
                                                 </div>
-                                                @if (isPro) {
-                                                    <div
-                                                        class="border-t border-l text-[10px] sm:text-xs rounded-tl-lg px-1.5 py-0.5 absolute bottom-0 right-0 flex items-center gap-1 text-green-600"
-                                                    >
-                                                        {{ "app.activate" | transloco }}
-                                                    </div>
-                                                } @else {
-                                                    <div
-                                                        class="border-t border-l text-[10px] sm:text-xs rounded-tl-lg px-1.5 py-0.5 absolute bottom-0 right-0 flex items-center gap-1 bg-amber-50 text-amber-700 font-semibold"
-                                                    >
-                                                        <mat-icon class="icon-size-3 text-current" [svgIcon]="'feather:lock'"></mat-icon>
-                                                        Pro
-                                                    </div>
-                                                }
+                                                <div
+                                                    class="border-t border-l text-[10px] sm:text-xs rounded-tl-lg px-1.5 py-0.5 absolute bottom-0 right-0 flex items-center gap-1"
+                                                    [class.text-green-600]="isPro"
+                                                    [class.text-gray-400]="!isPro"
+                                                >
+                                                    @if (!isPro) {
+                                                        <mat-icon
+                                                            class="icon-size-3 text-gray-400"
+                                                            [svgIcon]="'feather:lock'"
+                                                        ></mat-icon>
+                                                    }
+                                                    {{ "app.activate" | transloco }}
+                                                </div>
                                             </mat-grid-tile>
                                         }
                                         @if (hasAffiliateGroup) {
                                             <mat-grid-tile
                                                 class="rounded-lg hover:bg-gray-50 border border-opacity-100 hover:border hover:border-opacity-90 cursor-pointer bg-card"
-                                                [ngClass]="{ 'opacity-85': !isPro }"
                                                 (click)="openProTool(['/settings'], { tab: 'affiliate' }, 'Affiliate')"
                                             >
                                                 <div
@@ -607,20 +583,19 @@
                                                         Quản lý sản phẩm, tạo link và chiến dịch tiếp thị liên kết
                                                     </p>
                                                 </div>
-                                                @if (isPro) {
-                                                    <div
-                                                        class="border-t border-l text-[10px] sm:text-xs rounded-tl-lg px-1.5 py-0.5 absolute bottom-0 right-0 flex items-center gap-1 text-green-600"
-                                                    >
-                                                        {{ "app.activate" | transloco }}
-                                                    </div>
-                                                } @else {
-                                                    <div
-                                                        class="border-t border-l text-[10px] sm:text-xs rounded-tl-lg px-1.5 py-0.5 absolute bottom-0 right-0 flex items-center gap-1 bg-amber-50 text-amber-700 font-semibold"
-                                                    >
-                                                        <mat-icon class="icon-size-3 text-current" [svgIcon]="'feather:lock'"></mat-icon>
-                                                        Pro
-                                                    </div>
-                                                }
+                                                <div
+                                                    class="border-t border-l text-[10px] sm:text-xs rounded-tl-lg px-1.5 py-0.5 absolute bottom-0 right-0 flex items-center gap-1"
+                                                    [class.text-green-600]="isPro"
+                                                    [class.text-gray-400]="!isPro"
+                                                >
+                                                    @if (!isPro) {
+                                                        <mat-icon
+                                                            class="icon-size-3 text-gray-400"
+                                                            [svgIcon]="'feather:lock'"
+                                                        ></mat-icon>
+                                                    }
+                                                    {{ "app.activate" | transloco }}
+                                                </div>
                                             </mat-grid-tile>
                                         }
                                         <!-- <mat-grid-tile *ngIf="user.reputation >= 5000000 && user.groups?.includes('nhóm-đã-mua-ai-type')"

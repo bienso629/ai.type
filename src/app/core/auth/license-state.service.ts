@@ -103,7 +103,6 @@ export class LicenseStateService {
         '/voice2video',
         '/ai-text2speech',
         '/nodes',
-        '/import',
         '/all-tube',
         '/profiles',
         '/woocommerce',

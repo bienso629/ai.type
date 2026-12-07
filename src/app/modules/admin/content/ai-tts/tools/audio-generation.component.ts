@@ -27,6 +27,7 @@ import { ToastrService } from 'ngx-toastr';
 import { Subject, takeUntil } from 'rxjs';
 import { MyKeysService } from 'app/_services/mykey';
 import { MultiAccountService } from 'app/_services/multi-account.service';
+import { UserService } from 'app/core/user/user.service';
 
 import { getSettings } from 'app/_services/user-settings.service';
 
@@ -56,14 +57,14 @@ import { getSettings } from 'app/_services/user-settings.service';
                     <span class="text-xl font-semibold tracking-tight"
                         >Tạo giọng đọc</span
                     >
-                    @if (isColabConnected) {
+                    @if (canUseColabGpu && isColabConnected) {
                         <span class="inline-flex items-center px-2 py-0.5 rounded text-xs font-semibold bg-emerald-100 text-emerald-800 ml-2">
                             Colab GPU Online
                         </span>
                     }
                 </div>
                 <div class="flex items-center gap-2">
-                    @if (isColabPluginActive) {
+                    @if (canUseColabGpu && isColabPluginActive) {
                         <div
                             class="flex items-center px-2 py-1 bg-gray-50 rounded-lg border border-gray-200"
                             [matTooltip]="
@@ -310,6 +311,10 @@ export class AudioGenerationComponent implements OnInit, OnDestroy {
     isColabPluginActive: boolean = false;
     isColabConnecting: boolean = false;
 
+    get canUseColabGpu(): boolean {
+        return this._userService.canAccessPlugins(this._userService.user);
+    }
+
     myvoices: any = [];
     isCancelled = false;
 
@@ -324,6 +329,7 @@ export class AudioGenerationComponent implements OnInit, OnDestroy {
         private cd: ChangeDetectorRef,
         private multiAccountService: MultiAccountService,
         private ngZone: NgZone,
+        private _userService: UserService,
     ) {}
 
     saveData() {
@@ -333,6 +339,11 @@ export class AudioGenerationComponent implements OnInit, OnDestroy {
     }
 
     async checkColabStatus() {
+        if (!this.canUseColabGpu) {
+            this.isColabPluginActive = false;
+            await this.updateColabVoices(false);
+            return;
+        }
         try {
             let connected = false;
             let pluginActive = false;
@@ -385,9 +396,10 @@ export class AudioGenerationComponent implements OnInit, OnDestroy {
     }
 
     async updateColabVoices(connected: boolean) {
-        this.isColabConnected = connected;
+        const effectiveConnected = this.canUseColabGpu && connected;
+        this.isColabConnected = effectiveConnected;
 
-        if (connected) {
+        if (effectiveConnected) {
             let omniVoices: any[] = [];
             if ((window as any).electron && (window as any).electron.invoke) {
                 try {
@@ -425,6 +437,10 @@ export class AudioGenerationComponent implements OnInit, OnDestroy {
     }
 
     async toggleColabGpu(enable: boolean) {
+        if (!this.canUseColabGpu) {
+            this.toastr.warning('Chỉ tài khoản thuộc nhóm "nhóm-sử-dụng-plugins" mới được phép sử dụng Colab GPU.', 'Colab GPU');
+            return;
+        }
         if (this.isColabConnecting) return;
 
         if (enable) {
@@ -435,6 +451,7 @@ export class AudioGenerationComponent implements OnInit, OnDestroy {
     }
 
     async stopColabBridge() {
+        if (!this.canUseColabGpu) return;
         if (this.isColabConnecting) return;
 
         this.isColabConnecting = true;
@@ -463,6 +480,10 @@ export class AudioGenerationComponent implements OnInit, OnDestroy {
     }
 
     async openColabBridge() {
+        if (!this.canUseColabGpu) {
+            this.toastr.warning('Chỉ tài khoản thuộc nhóm "nhóm-sử-dụng-plugins" mới được phép sử dụng Colab GPU.', 'Colab GPU');
+            return;
+        }
         if (this.isColabConnecting) return;
 
         if (!(window as any).electronAPI || !(window as any).electronAPI.startColabGpu) {

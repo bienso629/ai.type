@@ -1255,7 +1255,7 @@
                         <div class="prop-texture-studio__sec">
                             <div class="prop-texture-studio__sec-head">
                                 <span>Động cơ đắp da thịt Video</span>
-                                @if (aiVideo3dEngine === 'wan_colab') {
+                                @if (canUseColabGpu && aiVideo3dEngine === 'wan_colab') {
                                     <button
                                         type="button"
                                         class="prop-texture-studio__link-btn"
@@ -1270,24 +1270,26 @@
                                 <button
                                     type="button"
                                     class="prop-texture-studio__uv-pill"
-                                    [class.prop-texture-studio__uv-pill--active]="aiVideo3dEngine === 'mitom'"
+                                    [class.prop-texture-studio__uv-pill--active]="!canUseColabGpu || aiVideo3dEngine === 'mitom'"
                                     title="Render nhanh qua Mì Tôm AI (Seedance 2.0/2.5 · Kling Motion Control)"
                                     (click)="setAiVideo3dEngine('mitom')"
                                 >
                                     Mì Tôm AI
                                 </button>
-                                <button
-                                    type="button"
-                                    class="prop-texture-studio__uv-pill"
-                                    [class.prop-texture-studio__uv-pill--active]="aiVideo3dEngine === 'wan_colab'"
-                                    title="Tùy chọn phụ: chạy Wan Animate trên Google Colab GPU (nên dùng L4/A100)"
-                                    (click)="setAiVideo3dEngine('wan_colab')"
-                                >
-                                    Wan 2.2 (Colab)
-                                </button>
+                                @if (canUseColabGpu) {
+                                    <button
+                                        type="button"
+                                        class="prop-texture-studio__uv-pill"
+                                        [class.prop-texture-studio__uv-pill--active]="aiVideo3dEngine === 'wan_colab'"
+                                        title="Tùy chọn phụ: chạy Wan Animate trên Google Colab GPU (nên dùng L4/A100)"
+                                        (click)="setAiVideo3dEngine('wan_colab')"
+                                    >
+                                        Wan 2.2 (Colab)
+                                    </button>
+                                }
                             </div>
 
-                            @if (aiVideo3dEngine === 'wan_colab') {
+                            @if (canUseColabGpu && aiVideo3dEngine === 'wan_colab') {
                                 <div class="ai-video-3d__params-row" style="margin-top:6px;">
                                     <button
                                         type="button"
@@ -3274,41 +3276,43 @@
                                     }
                                 }
 
-                                <select
-                                    class="glb-ai-detail-select glb-ai-compute-select"
-                                    [(ngModel)]="aiMotionComputeMode"
-                                    (ngModelChange)="onAiMotionComputeModeChange()"
-                                    [disabled]="isDesigningAiMotion"
-                                    title="Chọn nơi xử lý CUDA 3D MoCap: Google Colab GPU T4 (Tensor Core 16GB VRAM) hoặc GPU/CPU cục bộ"
-                                >
-                                    <option value="auto">GPU: Tự động (Ưu tiên Colab)</option>
-                                    <option value="colab">GPU: Colab T4 (CUDA mạnh)</option>
-                                    <option value="local">GPU: Máy cục bộ</option>
-                                </select>
+                                @if (canUseColabGpu) {
+                                    <select
+                                        class="glb-ai-detail-select glb-ai-compute-select"
+                                        [(ngModel)]="aiMotionComputeMode"
+                                        (ngModelChange)="onAiMotionComputeModeChange()"
+                                        [disabled]="isDesigningAiMotion"
+                                        title="Chọn nơi xử lý CUDA 3D MoCap: Google Colab GPU T4 (Tensor Core 16GB VRAM) hoặc GPU/CPU cục bộ"
+                                    >
+                                        <option value="auto">GPU: Tự động (Ưu tiên Colab)</option>
+                                        <option value="colab">GPU: Colab T4 (CUDA mạnh)</option>
+                                        <option value="local">GPU: Máy cục bộ</option>
+                                    </select>
 
-                                @if (aiMotionComputeMode !== 'local') {
-                                    @if (isColabGpuConnected) {
-                                        <button
-                                            type="button"
-                                            class="glb-ai-colab-pill glb-ai-colab-pill--online"
-                                            (click)="refreshColabGpuStatus()"
-                                            [disabled]="isDesigningAiMotion"
-                                            title="Colab GPU đang kết nối và sẵn sàng xử lý 3D MoCap (bấm để kiểm tra lại)"
-                                        >
-                                            <span class="glb-ai-colab-dot"></span>
-                                            <span>Colab: {{ colabGpuName || 'Tesla T4' }}</span>
-                                        </button>
-                                    } @else {
-                                        <button
-                                            type="button"
-                                            class="glb-ai-colab-pill"
-                                            (click)="startColabGpuForMocap()"
-                                            [disabled]="isDesigningAiMotion || isColabGpuStarting"
-                                            title="Khởi chạy nhanh máy ảo Google Colab GPU T4 (CUDA Tensor Core) để phân tích 3D MoCap siêu nhanh"
-                                        >
-                                            <mat-icon class="icon-size-3.5" [class.animate-spin]="isColabGpuStarting">bolt</mat-icon>
-                                            <span>{{ isColabGpuStarting ? 'Đang bật T4...' : 'Bật Colab T4' }}</span>
-                                        </button>
+                                    @if (aiMotionComputeMode !== 'local') {
+                                        @if (isColabGpuConnected) {
+                                            <button
+                                                type="button"
+                                                class="glb-ai-colab-pill glb-ai-colab-pill--online"
+                                                (click)="refreshColabGpuStatus()"
+                                                [disabled]="isDesigningAiMotion"
+                                                title="Colab GPU đang kết nối và sẵn sàng xử lý 3D MoCap (bấm để kiểm tra lại)"
+                                            >
+                                                <span class="glb-ai-colab-dot"></span>
+                                                <span>Colab: {{ colabGpuName || 'Tesla T4' }}</span>
+                                            </button>
+                                        } @else {
+                                            <button
+                                                type="button"
+                                                class="glb-ai-colab-pill"
+                                                (click)="startColabGpuForMocap()"
+                                                [disabled]="isDesigningAiMotion || isColabGpuStarting"
+                                                title="Khởi chạy nhanh máy ảo Google Colab GPU T4 (CUDA Tensor Core) để phân tích 3D MoCap siêu nhanh"
+                                            >
+                                                <mat-icon class="icon-size-3.5" [class.animate-spin]="isColabGpuStarting">bolt</mat-icon>
+                                                <span>{{ isColabGpuStarting ? 'Đang bật T4...' : 'Bật Colab T4' }}</span>
+                                            </button>
+                                        }
                                     }
                                 }
 

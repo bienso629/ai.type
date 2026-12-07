@@ -74,42 +74,26 @@
 
         <!-- Components -->
         <div class="flex items-center pl-0 ml-auto space-x-1 sm:space-x-1">
-            @if (isPro) {
-                <div
-                    class="flex items-center px-3 hidden sm:flex"
-                    [matTooltip]="
-                        'app.auto_turn_off_to_use_the_original_m' | transloco
-                    "
+            <div
+                class="flex items-center px-3 hidden sm:flex"
+                [matTooltip]="
+                    'app.auto_turn_off_to_use_the_original_m' | transloco
+                "
+            >
+                <mat-slide-toggle
+                    [checked]="enableUmodelverse"
+                    (change)="toggleUmodelverse()"
+                    [color]="'primary'"
                 >
-                    <mat-slide-toggle
-                        [checked]="enableUmodelverse"
-                        (change)="toggleUmodelverse()"
-                        [color]="'primary'"
-                    >
-                        <span class="font-semibold text-sm">{{
-                            "app.auto_ai_instant_noodles" | transloco
-                        }}</span>
-                    </mat-slide-toggle>
-                </div>
-            } @else {
-                <button
-                    type="button"
-                    mat-stroked-button
-                    color="primary"
-                    class="!h-8 !px-3 !min-w-0 !rounded-full mr-1 hidden sm:inline-flex items-center"
-                    (click)="goToUpgradePro()"
-                    matTooltip="Tài khoản đang ở gói Miễn phí. Thanh toán để mở khóa toàn bộ tính năng Pro."
-                >
-                    <mat-icon class="icon-size-4 mr-1" [svgIcon]="'feather:zap'"></mat-icon>
-                    <span class="text-xs font-semibold">Nâng cấp Pro</span>
-                </button>
-            }
+                    <span class="font-semibold text-sm">{{
+                        "app.auto_ai_instant_noodles" | transloco
+                    }}</span>
+                </mat-slide-toggle>
+            </div>
 
             <!-- <languages></languages> -->
             <notifications></notifications>
-            @if (isPro) {
-                <chatgpt2s></chatgpt2s>
-            }
+            <chatgpt2s></chatgpt2s>
             <shortcuts></shortcuts>
             <!-- <fuse-fullscreen class="hidden md:block"></fuse-fullscreen> -->
             <!-- <messages></messages> -->

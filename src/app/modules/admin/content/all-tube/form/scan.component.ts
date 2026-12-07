@@ -62,6 +62,11 @@ export class ScanVideoLinkFormComponent implements OnInit, AfterViewInit, OnDest
     channel = '';
     channels = [];
     items = [];
+    filteredItems: any[] = [];
+    videoSearchKeyword: string = '';
+    datatableMessages = {
+        emptyMessage: 'Chưa có dữ liệu video.',
+    };
     videos = [];
     links: any[] = [];
 
@@ -285,6 +290,70 @@ export class ScanVideoLinkFormComponent implements OnInit, AfterViewInit, OnDest
         return row.height;
     }
 
+    private _normalizeSearchText(value: any): string {
+        return String(value || '')
+            .toLowerCase()
+            .normalize('NFD')
+            .replace(/[\u0300-\u036f]/g, '')
+            .replace(/đ/g, 'd')
+            .replace(/\s+/g, ' ')
+            .trim();
+    }
+
+    applyVideoFilter(resetOffset: boolean = false): void {
+        const rawQuery = String(this.videoSearchKeyword || '').trim();
+        const normalizedQuery = this._normalizeSearchText(rawQuery);
+
+        if (!normalizedQuery) {
+            this.filteredItems = [...this.items];
+        } else {
+            const tokens = normalizedQuery.split(' ').filter(Boolean);
+            this.filteredItems = this.items.filter((row: any) => {
+                const haystack = this._normalizeSearchText(
+                    [
+                        row?.snippet?.title || '',
+                        row?.snippet?.description || '',
+                        row?.id?.videoId || '',
+                        row?.id?.playlistId || '',
+                        row?.id?.kind || '',
+                    ].join(' '),
+                );
+                return tokens.every((t) => haystack.includes(t));
+            });
+        }
+
+        if (this.selected.length > 0) {
+            const visibleSet = new Set(this.filteredItems);
+            this.selected = this.selected.filter((item) => visibleSet.has(item));
+        }
+
+        const nextEmptyMsg = rawQuery
+            ? 'Không tìm thấy video phù hợp với từ khóa.'
+            : 'Chưa có dữ liệu video.';
+        if (this.datatableMessages.emptyMessage !== nextEmptyMsg) {
+            this.datatableMessages = { emptyMessage: nextEmptyMsg };
+        }
+
+        if (resetOffset && this.mydatatable) {
+            try {
+                this.mydatatable.offset = 0;
+            } catch (_e) {}
+        }
+    }
+
+    onVideoSearchChange(value: string): void {
+        this.videoSearchKeyword = value ?? '';
+        this.applyVideoFilter(true);
+        this.cd.detectChanges();
+    }
+
+    clearVideoSearch(): void {
+        if (!this.videoSearchKeyword) return;
+        this.videoSearchKeyword = '';
+        this.applyVideoFilter(true);
+        this.cd.detectChanges();
+    }
+
     /**
      * Nạp danh sách kênh YouTube đã lưu trong SQLite để tự động đề xuất và mở nhanh
      */
@@ -355,9 +424,11 @@ export class ScanVideoLinkFormComponent implements OnInit, AfterViewInit, OnDest
 
             this.isLoadingFromDb = false;
             if (res && res.success) {
+                this.videoSearchKeyword = '';
                 this.items = Array.isArray(res.items) ? res.items : [];
                 this._hydrateWrittenMapFromItems(this.items);
                 this.selected = [];
+                this.applyVideoFilter(true);
                 this.activeChannel = res.channel || ch;
                 this.dataSource = 'db';
                 this.cd.detectChanges();
@@ -439,8 +510,10 @@ export class ScanVideoLinkFormComponent implements OnInit, AfterViewInit, OnDest
                 );
                 if (this.activeChannel?.channelKey === ch.channelKey) {
                     this.activeChannel = null;
+                    this.videoSearchKeyword = '';
                     this.items = [];
                     this.selected = [];
+                    this.applyVideoFilter(true);
                     this.dataSource = null;
                     if (this.channel && this.normalizeChannelUrl(this.channel).toLowerCase() === this.normalizeChannelUrl(ch.channelUrl).toLowerCase()) {
                         this.channel = '';
@@ -552,8 +625,10 @@ export class ScanVideoLinkFormComponent implements OnInit, AfterViewInit, OnDest
                                 channelTitle: info.channelTitle || '',
                                 thumbnailUrl: info.thumbnailUrl || '',
                             };
+                            this.videoSearchKeyword = '';
                             this.items = []; // clear dữ liệu cũ để quét mới
                             this.selected = [];
+                            this.applyVideoFilter(true);
                             this.crawling(targetPlaylistId, null, runId);
                         } else {
                             this.isScanning = false;
@@ -586,6 +661,7 @@ export class ScanVideoLinkFormComponent implements OnInit, AfterViewInit, OnDest
                         const isFirstBatch = this.items.length === 0;
                         this.items = this.items.concat(links.items);
                         this._hydrateWrittenMapFromItems(this.items);
+                        this.applyVideoFilter(false);
 
                         if (this._pendingChannelMeta && links.items[0]?.snippet) {
                             if (!this._pendingChannelMeta.channelTitle && links.items[0].snippet.channelTitle) {
@@ -849,6 +925,7 @@ export class ScanVideoLinkFormComponent implements OnInit, AfterViewInit, OnDest
                         }
                     }
                     this.items = [...this.items];
+                    this.applyVideoFilter(false);
                     this.cd.detectChanges();
 
                     const electronApi = (window as any).electron;
@@ -981,6 +1058,7 @@ export class ScanVideoLinkFormComponent implements OnInit, AfterViewInit, OnDest
                         this._saveWrittenPostToStorage(videoId, savedUuid);
                     }
                     this.items = [...this.items];
+                    this.applyVideoFilter(false);
                     this.cd.detectChanges();
                 }
             });
@@ -1025,7 +1103,9 @@ export class ScanVideoLinkFormComponent implements OnInit, AfterViewInit, OnDest
                 if (!this._hasAutoLoadedInitialChannel || (prevName && user?.name && prevName !== user.name)) {
                     if (prevName && user?.name && prevName !== user.name) {
                         this._hasAutoLoadedInitialChannel = false;
+                        this.videoSearchKeyword = '';
                         this.items = [];
+                        this.applyVideoFilter(true);
                         this.activeChannel = null;
                     }
                     this.loadSavedChannels(true);

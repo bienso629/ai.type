@@ -118,13 +118,8 @@ export class AppComponent implements OnInit, OnDestroy, AfterViewInit {
         }
     };
 
-    // Toggle webview: ẩn/hiện nhanh (Tính năng Pro)
+    // Toggle webview: ẩn/hiện nhanh (mở cho cả tài khoản Miễn phí và Pro)
     toggleWebview() {
-        if (this._authService.authenticated && !this._licenseStateService.isPro()) {
-            this.isWebviewVisible = false;
-            this._promptUpgradeForProFeature('Web Tools & Trợ lý web');
-            return;
-        }
         this.isWebviewVisible = !this.isWebviewVisible;
         if (this.isWebviewVisible) {
             this.isWebviewMinimized = false;
@@ -132,11 +127,16 @@ export class AppComponent implements OnInit, OnDestroy, AfterViewInit {
     }
 
     private applyMinimizedWebviewStyles(popupEl: HTMLElement) {
-        const minWidth = this.isShopeeAffiliateTool
-            ? 460
+        const targetWidth = this.isShopeeAffiliateTool
+            ? 600
             : this.isGoogleTool
-              ? 420
-              : 380;
+              ? 480
+              : 440;
+        const maxSafeWidth =
+            typeof window !== 'undefined' && window.innerWidth > 0
+                ? Math.max(320, window.innerWidth - 40)
+                : targetWidth;
+        const minWidth = Math.min(targetWidth, maxSafeWidth);
         popupEl.style.transform = 'none';
         popupEl.style.height = '40px';
         popupEl.style.minHeight = '40px';
@@ -544,12 +544,6 @@ export class AppComponent implements OnInit, OnDestroy, AfterViewInit {
             return true;
         }
 
-        // Chế độ Miễn phí / hết hạn Pro: đóng mọi popup Web Tools (Pro) nếu đang mở
-        if (this.isWebviewVisible) {
-            this.isWebviewVisible = false;
-            this.cdr.detectChanges();
-        }
-
         const currentUrl = targetUrl || this.router.url || '';
         // Chỉ chặn khi người dùng đang đứng trên một route thuộc gói Pro; các tính năng Miễn phí vẫn hoạt động bình thường
         if (!this._licenseStateService.isProRoute(currentUrl)) {
@@ -910,12 +904,6 @@ export class AppComponent implements OnInit, OnDestroy, AfterViewInit {
                 this.cdr.detectChanges();
                 return;
             }
-            if (this._authService.authenticated && !this._licenseStateService.isPro()) {
-                this.isWebviewVisible = false;
-                this.cdr.detectChanges();
-                this._promptUpgradeForProFeature('Web Tools & Trợ lý web');
-                return;
-            }
             if (e && e.detail && e.detail.forceOpen) {
                 this.isWebviewVisible = true;
                 if (e.detail.title) {
@@ -940,12 +928,6 @@ export class AppComponent implements OnInit, OnDestroy, AfterViewInit {
 
         // Gửi sang Google Flow
         this._onSendToGoogleFlow = (e: any) => {
-            if (this._authService.authenticated && !this._licenseStateService.isPro()) {
-                this.isWebviewVisible = false;
-                this.cdr.detectChanges();
-                this._promptUpgradeForProFeature('Web Tools & Trợ lý web');
-                return;
-            }
             const prompt = e.detail?.prompt;
             if (prompt) {
                 this.isWebviewVisible = true;
@@ -1012,10 +994,13 @@ export class AppComponent implements OnInit, OnDestroy, AfterViewInit {
 
         // Lắng nghe sự kiện mở & tự động chạy Colab GPU Bridge
         this._onOpenColabGpuBridge = (e: any) => {
-            if (this._authService.authenticated && !this._licenseStateService.isPro()) {
+            if (!this._userService.canAccessPlugins(this.user || this._userService.user)) {
                 this.isWebviewVisible = false;
                 this.cdr.detectChanges();
-                this._promptUpgradeForProFeature('Web Tools & Trợ lý web');
+                this.toastr.warning(
+                    'Chỉ tài khoản thuộc nhóm "nhóm-sử-dụng-plugins" mới được phép sử dụng Colab GPU.',
+                    'Colab GPU',
+                );
                 return;
             }
             this.isWebviewVisible = true;

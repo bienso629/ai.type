@@ -64,11 +64,7 @@ export class NavigationService
                     if (!items) return;
                     for (const item of items) {
                         if (item.id === 'admin.ai-crawl-nodes') {
-                            item.hidden = () => {
-                                if (!this._licenseStateService.isPro()) return true;
-                                if (!this._currentUser || !this._currentUser.groups) return true;
-                                return !this._currentUser.groups.includes('nhóm-thu-thập-dữ-liệu');
-                            };
+                            item.hidden = () => !this._userService.canAccessDataCollection(this._currentUser);
                         } else {
                             // Khôi phục menu chính cho cả tài khoản Miễn phí và Pro
                             item.hidden = () => false;

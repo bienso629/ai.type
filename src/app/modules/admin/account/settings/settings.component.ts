@@ -52,13 +52,6 @@ export class SettingsComponent implements OnInit, OnDestroy {
         description: 'app.maintain_operation'
     };
 
-    private readonly _upgradePanel = {
-        id: 'active',
-        icon: 'heroicons_outline:sparkles',
-        title: 'Nâng cấp Pro',
-        description: 'Thanh toán & mở khóa tính năng Pro'
-    };
-
     private readonly _basePanels: any[] = [
         {
             id: 'account',
@@ -84,9 +77,10 @@ export class SettingsComponent implements OnInit, OnDestroy {
             title: 'Font chữ',
             description: 'Font chữ ứng dụng'
         },
+        this._activePanel,
     ];
 
-    panels: any[] = [...this._basePanels, this._upgradePanel];
+    panels: any[] = [...this._basePanels];
 
     selectedPanel: string = 'account';
     private _unsubscribeAll: Subject<any> = new Subject<any>();
@@ -102,10 +96,7 @@ export class SettingsComponent implements OnInit, OnDestroy {
     private _syncRestrictedPanels(user: User | null | undefined): void {
         this.isPro = this._licenseStateService.isPro();
 
-        const nextPanels = [
-            ...this._basePanels,
-            this.isPro ? this._activePanel : this._upgradePanel,
-        ];
+        const nextPanels = [...this._basePanels];
         const allowPlugins = this._userService.canAccessPlugins(user);
         if (allowPlugins) {
             const styleIdx = nextPanels.findIndex(p => p.id === 'style');
