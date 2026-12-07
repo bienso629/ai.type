@@ -33,7 +33,7 @@ if (app.isPackaged && !checkNativeSecurity()) {
     app.exit(1);
 }
 const { registerExportImportHandlers } = require("./export-import-project");
-const { registerLocalArticlesHandlers } = require("./local-articles");
+const { registerLocalArticlesHandlers, getArticlesDatabase } = require("./local-articles");
 const { registerProjectStoreHandlers } = require("./project-store");
 const { registerProfileHandlers } = require("./local-profiles");
 const { registerDesignPresetHandlers } = require("./design-presets");
@@ -1617,18 +1617,33 @@ ipcMain.handle("share-to-facebook-webview", async (event, payload) => {
     const videoLocal = payload?.videoLocal ? String(payload.videoLocal).trim() : "";
     const videoUrl = payload?.videoUrl ? String(payload.videoUrl).trim() : "";
     const videoId = payload?.videoId ? String(payload.videoId).trim() : "";
+    const hasExplicitMediaSelection = Boolean(payload?.hasExplicitMediaSelection);
     const destDir = path.join(os.homedir(), "Documents", "ai.type", "data", "facebook");
 
     if (caption) {
         try { clipboard.writeText(caption); } catch (_) {}
     }
 
-    // 1. Chuẩn bị danh sách tệp ảnh / video thật trên ổ cứng
+    // 1. Chuẩn bị danh sách tệp ảnh / video thật trên ổ cứng theo đúng lựa chọn media của người dùng
     const uploadFiles = [];
+    const seenUploadPaths = new Set();
+    let videoCount = 0;
+    let imageCount = 0;
     let mediaKind = "text";
 
+    const pushUploadFile = (filePath) => {
+        if (!filePath || seenUploadPaths.has(filePath)) return false;
+        seenUploadPaths.add(filePath);
+        uploadFiles.push(filePath);
+        return true;
+    };
+
     try {
-        // Ưu tiên video nếu bài là bài video
+        if (!fs.existsSync(destDir)) {
+            fs.mkdirSync(destDir, { recursive: true });
+        }
+
+        // Giải quyết video nếu có truyền lên (khi người dùng chọn video hoặc chưa chọn media cụ thể nào)
         let localVideoPath = "";
         if (videoLocal) {
             const p = resolveLocalMediaFilePath(videoLocal);
@@ -1659,26 +1674,53 @@ ipcMain.handle("share-to-facebook-webview", async (event, payload) => {
             }
         }
 
-        if (localVideoPath) {
-            uploadFiles.push(localVideoPath);
-            mediaKind = "video";
-        } else if (images.length > 0) {
-            for (const rawImg of images.slice(0, 10)) {
+        if (localVideoPath && pushUploadFile(localVideoPath)) {
+            videoCount += 1;
+        }
+
+        // Nếu người dùng chủ động chọn media (có thể chỉ chọn ảnh, hoặc chọn cả video + ảnh),
+        // hoặc bài không có video -> chuẩn bị toàn bộ danh sách ảnh tương ứng
+        const shouldIncludeImages = images.length > 0 && (hasExplicitMediaSelection || videoCount === 0);
+        if (shouldIncludeImages) {
+            const maxImages = Math.max(1, 10 - uploadFiles.length);
+            for (let imgIdx = 0; imgIdx < Math.min(images.length, maxImages); imgIdx++) {
+                const rawImg = images[imgIdx];
                 if (!rawImg || typeof rawImg !== "string") continue;
-                let filePath = resolveLocalMediaFilePath(rawImg);
-                if ((!filePath || !fs.existsSync(filePath)) && /^https?:\/\//i.test(rawImg) && !/^https?:\/\/(localhost|127\.0\.0\.1)/i.test(rawImg)) {
+                let filePath = "";
+
+                const dataUriMatch = rawImg.trim().match(/^data:image\/([a-zA-Z0-9.+-]+);base64,([\s\S]+)$/i);
+                if (dataUriMatch) {
                     try {
-                        const localUrl = await downloadFacebookImage(rawImg, destDir);
-                        filePath = resolveLocalMediaFilePath(localUrl);
+                        const rawExt = dataUriMatch[1].toLowerCase();
+                        const ext = rawExt.includes("png") ? "png" : rawExt.includes("webp") ? "webp" : "jpg";
+                        const tmpImgPath = path.join(destDir, `fb_share_${Date.now()}_${imgIdx}.${ext}`);
+                        fs.writeFileSync(tmpImgPath, Buffer.from(dataUriMatch[2].replace(/\s+/g, ""), "base64"));
+                        filePath = tmpImgPath;
                     } catch (_) {}
+                } else {
+                    filePath = resolveLocalMediaFilePath(rawImg);
+                    if ((!filePath || !fs.existsSync(filePath)) && /^https?:\/\//i.test(rawImg) && !/^https?:\/\/(localhost|127\.0\.0\.1)/i.test(rawImg)) {
+                        try {
+                            const localUrl = await downloadFacebookImage(rawImg, destDir);
+                            filePath = resolveLocalMediaFilePath(localUrl);
+                        } catch (_) {}
+                    }
                 }
+
                 if (filePath && fs.existsSync(filePath) && fs.statSync(filePath).size > 500) {
-                    uploadFiles.push(filePath);
+                    if (pushUploadFile(filePath)) {
+                        imageCount += 1;
+                    }
                 }
             }
-            if (uploadFiles.length > 0) {
-                mediaKind = "images";
-            }
+        }
+
+        if (videoCount > 0 && imageCount > 0) {
+            mediaKind = "mixed";
+        } else if (videoCount > 0) {
+            mediaKind = "video";
+        } else if (imageCount > 0) {
+            mediaKind = "images";
         }
     } catch (prepErr) {
         console.warn("[FB-Share] Lỗi chuẩn bị tệp media:", prepErr?.message || prepErr);
@@ -1718,7 +1760,24 @@ ipcMain.handle("share-to-facebook-webview", async (event, payload) => {
     // Nếu webview đang ở trang khác (không phải trang chủ Facebook) -> chuyển về trang chủ để mở hộp đăng bài
     try {
         const curUrl = fbWc.getURL() || "";
-        if (!/^https?:\/\/(www\.|m\.)?facebook\.com\/?(\?.*)?$/i.test(curUrl)) {
+        const isOnHome = /^https?:\/\/(www\.|m\.)?facebook\.com\/?(\?.*)?$/i.test(curUrl);
+        let shouldReloadHome = !isOnHome;
+        // Nếu đang mở sẵn hộp thoại Tạo thước phim (Reels) hoặc bài cũ đã gắn media trước đó, tải lại trang chủ để mở khung Tạo bài viết sạch cho media mới chọn
+        if (isOnHome && uploadFiles.length > 0) {
+            const hasStaleComposer = await fbWc.executeJavaScript(`
+                (() => {
+                    const dlgs = Array.from(document.querySelectorAll('div[role="dialog"]'));
+                    return dlgs.some((d) => {
+                        const txt = (d.innerText || d.textContent || "").slice(0, 320);
+                        return /(tạo thước phim|create reel|file phương tiện đã tải lên|uploaded media)/i.test(txt);
+                    });
+                })();
+            `, true).catch(() => false);
+            if (hasStaleComposer) {
+                shouldReloadHome = true;
+            }
+        }
+        if (shouldReloadHome) {
             await fbWc.loadURL("https://www.facebook.com/");
         }
     } catch (_) {}
@@ -2327,6 +2386,8 @@ ipcMain.handle("share-to-facebook-webview", async (event, payload) => {
             dialogOpened: dialogReady || Boolean(openComposerResult?.opened),
             uploadedCount,
             totalMedia: uploadFiles.length,
+            videoCount,
+            imageCount,
             mediaKind,
             pastedCaption,
         };
@@ -2335,6 +2396,8 @@ ipcMain.handle("share-to-facebook-webview", async (event, payload) => {
         return {
             success: false,
             uploadedCount,
+            videoCount,
+            imageCount,
             mediaKind,
             pastedCaption,
             error: shareErr?.message || String(shareErr),
@@ -2355,6 +2418,7 @@ ipcMain.handle("share-to-facebook-webview", async (event, payload) => {
 });
 
 let activeFacebookCrawlId = null;
+let activeNetflixCrawlId = null;
 
 function findFacebookWebContents(targetUrl, uniqueID, useWebview) {
     const allWc = electronWebContents.getAllWebContents().filter((wc) => {
@@ -3116,6 +3180,9 @@ async function facebookCrawl(args) {
                         }
                     }
                     delete post.videoDirectUrl;
+                    const crawledSourceUrl = String(requestedUrl || (fbWc && !fbWc.isDestroyed() ? fbWc.getURL() : "") || "").trim();
+                    post.sourceUrl = crawledSourceUrl;
+                    post.source_url = crawledSourceUrl;
 
                     allPosts.push(post);
                     sendToRenderer("tools-log", `[FB-Crawl] Đã lấy (${allPosts.length}/${maxPosts}): ${post.author.name} (${post.images.length} ảnh${videoLog})`);
@@ -3183,6 +3250,1167 @@ async function facebookCrawl(args) {
     } finally {
         if (activeFacebookCrawlId === crawlId) {
             activeFacebookCrawlId = null;
+        }
+    }
+}
+
+function findNetflixWebContents(targetUrl, uniqueID, useWebview) {
+    const allWc = electronWebContents.getAllWebContents().filter((wc) => {
+        if (!wc || wc.isDestroyed()) return false;
+        if (mainWindow && !mainWindow.isDestroyed() && wc.id === mainWindow.webContents.id) return false;
+        const u = (wc.getURL() || "").toLowerCase();
+        if (!u || u.startsWith("devtools://")) return false;
+        return u.includes("netflix.com");
+    });
+
+    if (allWc.length === 0) return null;
+
+    if (uniqueID) {
+        const byUnique = allWc.find((wc) => (wc.getURL() || "").includes(`uniqueID=${uniqueID}`));
+        if (byUnique) return byUnique;
+    }
+
+    const webviews = allWc.filter((wc) => typeof wc.getType === "function" && wc.getType() === "webview");
+    const pool = useWebview && webviews.length > 0 ? webviews : allWc;
+
+    if (targetUrl) {
+        try {
+            const wantPath = new URL(targetUrl).pathname.replace(/\/+$/, "").toLowerCase();
+            if (wantPath) {
+                const exactPath = pool.find((wc) => {
+                    try {
+                        return new URL(wc.getURL()).pathname.replace(/\/+$/, "").toLowerCase() === wantPath;
+                    } catch (_) {
+                        return false;
+                    }
+                });
+                if (exactPath) return exactPath;
+            }
+        } catch (_) {}
+    }
+
+    return pool[pool.length - 1] || null;
+}
+
+async function downloadNetflixImage(url, destDir, redirectDepth = 0) {
+    if (!url || !/^https?:\/\//i.test(url)) return url;
+    if (redirectDepth > 3) return url;
+    if (!fs.existsSync(destDir)) {
+        fs.mkdirSync(destDir, { recursive: true });
+    }
+
+    return new Promise((resolve) => {
+        try {
+            const client = url.startsWith("https") ? https : http;
+            const req = client.get(
+                url,
+                {
+                    headers: {
+                        "User-Agent":
+                            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+                        Referer: "https://www.netflix.com/",
+                        Accept: "image/avif,image/webp,image/apng,image/*,*/*;q=0.8",
+                    },
+                    timeout: 12000,
+                },
+                (res) => {
+                    if (
+                        res.statusCode >= 300 &&
+                        res.statusCode < 400 &&
+                        res.headers.location
+                    ) {
+                        res.resume();
+                        const nextUrl = new URL(res.headers.location, url).href;
+                        return resolve(downloadNetflixImage(nextUrl, destDir, redirectDepth + 1));
+                    }
+                    if (res.statusCode !== 200) {
+                        res.resume();
+                        return resolve(url);
+                    }
+                    const ct = String(res.headers["content-type"] || "").toLowerCase();
+                    let ext = ".jpg";
+                    if (ct.includes("webp") || /\.webp(\?|$)/i.test(url)) ext = ".webp";
+                    else if (ct.includes("png") || /\.png(\?|$)/i.test(url)) ext = ".png";
+
+                    const filename =
+                        "nf_" + Date.now() + "_" + Math.random().toString(36).slice(2, 7) + ext;
+                    const destPath = path.join(destDir, filename);
+                    const file = fs.createWriteStream(destPath);
+                    res.pipe(file);
+                    file.on("finish", () => {
+                        file.close(() =>
+                            resolve(`http://localhost:${fallbackPort}/data/netflix/${filename}`)
+                        );
+                    });
+                    file.on("error", () => {
+                        fs.unlink(destPath, () => {});
+                        resolve(url);
+                    });
+                }
+            );
+            req.on("timeout", () => {
+                req.destroy();
+                resolve(url);
+            });
+            req.on("error", () => resolve(url));
+        } catch (_) {
+            resolve(url);
+        }
+    });
+}
+
+function fetchNetflixHtmlWithoutCookies(url, redirectDepth = 0) {
+    if (!url || redirectDepth > 4) return Promise.resolve(null);
+    return new Promise((resolve) => {
+        try {
+            const client = url.startsWith("https") ? https : http;
+            const req = client.get(
+                url,
+                {
+                    headers: {
+                        "User-Agent":
+                            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+                        "Accept-Language": "vi-VN,vi;q=0.9,en;q=0.8",
+                        Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+                    },
+                    timeout: 10000,
+                },
+                (res) => {
+                    if (
+                        res.statusCode >= 300 &&
+                        res.statusCode < 400 &&
+                        res.headers.location
+                    ) {
+                        res.resume();
+                        const nextUrl = new URL(res.headers.location, url).href;
+                        return resolve(fetchNetflixHtmlWithoutCookies(nextUrl, redirectDepth + 1));
+                    }
+                    if (res.statusCode !== 200) {
+                        res.resume();
+                        return resolve(null);
+                    }
+                    let body = "";
+                    res.setEncoding("utf8");
+                    res.on("data", (chunk) => {
+                        if (body.length < 1500000) body += chunk;
+                    });
+                    res.on("end", () => resolve(body));
+                    res.on("error", () => resolve(null));
+                }
+            );
+            req.on("timeout", () => {
+                req.destroy();
+                resolve(null);
+            });
+            req.on("error", () => resolve(null));
+        } catch (_) {
+            resolve(null);
+        }
+    });
+}
+
+async function fetchNetflixPublicTitleMeta(videoId) {
+    const cleanId = String(videoId || "").replace(/[^0-9]/g, "");
+    if (!cleanId) return null;
+    try {
+        const html = await fetchNetflixHtmlWithoutCookies(`https://www.netflix.com/vn/title/${cleanId}`);
+        if (!html) return null;
+
+        const $ = cheerio.load(html);
+        const out = {
+            title: "",
+            synopsis: "",
+            genres: [],
+            actors: [],
+            creators: [],
+            releaseYear: "",
+            maturityRating: "",
+            duration: "",
+            mediaType: "",
+            image: "",
+            trailerUrl: "",
+            trailerThumb: "",
+        };
+
+        $('script[type="application/ld+json"]').each((_, sc) => {
+            try {
+                const raw = $(sc).text() || "";
+                const data = JSON.parse(raw);
+                const obj = Array.isArray(data) ? data[0] : data;
+                if (!obj || typeof obj !== "object") return;
+
+                if (obj.name && !out.title) out.title = String(obj.name).trim();
+                if (obj.description && !out.synopsis) out.synopsis = String(obj.description).trim();
+                if (obj.contentRating && !out.maturityRating) out.maturityRating = String(obj.contentRating).trim();
+                if (obj.dateCreated && !out.releaseYear) {
+                    const ym = String(obj.dateCreated).match(/(19|20)\d{2}/);
+                    if (ym) out.releaseYear = ym[0];
+                }
+                if (obj["@type"] && !out.mediaType) {
+                    const tp = String(obj["@type"]).toLowerCase();
+                    if (tp.includes("tv") || tp.includes("series")) out.mediaType = "Phim bộ";
+                    else if (tp.includes("movie")) out.mediaType = "Phim lẻ";
+                }
+                if (obj.genre) {
+                    const gs = Array.isArray(obj.genre) ? obj.genre : [obj.genre];
+                    for (const g of gs) {
+                        if (typeof g === "string" && g.trim() && !out.genres.includes(g.trim())) {
+                            out.genres.push(g.trim());
+                        }
+                    }
+                }
+                if (Array.isArray(obj.actors)) {
+                    for (const a of obj.actors) {
+                        const n = a && (a.name || a);
+                        if (typeof n === "string" && n.trim() && !out.actors.includes(n.trim())) {
+                            out.actors.push(n.trim());
+                        }
+                    }
+                }
+                const creatorPool = [
+                    ...(Array.isArray(obj.creator) ? obj.creator : (obj.creator ? [obj.creator] : [])),
+                    ...(Array.isArray(obj.director) ? obj.director : (obj.director ? [obj.director] : [])),
+                ];
+                for (const c of creatorPool) {
+                    const n = c && (c.name || c);
+                    if (typeof n === "string" && n.trim() && !out.creators.includes(n.trim())) {
+                        out.creators.push(n.trim());
+                    }
+                }
+                if (obj.image && !out.image) {
+                    out.image = typeof obj.image === "string" ? obj.image.trim() : String(obj.image.url || "").trim();
+                }
+                if (obj.trailer && typeof obj.trailer === "object") {
+                    const tr = Array.isArray(obj.trailer) ? obj.trailer[0] : obj.trailer;
+                    if (tr && typeof tr.contentUrl === "string" && /^https?:\/\//i.test(tr.contentUrl)) {
+                        out.trailerUrl = tr.contentUrl.trim();
+                    }
+                    if (tr && typeof tr.thumbnailUrl === "string" && /^https?:\/\//i.test(tr.thumbnailUrl)) {
+                        out.trailerThumb = tr.thumbnailUrl.trim();
+                    }
+                }
+            } catch (_) {}
+        });
+
+        // Bổ sung từ DOM public /vn/title/<id>
+        const domSyn = $('[data-uia="title-info-synopsis-talent"], [data-uia="title-info-synopsis"]').first().text().replace(/\s+/g, " ").trim();
+        if (domSyn && !out.synopsis) out.synopsis = domSyn;
+
+        const domCreators = $('[data-uia="info-creators"]').first().text().replace(/^[^:]+:\s*/i, "").replace(/\s+/g, " ").trim();
+        if (domCreators && out.creators.length === 0) {
+            for (const c of domCreators.split(/[,;]/).map((s) => s.trim()).filter(Boolean)) {
+                if (!out.creators.includes(c)) out.creators.push(c);
+            }
+        }
+
+        const domActors = $('[data-uia="info-starring"]').first().text().replace(/^[^:]+:\s*/i, "").replace(/\s+/g, " ").trim();
+        if (domActors && out.actors.length === 0) {
+            for (const a of domActors.split(/[,;]/).map((s) => s.trim()).filter(Boolean)) {
+                if (!out.actors.includes(a)) out.actors.push(a);
+            }
+        }
+
+        const seasonOpts = $('[data-uia="season-selector"] option').map((_, el) => $(el).text().trim()).get().filter(Boolean);
+        if (seasonOpts.length > 0 && !out.duration) {
+            out.duration = `${seasonOpts.length} mùa`;
+        }
+
+        const ogDesc = $('meta[property="og:description"], meta[name="description"]').first().attr("content");
+        if (ogDesc && !out.synopsis) out.synopsis = String(ogDesc).trim();
+
+        const ogImg = $('meta[property="og:image"]').first().attr("content");
+        if (ogImg && !out.image) out.image = String(ogImg).trim();
+
+        const ogTitle = $('meta[property="og:title"]').first().attr("content");
+        if (ogTitle && !out.title) out.title = String(ogTitle).replace(/\s*\|\s*Netflix.*$/i, "").trim();
+
+        return out;
+    } catch (_) {
+        return null;
+    }
+}
+
+async function downloadNetflixVideo(url, destDir, videoId = "", redirectDepth = 0) {
+    if (!url || !/^https?:\/\//i.test(url)) return null;
+    if (redirectDepth > 3) return null;
+    if (!fs.existsSync(destDir)) {
+        fs.mkdirSync(destDir, { recursive: true });
+    }
+    const maxBytes = 35 * 1024 * 1024; // Giới hạn an toàn 35MB cho trailer
+
+    return new Promise((resolve) => {
+        try {
+            const client = url.startsWith("https") ? https : http;
+            const req = client.get(
+                url,
+                {
+                    headers: {
+                        "User-Agent":
+                            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+                        Referer: "https://www.netflix.com/",
+                    },
+                    timeout: 25000,
+                },
+                (res) => {
+                    if (
+                        res.statusCode >= 300 &&
+                        res.statusCode < 400 &&
+                        res.headers.location
+                    ) {
+                        res.resume();
+                        const nextUrl = new URL(res.headers.location, url).href;
+                        return resolve(downloadNetflixVideo(nextUrl, destDir, videoId, redirectDepth + 1));
+                    }
+                    if (res.statusCode !== 200) {
+                        res.resume();
+                        return resolve(null);
+                    }
+                    const contentLen = Number(res.headers["content-length"] || 0);
+                    if (contentLen > maxBytes) {
+                        res.resume();
+                        return resolve(null);
+                    }
+                    const safeId = String(videoId || "").replace(/[^0-9a-z]/gi, "").slice(0, 16) || "clip";
+                    const filename = `nf_vid_${safeId}_${Date.now()}_${Math.random().toString(36).slice(2, 6)}.mp4`;
+                    const destPath = path.join(destDir, filename);
+                    const file = fs.createWriteStream(destPath);
+                    let received = 0;
+                    let aborted = false;
+
+                    res.on("data", (chunk) => {
+                        received += chunk.length;
+                        if (received > maxBytes && !aborted) {
+                            aborted = true;
+                            req.destroy();
+                            file.destroy();
+                            fs.unlink(destPath, () => {});
+                            resolve(null);
+                        }
+                    });
+                    res.pipe(file);
+                    file.on("finish", () => {
+                        if (aborted) return;
+                        file.close(() =>
+                            resolve(`http://localhost:${fallbackPort}/data/netflix/${filename}`)
+                        );
+                    });
+                    file.on("error", () => {
+                        if (aborted) return;
+                        aborted = true;
+                        fs.unlink(destPath, () => {});
+                        resolve(null);
+                    });
+                }
+            );
+            req.on("timeout", () => {
+                req.destroy();
+                resolve(null);
+            });
+            req.on("error", () => resolve(null));
+        } catch (_) {
+            resolve(null);
+        }
+    });
+}
+
+function buildNetflixPostText(item) {
+    const lines = [];
+    const badges = [];
+    if (item.rank) badges.push(`Top ${item.rank}`);
+    if (item.section) badges.push(item.section);
+    const prefix = badges.length > 0 ? `[${badges.join(" · ")}] ` : "";
+
+    const metaParts = [];
+    if (item.releaseYear) metaParts.push(String(item.releaseYear));
+    if (item.mediaType) metaParts.push(item.mediaType);
+    if (item.duration) metaParts.push(item.duration);
+    if (item.maturityRating) metaParts.push(item.maturityRating);
+    if (item.availabilityDate) metaParts.push(item.availabilityDate);
+
+    const headline = `${prefix}${item.title}${metaParts.length > 0 ? ` (${metaParts.join(" · ")})` : ""}`;
+    lines.push(headline);
+
+    if (Array.isArray(item.genres) && item.genres.length > 0) {
+        lines.push(`Thể loại: ${item.genres.slice(0, 6).join(", ")}`);
+    }
+    if (item.synopsis) {
+        lines.push(`Nội dung: ${item.synopsis}`);
+    }
+    if (Array.isArray(item.actors) && item.actors.length > 0) {
+        lines.push(`Diễn viên: ${item.actors.slice(0, 6).join(", ")}`);
+    }
+    if (Array.isArray(item.creators) && item.creators.length > 0) {
+        lines.push(`Tác giả / Đạo diễn: ${item.creators.slice(0, 4).join(", ")}`);
+    }
+    if (item.statsText) {
+        lines.push(`Thống kê: ${item.statsText}`);
+    }
+    if (item.url) {
+        lines.push(`Link: ${item.url}`);
+    }
+    return lines.join("\n");
+}
+
+async function netflixCrawl(args) {
+    const {
+        url: requestedUrl = "https://www.netflix.com/latest",
+        uniqueID,
+        facegroup = "",
+        username = "",
+        existingVideoIds = [],
+        maxPosts = 20,
+        filterQuery = "",
+        filterSpec: providedFilterSpec = null,
+    } = args || {};
+
+    const crawlId = uniqueID || createUniqueID();
+    activeNetflixCrawlId = crawlId;
+    const isCancelled = () => activeNetflixCrawlId !== crawlId;
+    const activeFilter = parseFacebookCrawlFilter(filterQuery, providedFilterSpec);
+
+    const allPosts = [];
+    const seenKeys = new Set();
+    let skippedByFilter = 0;
+    let skippedDuplicates = 0;
+
+    // Nạp danh sách videoId Netflix đã quét đủ nội dung từ trước để tránh trùng lặp & tự động lấy phim mới
+    const alreadySavedCompleteIds = new Set();
+    if (Array.isArray(existingVideoIds)) {
+        for (const vid of existingVideoIds) {
+            const clean = String(vid || "").replace(/[^0-9]/g, "");
+            if (clean) alreadySavedCompleteIds.add(clean);
+        }
+    }
+    try {
+        const db = getArticlesDatabase(username || undefined);
+        if (db) {
+            const existingRows = await new Promise((resolve) => {
+                db.all(
+                    `SELECT id, text, href_json FROM local_facebook_posts WHERE id LIKE 'netflix_%' OR source_url LIKE '%netflix.com%' OR href_json LIKE '%netflix.com/%title/%'`,
+                    [],
+                    (err, rows) => resolve(err ? [] : (rows || []))
+                );
+            });
+            for (const r of existingRows) {
+                const txt = String(r.text || "");
+                // Chỉ bỏ qua nếu bản đã lưu đã có đầy đủ tóm tắt nội dung; bản cũ thiếu nội dung sẽ được cập nhật đè sạch sẽ
+                if (!txt.includes("Nội dung:")) continue;
+                const idM = String(r.id || "").match(/^netflix_(\d{5,20})$/i);
+                if (idM) {
+                    alreadySavedCompleteIds.add(idM[1]);
+                    continue;
+                }
+                const hrefM = String(r.href_json || "").match(/netflix\.com\/(?:[a-z]{2}(?:-[a-z]{2})?\/)?(?:title|watch)\/(\d{5,20})/i);
+                if (hrefM) alreadySavedCompleteIds.add(hrefM[1]);
+            }
+        }
+    } catch (_) {}
+
+    try {
+        sendToRenderer("tools-log", `[Netflix-Crawl] Khởi động trình quét Netflix: ${requestedUrl}`);
+        if (activeFilter.active) {
+            const parts = [];
+            if (activeFilter.authorKeywords.length) parts.push(`danh mục/tác giả: [${activeFilter.authorKeywords.join(", ")}]`);
+            if (activeFilter.includeKeywords.length) parts.push(`từ khóa: [${activeFilter.includeKeywords.join(", ")}]`);
+            if (activeFilter.excludeKeywords.length) parts.push(`loại trừ: [${activeFilter.excludeKeywords.join(", ")}]`);
+            sendToRenderer("tools-log", `[Netflix-Crawl] Áp dụng bộ lọc "${activeFilter.raw}" -> ${parts.join(" | ")}`);
+        }
+
+        let nfWc = null;
+        let retries = 20;
+        while (retries > 0 && !nfWc && !isCancelled()) {
+            nfWc = findNetflixWebContents(requestedUrl, uniqueID, args.useWebview);
+            if (nfWc) break;
+            sendToRenderer("tools-log", `[Netflix-Crawl] Đang đợi tab Netflix mở trong Web Tools... (${retries}s)`);
+            await new Promise((r) => setTimeout(r, 1000));
+            retries--;
+        }
+
+        if (isCancelled()) {
+            sendToRenderer("tools-response", { action: "netflix-crawl", success: true, posts: allPosts });
+            return;
+        }
+
+        if (!nfWc || nfWc.isDestroyed()) {
+            const errMsg = "Không tìm thấy tab/webview Netflix đang mở trong Web Tools.";
+            sendToRenderer("tools-log", `[Netflix-Crawl] Lỗi: ${errMsg}`);
+            sendToRenderer("tools-response", { action: "netflix-crawl", success: false, error: errMsg, posts: [] });
+            return;
+        }
+
+        // Điều hướng tới đúng URL yêu cầu nếu đang ở trang Netflix khác (trừ khi đang bị chuyển sang /login)
+        if (requestedUrl) {
+            try {
+                const curParsed = new URL(nfWc.getURL());
+                const wantParsed = new URL(requestedUrl);
+                const curPath = curParsed.pathname.replace(/\/+$/, "").toLowerCase();
+                const wantPath = wantParsed.pathname.replace(/\/+$/, "").toLowerCase();
+                const isLoginPath = curPath.includes("/login") || curPath.includes("/signup");
+                if (!isLoginPath && curPath !== wantPath) {
+                    sendToRenderer("tools-log", `[Netflix-Crawl] Đang chuyển webview tới: ${requestedUrl}`);
+                    await nfWc.loadURL(requestedUrl);
+                }
+            } catch (_) {}
+        }
+
+        // Đợi trang tải xong
+        let loadWait = 30;
+        while (loadWait > 0 && !nfWc.isDestroyed() && nfWc.isLoading() && !isCancelled()) {
+            await new Promise((r) => setTimeout(r, 500));
+            loadWait--;
+        }
+        await new Promise((r) => setTimeout(r, 1800));
+
+        // Kiểm tra màn hình đăng nhập hoặc chọn hồ sơ (Profile Gate)
+        const checkPageGate = async () => {
+            if (nfWc.isDestroyed()) return { state: "destroyed" };
+            return nfWc.executeJavaScript(`
+                (() => {
+                    const href = (window.location.href || "").toLowerCase();
+                    const hasCards = Boolean(
+                        document.querySelector(".lolomoRow, .title-card, .slider-item, [data-uia='top10-table'], table tbody tr")
+                    );
+                    const hasJsonLd = Boolean(document.querySelector('script[type="application/ld+json"]'));
+                    const isProfileGate = Boolean(
+                        document.querySelector(".list-profiles, .profile-gate-container, [data-uia='profile-gate-label']")
+                    );
+                    const isLogin =
+                        !hasCards &&
+                        !hasJsonLd &&
+                        (
+                            href.includes("/login") ||
+                            href.includes("/signup") ||
+                            Boolean(document.querySelector('input[name="userLoginId"], .login-form, [data-uia="login-field"]'))
+                        );
+                    return { state: isProfileGate ? "profile" : (isLogin ? "login" : "ready"), href };
+                })();
+            `, true);
+        };
+
+        let gate = await checkPageGate();
+        if (gate.state === "profile") {
+            sendToRenderer(
+                "tools-log",
+                "[Netflix-Crawl] Netflix đang ở màn hình chọn hồ sơ (Profile). Vui lòng chọn 1 hồ sơ trên khung Web Tools bên phải (đợi tối đa 25s)..."
+            );
+            let waitProfile = 17;
+            while (waitProfile > 0 && !isCancelled() && !nfWc.isDestroyed()) {
+                await new Promise((r) => setTimeout(r, 1500));
+                gate = await checkPageGate();
+                if (gate.state !== "profile") break;
+                waitProfile--;
+            }
+            if (gate.state === "profile") {
+                const errMsg = "Netflix đang dừng ở màn hình chọn hồ sơ (Profile). Hãy chọn 1 hồ sơ trên khung Web Tools rồi bấm Quét lại.";
+                sendToRenderer("tools-response", { action: "netflix-crawl", success: false, error: errMsg, posts: [] });
+                return;
+            }
+            // Sau khi chọn profile, đảm bảo chuyển sang đúng requestedUrl (VD: /latest)
+            try {
+                const curPath = new URL(nfWc.getURL()).pathname.replace(/\/+$/, "").toLowerCase();
+                const wantPath = new URL(requestedUrl).pathname.replace(/\/+$/, "").toLowerCase();
+                if (curPath !== wantPath) {
+                    await nfWc.loadURL(requestedUrl);
+                    let w2 = 20;
+                    while (w2 > 0 && !nfWc.isDestroyed() && nfWc.isLoading()) {
+                        await new Promise((r) => setTimeout(r, 500));
+                        w2--;
+                    }
+                    await new Promise((r) => setTimeout(r, 1800));
+                }
+            } catch (_) {}
+            gate = await checkPageGate();
+        }
+
+        if (gate.state === "login") {
+            const errMsg =
+                "Trang Netflix yêu cầu đăng nhập. Vui lòng đăng nhập tài khoản Netflix ngay trong khung Web Tools bên phải rồi bấm Quét lại.";
+            sendToRenderer("tools-log", `[Netflix-Crawl] ${errMsg}`);
+            sendToRenderer("tools-response", { action: "netflix-crawl", success: false, error: errMsg, posts: [] });
+            return;
+        }
+
+        // Helper làm giàu thông tin từ /title/<id> ngay trong ngữ cảnh phiên đăng nhập webview (JSON-LD + og:*)
+        const enrichNetflixTitle = async (videoId) => {
+            if (!videoId || nfWc.isDestroyed()) return null;
+            try {
+                return await nfWc.executeJavaScript(`
+                    (async () => {
+                        try {
+                            const ctrl = new AbortController();
+                            const t = setTimeout(() => ctrl.abort(), 4500);
+                            const resp = await fetch("/title/${String(videoId).replace(/[^0-9]/g, "")}", {
+                                credentials: "include",
+                                signal: ctrl.signal
+                            });
+                            clearTimeout(t);
+                            if (!resp.ok) return null;
+                            const html = await resp.text();
+                            const doc = new DOMParser().parseFromString(html, "text/html");
+                            const out = { title: "", synopsis: "", genres: [], actors: [], releaseYear: "", maturityRating: "", image: "", mediaType: "" };
+
+                            const scripts = Array.from(doc.querySelectorAll('script[type="application/ld+json"]'));
+                            for (const sc of scripts) {
+                                try {
+                                    const data = JSON.parse(sc.textContent || "{}");
+                                    const obj = Array.isArray(data) ? data[0] : data;
+                                    if (!obj || typeof obj !== "object") continue;
+                                    if (obj.name && !out.title) out.title = String(obj.name).trim();
+                                    if (obj.description && !out.synopsis) out.synopsis = String(obj.description).trim();
+                                    if (obj.contentRating && !out.maturityRating) out.maturityRating = String(obj.contentRating).trim();
+                                    if (obj.dateCreated && !out.releaseYear) {
+                                        const ym = String(obj.dateCreated).match(/(19|20)\\d{2}/);
+                                        if (ym) out.releaseYear = ym[0];
+                                    }
+                                    if (obj["@type"] && !out.mediaType) {
+                                        const tp = String(obj["@type"]).toLowerCase();
+                                        if (tp.includes("tv") || tp.includes("series")) out.mediaType = "Phim bộ";
+                                        else if (tp.includes("movie")) out.mediaType = "Phim lẻ";
+                                    }
+                                    if (obj.genre) {
+                                        const gs = Array.isArray(obj.genre) ? obj.genre : [obj.genre];
+                                        for (const g of gs) {
+                                            if (g && typeof g === "string" && !out.genres.includes(g.trim())) out.genres.push(g.trim());
+                                        }
+                                    }
+                                    if (Array.isArray(obj.actors)) {
+                                        for (const a of obj.actors) {
+                                            const n = a && (a.name || a);
+                                            if (n && typeof n === "string" && !out.actors.includes(n.trim())) out.actors.push(n.trim());
+                                        }
+                                    }
+                                    if (obj.image && !out.image) {
+                                        out.image = typeof obj.image === "string" ? obj.image : (obj.image.url || "");
+                                    }
+                                } catch (_) {}
+                            }
+
+                            const ogDesc = doc.querySelector('meta[property="og:description"], meta[name="description"]')?.getAttribute("content");
+                            if (ogDesc && !out.synopsis) out.synopsis = ogDesc.trim();
+                            const ogImg = doc.querySelector('meta[property="og:image"]')?.getAttribute("content");
+                            if (ogImg && !out.image) out.image = ogImg.trim();
+                            const ogTitle = doc.querySelector('meta[property="og:title"]')?.getAttribute("content");
+                            if (ogTitle && !out.title) out.title = ogTitle.replace(/\\s*\\|\\s*Netflix.*$/i, "").trim();
+
+                            return out;
+                        } catch (_) {
+                            return null;
+                        }
+                    })();
+                `, true);
+            } catch (_) {
+                return null;
+            }
+        };
+
+        const dataPath = path.join(os.homedir(), "Documents", "ai.type", "data", "netflix");
+        const crawledSourceUrl = String(requestedUrl || nfWc.getURL() || "https://www.netflix.com/latest").trim();
+
+        let noNewLoops = 0;
+        let scrollsWithoutMatch = 0;
+        let previousPostCount = 0;
+        let previousSeenCount = 0;
+        let scrollCount = 0;
+        const maxScrolls = activeFilter.active ? 35 : 22;
+
+        while (allPosts.length < maxPosts && scrollCount < maxScrolls && !isCancelled()) {
+            if (nfWc.isDestroyed()) break;
+
+            if (scrollCount > 0) {
+                try {
+                    const advanceCarousels = noNewLoops >= 2;
+                    await nfWc.executeJavaScript(`
+                        (() => {
+                            if (${advanceCarousels ? "true" : "false"}) {
+                                const nextBtns = Array.from(document.querySelectorAll(".lolomoRow .handleNext, [data-list-context] .handleNext"));
+                                for (const btn of nextBtns.slice(0, 6)) {
+                                    try { btn.click(); } catch (_) {}
+                                }
+                            } else {
+                                window.scrollBy({ top: 900, behavior: "smooth" });
+                            }
+                        })();
+                    `, true);
+                } catch (_) {}
+                await new Promise((r) => setTimeout(r, 1500));
+            }
+            scrollCount++;
+
+            let extractedItems = [];
+            try {
+                extractedItems = await nfWc.executeJavaScript(`
+                    (() => {
+                        const results = [];
+                        const seenLocal = new Set();
+
+                        // 1. Truy cập Falcor cache của Netflix (nếu có) để lấy synopsis, năm, thể loại, ảnh nét
+                        let falcorRoot = null;
+                        try {
+                            falcorRoot =
+                                (window.netflix && window.netflix.falcorCache) ||
+                                (window.netflix &&
+                                    window.netflix.appContext &&
+                                    window.netflix.appContext.state &&
+                                    window.netflix.appContext.state.model &&
+                                    typeof window.netflix.appContext.state.model.getCache === "function" &&
+                                    window.netflix.appContext.state.model.getCache()) ||
+                                null;
+                        } catch (_) {}
+
+                        const unwrap = (node, depth = 0) => {
+                            if (!node || depth > 5) return node;
+                            if (typeof node === "object" && node.$type === "ref" && Array.isArray(node.value) && falcorRoot) {
+                                let cur = falcorRoot;
+                                for (const seg of node.value) {
+                                    if (cur && typeof cur === "object" && seg in cur) cur = cur[seg];
+                                    else return null;
+                                }
+                                return unwrap(cur, depth + 1);
+                            }
+                            if (typeof node === "object" && "$type" in node && "value" in node) {
+                                return node.value;
+                            }
+                            return node;
+                        };
+
+                        const getFalcorVideoMeta = (vid) => {
+                            const meta = {
+                                title: "",
+                                synopsis: "",
+                                releaseYear: "",
+                                maturityRating: "",
+                                duration: "",
+                                mediaType: "",
+                                availabilityDate: "",
+                                genres: [],
+                                images: [],
+                            };
+                            if (!vid || !falcorRoot || !falcorRoot.videos || !falcorRoot.videos[vid]) return meta;
+                            const v = unwrap(falcorRoot.videos[vid]);
+                            if (!v || typeof v !== "object") return meta;
+
+                            const t = unwrap(v.title);
+                            if (typeof t === "string") meta.title = t.trim();
+
+                            const ctxSyn = unwrap(v.contextualSynopsis);
+                            const rawSyn = unwrap(v.synopsis);
+                            if (ctxSyn && typeof ctxSyn.text === "string" && ctxSyn.text.trim()) {
+                                meta.synopsis = ctxSyn.text.trim();
+                            } else if (typeof rawSyn === "string" && rawSyn.trim()) {
+                                meta.synopsis = rawSyn.trim();
+                            }
+
+                            const ry = unwrap(v.releaseYear);
+                            if (ry) meta.releaseYear = String(ry);
+
+                            const sum = unwrap(v.summary);
+                            if (sum && sum.type) {
+                                meta.mediaType = sum.type === "show" ? "Phim bộ" : (sum.type === "movie" ? "Phim lẻ" : "");
+                            }
+
+                            const mat = unwrap(v.maturity);
+                            if (mat && mat.rating && mat.rating.value) {
+                                meta.maturityRating = String(mat.rating.value);
+                            }
+
+                            const numSeasons = unwrap(v.numSeasonsLabel);
+                            const runtime = unwrap(v.runtime);
+                            if (typeof numSeasons === "string" && numSeasons.trim()) {
+                                meta.duration = numSeasons.trim();
+                            } else if (typeof runtime === "number" && runtime > 0) {
+                                const mins = Math.round(runtime / 60);
+                                const hrs = Math.floor(mins / 60);
+                                const rem = mins % 60;
+                                meta.duration = hrs > 0 ? (rem > 0 ? hrs + "g " + rem + "p" : hrs + "g") : mins + " phút";
+                            }
+
+                            const avail = unwrap(v.availability);
+                            if (avail && typeof avail.availabilityDate === "string" && avail.availabilityDate.trim()) {
+                                meta.availabilityDate = avail.availabilityDate.trim();
+                            }
+
+                            const collectNames = (obj) => {
+                                if (!obj || typeof obj !== "object") return;
+                                for (const k of Object.keys(obj)) {
+                                    if (!/^\\d+$/.test(k)) continue;
+                                    const item = unwrap(obj[k]);
+                                    const name = item && (unwrap(item.name) || unwrap(item.title));
+                                    if (typeof name === "string" && name.trim() && !meta.genres.includes(name.trim())) {
+                                        meta.genres.push(name.trim());
+                                    }
+                                }
+                            };
+                            collectNames(unwrap(v.tags));
+                            collectNames(unwrap(v.genres));
+
+                            const collectArtUrls = (obj, depth = 0) => {
+                                if (!obj || typeof obj !== "object" || depth > 4) return;
+                                const u = unwrap(obj.url);
+                                if (typeof u === "string" && /^https?:\\/\\//i.test(u) && !meta.images.includes(u)) {
+                                    meta.images.push(u);
+                                }
+                                for (const k of Object.keys(obj)) {
+                                    if (k === "$type" || k === "url") continue;
+                                    collectArtUrls(unwrap(obj[k]), depth + 1);
+                                }
+                            };
+                            collectArtUrls(unwrap(v.storyArt));
+                            collectArtUrls(unwrap(v.interestingMoment));
+                            collectArtUrls(unwrap(v.boxarts));
+                            return meta;
+                        };
+
+                        const pushItem = (raw) => {
+                            const title = String(raw.title || "").trim();
+                            const vid = String(raw.videoId || "").replace(/[^0-9]/g, "");
+                            const url = raw.url || (vid ? "https://www.netflix.com/title/" + vid : window.location.href);
+                            if (!title && !vid) return;
+                            const dedupKey = vid ? "vid_" + vid : "t_" + title.toLowerCase();
+                            if (seenLocal.has(dedupKey)) return;
+                            seenLocal.add(dedupKey);
+                            results.push({
+                                videoId: vid,
+                                title: title || ("Netflix #" + vid),
+                                section: String(raw.section || "").trim(),
+                                rank: raw.rank || "",
+                                url,
+                                synopsis: String(raw.synopsis || "").trim(),
+                                releaseYear: String(raw.releaseYear || "").trim(),
+                                maturityRating: String(raw.maturityRating || "").trim(),
+                                duration: String(raw.duration || "").trim(),
+                                mediaType: String(raw.mediaType || "").trim(),
+                                availabilityDate: String(raw.availabilityDate || "").trim(),
+                                genres: Array.isArray(raw.genres) ? raw.genres : [],
+                                actors: Array.isArray(raw.actors) ? raw.actors : [],
+                                statsText: String(raw.statsText || "").trim(),
+                                images: Array.isArray(raw.images) ? [...new Set(raw.images.filter((u) => typeof u === "string" && /^https?:\\/\\//i.test(u)))] : [],
+                            });
+                        };
+
+                        // 2. Quét các hàng phim trên /latest, /browse, /search (.lolomoRow)
+                        const rows = Array.from(document.querySelectorAll(".lolomoRow, [data-list-context]"));
+                        for (const row of rows) {
+                            const headerEl = row.querySelector(".row-header-title, .rowHeader, h2, h3");
+                            const sectionTitle = headerEl ? (headerEl.textContent || "").replace(/\\s+/g, " ").trim() : "";
+                            const listCtx = (row.getAttribute("data-list-context") || "").toLowerCase();
+                            const isTop10Row =
+                                listCtx.includes("mostwatched") ||
+                                listCtx.includes("topten") ||
+                                /top\\s*10/i.test(sectionTitle);
+
+                            const cards = Array.from(row.querySelectorAll(".slider-item, .title-card-container, .title-card"));
+                            let cardIdx = 0;
+                            for (const card of cards) {
+                                cardIdx++;
+                                let videoId = "";
+                                const trackEl = card.querySelector("[data-ui-tracking-context]") || card.closest("[data-ui-tracking-context]");
+                                if (trackEl) {
+                                    try {
+                                        const rawCtx = trackEl.getAttribute("data-ui-tracking-context") || "";
+                                        const parsedCtx = JSON.parse(decodeURIComponent(rawCtx));
+                                        if (parsedCtx && parsedCtx.video_id) videoId = String(parsedCtx.video_id);
+                                    } catch (_) {
+                                        const m = (trackEl.getAttribute("data-ui-tracking-context") || "").match(/video_id(?:%22|")?\\s*(?:%3A|:)\\s*(\\d+)/i);
+                                        if (m) videoId = m[1];
+                                    }
+                                }
+
+                                const linkEl = card.querySelector('a[href*="/watch/"], a[href*="/title/"], a[aria-label]');
+                                if (!videoId && linkEl) {
+                                    const href = linkEl.getAttribute("href") || "";
+                                    const m = href.match(/\\/(?:watch|title)\\/(\\d+)/i);
+                                    if (m) videoId = m[1];
+                                }
+
+                                const imgEl = card.querySelector("img.boxart-image, img[src*='nflx'], img");
+                                const fallbackTextEl = card.querySelector(".fallback-text, .title-card-title");
+                                let domTitle =
+                                    (linkEl && linkEl.getAttribute("aria-label")) ||
+                                    (fallbackTextEl && fallbackTextEl.textContent) ||
+                                    (imgEl && imgEl.getAttribute("alt")) ||
+                                    "";
+                                domTitle = String(domTitle || "").replace(/\\s+/g, " ").trim();
+
+                                const imgs = [];
+                                if (imgEl) {
+                                    const src = imgEl.currentSrc || imgEl.getAttribute("src") || "";
+                                    if (/^https?:\\/\\//i.test(src)) imgs.push(src);
+                                }
+                                const bgEl = card.querySelector("[style*='background-image']");
+                                if (bgEl) {
+                                    const bm = (bgEl.getAttribute("style") || "").match(/url\\(["']?(https?:[^"')]+)["']?\\)/i);
+                                    if (bm && bm[1]) imgs.push(bm[1]);
+                                }
+
+                                const fMeta = getFalcorVideoMeta(videoId);
+                                const mergedTitle = fMeta.title || domTitle;
+                                if (!mergedTitle && !videoId) continue;
+
+                                let rank = "";
+                                if (isTop10Row) {
+                                    const rankMatch = (card.className || "").match(/slider-item-(\\d+)/);
+                                    if (rankMatch) rank = String(Number(rankMatch[1]) + 1);
+                                    else if (cardIdx <= 10) rank = String(cardIdx);
+                                }
+
+                                pushItem({
+                                    videoId,
+                                    title: mergedTitle,
+                                    section: sectionTitle,
+                                    rank,
+                                    url: videoId ? "https://www.netflix.com/title/" + videoId : (linkEl ? new URL(linkEl.getAttribute("href") || "", window.location.origin).href : window.location.href),
+                                    synopsis: fMeta.synopsis,
+                                    releaseYear: fMeta.releaseYear,
+                                    maturityRating: fMeta.maturityRating,
+                                    duration: fMeta.duration,
+                                    mediaType: fMeta.mediaType,
+                                    availabilityDate: fMeta.availabilityDate,
+                                    genres: fMeta.genres,
+                                    images: [...imgs, ...fMeta.images].slice(0, 3),
+                                });
+                            }
+                        }
+
+                        // 3. Trang công khai Tudum Top 10 (netflix.com/tudum/top10)
+                        if (results.length === 0 && /\\/tudum\\/top10/i.test(window.location.pathname)) {
+                            const trList = Array.from(document.querySelectorAll("table tbody tr"));
+                            trList.forEach((tr, idx) => {
+                                const cells = Array.from(tr.querySelectorAll("td"));
+                                const linkEl = tr.querySelector('a[href*="/title/"], a[href*="netflix.com"]');
+                                const imgEl = tr.querySelector("img");
+                                const btnOrTitle = tr.querySelector("button, a, [data-uia*='title']") || cells[1] || cells[0];
+                                const title = btnOrTitle ? (btnOrTitle.textContent || "").replace(/\\s+/g, " ").trim() : "";
+                                if (!title) return;
+                                let vid = "";
+                                if (linkEl) {
+                                    const m = (linkEl.getAttribute("href") || "").match(/\\/title\\/(\\d+)/i);
+                                    if (m) vid = m[1];
+                                }
+                                const stats = cells.slice(2).map((c) => (c.textContent || "").replace(/\\s+/g, " ").trim()).filter(Boolean).join(" · ");
+                                pushItem({
+                                    videoId: vid,
+                                    title,
+                                    section: "Netflix Top 10",
+                                    rank: String(idx + 1),
+                                    url: linkEl ? new URL(linkEl.getAttribute("href"), window.location.origin).href : window.location.href,
+                                    statsText: stats,
+                                    images: imgEl && imgEl.src ? [imgEl.src] : [],
+                                });
+                            });
+                        }
+
+                        // 4. Trang chi tiết 1 phim (netflix.com/*/title/<id>) có JSON-LD
+                        if (results.length === 0) {
+                            const scripts = Array.from(document.querySelectorAll('script[type="application/ld+json"]'));
+                            for (const sc of scripts) {
+                                try {
+                                    const data = JSON.parse(sc.textContent || "{}");
+                                    const obj = Array.isArray(data) ? data[0] : data;
+                                    if (!obj || !obj.name) continue;
+                                    const m = (window.location.pathname || "").match(/\\/title\\/(\\d+)/i);
+                                    const img = typeof obj.image === "string" ? obj.image : (obj.image && obj.image.url ? obj.image.url : "");
+                                    pushItem({
+                                        videoId: m ? m[1] : "",
+                                        title: obj.name,
+                                        section: "Netflix",
+                                        url: window.location.href,
+                                        synopsis: obj.description || "",
+                                        maturityRating: obj.contentRating || "",
+                                        releaseYear: (String(obj.dateCreated || "").match(/(19|20)\\d{2}/) || [""])[0],
+                                        genres: Array.isArray(obj.genre) ? obj.genre : (obj.genre ? [obj.genre] : []),
+                                        actors: Array.isArray(obj.actors) ? obj.actors.map((a) => a && a.name).filter(Boolean) : [],
+                                        images: img ? [img] : [],
+                                    });
+                                } catch (_) {}
+                            }
+                        }
+
+                        return results;
+                    })();
+                `, true);
+            } catch (ex) {
+                sendToRenderer("tools-log", `[Netflix-Crawl] Lỗi đọc DOM: ${ex.message}`);
+            }
+
+            for (const item of extractedItems) {
+                if (isCancelled()) break;
+                const key = item.videoId ? `nf_${item.videoId}` : `nf_title_${foldVietnameseText(item.title)}`;
+                if (!key || seenKeys.has(key)) continue;
+                seenKeys.add(key);
+
+                if (item.videoId && alreadySavedCompleteIds.has(item.videoId)) {
+                    skippedDuplicates++;
+                    continue;
+                }
+
+                // Lấy đầy đủ nội dung tiếng Việt, thể loại, diễn viên, tác giả, ảnh HD & trailer từ trang công khai /vn/title/<id> (không gửi cookie để tránh redirect về SPA /browse)
+                if (item.videoId) {
+                    let enriched = await fetchNetflixPublicTitleMeta(item.videoId);
+                    if (!enriched || !enriched.synopsis) {
+                        const fallbackEnriched = await enrichNetflixTitle(item.videoId);
+                        if (fallbackEnriched) {
+                            enriched = { ...(fallbackEnriched || {}), ...(enriched || {}) };
+                            if (!enriched.synopsis && fallbackEnriched.synopsis) enriched.synopsis = fallbackEnriched.synopsis;
+                        }
+                    }
+                    if (enriched) {
+                        if (enriched.title && (!item.title || item.title.startsWith("Netflix #"))) {
+                            item.title = enriched.title;
+                        }
+                        if (enriched.synopsis && !item.synopsis) item.synopsis = enriched.synopsis;
+                        if (enriched.releaseYear && !item.releaseYear) item.releaseYear = enriched.releaseYear;
+                        if (enriched.maturityRating && !item.maturityRating) item.maturityRating = enriched.maturityRating;
+                        if (enriched.duration && !item.duration) item.duration = enriched.duration;
+                        if (enriched.mediaType && !item.mediaType) item.mediaType = enriched.mediaType;
+                        if (Array.isArray(enriched.genres) && enriched.genres.length > 0) {
+                            for (const g of enriched.genres) {
+                                if (!item.genres.includes(g)) item.genres.push(g);
+                            }
+                        }
+                        if (Array.isArray(enriched.actors) && enriched.actors.length > 0) {
+                            item.actors = enriched.actors;
+                        }
+                        if (Array.isArray(enriched.creators) && enriched.creators.length > 0) {
+                            item.creators = enriched.creators;
+                        }
+                        if (enriched.image && !item.images.includes(enriched.image)) {
+                            item.images.unshift(enriched.image);
+                        }
+                        if (enriched.trailerThumb && !item.images.includes(enriched.trailerThumb)) {
+                            item.images.push(enriched.trailerThumb);
+                        }
+                        if (enriched.trailerUrl) {
+                            item.trailerUrl = enriched.trailerUrl;
+                        }
+                    }
+                }
+
+                const text = buildNetflixPostText(item);
+                const hrefs = [...new Set([item.url, crawledSourceUrl].filter(Boolean))];
+                const deterministicId = item.videoId ? `netflix_${item.videoId}` : undefined;
+                const candidatePost = {
+                    ...(deterministicId ? { _id: deterministicId, id: deterministicId } : {}),
+                    facegroup,
+                    sourceUrl: crawledSourceUrl,
+                    source_url: crawledSourceUrl,
+                    href: hrefs,
+                    author: {
+                        name: item.section ? `Netflix · ${item.section}` : "Netflix",
+                        link: crawledSourceUrl,
+                    },
+                    text,
+                    images: item.images.slice(0, 3),
+                    hasVideo: Boolean(item.trailerUrl),
+                    video: item.trailerUrl || null,
+                    videoUrl: item.url || null,
+                    videoLocal: null,
+                    videoPoster: null,
+                    used: 0,
+                    uuid: Date.now() * 1000 + Math.floor(Math.random() * 999),
+                    createdAt: new Date().toISOString(),
+                };
+
+                // Áp dụng bộ lọc bài viết (nếu người dùng có nhập)
+                if (activeFilter.active && !matchesFacebookCrawlFilter(candidatePost, activeFilter)) {
+                    skippedByFilter++;
+                    continue;
+                }
+
+                // Tải ảnh poster/backdrop về máy cục bộ
+                const downloadedImages = [];
+                for (const imgUrl of candidatePost.images) {
+                    if (isCancelled()) break;
+                    try {
+                        const localImg = await downloadNetflixImage(imgUrl, dataPath);
+                        downloadedImages.push(localImg);
+                    } catch (_) {
+                        downloadedImages.push(imgUrl);
+                    }
+                }
+                candidatePost.images = downloadedImages;
+                if (downloadedImages.length > 0) {
+                    candidatePost.videoPoster = downloadedImages[0];
+                }
+
+                // Tự động tải trailer MP4 chính thức (nếu có) để xem & dùng trực tiếp với AI Rewrite / Đăng bài
+                let trailerLog = "";
+                if (item.trailerUrl && !isCancelled()) {
+                    sendToRenderer("tools-log", `[Netflix-Crawl] Đang tải trailer MP4 cho "${item.title}"...`);
+                    const localTrailer = await downloadNetflixVideo(item.trailerUrl, dataPath, item.videoId);
+                    if (localTrailer) {
+                        candidatePost.videoLocal = localTrailer;
+                        candidatePost.video = localTrailer;
+                        candidatePost.hasVideo = true;
+                        if (!candidatePost.href.includes(localTrailer)) {
+                            candidatePost.href = [...candidatePost.href, localTrailer];
+                        }
+                        trailerLog = ", đã tải trailer MP4";
+                    } else {
+                        candidatePost.video = null;
+                        candidatePost.hasVideo = false;
+                    }
+                }
+
+                if (item.videoId) {
+                    alreadySavedCompleteIds.add(item.videoId);
+                }
+                allPosts.push(candidatePost);
+                sendToRenderer(
+                    "tools-log",
+                    `[Netflix-Crawl] Đã lấy (${allPosts.length}/${maxPosts}): ${item.title}${item.section ? ` [${item.section}]` : ""} (${candidatePost.images.length} ảnh${trailerLog})`
+                );
+                sendToRenderer("tools-response", {
+                    action: "netflix-crawl-stream",
+                    success: true,
+                    posts: [candidatePost],
+                });
+
+                if (allPosts.length >= maxPosts) break;
+            }
+
+            const hasNewRaw = seenKeys.size > previousSeenCount;
+            previousSeenCount = seenKeys.size;
+            if (allPosts.length === previousPostCount) {
+                scrollsWithoutMatch++;
+                if (!(activeFilter.active || skippedDuplicates > 0) || !hasNewRaw) {
+                    noNewLoops++;
+                } else {
+                    noNewLoops = 0;
+                }
+            } else {
+                noNewLoops = 0;
+                scrollsWithoutMatch = 0;
+            }
+            previousPostCount = allPosts.length;
+
+            if (noNewLoops >= 6 || scrollsWithoutMatch >= (activeFilter.active || skippedDuplicates > 0 ? 18 : 6)) {
+                sendToRenderer(
+                    "tools-log",
+                    `[Netflix-Crawl] Dừng quét tại ${allPosts.length} mục mới${skippedDuplicates > 0 ? ` (bỏ qua ${skippedDuplicates} phim đã có)` : ""}${activeFilter.active ? ` (lọc bỏ ${skippedByFilter} mục không khớp)` : ""}.`
+                );
+                break;
+            }
+        }
+
+        sendToRenderer("tools-response", {
+            action: "netflix-crawl",
+            success: true,
+            posts: allPosts.slice(0, maxPosts),
+            skippedByFilter,
+            skippedDuplicates,
+            filterQuery: activeFilter.raw,
+        });
+    } catch (err) {
+        sendToRenderer("tools-log", `[Netflix-Crawl] Lỗi: ${err.message}`);
+        sendToRenderer("tools-response", {
+            action: "netflix-crawl",
+            success: false,
+            error: err.message,
+            posts: allPosts,
+        });
+    } finally {
+        if (activeNetflixCrawlId === crawlId) {
+            activeNetflixCrawlId = null;
         }
     }
 }
@@ -11714,15 +12942,26 @@ app.whenReady().then(async () => {
                 }
                 case "stop-facebook-crawl": {
                     activeFacebookCrawlId = null;
-                    sendToRenderer("tools-log", "[FB-Crawl] Đã dừng phiên quét Facebook.");
+                    activeNetflixCrawlId = null;
+                    sendToRenderer("tools-log", "[FB-Crawl] Đã dừng phiên quét.");
                     event.reply("tools-response", {
                         success: true,
                         action: "stop-facebook-crawl",
                     });
                     break;
                 }
+                case "stop-netflix-crawl": {
+                    activeNetflixCrawlId = null;
+                    sendToRenderer("tools-log", "[Netflix-Crawl] Đã dừng phiên quét Netflix.");
+                    event.reply("tools-response", {
+                        success: true,
+                        action: "stop-netflix-crawl",
+                    });
+                    break;
+                }
                 case "close-all-windows": {
                     activeFacebookCrawlId = null;
+                    activeNetflixCrawlId = null;
                     if (targetWindow && !targetWindow.isDestroyed() && !targetWindow.isWebview) {
                         try { targetWindow.close(); } catch (_) {}
                     }
@@ -11730,6 +12969,14 @@ app.whenReady().then(async () => {
                         success: true,
                         action: "close-all-windows",
                     });
+                    break;
+                }
+                case "netflix-crawl": {
+                    sendToRenderer(
+                        "tools-log",
+                        `[Netflix-Crawl] Khởi chạy quét Netflix qua Web Tools...`
+                    );
+                    netflixCrawl(data);
                     break;
                 }
                 case "facebook-crawl": {

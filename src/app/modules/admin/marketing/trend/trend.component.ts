@@ -16,7 +16,7 @@ import {
     Validators,
 } from '@angular/forms';
 import { ActivatedRoute, Params, Router } from '@angular/router';
-import { Subject, takeUntil } from 'rxjs';
+import { distinctUntilChanged, Subject, takeUntil } from 'rxjs';
 import { CrawlService } from 'app/_services/crawl';
 import {
     ColumnMode,
@@ -46,7 +46,7 @@ import moment from 'moment';
 import { HelperService } from 'app/helper.service';
 import { GenaiService } from 'app/genai.service';
 
-import { getSettings } from 'app/_services/user-settings.service';
+import { getSettings, isAutoSaveLocalEnabled } from 'app/_services/user-settings.service';
 import { MultiAccountService } from 'app/_services/multi-account.service';
 
 @Component({
@@ -113,6 +113,7 @@ export class AIFacePostComponent
     isPreviewRewritten: boolean = false;
     rewrittenPostsMap: Record<string, string> = {};
     selectedPreviewImages: string[] = [];
+    selectedPreviewVideo: boolean = false;
     generatedPreviewImages: Set<string> = new Set();
     customImagePrompt: string = '';
     customImageAspectRatio: string = '1:1';
@@ -166,6 +167,10 @@ export class AIFacePostComponent
     };
     isLoading: boolean = false;
     currentBookmark: string;
+    activeFilterLink: string = '';
+    currentCrawlSourceUrl: string = '';
+    private _loadReqSeq: number = 0;
+    private _remoteFilterSkipPages: number = 0;
 
     SelectionType = SelectionType;
 
@@ -302,6 +307,188 @@ export class AIFacePostComponent
             });
     }
 
+    isFacebookLink(rawUrl: string): boolean {
+        const norm = this.normalizeLinkUrl(rawUrl);
+        return norm === 'facebook.com' || norm.startsWith('facebook.com/');
+    }
+
+    isNetflixLink(rawUrl: string): boolean {
+        const norm = this.normalizeLinkUrl(rawUrl);
+        return norm === 'netflix.com' || norm.startsWith('netflix.com/');
+    }
+
+    isSupportedTrendLink(rawUrl: string): boolean {
+        return this.isFacebookLink(rawUrl) || this.isNetflixLink(rawUrl);
+    }
+
+    extractNetflixVideoId(row: any): string {
+        if (!row || row.isHeader) return '';
+        const rawId = String(row._id || row.id || '').trim();
+        const idM = rawId.match(/^netflix_(\d{5,20})$/i);
+        if (idM) return idM[1];
+        const candidates: string[] = [];
+        if (Array.isArray(row.href)) candidates.push(...row.href);
+        if (row.videoUrl) candidates.push(String(row.videoUrl));
+        if (row.text && String(row.text).includes('netflix.com/')) {
+            candidates.push(String(row.text));
+        }
+        for (const c of candidates) {
+            const m = String(c || '').match(
+                /netflix\.com\/(?:[a-z]{2}(?:-[a-z]{2})?\/)?(?:title|watch)\/(\d{5,20})(?=$|[/?#\s"'\]])/i,
+            );
+            if (m) return m[1];
+        }
+        return '';
+    }
+
+    getCanonicalPostDedupKey(row: any): string {
+        if (!row || row.isHeader) return '';
+        const nfId = this.extractNetflixVideoId(row);
+        if (nfId) return `netflix:${nfId}`;
+        const directId = row._id || row.id;
+        if (directId) return `id:${String(directId).trim()}`;
+        if (row.uuid) return `uuid:${String(row.uuid).trim()}`;
+        return '';
+    }
+
+    normalizeLinkUrl(rawUrl: string): string {
+        const raw = String(rawUrl || '').trim();
+        if (!raw) return '';
+        try {
+            const withProto = /^https?:\/\//i.test(raw) ? raw : `https://${raw}`;
+            const parsed = new URL(withProto);
+            let host = parsed.hostname
+                .toLowerCase()
+                .replace(/^(www|m|mbasic|mobile|web|touch)\./, '');
+            if (host === 'fb.com') host = 'facebook.com';
+            const pathname = (parsed.pathname || '')
+                .replace(/\/+/g, '/')
+                .replace(/\/+$/, '')
+                .toLowerCase();
+            if (
+                pathname === '/profile.php' ||
+                pathname === '/permalink.php' ||
+                pathname === '/story.php'
+            ) {
+                const idParam = parsed.searchParams.get('id');
+                const fbidParam = parsed.searchParams.get('story_fbid');
+                if (fbidParam && idParam) {
+                    return `${host}${pathname}?story_fbid=${fbidParam}&id=${idParam}`;
+                }
+                if (idParam) {
+                    return `${host}${pathname}?id=${idParam}`;
+                }
+            }
+            return `${host}${pathname}`;
+        } catch (_) {
+            return raw
+                .toLowerCase()
+                .replace(/^https?:\/\//, '')
+                .replace(/^(www|m|mbasic|mobile|web|touch)\./, '')
+                .replace(/^fb\.com(\/|$)/, 'facebook.com$1')
+                .split('#')[0]
+                .split('?')[0]
+                .replace(/\/+$/, '');
+        }
+    }
+
+    matchesSelectedLink(doc: any, rawFilterUrl: string): boolean {
+        const target = this.normalizeLinkUrl(rawFilterUrl);
+        if (!target) return true;
+        if (!doc) return false;
+
+        const hrefList: string[] = Array.isArray(doc.href) ? doc.href : [];
+        const authorLink = doc.author && typeof doc.author === 'object' ? doc.author.link || '' : '';
+        const rawUrls = [
+            ...hrefList,
+            authorLink,
+            doc.videoUrl || doc.video_url || '',
+            doc.video || '',
+        ].filter((u) => typeof u === 'string' && u.trim() !== '');
+        const normUrls = rawUrls.map((u) => this.normalizeLinkUrl(u)).filter(Boolean);
+
+        const isHomeFeed = target === 'facebook.com';
+        const isGroupsFeed =
+            target === 'facebook.com/groups/feed' ||
+            target === 'facebook.com/groups' ||
+            target === 'facebook.com/groups/discover';
+        const groupMatch = !isGroupsFeed ? target.match(/^facebook\.com\/groups\/([^/?#]+)/) : null;
+        const specificGroupSlug = groupMatch ? groupMatch[1] : '';
+
+        const matchesSpecificTarget = (): boolean => {
+            if (specificGroupSlug) {
+                const groupPrefix = `facebook.com/groups/${specificGroupSlug}`;
+                if (normUrls.some((nu) => nu === groupPrefix || nu.startsWith(`${groupPrefix}/`))) {
+                    return true;
+                }
+                const escapedSlug = specificGroupSlug.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+                const vanityRe = new RegExp(`[?&]idorvanity=${escapedSlug}(?:&|$)`, 'i');
+                return rawUrls.some((u) => vanityRe.test(u));
+            }
+            return normUrls.some(
+                (nu) => nu === target || nu.startsWith(`${target}/`) || nu.startsWith(`${target}?`),
+            );
+        };
+
+        const postSource = this.normalizeLinkUrl(doc.sourceUrl || doc.source_url || '');
+        if (postSource) {
+            if (postSource === target) return true;
+            if (!isHomeFeed && !isGroupsFeed && matchesSpecificTarget()) return true;
+            return false;
+        }
+
+        const isGroupPost =
+            normUrls.some((nu) => nu.startsWith('facebook.com/groups/')) ||
+            rawUrls.some((u) => /[?&](set=gm\.|idorvanity=)/i.test(u));
+
+        if (isGroupsFeed) {
+            return isGroupPost;
+        }
+        if (isHomeFeed) {
+            const hasAnyFbUrl = normUrls.some(
+                (nu) => nu === 'facebook.com' || nu.startsWith('facebook.com/'),
+            );
+            return !isGroupPost && hasAnyFbUrl;
+        }
+        return matchesSpecificTarget();
+    }
+
+    getActiveFilterLinkLabel(): string {
+        const targetNorm = this.normalizeLinkUrl(this.activeFilterLink);
+        if (!targetNorm) return '';
+        const matched = (this.links || []).find(
+            (item) => item && this.normalizeLinkUrl(item.link) === targetNorm,
+        );
+        if (matched && matched.title) {
+            return matched.title;
+        }
+        return this.cleanDomain(this.activeFilterLink);
+    }
+
+    applyLinkFilter(rawUrl: string): void {
+        this.activeFilterLink = String(rawUrl || '').trim();
+        this.resetTable(true);
+    }
+
+    onLinkSelected(linkUrl: string): void {
+        const clean = String(linkUrl || '').trim();
+        this.sitemapForm.controls['domain'].setValue(clean, { emitEvent: false });
+        this.applyLinkFilter(clean);
+    }
+
+    onLinkInputEnter(): void {
+        const val = String(this.sitemapForm.controls['domain'].value || '').trim();
+        this.applyLinkFilter(val);
+    }
+
+    clearLinkFilter(clearInput: boolean = false): void {
+        if (clearInput) {
+            this.sitemapForm.controls['domain'].setValue('', { emitEvent: false });
+        }
+        this.activeFilterLink = '';
+        this.resetTable(true);
+    }
+
     /**
      * lấy tất cả link trong collection để chuẩn bị quét bài viết. Nếu có counter thì sẽ reset bảng và tính lại tổng số bài viết để chuẩn bị cho việc phân trang
      */
@@ -323,21 +510,31 @@ export class AIFacePostComponent
                         this.links = result.data;
 
                         // set mặc định
-                        this.sitemapForm.controls['domain'].setValue(
-                            this.links[0].link,
-                        );
+                        const firstLink = String(this.links[0]?.link || '').trim();
+                        this.sitemapForm.controls['domain'].setValue(firstLink, {
+                            emitEvent: false,
+                        });
+
+                        // Khi đổi bộ sưu tập hoặc link mặc định là nguồn Trend hỗ trợ (Facebook/Netflix) -> lọc bài viết theo Link
+                        if ((counter && counter > 0) || (firstLink && this.isSupportedTrendLink(firstLink))) {
+                            this.applyLinkFilter(firstLink);
+                        }
+                    } else {
+                        this.links = [];
+                        this.sitemapForm.controls['domain'].setValue('', {
+                            emitEvent: false,
+                        });
+                        if (counter && counter > 0) {
+                            this.clearLinkFilter(false);
+                        }
                     }
+                    this.cd.markForCheck();
                 },
                 error: () => {
                     this.toastr.warning(`Không tải dữ liệu về.`);
                 },
                 complete: () => { },
             });
-
-        // lấy bài theo collection
-        // if (counter && counter > 0) {
-        //     this.resetTable();
-        // }
     }
 
     // lấy tất cả domain làm việc của bạn
@@ -387,14 +584,25 @@ export class AIFacePostComponent
             });
     }
 
-    // Reset bảng khi đổi Collection hoặc Search
-    resetTable() {
+    // Reset bảng khi đổi Collection, Link hoặc Search
+    resetTable(reload: boolean = true) {
+        this._loadReqSeq++;
+        this.isLoading = false;
+        this._remoteFilterSkipPages = 0;
         if (this.table) this.table.offset = 0;
+        this.pageNumber = 0;
         this.selected = [];
         this.rows = [];
+        this.totalElements = 0;
+        this.totalDisplayCount = 0;
+        this.lastDateHeader = '';
         this.currentBookmark = null; // Quan trọng: Reset bookmark
         this.cachePageSize = 0;
         this.cache = {};
+        this.cd.markForCheck();
+        if (reload) {
+            this.setPage({ offset: 0, pageSize: 25, limit: 25, count: 0 });
+        }
     }
 
     /**
@@ -402,14 +610,20 @@ export class AIFacePostComponent
      * @param page The page to select
      */
     setPage(pageInfo?: PageInfo) {
-        if (this.isLoading) return;
-        if (!pageInfo.pageSize) pageInfo.pageSize = this.page.size;
-        this.pageNumber = pageInfo.offset;
-        const rowOffset = pageInfo.offset * pageInfo.pageSize;
+        if (this.isLoading || !this.user?.name) return;
+        const safePageInfo: PageInfo = pageInfo || {
+            offset: 0,
+            pageSize: 25,
+            limit: 25,
+            count: 0,
+        };
+        if (!safePageInfo.pageSize) safePageInfo.pageSize = 25;
+        this.pageNumber = safePageInfo.offset;
+        const rowOffset = safePageInfo.offset * safePageInfo.pageSize;
 
         this.page = {
-            pageNumber: Math.floor(rowOffset / pageInfo.pageSize),
-            size: pageInfo.pageSize,
+            pageNumber: Math.floor(rowOffset / safePageInfo.pageSize),
+            size: safePageInfo.pageSize,
             totalElements: 0,
             totalPages: 0,
         };
@@ -424,7 +638,9 @@ export class AIFacePostComponent
         this.isLoading = true;
         this.cd.markForCheck();
 
-        const collection = this.sitemapForm.controls['collection'].value;
+        const reqSeq = this._loadReqSeq;
+        const activeLink = String(this.activeFilterLink || '').trim();
+        const isLocal = isAutoSaveLocalEnabled();
         const payloadPage = {
             ...this.page,
             size: 25 // Fix cứng size để CouchDB không báo lỗi Invalid Bookmark khi ngx-datatable thay đổi pageSize
@@ -435,17 +651,39 @@ export class AIFacePostComponent
                 username: this.user.name,
                 keyword: this.keyword,
                 facegroup: null,
+                sourceUrl: activeLink || null,
+                link: activeLink || null,
                 page: payloadPage,
                 bookmark: this.currentBookmark, // Truyền bookmark
             })
             .pipe(takeUntil(this._unsubscribeAll))
             .subscribe({
                 next: (result: any) => {
-                    const resData = result.data;
-                    if (resData && resData.docs && resData.docs.length > 0) {
-                        const newRowsWithHeaders = [];
+                    if (reqSeq !== this._loadReqSeq) {
+                        return;
+                    }
+                    const resData = result?.data;
+                    const rawDocs = Array.isArray(resData?.docs) ? resData.docs : [];
+                    const matchedDocs = !isLocal && activeLink
+                        ? rawDocs.filter((doc: any) => this.matchesSelectedLink(doc, activeLink))
+                        : rawDocs;
 
-                        resData.docs.forEach((doc: any) => {
+                    if (matchedDocs.length > 0) {
+                        this._remoteFilterSkipPages = 0;
+                        const newRowsWithHeaders = [];
+                        const existingKeys = new Set(
+                            (this.rows || [])
+                                .filter((r) => r && !r.isHeader)
+                                .map((r) => this.getCanonicalPostDedupKey(r))
+                                .filter(Boolean),
+                        );
+
+                        matchedDocs.forEach((doc: any) => {
+                            const dedupKey = this.getCanonicalPostDedupKey(doc);
+                            if (dedupKey) {
+                                if (existingKeys.has(dedupKey)) return;
+                                existingKeys.add(dedupKey);
+                            }
                             const currentDate = moment(doc.createdAt).format(
                                 'DD/MM/YYYY',
                             );
@@ -476,11 +714,11 @@ export class AIFacePostComponent
                         ];
 
                         // Nếu số docs ít hơn size tức là đã đến trang cuối, không cần cộng thêm ảo
-                        if (resData.docs.length < this.page.size) {
+                        if (rawDocs.length < payloadPage.size) {
                             this.totalElements = this.rows.length;
                         } else {
                             // Cộng thêm một lượng pageSize ảo để ngx-datatable tạo thanh scrollbar cho phép kéo xuống load page tiếp theo
-                            this.totalElements = this.rows.length + this.page.size;
+                            this.totalElements = this.rows.length + payloadPage.size;
                         }
                         this.totalDisplayCount = this.rows.filter(
                             (row) => !row.isHeader,
@@ -488,31 +726,63 @@ export class AIFacePostComponent
 
                         this.currentBookmark = resData.bookmark;
                         this.cd.detectChanges();
-                    } else if (!resData || resData.success === false || (resData.docs && resData.docs.length === 0)) {
+                    } else if (
+                        !isLocal &&
+                        activeLink &&
+                        rawDocs.length >= payloadPage.size &&
+                        resData &&
+                        resData.bookmark &&
+                        resData.bookmark !== this.currentBookmark &&
+                        this._remoteFilterSkipPages < 12
+                    ) {
+                        // Server API mode: trang hiện tại không có bài khớp link -> tự động quét tiếp trang sau
+                        this._remoteFilterSkipPages++;
+                        this.currentBookmark = resData.bookmark;
+                        this.isLoading = false;
+                        delete this.cache[this.page.pageNumber];
+                        this.cd.detectChanges();
+                        this.setPage(safePageInfo);
+                        return;
+                    } else if (!resData || resData.success === false || rawDocs.length === 0 || matchedDocs.length === 0) {
                         // Nếu mảng rỗng nhưng bookmark thay đổi, tiếp tục gọi đệ quy (do PouchDB in-memory filter skip)
-                        if (resData && resData.bookmark && resData.bookmark !== this.currentBookmark) {
+                        if (
+                            resData &&
+                            resData.bookmark &&
+                            resData.bookmark !== this.currentBookmark &&
+                            rawDocs.length === 0 &&
+                            this._remoteFilterSkipPages < 12
+                        ) {
+                            this._remoteFilterSkipPages++;
                             this.currentBookmark = resData.bookmark;
                             this.isLoading = false;
                             delete this.cache[this.page.pageNumber];
                             this.cd.detectChanges();
-                            this.setPage(pageInfo);
+                            this.setPage(safePageInfo);
                             return;
                         }
 
                         // Hết dữ liệu thì chốt cứng totalElements bằng số row đang có
-                        if (this.rows) {
-                            this.totalElements = this.rows.length;
-                            this.rows = [...this.rows]; // Cập nhật lại mảng để ngx-datatable tính lại chiều cao virtual scroll
-                        }
+                        this.totalElements = this.rows ? this.rows.length : 0;
+                        this.totalDisplayCount = (this.rows || []).filter(
+                            (row) => !row.isHeader,
+                        ).length;
+                        this.rows = [...(this.rows || [])]; // Cập nhật lại mảng để ngx-datatable tính lại chiều cao virtual scroll
                         delete this.cache[this.page.pageNumber];
+                        this.cd.detectChanges();
                     }
                 },
                 error: (err) => {
+                    if (reqSeq !== this._loadReqSeq) {
+                        return;
+                    }
                     delete this.cache[this.page.pageNumber];
                     this.isLoading = false;
                     this.cd.markForCheck();
                 },
                 complete: () => {
+                    if (reqSeq !== this._loadReqSeq) {
+                        return;
+                    }
                     this.isLoading = false;
                     if (this.table) {
                         this.table.recalculatePages();
@@ -558,10 +828,13 @@ export class AIFacePostComponent
     async createAllSitemap() {
         const inputUrl = String(this.sitemapForm.controls['domain'].value || '').trim();
 
-        // Dừng phiên quét Facebook cũ (nếu đang chạy) trước khi mở phiên mới
+        // Dừng phiên quét cũ (nếu đang chạy) trước khi mở phiên mới
         if ((window as any).electron) {
             await (window as any).electron.tools({
                 command: 'stop-facebook-crawl',
+            });
+            await (window as any).electron.tools({
+                command: 'stop-netflix-crawl',
             });
         }
 
@@ -573,7 +846,7 @@ export class AIFacePostComponent
             this.crawl(this.links[0].link);
         } else {
             this.toastr.info(
-                'Vui lòng nhập link Facebook hoặc chọn bộ sưu tập có sẵn link để quét.',
+                'Vui lòng nhập link Facebook hoặc Netflix (hoặc chọn bộ sưu tập có sẵn link) để quét.',
             );
         }
     }
@@ -624,17 +897,62 @@ export class AIFacePostComponent
         const targetUrl = String(url || '').trim();
         if (!targetUrl) return;
 
+        this.currentCrawlSourceUrl = targetUrl;
+        if (
+            this.activeFilterLink &&
+            this.normalizeLinkUrl(this.activeFilterLink) !== this.normalizeLinkUrl(targetUrl)
+        ) {
+            this.applyLinkFilter(targetUrl);
+        }
+
         this.loading = true;
         this.cd.markForCheck();
 
         const collection = this.sitemapForm.controls['collection'].value;
         const uniqueID = Math.random().toString(36).substr(2, 9);
         const filterQuery = String(this.sitemapForm.controls['filterQuery']?.value || '').trim();
+        const maxPosts = Number(this.sitemapForm.controls['length'].value) || 20;
+        const isNetflix = this.isNetflixLink(targetUrl);
 
-        // Phát sự kiện mở trang trên Web Tools bằng URL sạch để không ép reload nếu trang Facebook đã mở sẵn
-        window.dispatchEvent(new CustomEvent('open-web-tool', { detail: { url: targetUrl } }));
+        // Phát sự kiện mở trang trên Web Tools bằng URL sạch để không ép reload nếu trang đã mở sẵn
+        window.dispatchEvent(
+            new CustomEvent('open-web-tool', {
+                detail: isNetflix
+                    ? { url: targetUrl, name: 'Netflix' }
+                    : { url: targetUrl },
+            }),
+        );
 
         const filterSpec = filterQuery ? await this.parseFilterQueryWithAI(filterQuery) : null;
+
+        if (isNetflix) {
+            const existingVideoIds = Array.from(
+                new Set(
+                    (this.rows || [])
+                        .filter(
+                            (r) =>
+                                r &&
+                                !r.isHeader &&
+                                String(r.text || '').includes('Nội dung:'),
+                        )
+                        .map((r) => this.extractNetflixVideoId(r))
+                        .filter(Boolean),
+                ),
+            );
+            await (window as any).electron.tools({
+                url: targetUrl,
+                command: 'netflix-crawl',
+                useWebview: true,
+                uniqueID,
+                username: this.user?.name || '',
+                existingVideoIds,
+                facegroup: collection && collection['_id'] ? collection['_id'] : '',
+                maxPosts,
+                filterQuery,
+                filterSpec,
+            });
+            return;
+        }
 
         // Các tham số selector truyền vào backend (tương thích cả News Feed trang chủ và Group)
         const storySelector = 'data-ad-rendering-role="story_message"';
@@ -643,7 +961,6 @@ export class AIFacePostComponent
         const seeMoreText = 'Xem thêm';
         const postContainerSelector = 'div[role="article"], .x1yztbdb';
         const profileNameSelector = 'data-ad-rendering-role="profile_name"';
-        const maxPosts = Number(this.sitemapForm.controls['length'].value) || 20;
 
         await (window as any).electron.tools({
             url: targetUrl,
@@ -805,6 +1122,13 @@ export class AIFacePostComponent
     storePost(data?: any) {
         if (data.length > 0) {
             let item = data[0];
+            const fallbackSourceUrl =
+                this.currentCrawlSourceUrl ||
+                String(this.sitemapForm.controls['domain'].value || '').trim();
+            if (fallbackSourceUrl && !item.sourceUrl && !item.source_url) {
+                item.sourceUrl = fallbackSourceUrl;
+                item.source_url = fallbackSourceUrl;
+            }
             this._crawlService
                 .facePostStore({
                     data: item,
@@ -865,6 +1189,9 @@ export class AIFacePostComponent
         if ((window as any).electron) {
             await (window as any).electron.tools({
                 command: 'stop-facebook-crawl',
+            });
+            await (window as any).electron.tools({
+                command: 'stop-netflix-crawl',
             });
         }
     }
@@ -1013,6 +1340,7 @@ export class AIFacePostComponent
         this.shareStatusText = '';
         this.isPreviewRewritten = false;
         this.selectedPreviewImages = [];
+        this.selectedPreviewVideo = false;
         this.aiImageGenError = '';
         this.lastGeneratedAiImageUrl = '';
 
@@ -1046,8 +1374,15 @@ export class AIFacePostComponent
         const formatRaw = (s: any) =>
             String(s || '')
                 .trim()
-                .replace(/\.(?=\S)/g, '. ')
-                .replace(/,(?=\S)/g, ', ')
+                .split(/(https?:\/\/[^\s]+)/g)
+                .map((part, idx) =>
+                    idx % 2 === 1
+                        ? part
+                        : part
+                              .replace(/\.(?=\S)/g, '. ')
+                              .replace(/,(?=\S)/g, ', '),
+                )
+                .join('')
                 .trim();
 
         const rawPostText = String(post['text'] || '').trim();
@@ -1464,6 +1799,49 @@ export class AIFacePostComponent
         this.cd.markForCheck();
     }
 
+    hasPreviewVideo(): boolean {
+        return !!(this.getPreviewLocalVideo() || this.getPreviewVideoLink());
+    }
+
+    toggleSelectPreviewVideo(event?: Event): void {
+        if (event) {
+            event.preventDefault();
+            event.stopPropagation();
+        }
+        if (!this.hasPreviewVideo()) return;
+        this.selectedPreviewVideo = !this.selectedPreviewVideo;
+        this.cd.markForCheck();
+    }
+
+    getSelectedShareMediaCount(): number {
+        const videoCount = this.selectedPreviewVideo && this.hasPreviewVideo() ? 1 : 0;
+        return this.selectedPreviewImages.length + videoCount;
+    }
+
+    getSelectedMediaSummaryLabel(): string {
+        const parts: string[] = [];
+        const totalImages = Array.isArray(this.preview?.images) ? this.preview.images.length : 0;
+        if (this.selectedPreviewVideo && this.hasPreviewVideo()) {
+            parts.push('1 video');
+        }
+        if (this.selectedPreviewImages.length > 0) {
+            parts.push(
+                totalImages > 0
+                    ? `${this.selectedPreviewImages.length}/${totalImages} ảnh`
+                    : `${this.selectedPreviewImages.length} ảnh`,
+            );
+        }
+        return parts.length > 0 ? `Đã chọn ${parts.join(' · ')}` : '';
+    }
+
+    getShareButtonTooltip(): string {
+        const summary = this.getSelectedMediaSummaryLabel();
+        if (summary) {
+            return `Đăng lên Facebook kèm đúng media đã chọn (${summary.replace(/^Đã chọn\s+/i, '')})`;
+        }
+        return 'Đăng bài lên Facebook (chọn ảnh/video cụ thể phía trên nếu chỉ muốn đính kèm media đó)';
+    }
+
     selectAllPreviewImages(): void {
         const imgs: string[] = Array.isArray(this.preview?.images) ? this.preview.images : [];
         this.selectedPreviewImages = Array.from(new Set(imgs.filter(Boolean)));
@@ -1472,6 +1850,7 @@ export class AIFacePostComponent
 
     clearSelectedPreviewImages(): void {
         this.selectedPreviewImages = [];
+        this.selectedPreviewVideo = false;
         this.cd.markForCheck();
     }
 
@@ -2416,18 +2795,34 @@ export class AIFacePostComponent
                 return;
             }
 
+            const hasVideo = this.hasPreviewVideo();
+            const hasSelectedVideo = this.selectedPreviewVideo && hasVideo;
+            const validSelectedImages = this.selectedPreviewImages.filter(
+                (u) => typeof u === 'string' && u.trim() !== '',
+            );
+            const hasExplicitMediaSelection = hasSelectedVideo || validSelectedImages.length > 0;
+            const shareImages = hasExplicitMediaSelection
+                ? validSelectedImages
+                : (Array.isArray(this.preview?.images) ? this.preview.images : []);
+            const includeVideo = hasExplicitMediaSelection ? hasSelectedVideo : hasVideo;
+
             const res = await invokeShare({
                 caption,
-                images: Array.isArray(this.preview?.images) ? this.preview.images : [],
-                videoLocal: this.getPreviewLocalVideo() || '',
-                videoUrl: this.getPreviewVideoLink() || '',
-                videoId: this.preview?.videoId || '',
+                images: shareImages,
+                videoLocal: includeVideo ? (this.getPreviewLocalVideo() || '') : '',
+                videoUrl: includeVideo ? (this.getPreviewVideoLink() || '') : '',
+                videoId: includeVideo ? (this.preview?.videoId || '') : '',
+                hasExplicitMediaSelection,
             });
 
             if (res && res.success) {
                 const mediaNote =
                     res.uploadedCount > 0
-                        ? (res.mediaKind === 'video' ? 'đã tải lên 1 video MP4' : `đã tải lên ${res.uploadedCount} hình ảnh`)
+                        ? res.mediaKind === 'mixed'
+                            ? `đã tải lên ${res.videoCount || 1} video và ${res.imageCount || Math.max(1, res.uploadedCount - 1)} hình ảnh đã chọn`
+                            : res.mediaKind === 'video'
+                              ? 'đã tải lên 1 video MP4'
+                              : `đã tải lên ${res.uploadedCount} hình ảnh`
                         : 'không có tệp media đính kèm';
                 const captionNote = caption
                     ? (res.pastedCaption ? ' và đã điền sẵn nội dung' : ' (đã copy sẵn nội dung vào clipboard)')
@@ -2589,6 +2984,16 @@ export class AIFacePostComponent
             filterQuery: [''],
         });
 
+        // Khi người dùng xoá trống ô Link* -> tự động bỏ lọc để hiện tất cả bài viết
+        this.sitemapForm.controls['domain'].valueChanges
+            .pipe(distinctUntilChanged(), takeUntil(this._unsubscribeAll))
+            .subscribe((val: any) => {
+                const cleaned = String(val || '').trim();
+                if (!cleaned && this.activeFilterLink) {
+                    this.clearLinkFilter(false);
+                }
+            });
+
         // lấy secretKey và searchAPIKey
         this.settings = getSettings();
         if (this.settings) {
@@ -2636,40 +3041,85 @@ export class AIFacePostComponent
 
         // Nhận phản hồi, theo dõi hoạt động từ main process
         if ((window as any).electron) { this.unsubscribeRes = (window as any).electron.onToolsResponse(
-            (data: { action: string; success: any; posts?: any; error?: string; skippedByFilter?: number; filterQuery?: string }) => {
-                if (data.action === 'facebook-crawl-stream' && data.success) {
+            (data: { action: string; success: any; posts?: any; error?: string; skippedByFilter?: number; skippedDuplicates?: number; filterQuery?: string }) => {
+                if (
+                    (data.action === 'facebook-crawl-stream' ||
+                        data.action === 'netflix-crawl-stream') &&
+                    data.success
+                ) {
                     if (data && data.posts && data.posts.length > 0) {
                         console.log('Realtime post:', data.posts[0]);
+                        const fallbackSource =
+                            this.currentCrawlSourceUrl ||
+                            String(this.sitemapForm.controls['domain'].value || '').trim();
+                        const enrichedPosts = data.posts.map((p: any) => ({
+                            ...p,
+                            sourceUrl: p.sourceUrl || p.source_url || fallbackSource,
+                            source_url: p.source_url || p.sourceUrl || fallbackSource,
+                        }));
+                        const visiblePosts = this.activeFilterLink
+                            ? enrichedPosts.filter((p: any) =>
+                                  this.matchesSelectedLink(p, this.activeFilterLink),
+                              )
+                            : enrichedPosts;
 
-                        // Cập nhật bảng
-                        this.rows = [...data.posts, ...this.rows];
-                        this.selected = [...data.posts, ...this.selected];
+                        // Cập nhật bảng (loại bỏ bản cũ trùng khóa để không bao giờ duplicate trên UI)
+                        if (visiblePosts.length > 0) {
+                            const incomingKeys = new Set(
+                                visiblePosts
+                                    .map((p: any) => this.getCanonicalPostDedupKey(p))
+                                    .filter(Boolean),
+                            );
+                            const filteredExistingRows = (this.rows || []).filter((r: any) => {
+                                if (!r || r.isHeader) return true;
+                                const k = this.getCanonicalPostDedupKey(r);
+                                return !k || !incomingKeys.has(k);
+                            });
+                            const filteredExistingSelected = (this.selected || []).filter((r: any) => {
+                                if (!r || r.isHeader) return true;
+                                const k = this.getCanonicalPostDedupKey(r);
+                                return !k || !incomingKeys.has(k);
+                            });
 
-                        this.totalElements = this.rows.length;
-                        this.totalDisplayCount = this.rows.filter(
-                            (row) => !row.isHeader,
-                        ).length;
+                            this.rows = [...visiblePosts, ...filteredExistingRows];
+                            this.selected = [...visiblePosts, ...filteredExistingSelected];
+
+                            this.totalElements = this.rows.length;
+                            this.totalDisplayCount = this.rows.filter(
+                                (row) => !row.isHeader,
+                            ).length;
+                        }
 
                         // Tự động lưu
-                        this.storePost([...data.posts]);
+                        this.storePost([...enrichedPosts]);
 
                         this.cd.markForCheck();
                     }
                 }
-                else if (data.action === 'facebook-crawl') {
+                else if (
+                    data.action === 'facebook-crawl' ||
+                    data.action === 'netflix-crawl'
+                ) {
                     this.loading = false;
+                    const sourceLabel =
+                        data.action === 'netflix-crawl' ? 'Netflix' : 'Facebook';
                     if (data.success) {
                         const count = Array.isArray(data.posts) ? data.posts.length : 0;
                         const skipped = Number(data.skippedByFilter || 0);
+                        const skippedDup = Number(data.skippedDuplicates || 0);
+                        const notes: string[] = [];
+                        if (skippedDup > 0) notes.push(`bỏ qua ${skippedDup} mục đã có`);
+                        if (data.filterQuery && skipped > 0) notes.push(`lọc bỏ ${skipped} mục không khớp`);
+                        const suffix = notes.length > 0 ? ` (${notes.join(', ')})` : '';
                         if (data.filterQuery) {
                             this.toastr.success(
-                                `Hoàn tất quét Facebook! Đã lấy ${count} bài khớp bộ lọc "${data.filterQuery}"${skipped > 0 ? ` (bỏ qua ${skipped} bài không khớp)` : ''}.`
+                                `Hoàn tất quét ${sourceLabel}! Đã lấy ${count} mục khớp bộ lọc "${data.filterQuery}"${suffix}.`
                             );
                         } else {
-                            this.toastr.success(`Hoàn tất quét Facebook! Đã lấy ${count} bài viết.`);
+                            this.toastr.success(`Hoàn tất quét ${sourceLabel}! Đã lấy ${count} bài viết mới${suffix}.`);
                         }
                     } else {
-                        this.toastr.error(data.error || 'Không thể quét bài viết Facebook.');
+                        this.toastr.error(data.error || `Không thể quét dữ liệu ${sourceLabel}.`);
                     }
                     this.cd.markForCheck();
                 }
