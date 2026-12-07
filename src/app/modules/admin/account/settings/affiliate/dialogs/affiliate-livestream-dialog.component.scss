@@ -491,6 +491,50 @@
         }
     }
 
+    .video-mode-selector {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 12px;
+
+        @media (max-width: 639px) {
+            grid-template-columns: minmax(0, 1fr);
+        }
+
+        .video-mode-card {
+            width: 100%;
+            min-width: 0;
+            border: 1.5px solid rgba(148, 163, 184, 0.38);
+            background-color: #ffffff;
+            color: inherit;
+
+            &:hover:not(:disabled) {
+                border-color: var(--fuse-primary, #0d9488);
+                background-color: rgba(13, 148, 136, 0.04);
+            }
+
+            &:disabled {
+                opacity: 0.6;
+                cursor: not-allowed;
+            }
+
+            .video-mode-icon {
+                background-color: rgba(148, 163, 184, 0.14);
+                color: #475569;
+            }
+
+            &.is-active {
+                border-color: var(--fuse-primary, #0d9488);
+                background-color: rgba(13, 148, 136, 0.08);
+                box-shadow: 0 0 0 1px rgba(13, 148, 136, 0.18);
+
+                .video-mode-icon {
+                    background-color: rgba(13, 148, 136, 0.16);
+                    color: var(--fuse-primary, #0d9488);
+                }
+            }
+        }
+    }
+
     .picker-variation-pill {
         border: 1px solid rgba(148, 163, 184, 0.45);
         background: transparent;
@@ -511,6 +555,34 @@
 }
 
 .dark .affiliate-livestream-dialog {
+    .video-mode-selector {
+        .video-mode-card {
+            border-color: rgba(148, 163, 184, 0.25);
+            background-color: rgba(15, 23, 42, 0.55);
+
+            &:hover:not(:disabled) {
+                border-color: var(--fuse-primary, #14b8a6);
+                background-color: rgba(20, 184, 166, 0.1);
+            }
+
+            .video-mode-icon {
+                background-color: rgba(148, 163, 184, 0.16);
+                color: #cbd5e1;
+            }
+
+            &.is-active {
+                border-color: var(--fuse-primary, #14b8a6);
+                background-color: rgba(20, 184, 166, 0.16);
+                box-shadow: 0 0 0 1px rgba(20, 184, 166, 0.3);
+
+                .video-mode-icon {
+                    background-color: rgba(20, 184, 166, 0.22);
+                    color: var(--fuse-primary, #14b8a6);
+                }
+            }
+        }
+    }
+
     .product-gallery-nav-btn {
         background: rgba(30, 41, 59, 0.9);
         border-color: rgba(148, 163, 184, 0.28);

@@ -15,6 +15,7 @@ import {
     AffiliateLivestreamVoice,
     AffiliateReferenceImage,
     AffiliateReferenceRole,
+    AffiliateVideoMode,
 } from 'app/_services/affiliate-livestream.service';
 
 export interface AppWritingStyle {
@@ -64,6 +65,7 @@ export class AffiliateLivestreamDialogComponent implements OnInit, OnDestroy {
     demoPriceInput: number | null = null;
 
     // Cấu hình người dùng nhập
+    videoMode: AffiliateVideoMode = 'livestream';
     brief = '';
     backdropCustomPrompt = '';
     durationMinutes = 10;
@@ -74,6 +76,7 @@ export class AffiliateLivestreamDialogComponent implements OnInit, OnDestroy {
     aspectRatio: AffiliateLivestreamAspect = '9:16';
     private _lastSelectedTtsVoice: AffiliateLivestreamVoice = 'vi-VN-HoaiMyNeural';
     private readonly TTS_PREF_STORAGE_KEY = 'affiliate_livestream_use_tts';
+    private readonly VIDEO_MODE_PREF_STORAGE_KEY = 'affiliate_livestream_video_mode';
 
     // Danh sách phong cách có sẵn trong Cài đặt -> Phong cách của tài khoản
     appStyles: AppWritingStyle[] = [];
@@ -167,16 +170,98 @@ export class AffiliateLivestreamDialogComponent implements OnInit, OnDestroy {
         },
     ];
 
+    readonly fashionBriefPresets: Array<{ label: string; text: string }> = [
+        {
+            label: 'Đi lại tự nhiên',
+            text: 'Người mẫu thời trang bước đi chậm rãi tự nhiên, xoay người góc nghiêng 3/4 khoe trọn phom dáng, độ rũ chất vải và thần thái thư thái, hoàn toàn không có lời thoại.',
+        },
+        {
+            label: 'Dạo phố Street Style',
+            text: 'Phong cách dạo phố tự nhiên ngoài trời, người mẫu bước đi phóng khoáng, dừng nhẹ tạo dáng đời thường và ngoái nhìn ống kính tự tin, không nói chuyện hay bán hàng.',
+        },
+        {
+            label: 'Studio tối giản',
+            text: 'Không gian studio thời trang tối giản ánh sáng mềm, người mẫu di chuyển uyển chuyển khoe đường cắt may tinh tế, xoay nhẹ nửa vòng lộ dáng sau, giữ vẻ thanh lịch hoàn toàn im lặng.',
+        },
+        {
+            label: 'Cận chất vải & Phối đồ',
+            text: 'Kết hợp góc toàn thân khi bước đi và góc trung cận nhẹ khoe chất liệu vải, chi tiết cổ áo/tay áo và tổng thể phối đồ gọn đẹp, không thoại, không cử chỉ livestream.',
+        },
+    ];
+
     readonly voiceOptions: Array<{ value: AffiliateLivestreamVoice; label: string }> = [
         { value: 'vi-VN-HoaiMyNeural', label: 'Giọng nữ - Hoài My (Edge TTS)' },
         { value: 'vi-VN-NamMinhNeural', label: 'Giọng nam - Nam Minh (Edge TTS)' },
         { value: 'none', label: 'Chỉ chạy phụ đề nhắc lời (không tạo giọng)' },
     ];
 
+    readonly modelGenderOptions: Array<{ value: AffiliateLivestreamVoice; label: string }> = [
+        { value: 'vi-VN-HoaiMyNeural', label: 'Người mẫu nữ (Mặc định)' },
+        { value: 'vi-VN-NamMinhNeural', label: 'Người mẫu nam (Mặc định)' },
+    ];
+
     readonly aspectOptions: Array<{ value: AffiliateLivestreamAspect; label: string }> = [
         { value: '9:16', label: 'Dọc 9:16 (Shopee Live / TikTok)' },
         { value: '16:9', label: 'Ngang 16:9 (YouTube / Facebook)' },
     ];
+
+    readonly fashionAspectOptions: Array<{ value: AffiliateLivestreamAspect; label: string }> = [
+        { value: '9:16', label: 'Dọc 9:16 (Lookbook / TikTok / Reels)' },
+        { value: '16:9', label: 'Ngang 16:9 (Lookbook ngang / YouTube)' },
+    ];
+
+    readonly fashionBackdropPromptPresets: Array<{ label: string; text: string }> = [
+        {
+            label: 'Studio tối giản',
+            text: 'Không gian studio thời trang tối giản tường kem sáng, ánh nắng mềm xuyên qua rèm cửa, sàn trống rộng để người mẫu bước đi tự nhiên, không bàn livestream, không chữ quảng cáo.',
+        },
+        {
+            label: 'Dạo phố / Cà phê',
+            text: 'Bối cảnh góc phố kiến trúc hiện đại hoặc hiên quán cà phê ngập nắng dịu, hậu cảnh xóa phông tự nhiên, người mẫu đứng dáng toàn thân thoải mái chuẩn lookbook street style.',
+        },
+        {
+            label: 'Boutique sang trọng',
+            text: 'Không gian boutique thời trang tinh tế với gương lớn, giá treo tối giản phía xa và ánh sáng ấm dịu, tạo chiều sâu tự nhiên cho người mẫu bước đi khoe trang phục.',
+        },
+        {
+            label: 'Chỉ gắn logo',
+            text: 'Giữ khung hình lookbook sạch hoàn toàn, chỉ gắn logo thương hiệu đính kèm thật nhỏ và tinh tế ở góc trên trái, tuyệt đối không thêm banner giá hay chữ khuyến mãi.',
+        },
+    ];
+
+    get isSilentFashionMode(): boolean {
+        return this.videoMode === 'fashion_model';
+    }
+
+    get activeBriefPresets(): Array<{ label: string; text: string }> {
+        return this.isSilentFashionMode ? this.fashionBriefPresets : this.briefPresets;
+    }
+
+    get activeAspectOptions(): Array<{ value: AffiliateLivestreamAspect; label: string }> {
+        return this.isSilentFashionMode ? this.fashionAspectOptions : this.aspectOptions;
+    }
+
+    get activeBackdropPromptPresets(): Array<{ label: string; text: string }> {
+        return this.isSilentFashionMode ? this.fashionBackdropPromptPresets : this.backdropPromptPresets;
+    }
+
+    setVideoMode(mode: AffiliateVideoMode): void {
+        if (this.videoMode === mode) return;
+        this.videoMode = mode;
+        if (mode === 'fashion_model') {
+            if (this.voice === 'none') {
+                this.voice = this._lastSelectedTtsVoice !== 'none' ? this._lastSelectedTtsVoice : 'vi-VN-HoaiMyNeural';
+            }
+        } else if (!this.isElectronEnv) {
+            this.voice = 'none';
+            this.useTts = false;
+        }
+        try {
+            localStorage.setItem(this.VIDEO_MODE_PREF_STORAGE_KEY, mode);
+        } catch (_) {}
+        this.scheduleAutoSaveDraft();
+        this._cdr.markForCheck();
+    }
 
     get backdropPromptPresets(): Array<{ label: string; text: string }> {
         const price = Number(this.product?.price) || 0;
@@ -353,7 +438,7 @@ export class AffiliateLivestreamDialogComponent implements OnInit, OnDestroy {
     }
 
     get isTtsActive(): boolean {
-        return this.useTts && this.voice !== 'none' && this.isElectronEnv;
+        return !this.isSilentFashionMode && this.useTts && this.voice !== 'none' && this.isElectronEnv;
     }
 
     constructor(
@@ -373,8 +458,14 @@ export class AffiliateLivestreamDialogComponent implements OnInit, OnDestroy {
         this.isDemo = !!data?.isDemo;
         this.startBlank = !!data?.startBlank;
         this.demoPriceInput = Number(this.product?.price) > 0 ? Number(this.product.price) : null;
+        try {
+            const savedMode = localStorage.getItem(this.VIDEO_MODE_PREF_STORAGE_KEY);
+            if (savedMode === 'fashion_model' || savedMode === 'livestream') {
+                this.videoMode = savedMode;
+            }
+        } catch (_) {}
         if (!this.isElectronEnv) {
-            this.voice = 'none';
+            this.voice = this.videoMode === 'fashion_model' ? 'vi-VN-HoaiMyNeural' : 'none';
             this.useTts = false;
         } else {
             try {
@@ -394,6 +485,7 @@ export class AffiliateLivestreamDialogComponent implements OnInit, OnDestroy {
             try {
                 draft = this._livestreamService.loadDraft(this.product);
                 if (draft) {
+                    this.videoMode = draft.videoMode === 'fashion_model' ? 'fashion_model' : 'livestream';
                     this.brief = draft.brief || '';
                     this.backdropCustomPrompt = draft.backdropCustomPrompt || '';
                     this.durationMinutes = draft.durationMinutes || 10;
@@ -401,7 +493,14 @@ export class AffiliateLivestreamDialogComponent implements OnInit, OnDestroy {
                         ? Number(draft.maxSubtitleSeconds)
                         : 15;
                     this.style = draft.style || '';
-                    this.voice = this.isElectronEnv ? draft.voice || 'vi-VN-HoaiMyNeural' : 'none';
+                    this.voice =
+                        this.videoMode === 'fashion_model'
+                            ? draft.voice && draft.voice !== 'none'
+                                ? draft.voice
+                                : 'vi-VN-HoaiMyNeural'
+                            : this.isElectronEnv
+                              ? draft.voice || 'vi-VN-HoaiMyNeural'
+                              : 'none';
                     if (this.voice !== 'none') {
                         this._lastSelectedTtsVoice = this.voice;
                     }
@@ -864,12 +963,14 @@ export class AffiliateLivestreamDialogComponent implements OnInit, OnDestroy {
 
     addScene(): void {
         const idx = this.scenes.length + 1;
-        const defaultDur = Math.min(this.maxSubtitleSeconds || 15, this.maxSceneDurationSec);
+        const defaultDur = Math.min(this.maxSubtitleSeconds || (this.isSilentFashionMode ? 8 : 15), this.maxSceneDurationSec);
         this.scenes.push({
             id: `scene_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`,
             phase: `Phân cảnh ${idx}`,
-            title: `Nội dung bổ sung ${idx}`,
-            actionCue: 'Giơ rõ sản phẩm trước camera và nhắc khách bấm vào giỏ hàng góc trái.',
+            title: this.isSilentFashionMode ? `Nhịp catwalk / lookbook bổ sung ${idx}` : `Nội dung bổ sung ${idx}`,
+            actionCue: this.isSilentFashionMode
+                ? 'Góc quay toàn thân mượt mà, người mẫu đi lại tự nhiên khoe phom dáng trang phục, hoàn toàn không thoại.'
+                : 'Giơ rõ sản phẩm trước camera và nhắc khách bấm vào giỏ hàng góc trái.',
             durationSec: defaultDur,
             imageUrl: this.backdropImageUrl || this.selectedProductImageUrl || this.product?.image_url || '',
             subtitles: [
@@ -889,7 +990,9 @@ export class AffiliateLivestreamDialogComponent implements OnInit, OnDestroy {
         const remainingSec = this.maxSceneDurationSec - currentSec;
         if (remainingSec <= 0) {
             this._toastr.warning(
-                `Mỗi cảnh chỉ được phép tối đa ${this.maxSceneDurationSec} giây. Hãy rút gọn thời lượng các câu thoại hoặc tăng thời lượng livestream rồi tạo lại kịch bản.`,
+                this.isSilentFashionMode
+                    ? `Mỗi cảnh chỉ được phép tối đa ${this.maxSceneDurationSec} giây. Hãy rút gọn thời lượng các nhịp chuyển động hoặc thêm phân cảnh mới.`
+                    : `Mỗi cảnh chỉ được phép tối đa ${this.maxSceneDurationSec} giây. Hãy rút gọn thời lượng các câu thoại hoặc tăng thời lượng livestream rồi tạo lại kịch bản.`,
                 'Giới hạn thời lượng cảnh',
             );
             return;
@@ -906,7 +1009,11 @@ export class AffiliateLivestreamDialogComponent implements OnInit, OnDestroy {
 
     removeSubtitleLine(scene: AffiliateLivestreamScene, subIndex: number): void {
         if (!scene.subtitles || scene.subtitles.length <= 1) {
-            this._toastr.warning('Mỗi phân cảnh cần giữ lại ít nhất 1 câu thoại.');
+            this._toastr.warning(
+                this.isSilentFashionMode
+                    ? 'Mỗi phân cảnh cần giữ lại ít nhất 1 nhịp chuyển động.'
+                    : 'Mỗi phân cảnh cần giữ lại ít nhất 1 câu thoại.',
+            );
             return;
         }
         scene.subtitles.splice(subIndex, 1);
@@ -962,6 +1069,7 @@ export class AffiliateLivestreamDialogComponent implements OnInit, OnDestroy {
     }
 
     isSubtitleDurationOverestimated(sub: any): boolean {
+        if (this.isSilentFashionMode) return false;
         const text = String(sub?.text || '').trim();
         if (!text || sub?.videoUrl) return false;
         const est = this.getEstimatedSubtitleDurationSec(sub);
@@ -970,6 +1078,7 @@ export class AffiliateLivestreamDialogComponent implements OnInit, OnDestroy {
     }
 
     fitSubtitleDurationToSpeech(scene: AffiliateLivestreamScene, sub: any): void {
+        if (this.isSilentFashionMode) return;
         if (!scene || !sub || sub.videoUrl) return;
         const est = this.getEstimatedSubtitleDurationSec(sub);
         const otherSum = (scene.subtitles || []).reduce(
@@ -989,8 +1098,9 @@ export class AffiliateLivestreamDialogComponent implements OnInit, OnDestroy {
             sub.audioUrl = '';
             sub.voiceHash = '';
         }
-        // Tự động đồng bộ thời lượng câu thoại theo tốc độ đọc thực tế (~3.6 từ/giây) khi chưa gắn video lẻ để tránh dư giây gây lặp thoại
-        if (!sub.videoUrl && String(sub.text || '').trim()) {
+        // Chế độ Livestream: tự động đồng bộ thời lượng câu thoại theo tốc độ đọc thực tế (~3.6 từ/giây) khi chưa gắn video lẻ.
+        // Chế độ Người mẫu thời trang không thoại: giữ nguyên thời lượng hình ảnh người dùng chọn.
+        if (!this.isSilentFashionMode && !sub.videoUrl && String(sub.text || '').trim()) {
             const est = this.getEstimatedSubtitleDurationSec(sub);
             const otherSum = (scene?.subtitles || []).reduce(
                 (acc, item) => (item === sub ? acc : acc + Math.max(1, Math.round(Number(item?.duration) || 1))),
@@ -1139,24 +1249,32 @@ export class AffiliateLivestreamDialogComponent implements OnInit, OnDestroy {
 
         const activeSubs = (scene.subtitles || []).filter((s) => String(s?.text || '').trim().length > 0);
         if (activeSubs.length === 0) {
-            this._toastr.warning(`Cảnh ${sceneIndex + 1} chưa có lời thoại để dựng video.`);
+            this._toastr.warning(
+                this.isSilentFashionMode
+                    ? `Cảnh ${sceneIndex + 1} chưa có mô tả chuyển động người mẫu để dựng video.`
+                    : `Cảnh ${sceneIndex + 1} chưa có lời thoại để dựng video.`,
+            );
             return;
         }
 
         this.generatingVideoSceneIds = { ...this.generatingVideoSceneIds, [scene.id]: true };
         this.generatingSceneVideoStatus = {
             ...this.generatingSceneVideoStatus,
-            [scene.id]: 'Đang chuẩn bị dựng video khớp miệng...',
+            [scene.id]: this.isSilentFashionMode
+                ? 'Đang chuẩn bị dựng video người mẫu thời trang không thoại...'
+                : 'Đang chuẩn bị dựng video khớp miệng...',
         };
         this._cdr.markForCheck();
 
         try {
-            // Nếu chưa có ảnh khung nền livestream (diễn viên + sản phẩm) -> tự động tạo trước để nhân vật khớp miệng rõ đẹp
+            // Nếu chưa có ảnh khung nền (người mẫu / diễn viên + sản phẩm) -> tự động tạo trước để khung hình liền mạch
             let anchorUrl = this.backdropPreviewSrc || this.backdropImageUrl || '';
             if (!anchorUrl) {
                 this.generatingSceneVideoStatus = {
                     ...this.generatingSceneVideoStatus,
-                    [scene.id]: `Đang tạo ảnh khung nền livestream (${this.aspectRatio}) trước khi dựng video...`,
+                    [scene.id]: this.isSilentFashionMode
+                        ? `Đang tạo ảnh người mẫu lookbook (${this.aspectRatio}) trước khi dựng video...`
+                        : `Đang tạo ảnh khung nền livestream (${this.aspectRatio}) trước khi dựng video...`,
                 };
                 this._cdr.markForCheck();
                 try {
@@ -1164,6 +1282,7 @@ export class AffiliateLivestreamDialogComponent implements OnInit, OnDestroy {
                     const bgRes = await this._livestreamService.generateLivestreamBackdropImage({
                         product: this.product,
                         selectedProductImageUrl: this.selectedProductImageUrl || this.product.image_url,
+                        videoMode: this.videoMode,
                         brief: this.brief,
                         backdropCustomPrompt: this.backdropCustomPrompt,
                         style: this.style,
@@ -1194,6 +1313,7 @@ export class AffiliateLivestreamDialogComponent implements OnInit, OnDestroy {
                 scene,
                 sceneIndex,
                 product: this.product,
+                videoMode: this.videoMode,
                 productImages: this.productImages,
                 productImageFileNames: this.productImageFileNameMap,
                 anchorImageUrl: anchorUrl,
@@ -1421,7 +1541,8 @@ export class AffiliateLivestreamDialogComponent implements OnInit, OnDestroy {
         const fromUrl = this.extractCleanImageFileName(this.backdropImageUrl || '', '');
         if (fromUrl) return fromUrl;
         const aspect = (this.backdropAspectRatio || this.aspectRatio || '9:16').replace(':', 'x');
-        return `livestream_backdrop_${aspect}_${this._livestreamService.getOfferKey(this.product)}.png`;
+        const prefix = this.isSilentFashionMode ? 'fashion_backdrop' : 'livestream_backdrop';
+        return `${prefix}_${aspect}_${this._livestreamService.getOfferKey(this.product)}.png`;
     }
 
     get pickerProductImages(): string[] {
@@ -1437,6 +1558,13 @@ export class AffiliateLivestreamDialogComponent implements OnInit, OnDestroy {
         subIndex: number,
     ): string {
         const held = this.getEffectiveHeldProductForSubtitle(scene, sub, sceneIndex, subIndex);
+        if (this.isSilentFashionMode) {
+            if (held) {
+                const labelPart = held.label ? ` · ${held.label}` : '';
+                return `Sao chép Prompt video người mẫu không thoại · Ảnh trang phục/SP "${held.fileName}"${labelPart}`;
+            }
+            return 'Sao chép Prompt sinh video người mẫu thời trang đi lại tự nhiên không thoại';
+        }
         if (held) {
             const labelPart = held.label ? ` · ${held.label}` : '';
             return `Sao chép Prompt sinh video khớp miệng · Nhân vật cầm file ảnh "${held.fileName}"${labelPart}`;
@@ -1654,6 +1782,55 @@ export class AffiliateLivestreamDialogComponent implements OnInit, OnDestroy {
         subIndex = 0,
     ): string {
         const dialogue = String(sub?.text || '').replace(/\s+/g, ' ').trim();
+        const productName = this.sanitizeProductNameForVideoPrompt(this.product?.product_name || '');
+        const actionCue = String(scene?.actionCue || '').trim();
+        const styleName = String(this.style || '').trim();
+        const heldProd = this.getEffectiveHeldProductForSubtitle(scene, sub, sceneIndex, subIndex);
+        const backdropFileName = this.getBackdropImageFileName();
+
+        if (this.isSilentFashionMode) {
+            const effectiveDurationSec = Math.max(
+                1,
+                Math.min(this.maxSceneDurationSec, Math.round(Number(sub?.duration) || Math.min(this.maxSubtitleSeconds || 8, 8))),
+            );
+            const styleClause = styleName ? ` theo tinh thần thẩm mỹ ${styleName}` : '';
+            const lines: string[] = [
+                `Thước phim người mẫu thời trang lookbook KHÔNG THOẠI liền mạch (1 cú máy mượt mà, không cắt cảnh đột ngột), tỉ lệ ${this.aspectRatio}, thời lượng ${effectiveDurationSec} giây.`,
+                `- Khung hình và bối cảnh: Tiếp nối trực tiếp từ ảnh "${backdropFileName}", giữ nguyên vẹn gương mặt, kiểu tóc, vóc dáng người mẫu, không gian bối cảnh, ánh sáng và phom dáng trang phục; không thêm chữ, phụ đề, tem giá, khung trắng hay biểu tượng mới nào lên khung hình.`,
+            ];
+            if (heldProd) {
+                const variantPart = heldProd.label ? `, phiên bản ${heldProd.label}` : '';
+                lines.push(
+                    `- Trang phục / sản phẩm nổi bật: Giữ chuẩn 1:1 màu sắc, đường cắt, chất liệu vải và phom dáng của "${productName}"${variantPart} tham chiếu từ ảnh "${heldProd.fileName}" trên người mẫu (chỉ lấy đúng sản phẩm/trang phục thực tế, không đưa chữ, logo hay nền của ảnh "${heldProd.fileName}" vào khung hình).`,
+                );
+            } else {
+                lines.push(
+                    `- Trang phục / sản phẩm nổi bật: Giữ chuẩn phom dáng, màu sắc và độ rũ tự nhiên của "${productName}" đúng như ảnh "${backdropFileName}".`,
+                );
+            }
+            lines.push(
+                `- Chuyển động và tư thế người mẫu${styleClause}: ${dialogue}`,
+            );
+            if (actionCue) {
+                lines.push(`- Góc máy và ánh sáng: ${actionCue}`);
+            }
+            lines.push(
+                `- Quy tắc TUYỆT ĐỐI KHÔNG THOẠI: Người mẫu hoàn toàn im lặng trong suốt ${effectiveDurationSec} giây video — TUYỆT ĐỐI không nói chuyện, không mở miệng phát âm, không mấp máy môi, không có lời thoại hay giọng đọc thuyết minh, không làm cử chỉ bán hàng livestream hay chỉ vào giỏ hàng. Giữ đôi môi khép tự nhiên hoặc mỉm cười thật nhẹ, bước đi và xoay dáng uyển chuyển, ánh mắt thư thái tự tin như video lookbook thời trang thực thụ.`,
+            );
+            lines.push(
+                '- Chất lượng hình ảnh: Quay editorial thời trang 4K sắc nét, ánh sáng tự nhiên, bước đi và chuyển động tà vải chân thực theo vật lý, không chèn phụ đề hay chữ chạy.',
+            );
+            if (heldProd) {
+                const labelSuffix = heldProd.label ? ` (${heldProd.label})` : '';
+                lines.push(
+                    `- Ảnh tham chiếu: "${backdropFileName}" (ảnh người mẫu lookbook) và "${heldProd.fileName}" (trang phục / sản phẩm nổi bật${labelSuffix}).`,
+                );
+            } else {
+                lines.push(`- Ảnh tham chiếu: "${backdropFileName}" (ảnh người mẫu lookbook).`);
+            }
+            return lines.join('\n');
+        }
+
         const estSpeechSec = this.getEstimatedSubtitleDurationSec(sub);
         const slotDurationSec = Math.max(1, Math.round(Number(sub?.duration) || estSpeechSec));
         // Nếu thời lượng đặt trên ô Giây lớn hơn đáng kể thời gian nói thực tế, bám sát thời gian nói thật (+1s) để AI video không bị thừa giây rồi đọc lặp lại câu thoại
@@ -1661,11 +1838,6 @@ export class AffiliateLivestreamDialogComponent implements OnInit, OnDestroy {
             1,
             Math.min(slotDurationSec, estSpeechSec + 1),
         );
-        const productName = this.sanitizeProductNameForVideoPrompt(this.product?.product_name || '');
-        const actionCue = String(scene?.actionCue || '').trim();
-        const styleName = String(this.style || '').trim();
-        const heldProd = this.getEffectiveHeldProductForSubtitle(scene, sub, sceneIndex, subIndex);
-        const backdropFileName = this.getBackdropImageFileName();
 
         const lines: string[] = [
             `Cảnh quay livestream giới thiệu sản phẩm liền mạch (1 cú máy cố định, không cắt cảnh), tỉ lệ ${this.aspectRatio}, thời lượng ${effectiveDurationSec} giây.`,
@@ -1710,7 +1882,11 @@ export class AffiliateLivestreamDialogComponent implements OnInit, OnDestroy {
     copySubtitleVideoPrompt(scene: AffiliateLivestreamScene, sub: any, sceneIndex: number, subIndex: number): void {
         const dialogue = String(sub?.text || '').trim();
         if (!dialogue) {
-            this._toastr.warning('Vui lòng nhập lời thoại trước khi sao chép prompt sinh video.');
+            this._toastr.warning(
+                this.isSilentFashionMode
+                    ? 'Vui lòng nhập mô tả chuyển động người mẫu trước khi sao chép prompt sinh video.'
+                    : 'Vui lòng nhập lời thoại trước khi sao chép prompt sinh video.',
+            );
             return;
         }
         const heldProd = this.getEffectiveHeldProductForSubtitle(scene, sub, sceneIndex, subIndex);
@@ -1733,14 +1909,18 @@ export class AffiliateLivestreamDialogComponent implements OnInit, OnDestroy {
             this._cdr.markForCheck();
         }, 1800);
 
-        const estSpeechSec = this.getEstimatedSubtitleDurationSec(sub);
-        const slotDurationSec = Math.max(1, Math.round(Number(sub?.duration) || estSpeechSec));
-        const effectiveDurationSec = Math.max(1, Math.min(slotDurationSec, estSpeechSec + 1));
+        const effectiveDurationSec = this.isSilentFashionMode
+            ? Math.max(1, Math.min(this.maxSceneDurationSec, Math.round(Number(sub?.duration) || 8)))
+            : (() => {
+                  const estSpeechSec = this.getEstimatedSubtitleDurationSec(sub);
+                  const slotDurationSec = Math.max(1, Math.round(Number(sub?.duration) || estSpeechSec));
+                  return Math.max(1, Math.min(slotDurationSec, estSpeechSec + 1));
+              })();
         const heldHint = heldProd
-            ? ` — ảnh sản phẩm: "${heldProd.fileName}"${heldProd.label ? ` (${heldProd.label})` : ''}.`
+            ? ` — ảnh ${this.isSilentFashionMode ? 'trang phục/SP' : 'sản phẩm'}: "${heldProd.fileName}"${heldProd.label ? ` (${heldProd.label})` : ''}.`
             : '.';
         this._toastr.success(
-            `Đã sao chép prompt sinh video cho Cảnh ${sceneIndex + 1} · Câu ${subIndex + 1} (${effectiveDurationSec}s)${heldHint}`,
+            `Đã sao chép prompt sinh video cho Cảnh ${sceneIndex + 1} · ${this.isSilentFashionMode ? 'Nhịp' : 'Câu'} ${subIndex + 1} (${effectiveDurationSec}s)${heldHint}`,
             'Đã sao chép Prompt',
         );
         this._cdr.markForCheck();
@@ -4133,6 +4313,7 @@ export class AffiliateLivestreamDialogComponent implements OnInit, OnDestroy {
             uuid: this._livestreamService.getLivestreamUuid(this.product),
             offerId,
             product: this.product,
+            videoMode: this.videoMode,
             brief: (this.brief || '').trim(),
             durationMinutes: Math.max(1, Math.min(180, Math.round(Number(this.durationMinutes) || 10))),
             maxSubtitleSeconds: this.maxSubtitleSeconds || 15,
@@ -4141,7 +4322,11 @@ export class AffiliateLivestreamDialogComponent implements OnInit, OnDestroy {
             voice: this.voice,
             useTts: this.isTtsActive,
             aspectRatio: this.aspectRatio,
-            title: (this.scriptTitle || '').trim() || `Livestream ${this.durationMinutes} phút - ${this.product.product_name || 'Demo'}`,
+            title:
+                (this.scriptTitle || '').trim() ||
+                (this.isSilentFashionMode
+                    ? `Lookbook Không Thoại ${this.durationMinutes} phút - ${this.product.product_name || 'Thời trang'}`
+                    : `Livestream ${this.durationMinutes} phút - ${this.product.product_name || 'Demo'}`),
             hookSummary: (this.hookSummary || '').trim(),
             scenes: cleanScenes,
             productImages: [...this.productImages],
@@ -4169,6 +4354,7 @@ export class AffiliateLivestreamDialogComponent implements OnInit, OnDestroy {
             const res = await this._livestreamService.generateLivestreamBackdropImage({
                 product: this.product,
                 selectedProductImageUrl: this.selectedProductImageUrl || this.product.image_url,
+                videoMode: this.videoMode,
                 brief: this.brief,
                 backdropCustomPrompt: this.backdropCustomPrompt,
                 style: this.style,
@@ -4195,14 +4381,16 @@ export class AffiliateLivestreamDialogComponent implements OnInit, OnDestroy {
             }
 
             this._toastr.success(
-                `Đã tạo ảnh khung nền livestream chuẩn tỉ lệ ${this.aspectRatio} (diễn viên + sản phẩm).`,
-                'Ảnh khung nền Livestream',
+                this.isSilentFashionMode
+                    ? `Đã tạo ảnh người mẫu lookbook thời trang chuẩn tỉ lệ ${this.aspectRatio}.`
+                    : `Đã tạo ảnh khung nền livestream chuẩn tỉ lệ ${this.aspectRatio} (diễn viên + sản phẩm).`,
+                this.isSilentFashionMode ? 'Ảnh người mẫu Lookbook' : 'Ảnh khung nền Livestream',
             );
             return true;
         } catch (err: any) {
             this._toastr.warning(
-                `Chưa tạo được ảnh khung nền livestream: ${err?.message || 'Lỗi không xác định'}. Bạn vẫn có thể kiểm thử bằng ảnh sản phẩm gốc.`,
-                'Ảnh khung nền Livestream',
+                `Chưa tạo được ảnh khung nền: ${err?.message || 'Lỗi không xác định'}. Bạn vẫn có thể kiểm thử bằng ảnh sản phẩm gốc.`,
+                this.isSilentFashionMode ? 'Ảnh người mẫu Lookbook' : 'Ảnh khung nền Livestream',
                 { timeOut: 7000 },
             );
             return false;
@@ -4244,6 +4432,7 @@ export class AffiliateLivestreamDialogComponent implements OnInit, OnDestroy {
 
                 const described = await this._livestreamService.describeDemoProductWithAgent({
                     product: this.product,
+                    videoMode: this.videoMode,
                     productImageUrls: demoImageUrls,
                     brief: this.brief,
                     backdropCustomPrompt: this.backdropCustomPrompt,
@@ -4274,16 +4463,22 @@ export class AffiliateLivestreamDialogComponent implements OnInit, OnDestroy {
                     } catch (_) {}
                 }
 
-                this.generationPhaseText = 'Đang tạo kịch bản bằng AI...';
+                this.generationPhaseText = this.isSilentFashionMode
+                    ? 'Đang tạo kịch bản lookbook người mẫu bằng AI...'
+                    : 'Đang tạo kịch bản bằng AI...';
                 this._cdr.markForCheck();
             }
 
             const effectiveProduct: ShopeeOfferItem =
                 this.isDemo && !String(this.product?.product_name || '').trim()
-                    ? { ...this.product, product_name: 'Sản phẩm Livestream Demo' }
+                    ? {
+                          ...this.product,
+                          product_name: this.isSilentFashionMode ? 'Trang phục Thời trang Demo' : 'Sản phẩm Livestream Demo',
+                      }
                     : this.product;
             const res = await this._livestreamService.generateScript({
                 product: effectiveProduct,
+                videoMode: this.videoMode,
                 brief: this.brief,
                 durationMinutes: this.durationMinutes,
                 maxSubtitleSeconds: this.maxSubtitleSeconds,
@@ -4297,9 +4492,11 @@ export class AffiliateLivestreamDialogComponent implements OnInit, OnDestroy {
             this.scenes = res.scenes;
             this.generatedBy = res.generatedBy;
 
-            // Tự động tạo ảnh khung nền livestream đúng tỉ lệ + diễn viên + sản phẩm để sẵn sàng làm video tiếp theo
+            // Tự động tạo ảnh khung nền đúng tỉ lệ để sẵn sàng làm video tiếp theo
             this.isGeneratingBackdrop = true;
-            this.generationPhaseText = `Đang tạo ảnh khung nền livestream (${this.aspectRatio})...`;
+            this.generationPhaseText = this.isSilentFashionMode
+                ? `Đang tạo ảnh người mẫu lookbook (${this.aspectRatio})...`
+                : `Đang tạo ảnh khung nền livestream (${this.aspectRatio})...`;
             this._cdr.markForCheck();
 
             let backdropOk = false;
@@ -4308,6 +4505,7 @@ export class AffiliateLivestreamDialogComponent implements OnInit, OnDestroy {
                 const bgRes = await this._livestreamService.generateLivestreamBackdropImage({
                     product: this.product,
                     selectedProductImageUrl: this.selectedProductImageUrl || this.product.image_url,
+                    videoMode: this.videoMode,
                     brief: this.brief,
                     backdropCustomPrompt: this.backdropCustomPrompt,
                     style: this.style,
@@ -4330,8 +4528,8 @@ export class AffiliateLivestreamDialogComponent implements OnInit, OnDestroy {
             } catch (bgErr: any) {
                 console.warn('[AffiliateLivestream] Tạo ảnh khung nền thất bại:', bgErr);
                 this._toastr.warning(
-                    `Đã tạo kịch bản, nhưng chưa tạo được ảnh khung nền livestream (${bgErr?.message || 'kiểm tra cấu hình model tạo ảnh AI'}).`,
-                    'Ảnh khung nền Livestream',
+                    `Đã tạo kịch bản, nhưng chưa tạo được ảnh khung nền (${bgErr?.message || 'kiểm tra cấu hình model tạo ảnh AI'}).`,
+                    this.isSilentFashionMode ? 'Ảnh người mẫu Lookbook' : 'Ảnh khung nền Livestream',
                     { timeOut: 7000 },
                 );
             } finally {
@@ -4341,16 +4539,16 @@ export class AffiliateLivestreamDialogComponent implements OnInit, OnDestroy {
             await this._livestreamService.saveDraft(this.buildDraftObject());
 
             if (res.warning) {
-                this._toastr.info(res.warning, 'Kịch bản Livestream', { timeOut: 7000 });
+                this._toastr.info(res.warning, this.isSilentFashionMode ? 'Kịch bản Lookbook' : 'Kịch bản Livestream', { timeOut: 7000 });
             } else {
                 this._toastr.success(
-                    `Đã tạo xong kịch bản ${this.scenes.length} phân cảnh (${this.formatMMSS(this.totalScriptSeconds)})${backdropOk ? ' và ảnh khung nền livestream ' + this.aspectRatio : ''}.`,
+                    `Đã tạo xong kịch bản ${this.scenes.length} phân cảnh (${this.formatMMSS(this.totalScriptSeconds)})${backdropOk ? (this.isSilentFashionMode ? ' và ảnh người mẫu lookbook ' : ' và ảnh khung nền livestream ') + this.aspectRatio : ''}.`,
                     'Tạo kịch bản thành công',
                 );
             }
             return true;
         } catch (err: any) {
-            this._toastr.error(`Không thể tạo kịch bản livestream: ${err?.message || 'Lỗi không xác định'}`);
+            this._toastr.error(`Không thể tạo kịch bản: ${err?.message || 'Lỗi không xác định'}`);
             return false;
         } finally {
             this.isGeneratingScript = false;
@@ -4406,6 +4604,14 @@ export class AffiliateLivestreamDialogComponent implements OnInit, OnDestroy {
 
     onVoiceChange(selectedVoice: AffiliateLivestreamVoice): void {
         this.voice = selectedVoice;
+        if (this.isSilentFashionMode) {
+            if (selectedVoice !== 'none') {
+                this._lastSelectedTtsVoice = selectedVoice;
+            }
+            this.scheduleAutoSaveDraft();
+            this._cdr.markForCheck();
+            return;
+        }
         if (selectedVoice === 'none') {
             this.useTts = false;
         } else if (this.isElectronEnv) {
@@ -4435,7 +4641,11 @@ export class AffiliateLivestreamDialogComponent implements OnInit, OnDestroy {
 
         const draft = this.buildDraftObject();
         if (draft.scenes.length === 0) {
-            this._toastr.warning('Kịch bản đang trống, vui lòng nhập ít nhất 1 câu thoại.');
+            this._toastr.warning(
+                this.isSilentFashionMode
+                    ? 'Kịch bản đang trống, vui lòng nhập ít nhất 1 nhịp chuyển động.'
+                    : 'Kịch bản đang trống, vui lòng nhập ít nhất 1 câu thoại.',
+            );
             return;
         }
 
@@ -4446,11 +4656,13 @@ export class AffiliateLivestreamDialogComponent implements OnInit, OnDestroy {
             (acc, s) => acc + (s.videoUrl ? 0 : (s.subtitles || []).filter((sub) => !sub.videoUrl).length),
             0,
         );
-        const shouldSynthesizeTts = this.isTtsActive && linesNeedingTts > 0;
+        const shouldSynthesizeTts = !this.isSilentFashionMode && this.isTtsActive && linesNeedingTts > 0;
         this.ttsProgressTotal = shouldSynthesizeTts ? linesNeedingTts : 0;
         this.ttsStatusText = shouldSynthesizeTts
             ? 'Đang khởi tạo giọng đọc kiểm thử...'
-            : 'Đang chuẩn bị phòng kiểm thử Livestream Studio...';
+            : this.isSilentFashionMode
+              ? 'Đang chuẩn bị trình phát xem trước Lookbook Thời Trang (không thoại)...'
+              : 'Đang chuẩn bị phòng kiểm thử Livestream Studio...';
         this._cdr.markForCheck();
 
         try {
