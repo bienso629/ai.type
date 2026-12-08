@@ -2442,6 +2442,7 @@ export class VideoTimelineDialogComponent
     allClips: any[] = []; // Chứa danh sách tất cả các câu thoại có trong project
 
     // --- Timeline & Drag Logic ---
+    readonly minPixelsPerSecond: number = 5; // 20% zoom (5 / 25 * 100)
     pixelsPerSecond: number = 25;
     draggingVideo: any = null;
     dragType: 'move' | 'left' | 'right' | null = null;
@@ -2465,9 +2466,12 @@ export class VideoTimelineDialogComponent
         if (event) {
             event.stopPropagation();
         }
-        // Zoom out sâu hơn để nhìn bao quát toàn bộ timeline
-        if (this.pixelsPerSecond > 1) {
-            this.pixelsPerSecond = Math.max(1, this.pixelsPerSecond - 10);
+        // Giới hạn zoom nhỏ nhất ở mức 20% (5 px/s) để timeline vẫn dễ nhìn và thao tác
+        if (this.pixelsPerSecond > this.minPixelsPerSecond) {
+            this.pixelsPerSecond = Math.max(
+                this.minPixelsPerSecond,
+                this.pixelsPerSecond - 10,
+            );
             this.onZoomChanged();
         }
     }

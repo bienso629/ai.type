@@ -986,81 +986,55 @@
                                                         [src]="localVideoUrl"
                                                         [poster]="preview.videoPoster || preview.images?.[0] || ''"
                                                     ></video>
-                                                    <button
-                                                        type="button"
-                                                        class="trend-img-select-badge trend-video-select-badge"
-                                                        [class.trend-img-select-badge--selected]="selectedPreviewVideo"
-                                                        (click)="toggleSelectPreviewVideo($event)"
-                                                        [attr.aria-label]="selectedPreviewVideo ? 'Bỏ chọn video' : 'Chọn video đăng Facebook'"
-                                                        matTooltipPosition="above"
-                                                        [matTooltip]="selectedPreviewVideo ? 'Bỏ chọn video này' : 'Chọn video này để đính kèm khi đăng Facebook'"
-                                                    >
-                                                        <mat-icon class="icon-size-3.5" [svgIcon]="'feather:check'"></mat-icon>
-                                                    </button>
-                                                </div>
-                                                <div class="trend-media-actions flex flex-wrap items-center justify-between gap-2 mt-3">
-                                                    <div class="flex flex-wrap items-center gap-2">
-                                                        <button
-                                                            type="button"
-                                                            class="trend-video-select-pill"
-                                                            [class.trend-video-select-pill--selected]="selectedPreviewVideo"
-                                                            (click)="toggleSelectPreviewVideo($event)"
-                                                            [matTooltip]="selectedPreviewVideo ? 'Video này sẽ được đính kèm khi bấm Share Facebook (bấm để bỏ chọn)' : 'Bấm để chọn video này khi đăng Facebook'"
-                                                        >
-                                                            <mat-icon
-                                                                class="icon-size-3.5"
-                                                                [svgIcon]="selectedPreviewVideo ? 'feather:check-circle' : 'feather:video'"
-                                                            ></mat-icon>
-                                                            <span>{{ selectedPreviewVideo ? 'Đã chọn video' : 'Chọn video' }}</span>
-                                                        </button>
-                                                        <span class="trend-media-status text-emerald-600 dark:text-emerald-400 font-medium">
-                                                            Video đã tự động lưu cục bộ trên máy
-                                                        </span>
-                                                    </div>
-                                                    <div class="flex flex-wrap items-center gap-2">
+                                                    <div class="trend-video-overlay-actions">
                                                         @if (isStoredOnLocalDisk(localVideoUrl)) {
                                                             <button
-                                                                mat-flat-button
-                                                                class="trend-btn-folder"
                                                                 type="button"
-                                                                (click)="revealLocalMedia(localVideoUrl)"
+                                                                class="trend-video-folder-badge"
+                                                                (click)="$event.stopPropagation(); revealLocalMedia(localVideoUrl)"
+                                                                aria-label="Mở thư mục chứa video"
+                                                                matTooltipPosition="above"
+                                                                matTooltip="Mở thư mục chứa video"
                                                             >
-                                                                <mat-icon class="icon-size-4" [svgIcon]="'feather:folder'"></mat-icon>
-                                                                <span class="ml-2">Mở thư mục</span>
+                                                                <mat-icon class="icon-size-3.5" [svgIcon]="'feather:folder'"></mat-icon>
                                                             </button>
                                                         }
                                                         <button
-                                                            mat-flat-button
-                                                            class="trend-btn-download"
                                                             type="button"
-                                                            (click)="saveLocalVideoFile(localVideoUrl)"
+                                                            class="trend-img-select-badge trend-video-select-badge"
+                                                            [class.trend-img-select-badge--selected]="selectedPreviewVideo"
+                                                            (click)="toggleSelectPreviewVideo($event)"
+                                                            [attr.aria-label]="selectedPreviewVideo ? 'Bỏ chọn video' : 'Chọn video đăng Facebook'"
+                                                            matTooltipPosition="above"
+                                                            [matTooltip]="selectedPreviewVideo ? 'Bỏ chọn video này' : 'Chọn video này để đính kèm khi đăng Facebook'"
                                                         >
-                                                            <mat-icon class="icon-size-4" [svgIcon]="'feather:download'"></mat-icon>
-                                                            <span class="ml-2">Lưu bản sao MP4</span>
+                                                            <mat-icon class="icon-size-3.5" [svgIcon]="'feather:check'"></mat-icon>
                                                         </button>
-                                                        @if (getPreviewVideoLink(); as origVideoLink) {
-                                                            <button
-                                                                mat-flat-button
-                                                                class="trend-btn-copy"
-                                                                type="button"
-                                                                (click)="copyVideoLink(origVideoLink)"
-                                                            >
-                                                                <mat-icon class="icon-size-4" [svgIcon]="'feather:copy'"></mat-icon>
-                                                                <span class="ml-2">Copy link</span>
-                                                            </button>
-                                                            <button
-                                                                mat-flat-button
-                                                                color="primary"
-                                                                class="trend-btn-open"
-                                                                type="button"
-                                                                (click)="openExternalUrl(origVideoLink)"
-                                                            >
-                                                                <mat-icon class="icon-size-4" [svgIcon]="'feather:external-link'"></mat-icon>
-                                                                <span class="ml-2">Mở link gốc</span>
-                                                            </button>
-                                                        }
                                                     </div>
                                                 </div>
+                                                @if (getPreviewVideoLink(); as origVideoLink) {
+                                                    <div class="trend-media-actions flex flex-wrap items-center gap-2 mt-3">
+                                                        <button
+                                                            mat-flat-button
+                                                            class="trend-btn-copy"
+                                                            type="button"
+                                                            (click)="copyVideoLink(origVideoLink)"
+                                                        >
+                                                            <mat-icon class="icon-size-4" [svgIcon]="'feather:copy'"></mat-icon>
+                                                            <span class="ml-2">Copy link</span>
+                                                        </button>
+                                                        <button
+                                                            mat-flat-button
+                                                            color="primary"
+                                                            class="trend-btn-open"
+                                                            type="button"
+                                                            (click)="openExternalUrl(origVideoLink)"
+                                                        >
+                                                            <mat-icon class="icon-size-4" [svgIcon]="'feather:external-link'"></mat-icon>
+                                                            <span class="ml-2">Mở link gốc</span>
+                                                        </button>
+                                                    </div>
+                                                }
                                             </div>
                                         } @else if (getPreviewVideoLink(); as fallbackVideoLink) {
                                             <!-- Không tải tự động được video -> hiển thị thẻ link gốc + thử tải lại -->
@@ -1098,18 +1072,6 @@
                                                         {{ fallbackVideoLink }}
                                                     </div>
                                                     <div class="trend-media-actions flex flex-wrap items-center gap-2">
-                                                        <button
-                                                            type="button"
-                                                            class="trend-video-select-pill"
-                                                            [class.trend-video-select-pill--selected]="selectedPreviewVideo"
-                                                            (click)="toggleSelectPreviewVideo($event)"
-                                                        >
-                                                            <mat-icon
-                                                                class="icon-size-3.5"
-                                                                [svgIcon]="selectedPreviewVideo ? 'feather:check-circle' : 'feather:video'"
-                                                            ></mat-icon>
-                                                            <span>{{ selectedPreviewVideo ? 'Đã chọn video' : 'Chọn video' }}</span>
-                                                        </button>
                                                         <button
                                                             mat-flat-button
                                                             color="primary"

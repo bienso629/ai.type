@@ -3849,7 +3849,7 @@
                         type="button"
                         class="w-5 h-5 flex items-center justify-center text-neutral-400 hover:text-white hover:bg-neutral-700/60 rounded-sm transition-colors disabled:opacity-30 disabled:pointer-events-none p-0"
                         (click)="zoomOutTimeline($event)"
-                        [disabled]="pixelsPerSecond <= 1"
+                        [disabled]="pixelsPerSecond <= minPixelsPerSecond"
                         title="Thu nhỏ timeline (Ctrl + Lăn chuột lên/-)"
                     >
                         <mat-icon
