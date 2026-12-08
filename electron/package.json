@@ -60,6 +60,10 @@
         "to": "assets/video_frames"
       },
       {
+        "from": "scripts/colab_mineru_mcp.py",
+        "to": "scripts/colab_mineru_mcp.py"
+      },
+      {
         "from": "bin",
         "to": "bin"
       }

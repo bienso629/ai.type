@@ -301,42 +301,17 @@
                                         ></mat-icon>
                                         Đang nạp từ CSDL...
                                     </span>
-                                } @else if (activeChannel) {
+                                } @else if (activeChannel && activeChannel.lastScannedAt) {
                                     <div class="flex flex-wrap items-center gap-2 text-base text-slate-600">
-                                        <span class="h-7 inline-flex items-center gap-1.5 text-md font-medium text-emerald-700 bg-emerald-50 border border-emerald-200 px-2.5 rounded-full">
-                                            <mat-icon
-                                                class="icon-size-3.5"
-                                                [svgIcon]="'feather:database'"
-                                            ></mat-icon>
-                                            Đã lưu CSDL
+                                        <span>
+                                            Cập nhật:
+                                            {{
+                                                formatSavedTime(
+                                                    activeChannel.lastScannedAt
+                                                )
+                                            }}
                                         </span>
-                                        <span class="font-medium text-slate-700">
-                                            @if (videoSearchKeyword.trim()) {
-                                                {{ filteredItems.length }}/{{ items.length }} video
-                                            } @else {
-                                                {{ items.length }} video
-                                            }
-                                        </span>
-                                        @if (activeChannel.lastScannedAt) {
-                                            <span class="text-slate-400">•</span>
-                                            <span>
-                                                Cập nhật:
-                                                {{
-                                                    formatSavedTime(
-                                                        activeChannel.lastScannedAt
-                                                    )
-                                                }}
-                                            </span>
-                                        }
                                     </div>
-                                } @else if (items.length > 0) {
-                                    <span class="text-base font-medium text-slate-700">
-                                        @if (videoSearchKeyword.trim()) {
-                                            {{ filteredItems.length }}/{{ items.length }} video
-                                        } @else {
-                                            {{ items.length }} video
-                                        }
-                                    </span>
                                 }
                             </div>
 

@@ -28,7 +28,8 @@ app.commandLine.appendSwitch('disable-setuid-sandbox');
 app.commandLine.appendSwitch('disable-gpu-sandbox');
 app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
 
-const { isVaultAvailable, createAppProtocolHandler, checkNativeSecurity } = require("./vault-loader");
+const vaultLoader = require("./vault-loader");
+const { isVaultAvailable, createAppProtocolHandler, checkNativeSecurity } = vaultLoader;
 if (app.isPackaged && !checkNativeSecurity()) {
     app.exit(1);
 }
@@ -42,6 +43,14 @@ const { registerWorkspaceFoldersHandlers } = require("./workspace-folders");
 const { generateEdgeAudio } = require("./edge-tts-v2");
 const { registerOperaCodecHandlers } = require("./opera-codec");
 const { registerLocalCliAgentHandlers, detectLocalClis, cancelAllLocalCliAgents } = require("./local-cli-agent");
+const {
+    startColabDaemonServer,
+    stopColabDaemonServer,
+    resolveColabCliBinary,
+    startGpuSession: startColabGpuDirect,
+    stopGpuSession: stopColabGpuDirect,
+    DAEMON_VERSION: COLAB_DAEMON_VERSION
+} = require("./colab-agent-daemon");
 const { initDatabase } = require("./database");
 const { GoogleGenerativeAI } = require("@google/generative-ai");
 const { exec, execFile, spawn, execSync } = require("child_process");
@@ -9531,101 +9540,34 @@ function isColabAgentEnabled() {
     return true;
 }
 
-function startColabAgent() {
-    if (colabAgentProcess) return;
-    const launch = () => {
-        if (colabAgentProcess) return;
+async function startColabAgent() {
+    try {
+        let mcpClientRef = null;
         try {
-            const userPluginsDir = path.join(os.homedir(), "Documents", "ai.type", "plugins");
-            if (!fs.existsSync(userPluginsDir)) {
-                fs.mkdirSync(userPluginsDir, { recursive: true });
-            }
-            const binaryName = process.platform === 'win32' ? 'colab-agent-win.exe' : (process.platform === 'darwin' ? 'colab-agent-macos' : 'colab-agent-linux');
-            const legacyBinaryName = process.platform === 'win32' ? 'colab_agent.exe' : (process.platform === 'darwin' ? 'colab_agent_macos' : 'colab_agent_linux');
-            
-            const candidatePaths = [
-                path.join(userPluginsDir, binaryName),
-                path.join(userPluginsDir, legacyBinaryName)
-            ].filter(Boolean);
+            mcpClientRef = require('./mcp-client').colabMcpClient;
+        } catch (_) {}
 
-            let execPath = candidatePaths.find(p => fs.existsSync(p));
-            let args = ['--port', '7868'];
-
-            if (!execPath) {
-                const userScriptPath = path.join(userPluginsDir, 'colab_agent.py');
-                if (fs.existsSync(userScriptPath)) {
-                    execPath = 'python3';
-                    args = [userScriptPath, '--port', '7868'];
-                }
-            }
-
-            // Chạy trực tiếp từ bundle app hoặc dev folder nếu userPluginsDir chưa có file, KHÔNG tự động copy vào Documents/ai.type/plugins
-            if (!execPath) {
-                const sourceCandidates = [
-                    process.resourcesPath ? path.join(process.resourcesPath, binaryName) : null,
-                    process.resourcesPath ? path.join(process.resourcesPath, legacyBinaryName) : null,
-                    path.resolve(__dirname, '..', binaryName),
-                    path.resolve(__dirname, '..', legacyBinaryName),
-                    path.join(__dirname, '..', '..', '..', 'apps', 'plugins', 'colab', 'dist', 'colab_agent_linux')
-                ].filter(Boolean);
-
-                const foundSource = sourceCandidates.find(p => fs.existsSync(p));
-                const devScriptPath = path.join(__dirname, '..', '..', '..', 'apps', 'plugins', 'colab', 'colab_agent.py');
-
-                if (foundSource) {
-                    execPath = foundSource;
-                    args = ['--port', '7868'];
-                } else if (fs.existsSync(devScriptPath)) {
-                    execPath = 'python3';
-                    args = [devScriptPath, '--port', '7868'];
-                }
-            }
-
-            if (execPath) {
-                if (execPath !== 'python3' && process.platform !== 'win32') {
-                    try { fs.chmodSync(execPath, 0o755); } catch(e) {}
-                }
-                colabAgentProcess = spawn(execPath, args, { stdio: 'pipe' });
-                colabAgentProcess.stdout.on('data', (data) => console.log(`[Colab Agent Plugin] ${data}`));
-                colabAgentProcess.stderr.on('data', (data) => console.error(`[Colab Agent Plugin] ${data}`));
-                colabAgentProcess.on('exit', () => { colabAgentProcess = null; });
-                console.log(`[Colab Agent Plugin] Đã khởi chạy (${execPath}) tại http://127.0.0.1:7868`);
-            } else {
-                console.warn('[Colab Agent Plugin] Không tìm thấy tệp thực thi trong Documents/ai.type/plugins.');
-            }
-        } catch (e) {
-            console.error('[Colab Agent Plugin] Lỗi start:', e);
+        const res = await startColabDaemonServer({
+            port: 7868,
+            host: '127.0.0.1',
+            vaultLoader,
+            mcpClient: mcpClientRef
+        });
+        if (res && res.running) {
+            return res;
         }
-    };
-
-    if (isDevInstance) {
-        isLocalPortInUse(7868).then((inUse) => {
-            if (inUse) {
-                console.log('[Colab Agent Plugin] (Dev) Cổng 7868 đang chạy từ bản khác, tái sử dụng.');
-                return;
-            }
-            launch();
-        }).catch(() => launch());
-        return;
+    } catch (e) {
+        console.error('[Colab Agent Plugin] Lỗi khởi chạy built-in daemon:', e);
     }
-
-    launch();
+    return { running: false };
 }
 
 function stopColabAgent() {
+    stopColabDaemonServer();
     if (colabAgentProcess) {
         try {
             colabAgentProcess.kill('SIGKILL');
             colabAgentProcess = null;
-        } catch (e) {}
-    }
-    if (!isDevInstance) {
-        try {
-            const cp = require('child_process');
-            if (process.platform !== 'win32') {
-                cp.exec('fuser -k 7868/tcp');
-                cp.exec('killall -9 colab_agent_linux');
-            }
         } catch (e) {}
     }
     console.log('[Colab Agent Plugin] Đã dừng');
@@ -9926,7 +9868,7 @@ ipcMain.handle('get-plugins-status', async (event) => {
         const colabInstalled = hasBinaryColabAgent || fs.existsSync(userColabScript);
         const colabCanInstall = true;
         const colabEnabled = isColabAgentEnabled();
-        let colabVersion = '1.0.1';
+        let colabVersion = COLAB_DAEMON_VERSION || '1.1.0';
         try {
             const cp = require('child_process');
             let binToProbe = userColabFoundBinary;
@@ -10069,8 +10011,14 @@ ipcMain.handle('install-plugin', async (event, pluginId) => {
                 }
                 startColabAgent();
                 return { success: true, message: 'Đã sao chép mã nguồn Colab Agent vào Documents/ai.type/plugins!' };
+            } else {
+                await startColabAgent();
+                const hasColabCli = !!resolveColabCliBinary();
+                if (hasColabCli) {
+                    return { success: true, message: 'Colab GPU Agent tích hợp đã sẵn sàng!' };
+                }
+                return { success: false, error: 'Chưa tìm thấy lệnh "colab" (colab-cli) trên máy. Vui lòng cài đặt colab-cli trước.' };
             }
-            return { success: false, error: 'Không tìm thấy file nguồn Colab Agent.' };
         } else if (pluginId === 'tiktok_100') {
             const tiktokBinaryName = process.platform === 'win32' ? '100tiktok-win.exe' : (process.platform === 'darwin' ? '100tiktok-mac' : '100tiktok-linux');
             const destBinaryPath = path.join(userPluginsDir, tiktokBinaryName);
@@ -10352,7 +10300,7 @@ ipcMain.handle('remove-colab-account', async (event, email) => {
 ipcMain.handle('login-colab-google', async () => {
     try {
         const { shell } = require('electron');
-        startColabAgent();
+        await startColabAgent();
         
         // Polling đợi daemon sẵn sàng (thử tối đa 12 lần, mỗi lần 500ms = 6 giây)
         let authUrl = null;
@@ -10408,95 +10356,78 @@ ipcMain.handle('exchange-colab-code', async (event, code) => {
 
 ipcMain.handle('start-colab-gpu', async () => {
     try {
-        startColabAgent();
-        
-        // Đợi daemon sẵn sàng
-        for (let i = 0; i < 10; i++) {
+        await startColabAgent();
+
+        // Đợi daemon cổng 7868 sẵn sàng (tối đa ~2.5s)
+        let daemonReady = false;
+        for (let i = 0; i < 6; i++) {
             try {
                 const testResp = await fetch('http://127.0.0.1:7868/status', { signal: AbortSignal.timeout(800) });
-                if (testResp.ok) break;
-            } catch(e) {}
-            await new Promise(r => setTimeout(r, 500));
+                if (testResp.ok) {
+                    daemonReady = true;
+                    break;
+                }
+            } catch (_) {}
+            await new Promise((r) => setTimeout(r, 400));
         }
 
-        // Uu tien tu dong chuyen sang tai khoan Google Colab dang 'ready'/'active' neu active_email dang limit_reached/expired
-        let candidateEmails = [];
-        let currentActiveEmail = '';
-        try {
-            const authResp = await fetch('http://127.0.0.1:7868/auth_status', { signal: AbortSignal.timeout(4000) });
-            if (authResp.ok) {
-                const authData = await authResp.json();
-                currentActiveEmail = String(authData?.active_email || '').trim();
-                const accounts = Array.isArray(authData?.accounts) ? authData.accounts : [];
-                const healthy = [];
-                const fallback = [];
-                for (const acc of accounts) {
-                    const email = String(acc?.email || '').trim();
-                    if (!email) continue;
-                    const st = String(acc?.status || '').toLowerCase();
-                    if (st === 'ready' || st === 'active' || st === '') {
-                        if (email === currentActiveEmail) healthy.unshift(email);
-                        else healthy.push(email);
-                    } else if (st !== 'expired') {
-                        fallback.push(email);
-                    }
+        let data = null;
+        if (daemonReady) {
+            try {
+                const resp = await fetch('http://127.0.0.1:7868/start_gpu', {
+                    method: 'POST',
+                    signal: AbortSignal.timeout(240000)
+                });
+                if (resp.ok) {
+                    data = await resp.json();
                 }
-                candidateEmails = [...healthy, ...fallback];
+            } catch (daemonErr) {
+                console.warn('[start-colab-gpu] Lỗi gọi daemon 7868, chuyển sang chạy trực tiếp qua colab CLI:', daemonErr?.message || daemonErr);
             }
-        } catch (_) {}
+        }
 
-        const attempts = candidateEmails.length > 0 ? candidateEmails : [null];
-        let lastErr = 'Lỗi khởi chạy GPU Colab.';
+        // Nếu daemon ngoài không online hoặc gặp lỗi thiếu script colab_mineru_mcp.py -> chạy trực tiếp bằng engine tích hợp
+        if (!data || (!data.success && /Không tìm thấy script colab_mineru_mcp\.py/i.test(String(data.error || '')))) {
+            data = await startColabGpuDirect();
+        }
 
-        for (let ai = 0; ai < attempts.length; ai++) {
-            const targetEmail = attempts[ai];
-            if (targetEmail && targetEmail !== currentActiveEmail) {
+        if (data && data.success) {
+            if (data.url && (!colabMcpClient.isConnected || colabMcpClient.baseUrl !== data.url)) {
                 try {
-                    const swResp = await fetch('http://127.0.0.1:7868/switch_account', {
-                        method: 'POST',
-                        headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify({ email: targetEmail }),
-                        signal: AbortSignal.timeout(5000)
-                    });
-                    if (swResp.ok) currentActiveEmail = targetEmail;
+                    await colabMcpClient.connect(data.url);
                 } catch (_) {}
             }
-
-            const resp = await fetch('http://127.0.0.1:7868/start_gpu', { method: 'POST', signal: AbortSignal.timeout(160000) });
-            if (!resp.ok) {
-                return { success: false, error: 'Không thể kết nối đến Colab Agent Plugin (cổng 7868).' };
-            }
-            const data = await resp.json();
-            if (data.success) {
-                if (data.url) {
-                    try {
-                        await colabMcpClient.connect(data.url);
-                    } catch (e) {}
-                }
-                return { success: true, message: 'Đã khởi chạy GPU Colab thành công!', url: data.url, gpu: data.gpu };
-            }
-            lastErr = data.error || 'Lỗi khởi chạy GPU Colab.';
-            const retryable = /timed out|timeout|503|Service Unavailable|quota|limit|412|TooManyAssignments/i.test(lastErr);
-            if (!retryable || ai + 1 >= attempts.length) {
-                return { success: false, error: lastErr };
-            }
+            return {
+                success: true,
+                message: 'Đã khởi chạy GPU Colab thành công!',
+                url: data.url,
+                gpu: data.gpu || colabMcpClient.gpuInfo || ''
+            };
         }
-        return { success: false, error: lastErr };
-    } catch(e) {
-        return { success: false, error: e.message };
+
+        return { success: false, error: data?.error || 'Lỗi khởi chạy GPU Colab.' };
+    } catch (e) {
+        return { success: false, error: e?.message || String(e) };
     }
 });
 
 ipcMain.handle('stop-colab-gpu', async () => {
     try {
-        const resp = await fetch('http://127.0.0.1:7868/stop_gpu', { method: 'POST' });
         colabMcpClient.disconnect();
-        if (resp.ok) {
-            return { success: true, message: 'Đã dừng máy ảo Colab GPU.' };
-        }
-        return { success: false, error: 'Lỗi khi dừng GPU.' };
-    } catch(e) {
-        return { success: false, error: e.message };
+        try {
+            const resp = await fetch('http://127.0.0.1:7868/stop_gpu', {
+                method: 'POST',
+                signal: AbortSignal.timeout(35000)
+            });
+            if (resp.ok) {
+                return { success: true, message: 'Đã dừng máy ảo Colab GPU.' };
+            }
+        } catch (_) {}
+
+        await stopColabGpuDirect();
+        return { success: true, message: 'Đã dừng máy ảo Colab GPU.' };
+    } catch (e) {
+        return { success: false, error: e?.message || String(e) };
     }
 });
 
@@ -10519,7 +10450,7 @@ ipcMain.handle('check-colab-gpu-status', async () => {
             path.join(__dirname, '..', '..', '..', 'apps', 'plugins', 'colab', 'colab_agent.py')
         ].filter(Boolean);
 
-        const colabInstalled = candidatePaths.some(p => fs.existsSync(p));
+        const colabInstalled = !!resolveColabCliBinary() || candidatePaths.some(p => fs.existsSync(p));
         const colabEnabled = isColabAgentEnabled();
         const diskAccounts = readColabDiskAccounts();
         const hasAccounts = diskAccounts && Array.isArray(diskAccounts.accounts) && diskAccounts.accounts.length > 0;
@@ -10531,7 +10462,7 @@ ipcMain.handle('check-colab-gpu-status', async () => {
                 plugin_active: pluginActive || colabEnabled,
                 is_connected: true,
                 colab_url: colabMcpClient.baseUrl,
-                gpu: colabMcpClient.serverInfo?.gpu || ''
+                gpu: colabMcpClient.gpuInfo || colabMcpClient.serverInfo?.gpu || ''
             };
         }
         try {
