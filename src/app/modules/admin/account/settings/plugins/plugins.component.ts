@@ -447,6 +447,22 @@ export class SettingsPluginsComponent implements OnInit, OnDestroy {
                 }
             } catch(e) {}
 
+            // Bước 2b: Đồng bộ thêm từ Electron IPC (khi MCP Client đã kết nối trực tiếp)
+            if ((!localOnline || !this.colabStatus?.is_connected) && (window as any).electronAPI?.checkColabGpuStatus) {
+                try {
+                    const ipcStatus = await (window as any).electronAPI.checkColabGpuStatus();
+                    if (ipcStatus && ipcStatus.is_connected && ipcStatus.colab_url) {
+                        this.colabStatus = {
+                            status: 'online',
+                            is_connected: true,
+                            colab_url: ipcStatus.colab_url,
+                            gpu: ipcStatus.gpu || 'NVIDIA Tesla T4'
+                        };
+                        localOnline = true;
+                    }
+                } catch (_) {}
+            }
+
             // Nếu daemon local online, thử lấy thêm auth từ local daemon nếu chưa có
             if (localOnline && this.colabAccounts.length === 0) {
                 try {
@@ -985,6 +1001,9 @@ export class SettingsPluginsComponent implements OnInit, OnDestroy {
         }
         if (errStr.includes('Unauthenticated') || errStr.includes('401') || errStr.includes('invalid_grant')) {
             return 'Phiên đăng nhập Google Colab đã hết hạn. Vui lòng liên kết lại mã xác thực.';
+        }
+        if (/fetch failed|ECONNREFUSED|Failed to fetch/i.test(errStr)) {
+            return 'Không thể kết nối tới Colab GPU Agent cục bộ (cổng 7868). Vui lòng thử bấm Khởi chạy GPU T4 lại.';
         }
         const cleanLines = errStr.split('\n').map(l => l.trim().replace(/^\|+\s*/, '')).filter(l => l && !l.startsWith('Traceback') && !l.startsWith('File ') && !l.startsWith('site-packages/'));
         const lastLine = cleanLines[cleanLines.length - 1];

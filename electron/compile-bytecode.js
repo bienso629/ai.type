@@ -27,6 +27,7 @@ const SRC_DIR = path.join(ROOT_DIR, 'src');
 const DIST_DIR = path.join(ROOT_DIR, 'dist');
 const FALLBACK_DIR = path.join(ROOT_DIR, 'fallback');
 const MOCAP_SCRIPT_PATH = path.join(ROOT_DIR, 'scripts', 'video_mocap_3d.py');
+const COLAB_MCP_SCRIPT_PATH = path.join(ROOT_DIR, 'scripts', 'colab_mineru_mcp.py');
 const NATIVE_VAULT_DIR = path.join(ROOT_DIR, 'native', 'vault-core');
 const OBFUSCATOR_CONFIG_PATH = path.join(ROOT_DIR, '.obfuscatorrc.json');
 
@@ -34,6 +35,7 @@ const MAIN_MODULES = [
     'main.js',
     'vault-loader.js',
     'mcp-client.js',
+    'colab-agent-daemon.js',
     'local-cli-agent.js',
     'export-import-project.js',
     'project-store.js',
@@ -390,6 +392,9 @@ function buildEncryptedVault(bytecodeObfConfig) {
 
     if (fs.existsSync(MOCAP_SCRIPT_PATH)) {
         entriesToPack.push({ key: '__internal__/video_mocap_3d.py', filePath: MOCAP_SCRIPT_PATH });
+    }
+    if (fs.existsSync(COLAB_MCP_SCRIPT_PATH)) {
+        entriesToPack.push({ key: '__internal__/colab_mineru_mcp.py', filePath: COLAB_MCP_SCRIPT_PATH });
     }
 
     const manifest = {};

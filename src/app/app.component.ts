@@ -128,10 +128,10 @@ export class AppComponent implements OnInit, OnDestroy, AfterViewInit {
 
     private applyMinimizedWebviewStyles(popupEl: HTMLElement) {
         const targetWidth = this.isShopeeAffiliateTool
-            ? 600
+            ? 700
             : this.isGoogleTool
-              ? 480
-              : 440;
+              ? 520
+              : 480;
         const maxSafeWidth =
             typeof window !== 'undefined' && window.innerWidth > 0
                 ? Math.max(320, window.innerWidth - 40)
