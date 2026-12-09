@@ -408,6 +408,96 @@
                     </button>
                 }
             }
+            <!-- Nút Đồng bộ sản phẩm Lazada Affiliate (hiển thị khi đang mở adsense.lazada.vn) -->
+            @if (isLazadaAffiliateTool) {
+                <button
+                    (click)="toggleSyncLazadaOffers()"
+                    [title]="
+                        lazadaSyncState.stopping
+                            ? 'Bấm lần nữa để ép dừng đồng bộ ngay lập tức'
+                            : lazadaSyncState.isSyncing
+                              ? 'Dừng đồng bộ và lưu các sản phẩm Lazada đã thu thập'
+                              : 'Quét sản phẩm Lazada Affiliate đang mở và lưu vào kho'
+                    "
+                    [style.background]="
+                        lazadaSyncState.stopping
+                            ? '#991b1b'
+                            : lazadaSyncState.isSyncing
+                              ? '#dc2626'
+                              : '#0f146d'
+                    "
+                    style="
+                        border: none;
+                        color: #fff;
+                        cursor: pointer;
+                        display: flex;
+                        align-items: center;
+                        justify-content: center;
+                        gap: 5px;
+                        padding: 4px 10px;
+                        border-radius: 5px;
+                        margin-right: 6px;
+                        font-size: 11.5px;
+                        font-weight: 600;
+                        white-space: nowrap;
+                        flex-shrink: 0;
+                    "
+                >
+                    <svg
+                        xmlns="http://www.w3.org/2000/svg"
+                        style="width: 13px; height: 13px"
+                        [class.animate-spin]="lazadaSyncState.isSyncing && !lazadaSyncState.stopping"
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="currentColor"
+                        stroke-width="2.2"
+                        stroke-linecap="round"
+                        stroke-linejoin="round"
+                    >
+                        <polyline points="23 4 23 10 17 10"></polyline>
+                        <polyline points="1 20 1 14 7 14"></polyline>
+                        <path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"></path>
+                    </svg>
+                    <span>{{
+                        lazadaSyncState.stopping
+                            ? "Ép dừng ngay"
+                            : lazadaSyncState.isSyncing
+                              ? "Dừng (T" +
+                                lazadaSyncState.currentPage +
+                                (lazadaSyncState.totalPages ? "/" + lazadaSyncState.totalPages : "") +
+                                " · " +
+                                lazadaSyncState.collectedCount +
+                                " SP)"
+                              : "Đồng bộ Lazada"
+                    }}</span>
+                </button>
+
+                @if (lazadaSyncState.isSyncing) {
+                    <button
+                        (click)="restartSyncLazadaOffers()"
+                        title="Dừng ngay và chạy lại đồng bộ Lazada"
+                        style="
+                            background: #d97706;
+                            border: none;
+                            color: #fff;
+                            cursor: pointer;
+                            display: flex;
+                            align-items: center;
+                            justify-content: center;
+                            gap: 4px;
+                            padding: 4px 9px;
+                            border-radius: 5px;
+                            margin-right: 8px;
+                            font-size: 11.5px;
+                            font-weight: 600;
+                            white-space: nowrap;
+                            flex-shrink: 0;
+                        "
+                    >
+                        <span>Chạy lại</span>
+                    </button>
+                }
+            }
             <!-- Nút Thu nhỏ (Minimize) -->
             <button
                 (click)="toggleMinimizeWebview()"
@@ -568,6 +658,88 @@
                     </button>
                     <button
                         (click)="dismissShopeeSyncStatus()"
+                        title="Ẩn thông báo"
+                        style="
+                            background: none;
+                            border: none;
+                            color: #9ca3af;
+                            cursor: pointer;
+                            padding: 0 4px;
+                            font-size: 14px;
+                            line-height: 1;
+                        "
+                    >
+                        ×
+                    </button>
+                }
+            </div>
+        }
+
+        <!-- Thanh trạng thái đồng bộ Lazada Affiliate -->
+        @if (
+            !isWebviewMinimized &&
+            isLazadaAffiliateTool &&
+            (lazadaSyncState.isSyncing ||
+                lazadaSyncState.lastFinishedMessage ||
+                lazadaSyncState.error)
+        ) {
+            <div
+                style="
+                    background: #1f242d;
+                    border-bottom: 1px solid #333a47;
+                    color: #e5e7eb;
+                    font-size: 12px;
+                    padding: 6px 12px;
+                    display: flex;
+                    align-items: center;
+                    gap: 8px;
+                "
+            >
+                <span
+                    style="
+                        flex: 1;
+                        overflow: hidden;
+                        text-overflow: ellipsis;
+                        white-space: nowrap;
+                    "
+                    [style.color]="
+                        lazadaSyncState.error
+                            ? '#fca5a5'
+                            : lazadaSyncState.isSyncing
+                              ? '#fcd34d'
+                              : '#86efac'
+                    "
+                    [title]="
+                        lazadaSyncState.error ||
+                        lazadaSyncState.statusText ||
+                        lazadaSyncState.lastFinishedMessage
+                    "
+                >
+                    {{
+                        lazadaSyncState.error ||
+                            lazadaSyncState.statusText ||
+                            lazadaSyncState.lastFinishedMessage
+                    }}
+                </span>
+                @if (!lazadaSyncState.isSyncing) {
+                    <button
+                        (click)="openShopeeOffersInSettings()"
+                        style="
+                            background: rgba(15, 20, 109, 0.35);
+                            border: 1px solid rgba(99, 102, 241, 0.6);
+                            color: #c7d2fe;
+                            cursor: pointer;
+                            padding: 2px 8px;
+                            border-radius: 4px;
+                            font-size: 11px;
+                            font-weight: 600;
+                            white-space: nowrap;
+                        "
+                    >
+                        Xem kho Lazada
+                    </button>
+                    <button
+                        (click)="dismissLazadaSyncStatus()"
                         title="Ẩn thông báo"
                         style="
                             background: none;

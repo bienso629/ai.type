@@ -30,10 +30,29 @@
                     type="button"
                     mat-flat-button
                     color="primary"
-                    (click)="showStorefrontConfig = !showStorefrontConfig"
+                    [disabled]="syncingStorefrontAllPlatform !== null || !canSyncActiveTabToStorefront"
+                    (click)="syncActiveTabOffersToStorefront()"
+                    [matTooltip]="storefrontUploadTooltip"
                 >
-                    <mat-icon class="icon-size-4 !text-white" [svgIcon]="'feather:settings'"></mat-icon>
-                    <span class="ml-1.5">Cấu hình</span>
+                    <mat-icon
+                        class="icon-size-4 !text-white"
+                        [class.animate-spin]="syncingStorefrontAllPlatform !== null"
+                        [svgIcon]="syncingStorefrontAllPlatform !== null ? 'feather:refresh-cw' : 'feather:upload-cloud'"
+                    ></mat-icon>
+                    <span class="ml-2">
+                        {{ syncingStorefrontAllPlatform !== null ? (syncingStorefrontProgressText || 'Đang đẩy...') : 'Lên web' }}
+                    </span>
+                </button>
+                <button
+                    type="button"
+                    mat-icon-button
+                    (click)="showStorefrontConfig = !showStorefrontConfig"
+                    [class.bg-primary/10]="showStorefrontConfig"
+                    [class.text-primary]="showStorefrontConfig"
+                    matTooltip="Cấu hình website bán hàng"
+                    aria-label="Cấu hình"
+                >
+                    <mat-icon class="icon-size-5" [svgIcon]="'feather:settings'"></mat-icon>
                 </button>
             </div>
         </div>
@@ -87,6 +106,7 @@
             animationDuration="0ms"
             mat-stretch-tabs="false"
             mat-align-tabs="start"
+            [(selectedIndex)]="selectedAffiliateTabIndex"
         >
             <!-- TAB 1: SHOPEE AFFILIATE -->
             <mat-tab label="Shopee Affiliate">
@@ -217,33 +237,6 @@
                             </div>
 
                             <div class="flex flex-wrap items-center gap-2">
-                                <button
-                                    type="button"
-                                    mat-flat-button
-                                    color="primary"
-                                    [disabled]="syncingStorefrontAllPlatform !== null || (offerTotalDocs === 0 && shopeeOffers.length === 0)"
-                                    (click)="syncAllOffersToStorefront('shopee')"
-                                    matTooltip="Đẩy toàn bộ sản phẩm Shopee trong kho lên gian hàng s.type.vn"
-                                >
-                                    <mat-icon
-                                        class="icon-size-4 !text-white"
-                                        [class.animate-spin]="syncingStorefrontAllPlatform === 'shopee'"
-                                        [svgIcon]="syncingStorefrontAllPlatform === 'shopee' ? 'feather:refresh-cw' : 'feather:upload-cloud'"
-                                    ></mat-icon>
-                                    <mat-label class="ml-2">
-                                        {{ syncingStorefrontAllPlatform === 'shopee' ? (syncingStorefrontProgressText || 'Đang đẩy...') : 'Lên web' }}
-                                    </mat-label>
-                                </button>
-                                <button
-                                    type="button"
-                                    mat-flat-button
-                                    class="btn-demo-livestream"
-                                    (click)="openDemoLivestreamDialog()"
-                                    matTooltip="Mở hộp thoại Tạo kịch bản Livestream trắng tinh để tự upload nội dung sau"
-                                >
-                                    <mat-icon class="icon-size-4" [svgIcon]="'feather:radio'"></mat-icon>
-                                    <span class="ml-2">Demo</span>
-                                </button>
                                 <button
                                     type="button"
                                     mat-flat-button
@@ -618,13 +611,13 @@
                                     class="w-full fuse-mat-dense fuse-mat-emphasized-affix"
                                     [subscriptSizing]="'dynamic'"
                                 >
-                                    <mat-label class="ml-2">Member ID / App Key Lazada</mat-label>
+                                    <mat-label class="ml-2">LiteApp Key (Lazada Open API)</mat-label>
                                     <mat-icon class="icon-size-4" matPrefix [svgIcon]="'feather:shopping-cart'"></mat-icon>
                                     <input
                                         matInput
                                         type="text"
                                         [formControlName]="'lazadaAppKey'"
-                                        placeholder="Nhập Member ID hoặc Open Platform App Key..."
+                                        placeholder="Nhập LiteApp Key (ví dụ: 105827)..."
                                     />
                                 </mat-form-field>
 
@@ -632,13 +625,13 @@
                                     class="w-full fuse-mat-dense fuse-mat-emphasized-affix"
                                     [subscriptSizing]="'dynamic'"
                                 >
-                                    <mat-label class="ml-2">App Secret / User Token Lazada</mat-label>
+                                    <mat-label class="ml-2">LiteApp Secret</mat-label>
                                     <mat-icon class="icon-size-4" matPrefix [svgIcon]="'feather:key'"></mat-icon>
                                     <input
                                         matInput
                                         [type]="showLazadaSecret ? 'text' : 'password'"
                                         [formControlName]="'lazadaAppSecret'"
-                                        placeholder="Nhập App Secret hoặc User Token Lazada Affiliate..."
+                                        placeholder="Nhập LiteApp Secret để ký HMAC-SHA256..."
                                     />
                                     <button
                                         type="button"
@@ -649,6 +642,31 @@
                                         <mat-icon
                                             class="icon-size-4"
                                             [svgIcon]="showLazadaSecret ? 'feather:eye-off' : 'feather:eye'"
+                                        ></mat-icon>
+                                    </button>
+                                </mat-form-field>
+
+                                <mat-form-field
+                                    class="w-full fuse-mat-dense fuse-mat-emphasized-affix"
+                                    [subscriptSizing]="'dynamic'"
+                                >
+                                    <mat-label class="ml-2">User Token</mat-label>
+                                    <mat-icon class="icon-size-4" matPrefix [svgIcon]="'feather:lock'"></mat-icon>
+                                    <input
+                                        matInput
+                                        [type]="showLazadaUserToken ? 'text' : 'password'"
+                                        [formControlName]="'lazadaUserToken'"
+                                        placeholder="Nhập User Token từ Lazada Affiliate Open API..."
+                                    />
+                                    <button
+                                        type="button"
+                                        mat-icon-button
+                                        matSuffix
+                                        (click)="showLazadaUserToken = !showLazadaUserToken"
+                                    >
+                                        <mat-icon
+                                            class="icon-size-4"
+                                            [svgIcon]="showLazadaUserToken ? 'feather:eye-off' : 'feather:eye'"
                                         ></mat-icon>
                                     </button>
                                 </mat-form-field>
@@ -680,9 +698,7 @@
                                         placeholder="Săn deal Lazada giá hời tại đây: {link}"
                                     />
                                 </mat-form-field>
-                            </div>
 
-                            <div class="mt-4">
                                 <mat-form-field
                                     class="w-full fuse-mat-dense fuse-mat-emphasized-affix"
                                     [subscriptSizing]="'dynamic'"
@@ -693,15 +709,372 @@
                                         matInput
                                         type="text"
                                         [formControlName]="'lazadaCookie'"
-                                        placeholder="Dán Cookie phiên Lazada nếu sử dụng trình tạo link trực tiếp..."
+                                        placeholder="Dán Cookie phiên Lazada nếu cần dự phòng khi không dùng Open API..."
                                     />
                                 </mat-form-field>
-                                <div class="mt-1.5 text-sm text-hint">
-                                    Hệ thống hỗ trợ tự động gắn tham số <code>sub_aff_id</code> và tạo link tiếp thị Lazada khi xuất bản nội dung.
-                                </div>
+                            </div>
+
+                            <div class="mt-2 text-sm text-hint">
+                                Nhập đủ <strong>LiteApp Key</strong>, <strong>LiteApp Secret</strong> và <strong>User Token</strong> để đồng bộ sản phẩm trực tiếp qua Lazada Open API (<code>/marketing/product/feed</code>) và tự động tạo link rút gọn <code>s.lazada.vn</code> có gắn <code>sub_aff_id</code>.
                             </div>
                         </div>
                     }
+
+                    <!-- KHO SẢN PHẨM LAZADA AFFILIATE ĐÃ ĐỒNG BỘ -->
+                    <div
+                        class="pt-5 border-t"
+                        [class.mt-6]="affiliateForm.get('lazadaEnabled')?.value"
+                        [class.mt-4]="!affiliateForm.get('lazadaEnabled')?.value"
+                    >
+                        <div class="flex flex-wrap items-center justify-between gap-3 mb-4">
+                            <div>
+                                <div class="text-xl font-semibold flex items-center gap-2">
+                                    <span>Kho sản phẩm Lazada Affiliate đã đồng bộ</span>
+                                    <span class="px-2.5 py-0.5 text-base font-semibold rounded-full bg-indigo-100 text-indigo-800 dark:bg-indigo-900/40 dark:text-indigo-200">
+                                        {{ lazadaOfferTotalDocs }} sản phẩm
+                                    </span>
+                                </div>
+                                <div class="text-lg text-secondary mt-0.5">
+                                    Đồng bộ trực tiếp qua <strong>Lazada Open API</strong> (LiteApp Key / Secret / User Token) hoặc quét từ <strong>adsense.lazada.vn</strong> để lưu kho cục bộ
+                                </div>
+                            </div>
+
+                            <div class="flex flex-wrap items-center gap-2">
+                                <button
+                                    type="button"
+                                    mat-flat-button
+                                    class="btn-lazada-attach"
+                                    (click)="openAttachLazadaLinkDialog()"
+                                    matTooltip="Dán link Affiliate hoặc link sản phẩm Lazada để tự động lấy thông tin và lưu vào kho"
+                                >
+                                    <mat-icon class="icon-size-4" [svgIcon]="'feather:link-2'"></mat-icon>
+                                    <mat-label class="ml-2">Gắn link</mat-label>
+                                </button>
+                                @if (lazadaSyncState?.isSyncing) {
+                                    <button
+                                        type="button"
+                                        mat-flat-button
+                                        class="!bg-red-600 hover:!bg-red-700 !text-white"
+                                        (click)="stopLazadaOfferSync()"
+                                        [matTooltip]="
+                                            lazadaSyncState?.stopping
+                                                ? 'Bấm lần nữa để ép dừng đồng bộ ngay lập tức'
+                                                : 'Dừng đồng bộ và lưu các sản phẩm Lazada đã thu thập'
+                                        "
+                                    >
+                                        <mat-icon class="icon-size-4 !text-white" [svgIcon]="'feather:square'"></mat-icon>
+                                        <mat-label class="ml-2">
+                                            {{
+                                                lazadaSyncState?.stopping
+                                                    ? "Ép dừng ngay"
+                                                    : "Dừng (T" +
+                                                      lazadaSyncState.currentPage +
+                                                      (lazadaSyncState.totalPages ? "/" + lazadaSyncState.totalPages : "") +
+                                                      " · " +
+                                                      lazadaSyncState.collectedCount +
+                                                      " SP)"
+                                            }}
+                                        </mat-label>
+                                    </button>
+                                    <button
+                                        type="button"
+                                        mat-stroked-button
+                                        (click)="restartLazadaOfferSync()"
+                                        matTooltip="Dừng tiến trình đang chạy và đồng bộ lại từ đầu"
+                                    >
+                                        <mat-icon class="icon-size-4" [svgIcon]="'feather:rotate-cw'"></mat-icon>
+                                        <mat-label class="ml-2">Chạy lại</mat-label>
+                                    </button>
+                                } @else {
+                                    <button
+                                        type="button"
+                                        mat-flat-button
+                                        style="background-color: #0f146d; color: #fff"
+                                        (click)="openWebToolsAndSyncLazadaOffers()"
+                                        matTooltip="Đồng bộ sản phẩm qua Lazada Open API (nếu đã nhập LiteApp Key, Secret, User Token) hoặc mở Web Tools adsense.lazada.vn"
+                                    >
+                                        <mat-icon
+                                            class="icon-size-4 !text-white"
+                                            [svgIcon]="'feather:refresh-cw'"
+                                        ></mat-icon>
+                                        <mat-label class="ml-2">Đồng bộ</mat-label>
+                                    </button>
+                                }
+                            </div>
+                        </div>
+
+                        @if (lazadaSyncState?.isSyncing || lazadaSyncState?.statusText) {
+                            <div class="mb-4 px-3 py-2 rounded-lg bg-indigo-50 dark:bg-indigo-950/30 border border-indigo-200 dark:border-indigo-800 text-lg text-indigo-900 dark:text-indigo-200 flex items-center justify-between gap-2">
+                                <span>{{ lazadaSyncState.statusText }}</span>
+                                <span class="font-semibold shrink-0">Đã lưu: {{ lazadaSyncState.savedLocalCount }}</span>
+                            </div>
+                        }
+
+                        <!-- Thanh tìm kiếm & sắp xếp -->
+                        <div class="grid grid-cols-1 md:grid-cols-3 gap-3 mb-4">
+                            <mat-form-field
+                                class="md:col-span-2 w-full fuse-mat-dense"
+                                [subscriptSizing]="'dynamic'"
+                            >
+                                <mat-label>Tìm kiếm theo tên sản phẩm, tên shop hoặc Item ID</mat-label>
+                                <mat-icon class="icon-size-4" matPrefix [svgIcon]="'feather:search'"></mat-icon>
+                                <input
+                                    matInput
+                                    type="text"
+                                    [(ngModel)]="lazadaOfferKeyword"
+                                    [ngModelOptions]="{ standalone: true }"
+                                    (keyup.enter)="loadLazadaOffers(true)"
+                                    placeholder="Nhập từ khóa rồi nhấn Enter..."
+                                />
+                                @if (lazadaOfferKeyword) {
+                                    <button
+                                        type="button"
+                                        mat-icon-button
+                                        matSuffix
+                                        (click)="lazadaOfferKeyword = ''; loadLazadaOffers(true)"
+                                    >
+                                        <mat-icon class="icon-size-4" [svgIcon]="'feather:x'"></mat-icon>
+                                    </button>
+                                }
+                            </mat-form-field>
+
+                            <mat-form-field
+                                class="w-full fuse-mat-dense"
+                                [subscriptSizing]="'dynamic'"
+                            >
+                                <mat-label>Sắp xếp theo</mat-label>
+                                <mat-select
+                                    [(ngModel)]="lazadaOfferSortBy"
+                                    [ngModelOptions]="{ standalone: true }"
+                                    (selectionChange)="loadLazadaOffers(true)"
+                                >
+                                    <mat-option value="updatedAt">Mới đồng bộ nhất</mat-option>
+                                    <mat-option value="livestream_in_progress">Đang làm video livestream</mat-option>
+                                    <mat-option value="commission_rate">Hoa hồng (%) cao nhất</mat-option>
+                                    <mat-option value="commission_amount">Tiền hoa hồng cao nhất</mat-option>
+                                    <mat-option value="sales">Bán chạy nhất</mat-option>
+                                    <mat-option value="price_asc">Giá thấp đến cao</mat-option>
+                                    <mat-option value="price_desc">Giá cao đến thấp</mat-option>
+                                </mat-select>
+                            </mat-form-field>
+                        </div>
+
+                        @if (lazadaOfferLoading) {
+                            <div class="py-8 text-center text-lg text-secondary">
+                                Đang tải danh sách sản phẩm Lazada Affiliate...
+                            </div>
+                        } @else if (lazadaOffers.length === 0) {
+                            <div class="py-8 px-4 text-center rounded-lg border border-dashed text-lg text-secondary">
+                                @if (lazadaOfferSortBy === 'livestream_in_progress') {
+                                    Chưa có sản phẩm Lazada nào đang làm video livestream. Hãy bấm nút <strong>Livestream</strong> ở một sản phẩm để tạo kịch bản.
+                                } @else {
+                                    Chưa có sản phẩm Lazada Affiliate nào trong kho. Hãy bật cấu hình nhập <strong>LiteApp Key, LiteApp Secret, User Token</strong> rồi bấm <strong>Đồng bộ</strong>, hoặc bấm <strong>Gắn link</strong> để thêm nhanh từng sản phẩm.
+                                }
+                            </div>
+                        } @else {
+                            <cdk-virtual-scroll-viewport
+                                #lazadaOfferViewport
+                                [itemSize]="offerRowHeight"
+                                minBufferPx="416"
+                                maxBufferPx="832"
+                                (scroll)="onLazadaOffersViewportScroll($event)"
+                                (scrolledIndexChange)="onLazadaOffersScrolled()"
+                                class="shopee-offer-viewport border rounded-lg"
+                            >
+                                <div
+                                    *cdkVirtualFor="let item of lazadaOffers; trackBy: trackByOfferId"
+                                    class="shopee-offer-row flex items-center gap-4 px-3.5 border-b last:border-b-0 hover:bg-gray-50 dark:hover:bg-hover transition-colors"
+                                >
+                                    <img
+                                        [src]="item.image_url || './assets/images/logo/favicon.svg'"
+                                        [alt]="item.product_name"
+                                        loading="lazy"
+                                        referrerpolicy="no-referrer"
+                                        class="w-20 h-20 rounded-lg object-cover shrink-0 border-0"
+                                        onerror="this.src = './assets/images/logo/favicon.svg'"
+                                    />
+                                    <div class="flex-1 min-w-0">
+                                        <div
+                                            class="text-lg font-medium leading-snug line-clamp-2"
+                                            [title]="item.product_name"
+                                        >
+                                            {{ item.product_name }}
+                                        </div>
+                                        <div class="flex flex-wrap items-center gap-x-3 gap-y-1 text-base text-secondary mt-1.5">
+                                            <span class="font-semibold text-red-600 dark:text-red-400">
+                                                {{ formatVnd(item.price) }}
+                                            </span>
+                                            @if (item.commission_rate > 0) {
+                                                <span class="px-1.5 py-0.5 rounded bg-emerald-50 dark:bg-emerald-900/30 text-emerald-700 dark:text-emerald-300 font-semibold">
+                                                    HH {{ item.commission_rate }}%
+                                                </span>
+                                            }
+                                            @if (item.commission_amount > 0) {
+                                                <span class="text-emerald-600 dark:text-emerald-400 font-medium">
+                                                    ~{{ formatVnd(item.commission_amount) }}
+                                                </span>
+                                            }
+                                            @if (item.sales > 0) {
+                                                <span>Đã bán {{ item.sales | number }}</span>
+                                            }
+                                            @if (item.shop_name) {
+                                                <span class="truncate max-w-[200px]" [title]="item.shop_name">{{ item.shop_name }}</span>
+                                            }
+                                            @if (isRealLazadaAffiliateLink(item)) {
+                                                <span
+                                                    class="px-1.5 py-0.5 rounded bg-sky-50 dark:bg-sky-900/30 text-sky-700 dark:text-sky-300 font-mono truncate max-w-[220px] cursor-pointer hover:underline"
+                                                    (click)="copyLazadaOfferLink(item)"
+                                                    [matTooltip]="'Link Affiliate Lazada · Bấm để sao chép: ' + getLazadaOfferAffiliateLink(item)"
+                                                >
+                                                    {{ getLazadaOfferAffiliateLink(item) }}
+                                                </span>
+                                            }
+                                            @if (isOfferSyncedToStorefront(item, 'lazada')) {
+                                                <span
+                                                    class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-50 dark:bg-emerald-900/30 text-emerald-700 dark:text-emerald-300 font-semibold text-base cursor-pointer"
+                                                    (click)="openStorefrontUrl(getOfferStorefrontUrl(item, 'lazada'))"
+                                                    matTooltip="Đã đăng trên s.type.vn · Bấm để mở trang sản phẩm"
+                                                >
+                                                    <span>Đã lên s.type.vn</span>
+                                                    <span
+                                                        class="ml-0.5 text-emerald-700/70 hover:text-red-600"
+                                                        (click)="removeOfferFromStorefront(item, 'lazada', $event)"
+                                                        matTooltip="Gỡ sản phẩm khỏi s.type.vn"
+                                                    >&times;</span>
+                                                </span>
+                                            }
+                                        </div>
+                                    </div>
+                                    <div class="flex items-center gap-1 shrink-0">
+                                        <button
+                                            type="button"
+                                            mat-icon-button
+                                            (click)="syncSingleOfferToStorefront(item, 'lazada')"
+                                            [disabled]="syncingStorefrontOfferId === trackByOfferId(0, item)"
+                                            [matTooltip]="
+                                                syncingStorefrontOfferId === trackByOfferId(0, item)
+                                                    ? 'Đang đẩy lên s.type.vn...'
+                                                    : isOfferSyncedToStorefront(item, 'lazada')
+                                                      ? 'Cập nhật lại sản phẩm này trên s.type.vn'
+                                                      : 'Đăng sản phẩm này lên website s.type.vn'
+                                            "
+                                            aria-label="Đồng bộ lên s.type.vn"
+                                        >
+                                            <mat-icon
+                                                class="icon-size-4"
+                                                [ngClass]="
+                                                    syncingStorefrontOfferId === trackByOfferId(0, item)
+                                                        ? 'animate-spin text-primary'
+                                                        : isOfferSyncedToStorefront(item, 'lazada')
+                                                          ? 'text-emerald-600'
+                                                          : 'text-indigo-600'
+                                                "
+                                                [svgIcon]="
+                                                    syncingStorefrontOfferId === trackByOfferId(0, item)
+                                                        ? 'feather:refresh-cw'
+                                                        : isOfferSyncedToStorefront(item, 'lazada')
+                                                          ? 'feather:check-circle'
+                                                          : 'feather:upload-cloud'
+                                                "
+                                            ></mat-icon>
+                                        </button>
+                                        <button
+                                            type="button"
+                                            mat-icon-button
+                                            class="relative"
+                                            (click)="openLazadaLivestreamDialog(item)"
+                                            [matTooltip]="
+                                                hasLivestreamDraft(item)
+                                                    ? 'Livestream (Đã có kịch bản nháp · Bấm để mở)'
+                                                    : 'Tạo kịch bản và kiểm thử Livestream cho sản phẩm này'
+                                            "
+                                            aria-label="Livestream"
+                                        >
+                                            <mat-icon class="icon-size-4 text-primary" [svgIcon]="'feather:radio'"></mat-icon>
+                                            @if (hasLivestreamDraft(item)) {
+                                                <span
+                                                    class="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-emerald-500 pointer-events-none"
+                                                ></span>
+                                            }
+                                        </button>
+                                        <button
+                                            type="button"
+                                            mat-icon-button
+                                            (click)="copyLazadaOfferLink(item)"
+                                            [disabled]="generatingLazadaLinkOfferId === trackByOfferId(0, item)"
+                                            [matTooltip]="
+                                                generatingLazadaLinkOfferId === trackByOfferId(0, item)
+                                                    ? 'Đang tạo link Affiliate Lazada (s.lazada.vn)...'
+                                                    : isRealLazadaAffiliateLink(item)
+                                                      ? 'Sao chép link Affiliate Lazada: ' + getLazadaOfferAffiliateLink(item)
+                                                      : 'Tạo & sao chép link Affiliate Lazada (s.lazada.vn)'
+                                            "
+                                        >
+                                            <mat-icon
+                                                class="icon-size-4"
+                                                [ngClass]="isRealLazadaAffiliateLink(item) ? 'text-primary' : ''"
+                                                [class.animate-spin]="generatingLazadaLinkOfferId === trackByOfferId(0, item)"
+                                                [svgIcon]="generatingLazadaLinkOfferId === trackByOfferId(0, item) ? 'feather:refresh-cw' : 'feather:copy'"
+                                            ></mat-icon>
+                                        </button>
+                                        <button
+                                            type="button"
+                                            mat-icon-button
+                                            (click)="openLazadaOfferLink(item)"
+                                            matTooltip="Mở link sản phẩm Lazada trên Web Tools"
+                                        >
+                                            <mat-icon class="icon-size-4" [svgIcon]="'feather:external-link'"></mat-icon>
+                                        </button>
+                                        <button
+                                            type="button"
+                                            mat-icon-button
+                                            (click)="reloadLazadaOfferData(item)"
+                                            [disabled]="deletingLazadaOfferId === trackByOfferId(0, item)"
+                                            matTooltip="Tải lại dữ liệu mới nhất (ảnh, giá, mô tả, thông số) từ Lazada"
+                                            aria-label="Tải lại dữ liệu sản phẩm"
+                                        >
+                                            <mat-icon class="icon-size-4" [svgIcon]="'feather:refresh-cw'"></mat-icon>
+                                        </button>
+                                        <button
+                                            type="button"
+                                            mat-icon-button
+                                            (click)="openAttachLazadaLinkDialog(item)"
+                                            [disabled]="deletingLazadaOfferId === trackByOfferId(0, item)"
+                                            matTooltip="Chỉnh sửa thông tin sản phẩm"
+                                            aria-label="Chỉnh sửa sản phẩm"
+                                        >
+                                            <mat-icon class="icon-size-4" [svgIcon]="'feather:edit-2'"></mat-icon>
+                                        </button>
+                                        <button
+                                            type="button"
+                                            mat-icon-button
+                                            (click)="deleteLazadaOffer(item)"
+                                            [disabled]="deletingLazadaOfferId === trackByOfferId(0, item)"
+                                            matTooltip="Xóa sản phẩm khỏi kho Lazada"
+                                            aria-label="Xóa sản phẩm"
+                                        >
+                                            <mat-icon
+                                                class="icon-size-4"
+                                                [ngClass]="deletingLazadaOfferId === trackByOfferId(0, item) ? 'animate-spin text-secondary' : 'text-red-500'"
+                                                [svgIcon]="deletingLazadaOfferId === trackByOfferId(0, item) ? 'feather:refresh-cw' : 'feather:trash-2'"
+                                            ></mat-icon>
+                                        </button>
+                                    </div>
+                                </div>
+                            </cdk-virtual-scroll-viewport>
+
+                            <div class="mt-2.5 flex items-center justify-between text-lg text-secondary">
+                                <div>
+                                    Đang hiển thị <strong>{{ lazadaOffers.length | number }}</strong> / <strong>{{ lazadaOfferTotalDocs | number }}</strong> sản phẩm
+                                </div>
+                                @if (lazadaOfferLoadingMore) {
+                                    <div class="font-medium text-primary">
+                                        Đang tải thêm sản phẩm...
+                                    </div>
+                                }
+                            </div>
+                        }
+                    </div>
                 </div>
             </mat-tab>
 
@@ -834,23 +1207,6 @@
                             </div>
 
                             <div class="flex flex-wrap items-center gap-2">
-                                <button
-                                    type="button"
-                                    mat-flat-button
-                                    color="primary"
-                                    [disabled]="syncingStorefrontAllPlatform !== null || tiktokOffers.length === 0"
-                                    (click)="syncAllOffersToStorefront('tiktok')"
-                                    matTooltip="Đẩy toàn bộ sản phẩm TikTok Shop lên gian hàng s.type.vn"
-                                >
-                                    <mat-icon
-                                        class="icon-size-4 !text-white"
-                                        [class.animate-spin]="syncingStorefrontAllPlatform === 'tiktok'"
-                                        [svgIcon]="syncingStorefrontAllPlatform === 'tiktok' ? 'feather:refresh-cw' : 'feather:upload-cloud'"
-                                    ></mat-icon>
-                                    <mat-label class="ml-2">
-                                        {{ syncingStorefrontAllPlatform === 'tiktok' ? (syncingStorefrontProgressText || 'Đang đẩy...') : 'Lên web' }}
-                                    </mat-label>
-                                </button>
                                 <button
                                     type="button"
                                     mat-flat-button
@@ -1636,6 +1992,264 @@
             >
                 <mat-icon class="icon-size-4" [svgIcon]="'feather:check'"></mat-icon>
                 <mat-label class="ml-2">{{ shopeeAttachSaving ? 'Đang lưu...' : (shopeeAttachEditingId ? 'Cập nhật sản phẩm' : 'Lưu sản phẩm') }}</mat-label>
+            </button>
+        </div>
+    </div>
+</ng-template>
+
+<!-- HỘP THOẠI GẮN LINK SẢN PHẨM LAZADA AFFILIATE -->
+<ng-template #attachLazadaLinkDialog>
+    <div class="tiktok-attach-dialog">
+        <div class="tiktok-attach-dialog__header">
+            <div class="flex items-center gap-2.5 min-w-0">
+                <div class="w-9 h-9 rounded-lg bg-indigo-50 text-indigo-800 flex items-center justify-center shrink-0">
+                    <mat-icon class="icon-size-5" [svgIcon]="'feather:link-2'"></mat-icon>
+                </div>
+                <div class="min-w-0">
+                    <h2 class="text-lg font-semibold leading-tight m-0 truncate">
+                        {{ lazadaAttachEditingId ? 'Chỉnh sửa sản phẩm Lazada Affiliate' : 'Gắn link sản phẩm Lazada Affiliate' }}
+                    </h2>
+                    <div class="text-sm text-secondary mt-0.5">
+                        Dán link Affiliate hoặc link sản phẩm Lazada (ví dụ: https://s.lazada.vn/... hoặc https://www.lazada.vn/products/...) để tự động lấy ảnh, giá &amp; chi tiết
+                    </div>
+                </div>
+            </div>
+            <button
+                type="button"
+                mat-icon-button
+                (click)="closeAttachLazadaLinkDialog()"
+                matTooltip="Đóng"
+            >
+                <mat-icon class="icon-size-4" [svgIcon]="'feather:x'"></mat-icon>
+            </button>
+        </div>
+
+        <div class="tiktok-attach-dialog__body">
+            <mat-form-field
+                class="w-full fuse-mat-dense fuse-mat-emphasized-affix"
+                [subscriptSizing]="'dynamic'"
+            >
+                <mat-label class="ml-2">Link Affiliate / sản phẩm Lazada</mat-label>
+                <mat-icon class="icon-size-4" matPrefix [svgIcon]="'feather:link'"></mat-icon>
+                <input
+                    matInput
+                    type="text"
+                    [(ngModel)]="lazadaAttachForm.rawUrl"
+                    [ngModelOptions]="{ standalone: true }"
+                    (paste)="onLazadaLinkPaste()"
+                    (blur)="onLazadaLinkAutoResolve()"
+                    (keydown.enter)="$event.preventDefault(); resolveLazadaAttachLink(false, true)"
+                    placeholder="https://s.lazada.vn/... hoặc https://www.lazada.vn/products/..."
+                />
+                <button
+                    type="button"
+                    mat-icon-button
+                    matSuffix
+                    (click)="resolveLazadaAttachLink(false, true)"
+                    [disabled]="lazadaAttachResolving || !lazadaAttachForm.rawUrl?.trim()"
+                    matTooltip="Tải lại dữ liệu mới nhất từ Lazada"
+                >
+                    <mat-icon
+                        class="icon-size-4"
+                        [class.animate-spin]="lazadaAttachResolving"
+                        [class.text-primary]="lazadaAttachResolving"
+                        [svgIcon]="'feather:refresh-cw'"
+                    ></mat-icon>
+                </button>
+            </mat-form-field>
+
+            @if (lazadaAttachError) {
+                <div class="px-3 py-2 rounded-lg bg-red-50 border border-red-200 text-sm text-red-700">
+                    {{ lazadaAttachError }}
+                </div>
+            }
+
+            <div class="grid grid-cols-1 sm:grid-cols-[120px_minmax(0,1fr)] gap-4 items-start pt-1">
+                <div class="flex flex-col items-center gap-2">
+                    <div class="w-[120px] h-[120px] rounded-lg border-0 bg-gray-50 overflow-hidden flex items-center justify-center">
+                        @if (lazadaAttachForm.image_url) {
+                            <img
+                                [src]="lazadaAttachForm.image_url"
+                                [alt]="lazadaAttachForm.product_name || 'Ảnh sản phẩm Lazada'"
+                                referrerpolicy="no-referrer"
+                                class="w-full h-full object-cover border-0"
+                                onerror="this.src = './assets/images/logo/favicon.svg'"
+                            />
+                        } @else {
+                            <mat-icon class="icon-size-8 text-gray-300" [svgIcon]="'feather:image'"></mat-icon>
+                        }
+                    </div>
+                    @if (lazadaAttachForm.item_id) {
+                        <span class="text-xs font-mono text-secondary text-center break-all">
+                            Item: {{ lazadaAttachForm.item_id }}
+                        </span>
+                    }
+                    @if (lazadaAttachForm.shop_id) {
+                        <span class="text-xs font-mono text-hint text-center break-all">
+                            Shop: {{ lazadaAttachForm.shop_id }}
+                        </span>
+                    }
+                </div>
+
+                <div class="flex flex-col gap-3 min-w-0">
+                    <mat-form-field
+                        class="w-full fuse-mat-dense fuse-mat-emphasized-affix"
+                        [subscriptSizing]="'dynamic'"
+                    >
+                        <mat-label class="ml-2">Tên sản phẩm</mat-label>
+                        <mat-icon class="icon-size-4" matPrefix [svgIcon]="'feather:package'"></mat-icon>
+                        <input
+                            matInput
+                            type="text"
+                            [(ngModel)]="lazadaAttachForm.product_name"
+                            [ngModelOptions]="{ standalone: true }"
+                            placeholder="Tự động điền sau khi dán link Lazada..."
+                        />
+                    </mat-form-field>
+
+                    <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                        <mat-form-field
+                            class="w-full fuse-mat-dense fuse-mat-emphasized-affix"
+                            [subscriptSizing]="'dynamic'"
+                        >
+                            <mat-label class="ml-2">Giá bán (VNĐ)</mat-label>
+                            <mat-icon class="icon-size-4" matPrefix [svgIcon]="'feather:dollar-sign'"></mat-icon>
+                            <input
+                                matInput
+                                type="number"
+                                min="0"
+                                [(ngModel)]="lazadaAttachForm.price"
+                                [ngModelOptions]="{ standalone: true }"
+                                placeholder="Ví dụ: 299000"
+                            />
+                        </mat-form-field>
+
+                        <mat-form-field
+                            class="w-full fuse-mat-dense fuse-mat-emphasized-affix"
+                            [subscriptSizing]="'dynamic'"
+                        >
+                            <mat-label class="ml-2">Hoa hồng (%)</mat-label>
+                            <mat-icon class="icon-size-4" matPrefix [svgIcon]="'feather:percent'"></mat-icon>
+                            <input
+                                matInput
+                                type="number"
+                                min="0"
+                                max="100"
+                                step="0.5"
+                                [(ngModel)]="lazadaAttachForm.commission_rate"
+                                [ngModelOptions]="{ standalone: true }"
+                                placeholder="Ví dụ: 8"
+                            />
+                        </mat-form-field>
+
+                        <mat-form-field
+                            class="w-full fuse-mat-dense fuse-mat-emphasized-affix"
+                            [subscriptSizing]="'dynamic'"
+                        >
+                            <mat-label class="ml-2">Tên shop</mat-label>
+                            <mat-icon class="icon-size-4" matPrefix [svgIcon]="'feather:shopping-bag'"></mat-icon>
+                            <input
+                                matInput
+                                type="text"
+                                [(ngModel)]="lazadaAttachForm.shop_name"
+                                [ngModelOptions]="{ standalone: true }"
+                                placeholder="Tùy chọn..."
+                            />
+                        </mat-form-field>
+                    </div>
+
+                    <mat-form-field
+                        class="w-full fuse-mat-dense fuse-mat-emphasized-affix"
+                        [subscriptSizing]="'dynamic'"
+                    >
+                        <mat-label class="ml-2">Link ảnh sản phẩm</mat-label>
+                        <mat-icon class="icon-size-4" matPrefix [svgIcon]="'feather:image'"></mat-icon>
+                        <input
+                            matInput
+                            type="text"
+                            [(ngModel)]="lazadaAttachForm.image_url"
+                            [ngModelOptions]="{ standalone: true }"
+                            placeholder="Tự động điền từ link Lazada hoặc dán URL ảnh khác..."
+                        />
+                    </mat-form-field>
+                </div>
+            </div>
+
+            @if (lazadaAttachForm.images.length > 0) {
+                <div class="pt-2 border-t space-y-2">
+                    <div class="text-sm font-medium text-secondary">
+                        Hình ảnh sản phẩm đã lấy ({{ lazadaAttachForm.images.length }})
+                    </div>
+                    <div class="flex flex-wrap items-center gap-2">
+                        @for (img of lazadaAttachForm.images; track img + '_' + $index) {
+                            <div class="relative w-14 h-14 group">
+                                <img
+                                    [src]="img"
+                                    referrerpolicy="no-referrer"
+                                    (click)="lazadaAttachForm.image_url = img"
+                                    class="w-14 h-14 rounded-md object-cover border-0 cursor-pointer"
+                                    [class.ring-2]="img === lazadaAttachForm.image_url"
+                                    [class.ring-primary]="img === lazadaAttachForm.image_url"
+                                    matTooltip="Bấm để chọn làm ảnh đại diện"
+                                    onerror="this.src = './assets/images/logo/favicon.svg'"
+                                />
+                                <button
+                                    type="button"
+                                    class="absolute -top-1.5 -right-1.5 w-5 h-5 rounded-full bg-red-600 hover:bg-red-700 text-white flex items-center justify-center shadow opacity-0 group-hover:opacity-100 transition-opacity cursor-pointer border-0 p-0"
+                                    (click)="removeLazadaAttachImage($index, $event)"
+                                    matTooltip="Xóa ảnh sản phẩm này"
+                                    aria-label="Xóa ảnh sản phẩm này"
+                                >
+                                    <mat-icon class="icon-size-3" [svgIcon]="'feather:x'"></mat-icon>
+                                </button>
+                            </div>
+                        }
+                    </div>
+                </div>
+            }
+
+            @if ((lazadaAttachCapturingWebTools || lazadaAttachNeedWebTools) && lazadaAttachForm.rawUrl?.trim()) {
+                <div class="px-3 py-2 rounded-lg bg-amber-50 border border-amber-200 text-sm text-amber-900 flex items-center justify-between gap-2">
+                    <div class="flex items-center gap-2 min-w-0">
+                        @if (lazadaAttachCapturingWebTools) {
+                            <mat-icon class="icon-size-4 animate-spin shrink-0" [svgIcon]="'feather:refresh-cw'"></mat-icon>
+                            <span>Đang tự động mở Lazada trên Web Tools để lấy đủ ảnh, giá và thông tin chi tiết. Nếu trang yêu cầu xác minh, bạn thao tác trực tiếp trên cửa sổ Web Tools.</span>
+                        } @else {
+                            <span>Hết thời gian chờ trang Lazada trên Web Tools.</span>
+                        }
+                    </div>
+                    @if (!lazadaAttachCapturingWebTools) {
+                        <button
+                            type="button"
+                            mat-button
+                            class="shrink-0 !h-8 !px-2 text-amber-900"
+                            (click)="captureLazadaAttachFromWebTools(false, !!lazadaAttachEditingId)"
+                        >
+                            Mở lại
+                        </button>
+                    }
+                </div>
+            }
+        </div>
+
+        <div class="tiktok-attach-dialog__footer">
+            <button
+                type="button"
+                mat-stroked-button
+                (click)="closeAttachLazadaLinkDialog()"
+                [disabled]="lazadaAttachSaving"
+            >
+                <mat-label>Hủy</mat-label>
+            </button>
+            <button
+                type="button"
+                mat-flat-button
+                [color]="'primary'"
+                [disabled]="lazadaAttachSaving || lazadaAttachResolving || !lazadaAttachForm.rawUrl?.trim()"
+                (click)="saveAttachedLazadaOffer()"
+            >
+                <mat-icon class="icon-size-4" [svgIcon]="'feather:check'"></mat-icon>
+                <mat-label class="ml-2">{{ lazadaAttachSaving ? 'Đang lưu...' : (lazadaAttachEditingId ? 'Cập nhật sản phẩm' : 'Lưu sản phẩm') }}</mat-label>
             </button>
         </div>
     </div>

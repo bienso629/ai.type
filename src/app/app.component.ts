@@ -34,6 +34,10 @@ import {
     ShopeeOfferSyncState,
 } from './_services/shopee-offers.service';
 import {
+    LazadaOffersService,
+    LazadaOfferSyncState,
+} from './_services/lazada-offers.service';
+import {
     AppUpdateService,
     AppUpdateState,
 } from './_services/app-update.service';
@@ -106,6 +110,19 @@ export class AppComponent implements OnInit, OnDestroy, AfterViewInit {
         lastFinishedMessage: '',
         error: '',
     };
+    lazadaSyncState: LazadaOfferSyncState = {
+        isSyncing: false,
+        stopping: false,
+        currentPage: 0,
+        totalPages: 0,
+        pagesSynced: 0,
+        collectedCount: 0,
+        savedLocalCount: 0,
+        totalInDb: 0,
+        statusText: '',
+        lastFinishedMessage: '',
+        error: '',
+    };
     appUpdateState: AppUpdateState | null = null;
     isUpdateModalVisible = false;
     private readonly _onWebviewUrlChanged = (e: any) => {
@@ -127,7 +144,7 @@ export class AppComponent implements OnInit, OnDestroy, AfterViewInit {
     }
 
     private applyMinimizedWebviewStyles(popupEl: HTMLElement) {
-        const targetWidth = this.isShopeeAffiliateTool
+        const targetWidth = this.isShopeeAffiliateTool || this.isLazadaAffiliateTool
             ? 700
             : this.isGoogleTool
               ? 520
@@ -449,6 +466,58 @@ export class AppComponent implements OnInit, OnDestroy, AfterViewInit {
         this._shopeeOffersService.dismissStatusMessage();
     }
 
+    // Kiểm tra Web Tools đang mở trang Lazada Affiliate hay không
+    get isLazadaAffiliateTool(): boolean {
+        const activeUser = this.user || this._userService.user;
+        if (!this._userService.canAccessAffiliate(activeUser)) {
+            return false;
+        }
+        const url = (this.activeWebviewUrl || this.popupHomeUrl || '').toLowerCase();
+        const title = (this.popupTitle || '').toLowerCase();
+        return (
+            url.includes('adsense.lazada.') ||
+            url.includes('affiliate.lazada.') ||
+            title.includes('lazada affiliate')
+        );
+    }
+
+    toggleSyncLazadaOffers(): void {
+        const activeUser = this.user || this._userService.user;
+        if (!this._userService.canAccessAffiliate(activeUser)) {
+            this.toastr.warning('Chỉ tài khoản thuộc nhóm "nhóm-làm-affiliate" mới được phép sử dụng tính năng Affiliate.');
+            return;
+        }
+        if (this.lazadaSyncState.isSyncing) {
+            this._lazadaOffersService.stopSync(!!this.lazadaSyncState.stopping);
+            return;
+        }
+        const webview = this.getActiveWebview();
+        if (!webview) {
+            this.toastr.warning('Vui lòng mở trang Lazada Affiliate trong Web Tools trước.');
+            return;
+        }
+        this._lazadaOffersService.syncAllFromWebview(webview);
+    }
+
+    restartSyncLazadaOffers(): void {
+        const activeUser = this.user || this._userService.user;
+        if (!this._userService.canAccessAffiliate(activeUser)) {
+            this.toastr.warning('Chỉ tài khoản thuộc nhóm "nhóm-làm-affiliate" mới được phép sử dụng tính năng Affiliate.');
+            return;
+        }
+        const webview = this.getActiveWebview();
+        if (!webview) {
+            this._lazadaOffersService.forceStopSync('', true);
+            this.toastr.warning('Vui lòng mở trang Lazada Affiliate trong Web Tools trước.');
+            return;
+        }
+        this._lazadaOffersService.restartSyncFromWebview(webview);
+    }
+
+    dismissLazadaSyncStatus(): void {
+        this._lazadaOffersService.dismissStatusMessage();
+    }
+
     openShopeeOffersInSettings(): void {
         const activeUser = this.user || this._userService.user;
         if (!this._userService.canAccessAffiliate(activeUser)) {
@@ -748,6 +817,7 @@ export class AppComponent implements OnInit, OnDestroy, AfterViewInit {
         private _genaiService: GenaiService,
         private _userSettingsService: UserSettingsService,
         private _shopeeOffersService: ShopeeOffersService,
+        private _lazadaOffersService: LazadaOffersService,
         private _licenseStateService: LicenseStateService,
         public appUpdateService: AppUpdateService,
     ) {
@@ -867,6 +937,15 @@ export class AppComponent implements OnInit, OnDestroy, AfterViewInit {
             .subscribe((st) => {
                 this.ngZone.run(() => {
                     this.shopeeSyncState = st;
+                    this.cdr.detectChanges();
+                });
+            });
+
+        this._lazadaOffersService.syncState$
+            .pipe(takeUntil(this._unsubscribeAll))
+            .subscribe((st) => {
+                this.ngZone.run(() => {
+                    this.lazadaSyncState = st;
                     this.cdr.detectChanges();
                 });
             });

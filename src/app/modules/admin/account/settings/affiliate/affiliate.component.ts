@@ -12,6 +12,7 @@ import { MultiAccountService } from 'app/_services/multi-account.service';
 import { UserClientService } from 'app/_services/user';
 import { UserSettingsService, getSettings, saveSettingsPartial, updateUserSettingsCache } from 'app/_services/user-settings.service';
 import { ShopeeOfferItem, ShopeeOffersService, ShopeeOfferSyncState } from 'app/_services/shopee-offers.service';
+import { LazadaOffersService, LazadaOfferSyncState } from 'app/_services/lazada-offers.service';
 import { AffiliateLivestreamService } from 'app/_services/affiliate-livestream.service';
 import { StorefrontPlatform, StorefrontSyncService, StorefrontSyncStatus } from 'app/_services/storefront-sync.service';
 import {
@@ -36,6 +37,7 @@ export class SettingsAffiliateComponent implements OnInit, OnDestroy {
 
     showShopeeSecret = false;
     showLazadaSecret = false;
+    showLazadaUserToken = false;
     showTiktokSecret = false;
 
     // Kho sản phẩm Shopee Affiliate Offer đã đồng bộ trong database collection của tài khoản
@@ -89,6 +91,53 @@ export class SettingsAffiliateComponent implements OnInit, OnDestroy {
     private _autoOpenedShopeeWebToolsForUrl = '';
     private _lastResolvedShopeeUrl = '';
 
+    // Kho sản phẩm Lazada Affiliate (Demo, Gắn link, Đồng bộ giống Shopee)
+    @ViewChild('lazadaOfferViewport') lazadaOfferViewport?: CdkVirtualScrollViewport;
+    @ViewChild('attachLazadaLinkDialog') attachLazadaLinkDialog?: TemplateRef<any>;
+    private _attachLazadaDialogRef: MatDialogRef<any> | null = null;
+    lazadaOffers: ShopeeOfferItem[] = [];
+    lazadaOfferTotalDocs = 0;
+    lazadaOfferLoading = false;
+    lazadaOfferLoadingMore = false;
+    lazadaOfferKeyword = '';
+    lazadaOfferSortBy = 'updatedAt';
+    lazadaOfferPage = 0;
+    lazadaSyncState: LazadaOfferSyncState;
+    generatingLazadaLinkOfferId: string | null = null;
+    deletingLazadaOfferId: string | null = null;
+    reloadingLazadaOfferId: string | null = null;
+    lazadaAttachResolving = false;
+    lazadaAttachSaving = false;
+    lazadaAttachError = '';
+    lazadaAttachEditingId: string | null = null;
+    lazadaAttachNeedWebTools = false;
+    lazadaAttachCapturingWebTools = false;
+    private _lazadaAttachPollTimer: any = null;
+    private _autoOpenedLazadaWebToolsForUrl = '';
+    private _lastResolvedLazadaUrl = '';
+    private _lazadaAttachRemovedImages: string[] = [];
+    lazadaAttachForm: {
+        rawUrl: string;
+        short_link: string;
+        offer_link: string;
+        product_link: string;
+        source_url: string;
+        item_id: string;
+        shop_id: string;
+        product_name: string;
+        shop_name: string;
+        price: number | null;
+        original_price: number;
+        sales: number;
+        rating_star: number;
+        commission_rate: number | null;
+        image_url: string;
+        images: string[];
+        attributes: Array<{ name: string; value: string }>;
+        variations: Array<{ name: string; options: string[] }>;
+        description: string;
+    } = this._createEmptyShopeeAttachForm();
+
     // Kho sản phẩm TikTok Shop Affiliate (gắn link thủ công)
     @ViewChild('attachTiktokLinkDialog') attachTiktokLinkDialog?: TemplateRef<any>;
     private _attachTiktokDialogRef: MatDialogRef<any> | null = null;
@@ -134,6 +183,7 @@ export class SettingsAffiliateComponent implements OnInit, OnDestroy {
     private _shopeeAttachRemovedImages: string[] = [];
 
     // Kết nối đồng bộ lên website bán hàng s.type.vn
+    selectedAffiliateTabIndex = 0;
     storefrontStatus: StorefrontSyncStatus;
     storefrontBaseUrl = 'https://s.type.vn';
     storefrontSyncKey = '';
@@ -145,6 +195,10 @@ export class SettingsAffiliateComponent implements OnInit, OnDestroy {
 
     get hasMoreOffers(): boolean {
         return this.shopeeOffers.length < this.offerTotalDocs;
+    }
+
+    get hasMoreLazadaOffers(): boolean {
+        return this.lazadaOffers.length < this.lazadaOfferTotalDocs;
     }
 
     trackByOfferId(index: number, item: ShopeeOfferItem): string {
@@ -163,6 +217,11 @@ export class SettingsAffiliateComponent implements OnInit, OnDestroy {
             this.loadTiktokOffers();
         });
     };
+    private readonly _onLazadaOffersSynced = () => {
+        this._ngZone.run(() => {
+            this.loadLazadaOffers(true);
+        });
+    };
 
     constructor(
         private _formBuilder: UntypedFormBuilder,
@@ -171,6 +230,7 @@ export class SettingsAffiliateComponent implements OnInit, OnDestroy {
         private _userSettingsService: UserSettingsService,
         private _multiAccountService: MultiAccountService,
         private _shopeeOffersService: ShopeeOffersService,
+        private _lazadaOffersService: LazadaOffersService,
         private _affiliateLivestreamService: AffiliateLivestreamService,
         private _storefrontSyncService: StorefrontSyncService,
         private _matDialog: MatDialog,
@@ -182,6 +242,7 @@ export class SettingsAffiliateComponent implements OnInit, OnDestroy {
         private _ngZone: NgZone
     ) {
         this.shopeeSyncState = this._shopeeOffersService.currentState;
+        this.lazadaSyncState = this._lazadaOffersService.currentState;
         this.storefrontStatus = this._storefrontSyncService.currentStatus;
         const sfCfg = this._storefrontSyncService.getConfig();
         this.storefrontBaseUrl = sfCfg.baseUrl;
@@ -214,6 +275,7 @@ export class SettingsAffiliateComponent implements OnInit, OnDestroy {
             lazadaEnabled: [false],
             lazadaAppKey: [''],
             lazadaAppSecret: [''],
+            lazadaUserToken: [''],
             lazadaTrackingId: [''],
             lazadaCookie: [''],
             lazadaCtaTemplate: ['Săn deal Lazada giá hời tại đây: {link}'],
@@ -234,10 +296,13 @@ export class SettingsAffiliateComponent implements OnInit, OnDestroy {
                 this._cdr.markForCheck();
                 if (user?.name && this._userService.canAccessAffiliate(user)) {
                     this.loadShopeeOffers(true);
+                    this.loadLazadaOffers(true);
                     this.loadTiktokOffers();
                 } else {
                     this.shopeeOffers = [];
                     this.offerTotalDocs = 0;
+                    this.lazadaOffers = [];
+                    this.lazadaOfferTotalDocs = 0;
                     this.tiktokOffers = [];
                     this.tiktokOfferTotalDocs = 0;
                 }
@@ -248,6 +313,15 @@ export class SettingsAffiliateComponent implements OnInit, OnDestroy {
             .subscribe((st) => {
                 this._ngZone.run(() => {
                     this.shopeeSyncState = st;
+                    this._cdr.markForCheck();
+                });
+            });
+
+        this._lazadaOffersService.syncState$
+            .pipe(takeUntil(this._unsubscribeAll))
+            .subscribe((st) => {
+                this._ngZone.run(() => {
+                    this.lazadaSyncState = st;
                     this._cdr.markForCheck();
                 });
             });
@@ -263,6 +337,7 @@ export class SettingsAffiliateComponent implements OnInit, OnDestroy {
         void this._storefrontSyncService.refreshStatus();
 
         window.addEventListener('shopee-offers-synced', this._onOffersSynced);
+        window.addEventListener('lazada-offers-synced', this._onLazadaOffersSynced);
         window.addEventListener('tiktok-offers-updated', this._onTiktokOffersUpdated);
 
         this.loadAffiliateSettings();
@@ -645,34 +720,6 @@ export class SettingsAffiliateComponent implements OnInit, OnDestroy {
 
     hasLivestreamDraft(item: ShopeeOfferItem): boolean {
         return this._affiliateLivestreamService.hasDraft(item);
-    }
-
-    openDemoLivestreamDialog(): void {
-        if (!this._ensureAffiliateAccess(true)) return;
-        const demoId = `demo_${Date.now()}`;
-        const blankProduct: ShopeeOfferItem = {
-            _id: demoId,
-            id: demoId,
-            item_id: '',
-            shop_id: '',
-            product_name: '',
-            shop_name: '',
-            price: 0,
-            original_price: 0,
-            commission_rate: 0,
-            commission_amount: 0,
-            sales: 0,
-            rating_star: 0,
-            image_url: '',
-            images: [],
-            product_link: '',
-            offer_link: '',
-            short_link: '',
-            attributes: [],
-            variations: [],
-            description: '',
-        };
-        this.openLivestreamScriptDialog(blankProduct, { isDemo: true, startBlank: true });
     }
 
     openLivestreamScriptDialog(
@@ -3648,7 +3695,42 @@ export class SettingsAffiliateComponent implements OnInit, OnDestroy {
         }
     }
 
-    async syncAllOffersToStorefront(platform: 'shopee' | 'tiktok'): Promise<void> {
+    get canSyncActiveTabToStorefront(): boolean {
+        const hasShopee = this.offerTotalDocs > 0 || this.shopeeOffers.length > 0;
+        const hasLazada = this.lazadaOfferTotalDocs > 0 || this.lazadaOffers.length > 0;
+        const hasTiktok = this.tiktokOfferTotalDocs > 0 || this.tiktokOffers.length > 0;
+        if (this.selectedAffiliateTabIndex === 2) {
+            return hasTiktok;
+        }
+        if (this.selectedAffiliateTabIndex === 1) {
+            return hasLazada;
+        }
+        return hasShopee;
+    }
+
+    get storefrontUploadTooltip(): string {
+        if (this.selectedAffiliateTabIndex === 2) {
+            return 'Đẩy toàn bộ sản phẩm TikTok Shop lên gian hàng s.type.vn';
+        }
+        if (this.selectedAffiliateTabIndex === 1) {
+            return 'Đẩy toàn bộ sản phẩm Lazada trong kho lên gian hàng s.type.vn';
+        }
+        return 'Đẩy toàn bộ sản phẩm Shopee trong kho lên gian hàng s.type.vn';
+    }
+
+    async syncActiveTabOffersToStorefront(): Promise<void> {
+        if (this.selectedAffiliateTabIndex === 2) {
+            await this.syncAllOffersToStorefront('tiktok');
+            return;
+        }
+        if (this.selectedAffiliateTabIndex === 1) {
+            await this.syncAllOffersToStorefront('lazada');
+            return;
+        }
+        await this.syncAllOffersToStorefront('shopee');
+    }
+
+    async syncAllOffersToStorefront(platform: 'shopee' | 'tiktok' | 'lazada'): Promise<void> {
         if (this.syncingStorefrontAllPlatform) return;
         this.syncingStorefrontAllPlatform = platform;
         this.syncingStorefrontProgressText = 'Đang chuẩn bị...';
@@ -3666,6 +3748,16 @@ export class SettingsAffiliateComponent implements OnInit, OnDestroy {
                         list = Array.isArray(r?.items) ? r.items : (Array.isArray(r?.data) ? r.data : []);
                     }
                 }
+            } else if (platform === 'lazada') {
+                this.syncingStorefrontProgressText = `Đang tải danh sách Lazada (0/${this.lazadaOfferTotalDocs || '?'})...`;
+                this._cdr.markForCheck();
+                list = await this._lazadaOffersService.listAllOffers(username, (loaded, total) => {
+                    this.syncingStorefrontProgressText = `Đang đọc kho Lazada (${loaded}/${total})...`;
+                    this._cdr.markForCheck();
+                });
+                if (list.length === 0 && this.lazadaOffers.length > 0) {
+                    list = [...this.lazadaOffers];
+                }
             } else {
                 this.syncingStorefrontProgressText = `Đang tải danh sách (0/${this.offerTotalDocs || '?'})...`;
                 this._cdr.markForCheck();
@@ -3679,17 +3771,15 @@ export class SettingsAffiliateComponent implements OnInit, OnDestroy {
             }
 
             if (!list.length) {
-                this._toastr.warning(
-                    platform === 'tiktok'
-                        ? 'Chưa có sản phẩm TikTok Shop nào để đồng bộ lên s.type.vn.'
-                        : 'Chưa có sản phẩm Shopee nào để đồng bộ lên s.type.vn.'
-                );
+                const label = platform === 'tiktok' ? 'TikTok Shop' : platform === 'lazada' ? 'Lazada' : 'Shopee';
+                this._toastr.warning(`Chưa có sản phẩm ${label} nào để đồng bộ lên s.type.vn.`);
                 return;
             }
 
+            const platformLabel = platform === 'tiktok' ? 'TikTok Shop' : platform === 'lazada' ? 'Lazada' : 'Shopee';
             this.syncingStorefrontProgressText = `Đang đẩy 0/${list.length} SP...`;
             this._cdr.markForCheck();
-            this._toastr.info(`Đang đồng bộ toàn bộ ${list.length} sản phẩm ${platform === 'tiktok' ? 'TikTok Shop' : 'Shopee'} lên s.type.vn...`);
+            this._toastr.info(`Đang đồng bộ toàn bộ ${list.length} sản phẩm ${platformLabel} lên s.type.vn...`);
             const res = await this._storefrontSyncService.syncProducts(list, platform, username, (done, total) => {
                 this.syncingStorefrontProgressText = `Đang đẩy ${done}/${total} SP...`;
                 this._cdr.markForCheck();
@@ -3704,10 +3794,803 @@ export class SettingsAffiliateComponent implements OnInit, OnDestroy {
         }
     }
 
+    // -------------------------------------------------------------------------
+    // LAZADA AFFILIATE: KHO SẢN PHẨM, GẮN LINK & ĐỒNG BỘ (LOGIC GIỐNG SHOPEE)
+    // -------------------------------------------------------------------------
+
+    async loadLazadaOffers(reset = true): Promise<void> {
+        if (!this._ensureAffiliateAccess(false)) {
+            this.lazadaOffers = [];
+            this.lazadaOfferTotalDocs = 0;
+            this._cdr.markForCheck();
+            return;
+        }
+        if (reset) {
+            this.lazadaOfferPage = 0;
+            this.lazadaOfferLoading = true;
+            this.lazadaOfferLoadingMore = false;
+        } else {
+            if (this.lazadaOfferLoading || this.lazadaOfferLoadingMore || !this.hasMoreLazadaOffers) return;
+            this.lazadaOfferLoadingMore = true;
+        }
+        this._cdr.markForCheck();
+
+        try {
+            const username = this._getActiveUsername();
+            if (this.lazadaOfferSortBy === 'livestream_in_progress') {
+                const allDocs = await this._lazadaOffersService.listAllOffers(username);
+                const kw = (this.lazadaOfferKeyword || '').trim().toLowerCase();
+                const filtered = allDocs.filter((it) => {
+                    if (!this.hasLivestreamDraft(it)) return false;
+                    if (!kw) return true;
+                    return (
+                        String(it.product_name || '').toLowerCase().includes(kw) ||
+                        String(it.shop_name || '').toLowerCase().includes(kw) ||
+                        String(it.item_id || '').includes(kw)
+                    );
+                });
+                this.lazadaOffers = filtered;
+                this.lazadaOfferTotalDocs = filtered.length;
+            } else {
+                const res = await this._lazadaOffersService.listOffers({
+                    username,
+                    keyword: this.lazadaOfferKeyword,
+                    sortBy: this.lazadaOfferSortBy,
+                    pageNumber: this.lazadaOfferPage,
+                    size: this.offerPageSize,
+                });
+                const nextDocs = Array.isArray(res.docs) ? res.docs : [];
+                if (reset) {
+                    this.lazadaOffers = nextDocs;
+                    this.lazadaOfferViewport?.scrollToOffset(0);
+                } else {
+                    const seen = new Set(this.lazadaOffers.map((d) => this.trackByOfferId(0, d)));
+                    const appended = nextDocs.filter((d) => !seen.has(this.trackByOfferId(0, d)));
+                    this.lazadaOffers = [...this.lazadaOffers, ...appended];
+                }
+                this.lazadaOfferTotalDocs = Number(res.totalDocs) || this.lazadaOffers.length;
+                if (nextDocs.length > 0) {
+                    this.lazadaOfferPage += 1;
+                }
+            }
+        } catch (err) {
+            console.warn('[Affiliate] Lỗi tải kho Lazada:', err);
+        } finally {
+            this.lazadaOfferLoading = false;
+            this.lazadaOfferLoadingMore = false;
+            this._cdr.markForCheck();
+        }
+    }
+
+    onLazadaOffersViewportScroll(event?: Event): void {
+        if (!this.hasMoreLazadaOffers || this.lazadaOfferLoading || this.lazadaOfferLoadingMore) return;
+        const el = event?.target as HTMLElement | undefined;
+        if (!el) return;
+        const remaining = el.scrollHeight - (el.scrollTop + el.clientHeight);
+        if (remaining <= this.offerRowHeight * 4) {
+            this.loadLazadaOffers(false);
+        }
+    }
+
+    onLazadaOffersScrolled(): void {
+        if (!this.hasMoreLazadaOffers || this.lazadaOfferLoading || this.lazadaOfferLoadingMore || !this.lazadaOfferViewport) {
+            return;
+        }
+        const range = this.lazadaOfferViewport.getRenderedRange();
+        if (range.end >= this.lazadaOffers.length - 8) {
+            this.loadLazadaOffers(false);
+        }
+    }
+
+    isRealLazadaAffiliateLink(item: ShopeeOfferItem): boolean {
+        return !!this._lazadaOffersService.getBestAffiliateLink(item);
+    }
+
+    getLazadaOfferAffiliateLink(item: ShopeeOfferItem): string {
+        return this._lazadaOffersService.getBestAffiliateLink(item) || item.offer_link || item.product_link || '';
+    }
+
+    private _getCurrentLazadaApiConfig() {
+        return this._lazadaOffersService.getApiConfig(this.affiliateForm?.value || {});
+    }
+
+    async copyLazadaOfferLink(item: ShopeeOfferItem): Promise<void> {
+        if (!this._ensureAffiliateAccess(true)) return;
+        const existingReal = this._lazadaOffersService.getBestAffiliateLink(item);
+        if (existingReal) {
+            this._clipboard.copy(existingReal);
+            this._toastr.success(`Đã sao chép link Affiliate Lazada: ${existingReal}`);
+            return;
+        }
+
+        const cfg = this._getCurrentLazadaApiConfig();
+        if (this._lazadaOffersService.hasApiCredentials(cfg)) {
+            const key = this.trackByOfferId(0, item);
+            if (this.generatingLazadaLinkOfferId === key) return;
+            this.generatingLazadaLinkOfferId = key;
+            this._cdr.markForCheck();
+            try {
+                const res = await this._lazadaOffersService.generateAffiliateLinks([item], {
+                    configOverride: cfg,
+                    persist: true,
+                    username: this._getActiveUsername(),
+                });
+                const generated = this._lazadaOffersService.getBestAffiliateLink(item);
+                if (generated) {
+                    this._clipboard.copy(generated);
+                    this._toastr.success(`Đã tạo & sao chép link Affiliate Lazada: ${generated}`);
+                    this._cdr.markForCheck();
+                    return;
+                }
+                if (res.error) {
+                    this._toastr.warning(res.error);
+                }
+            } finally {
+                this.generatingLazadaLinkOfferId = null;
+                this._cdr.markForCheck();
+            }
+        }
+
+        const link = this.getLazadaOfferAffiliateLink(item);
+        if (!link) {
+            this._toastr.warning('Sản phẩm này chưa có link Lazada.');
+            return;
+        }
+        this._clipboard.copy(link);
+        this._toastr.success(`Đã sao chép link Lazada: ${link}`);
+    }
+
+    openLazadaOfferLink(item: ShopeeOfferItem): void {
+        if (!this._ensureAffiliateAccess(true)) return;
+        const link = this.getLazadaOfferAffiliateLink(item);
+        if (!link) return;
+        window.dispatchEvent(
+            new CustomEvent('open-web-tool', {
+                detail: {
+                    name: item.product_name || 'Lazada Affiliate',
+                    url: link,
+                },
+            }),
+        );
+    }
+
+    openLazadaLivestreamDialog(item: ShopeeOfferItem): void {
+        const ctaTpl =
+            this.affiliateForm?.get('lazadaCtaTemplate')?.value ||
+            'Săn deal Lazada giá hời tại đây: {link}';
+        this.openLivestreamScriptDialog(item, { ctaTemplate: ctaTpl });
+    }
+
+    stopLazadaOfferSync(): void {
+        if (!this._ensureAffiliateAccess(true)) return;
+        this._lazadaOffersService.stopSync(!!this.lazadaSyncState?.stopping);
+    }
+
+    restartLazadaOfferSync(): void {
+        if (!this._ensureAffiliateAccess(true)) return;
+        const cfg = this._getCurrentLazadaApiConfig();
+        if (this._lazadaOffersService.hasApiCredentials(cfg)) {
+            this._lazadaOffersService.restartSyncFromOpenApi(cfg);
+            return;
+        }
+        const wv = this._lazadaOffersService.findLazadaAffiliateWebview();
+        if (wv && typeof wv.executeJavaScript === 'function') {
+            this._lazadaOffersService.restartSyncFromWebview(wv);
+            return;
+        }
+        this._lazadaOffersService.forceStopSync('', true);
+        this.openWebToolsAndSyncLazadaOffers();
+    }
+
+    openWebToolsAndSyncLazadaOffers(): void {
+        if (!this._ensureAffiliateAccess(true)) return;
+        if (this.lazadaSyncState?.isSyncing) return;
+
+        // Ưu tiên 1: Nếu đã cấu hình đủ LiteApp Key + LiteApp Secret + User Token -> đồng bộ trực tiếp qua Lazada Open API
+        const cfg = this._getCurrentLazadaApiConfig();
+        if (this._lazadaOffersService.hasApiCredentials(cfg)) {
+            void this._lazadaOffersService.syncAllFromOpenApi(cfg);
+            return;
+        }
+
+        window.dispatchEvent(
+            new CustomEvent('open-web-tool', {
+                detail: {
+                    name: 'Lazada Affiliate',
+                    url: 'https://adsense.lazada.vn/index.htm',
+                },
+            }),
+        );
+
+        const startedAt = Date.now();
+        const tryStartSync = () => {
+            if (this.lazadaSyncState?.isSyncing) return;
+            const wv = this._lazadaOffersService.findLazadaAffiliateWebview();
+            if (wv && typeof wv.executeJavaScript === 'function') {
+                let loading = false;
+                try {
+                    loading = typeof wv.isLoading === 'function' ? !!wv.isLoading() : false;
+                } catch (_) {}
+                if (!loading) {
+                    setTimeout(() => {
+                        if (!this.lazadaSyncState?.isSyncing) {
+                            this._lazadaOffersService.syncAllFromWebview(wv);
+                        }
+                    }, 700);
+                    return;
+                }
+            }
+            if (Date.now() - startedAt < 12000) {
+                setTimeout(tryStartSync, 450);
+            } else {
+                this._toastr.info(
+                    'Đã mở trang Lazada Affiliate trên Web Tools. Sau khi đăng nhập và mở danh sách sản phẩm, hãy bấm nút "Đồng bộ Lazada" trên thanh tiêu đề Web Tools.',
+                    'Đồng bộ Lazada Affiliate',
+                    { timeOut: 7000 },
+                );
+            }
+        };
+        setTimeout(tryStartSync, 600);
+    }
+
+    async deleteLazadaOffer(item: ShopeeOfferItem): Promise<void> {
+        if (!this._ensureAffiliateAccess(true)) return;
+        const id = item?._id || item?.id || '';
+        if (!id || this.deletingLazadaOfferId) return;
+        this.deletingLazadaOfferId = id;
+        this._cdr.markForCheck();
+        try {
+            const username = this._getActiveUsername();
+            await this._lazadaOffersService.deleteOffer(id, username);
+            this.lazadaOffers = this.lazadaOffers.filter((it) => (it._id || it.id) !== id);
+            this.lazadaOfferTotalDocs = Math.max(0, this.lazadaOfferTotalDocs - 1);
+            this._toastr.success('Đã xóa sản phẩm khỏi kho Lazada.');
+        } catch (err: any) {
+            this._toastr.error(err?.message || 'Không thể xóa sản phẩm Lazada.');
+        } finally {
+            this.deletingLazadaOfferId = null;
+            this._cdr.markForCheck();
+        }
+    }
+
+    async reloadLazadaOfferData(item: ShopeeOfferItem): Promise<void> {
+        if (!this._ensureAffiliateAccess(true)) return;
+        const id = item?._id || item?.id || '';
+        if (!id || this.reloadingLazadaOfferId) return;
+        this.openAttachLazadaLinkDialog(item);
+        setTimeout(() => {
+            this.resolveLazadaAttachLink(false, true);
+        }, 120);
+    }
+
+    openAttachLazadaLinkDialog(existingItem?: ShopeeOfferItem): void {
+        if (!this._ensureAffiliateAccess(true)) return;
+        this.lazadaAttachError = '';
+        this.lazadaAttachResolving = false;
+        this.lazadaAttachSaving = false;
+        this.lazadaAttachNeedWebTools = false;
+        this._autoOpenedLazadaWebToolsForUrl = '';
+        this._lazadaAttachRemovedImages = [];
+        this._stopLazadaAttachWebToolsCapture();
+
+        if (existingItem) {
+            this.lazadaAttachEditingId = existingItem._id || existingItem.id || null;
+            const realAffLink = this._lazadaOffersService.getBestAffiliateLink(existingItem);
+            const productLink =
+                existingItem.product_link ||
+                (existingItem.item_id ? `https://www.lazada.vn/products/i${existingItem.item_id}.html` : '');
+            const displayUrl = realAffLink || productLink || existingItem.short_link || existingItem.offer_link || '';
+            this._lastResolvedLazadaUrl = displayUrl;
+            const existingImgs = Array.isArray(existingItem.images) ? [...existingItem.images] : [];
+            if (existingItem.image_url && !existingImgs.includes(existingItem.image_url)) {
+                existingImgs.unshift(existingItem.image_url);
+            }
+            this.lazadaAttachForm = {
+                rawUrl: displayUrl,
+                short_link: this._lazadaOffersService.isRealAffiliateLink(existingItem.short_link)
+                    ? String(existingItem.short_link)
+                    : realAffLink,
+                offer_link: realAffLink || existingItem.offer_link || '',
+                product_link: productLink,
+                source_url: existingItem.source_url || '',
+                item_id: existingItem.item_id || '',
+                shop_id: existingItem.shop_id || '',
+                product_name: existingItem.product_name || '',
+                shop_name: existingItem.shop_name || '',
+                price: existingItem.price > 0 ? existingItem.price : null,
+                original_price: existingItem.original_price || 0,
+                sales: existingItem.sales || 0,
+                rating_star: existingItem.rating_star || 0,
+                commission_rate: existingItem.commission_rate > 0 ? existingItem.commission_rate : null,
+                image_url: existingItem.image_url || existingImgs[0] || '',
+                images: existingImgs,
+                attributes: Array.isArray(existingItem.attributes) ? [...existingItem.attributes] : [],
+                variations: Array.isArray(existingItem.variations) ? [...existingItem.variations] : [],
+                description: existingItem.description || '',
+            };
+        } else {
+            this.lazadaAttachEditingId = null;
+            this._lastResolvedLazadaUrl = '';
+            this.lazadaAttachForm = this._createEmptyShopeeAttachForm();
+        }
+
+        if (this.attachLazadaLinkDialog) {
+            this._attachLazadaDialogRef = this._matDialog.open(this.attachLazadaLinkDialog, {
+                width: '680px',
+                maxWidth: '94vw',
+                maxHeight: '88vh',
+                panelClass: 'custom-dialog-bulk',
+                autoFocus: true,
+            });
+            this._attachLazadaDialogRef.afterClosed().subscribe(() => {
+                this._stopLazadaAttachWebToolsCapture();
+                this._attachLazadaDialogRef = null;
+            });
+        }
+        this._cdr.markForCheck();
+    }
+
+    closeAttachLazadaLinkDialog(): void {
+        this._stopLazadaAttachWebToolsCapture();
+        this._autoOpenedLazadaWebToolsForUrl = '';
+        if (this._attachLazadaDialogRef) {
+            this._attachLazadaDialogRef.close();
+            this._attachLazadaDialogRef = null;
+        }
+    }
+
+    private _stopLazadaAttachWebToolsCapture(): void {
+        if (this._lazadaAttachPollTimer) {
+            clearInterval(this._lazadaAttachPollTimer);
+            this._lazadaAttachPollTimer = null;
+        }
+        this.lazadaAttachCapturingWebTools = false;
+    }
+
+    private _mergeLazadaAttachImages(newUrls: string[]): void {
+        const list = Array.isArray(this.lazadaAttachForm.images) ? [...this.lazadaAttachForm.images] : [];
+        const normKey = (u: string): string => this._lazadaOffersService.getImageDedupeKey(u);
+        const existingKeys = new Set(list.map(normKey).filter(Boolean));
+        const removedKeys = new Set(this._lazadaAttachRemovedImages.map(normKey).filter(Boolean));
+        for (const raw of newUrls) {
+            const u = String(raw || '').trim();
+            if (!u || !/^https?:\/\//i.test(u)) continue;
+            const k = normKey(u);
+            if (!k || existingKeys.has(k) || removedKeys.has(k)) continue;
+            existingKeys.add(k);
+            list.push(u);
+        }
+        this.lazadaAttachForm.images = list.slice(0, 30);
+        if (!this.lazadaAttachForm.image_url && this.lazadaAttachForm.images.length > 0) {
+            this.lazadaAttachForm.image_url = this.lazadaAttachForm.images[0];
+        }
+    }
+
+    removeLazadaAttachImage(index: number, event?: Event): void {
+        event?.stopPropagation();
+        if (!Array.isArray(this.lazadaAttachForm.images) || index < 0 || index >= this.lazadaAttachForm.images.length) {
+            return;
+        }
+        const removedUrl = this.lazadaAttachForm.images[index];
+        this.lazadaAttachForm.images = this.lazadaAttachForm.images.filter((_, idx) => idx !== index);
+        if (removedUrl) {
+            this._lazadaAttachRemovedImages.push(removedUrl);
+        }
+        if (this.lazadaAttachForm.image_url === removedUrl) {
+            this.lazadaAttachForm.image_url = this.lazadaAttachForm.images[0] || '';
+        }
+        this._cdr.markForCheck();
+    }
+
+    onLazadaLinkPaste(): void {
+        setTimeout(() => {
+            this.onLazadaLinkAutoResolve();
+        }, 60);
+    }
+
+    onLazadaLinkAutoResolve(): void {
+        const raw = (this.lazadaAttachForm.rawUrl || '').trim();
+        if (
+            raw &&
+            !this.lazadaAttachResolving &&
+            /https?:\/\/[^\s]*(?:lazada\.|lzd\.co)/i.test(raw) &&
+            raw !== this._lastResolvedLazadaUrl
+        ) {
+            this.resolveLazadaAttachLink();
+        }
+    }
+
+    private _buildLazadaWebToolsReadScript(): string {
+        return `
+            (function () {
+                try {
+                    var href = String(location.href || '');
+                    var bodyText = ((document.body && document.body.innerText) || '').slice(0, 1500);
+                    if (/slide to verify|trượt để xác minh|captcha|punish/i.test(href + ' ' + bodyText)) {
+                        return { ready: false, waitingAuth: true };
+                    }
+                    var parsePrice = function (raw) {
+                        if (typeof raw === 'number') return isFinite(raw) && raw > 0 ? Math.round(raw) : 0;
+                        var s = String(raw || '').trim();
+                        if (!s) return 0;
+                        s = s.replace(/[^\\d.,]/g, '');
+                        if (/^\\d{1,3}(?:\\.\\d{3})+$/.test(s)) return parseInt(s.replace(/\\./g, ''), 10) || 0;
+                        if (/^\\d{1,3}(?:,\\d{3})+$/.test(s)) return parseInt(s.replace(/,/g, ''), 10) || 0;
+                        var n = parseFloat(s.replace(/,/g, ''));
+                        return isFinite(n) && n > 0 ? Math.round(n) : 0;
+                    };
+                    var normImg = function (raw) {
+                        if (!raw || typeof raw !== 'string') return '';
+                        var s = raw.trim();
+                        if (!s || s.startsWith('data:') || s.startsWith('blob:')) return '';
+                        if (s.startsWith('//')) s = 'https:' + s;
+                        if (!/^https?:\\/\\//i.test(s)) return '';
+                        if (/(?:avatar|logo|icon|badge|flag|placeholder|favicon)/i.test(s)) return '';
+                        return s.replace(/_\\d+x\\d+q\\d+\\.(?:jpg|jpeg|png|webp)(?:_\\.webp)?$/i, '.jpg');
+                    };
+                    var images = [];
+                    var imgSeen = {};
+                    var pushImg = function (u) {
+                        var nu = normImg(u);
+                        if (nu && !imgSeen[nu]) { imgSeen[nu] = true; images.push(nu); }
+                    };
+
+                    var prodName = '';
+                    var shopName = '';
+                    var price = 0;
+                    var originalPrice = 0;
+                    var ratingStar = 0;
+                    var desc = '';
+                    var attrs = [];
+                    var variations = [];
+                    var itemId = '';
+                    var mId = href.match(/-i(\\d{5,})(?:-s\\d+)?/i) || href.match(/\\/i(\\d{5,})/i);
+                    if (mId) itemId = mId[1];
+
+                    // 1. Đọc JSON-LD Product (Lazada PDP luôn nhúng khá chuẩn)
+                    var ldScripts = Array.from(document.querySelectorAll('script[type="application/ld+json"]'));
+                    ldScripts.forEach(function (sc) {
+                        try {
+                            var obj = JSON.parse(sc.textContent || '{}');
+                            var list = Array.isArray(obj) ? obj : [obj];
+                            list.forEach(function (entry) {
+                                if (!entry || typeof entry !== 'object') return;
+                                if (entry['@type'] === 'Product') {
+                                    if (!prodName && entry.name) prodName = String(entry.name).trim();
+                                    if (!desc && entry.description) desc = String(entry.description).trim();
+                                    if (entry.image) {
+                                        if (Array.isArray(entry.image)) entry.image.forEach(pushImg);
+                                        else if (typeof entry.image === 'string') pushImg(entry.image);
+                                    }
+                                    if (entry.brand && entry.brand.name && !shopName) shopName = String(entry.brand.name).trim();
+                                    if (entry.offers) {
+                                        var off = Array.isArray(entry.offers) ? entry.offers[0] : entry.offers;
+                                        if (off) {
+                                            var p = parsePrice(off.price || off.lowPrice);
+                                            if (p > 0 && !price) price = p;
+                                            if (off.seller && off.seller.name) shopName = String(off.seller.name).trim();
+                                        }
+                                    }
+                                    if (entry.aggregateRating && entry.aggregateRating.ratingValue) {
+                                        ratingStar = Number(Number(entry.aggregateRating.ratingValue).toFixed(2)) || 0;
+                                    }
+                                }
+                            });
+                        } catch (_) {}
+                    });
+
+                    // 2. Đọc DOM Lazada PDP
+                    var h1 = document.querySelector('h1.pdp-mod-product-badge-title, h1');
+                    if (!prodName && h1 && h1.innerText) prodName = h1.innerText.trim();
+                    var metaTitle = document.querySelector('meta[property="og:title"]');
+                    if (!prodName && metaTitle) prodName = (metaTitle.getAttribute('content') || '').replace(/\\s*\\|\\s*Lazada.*$/i, '').trim();
+                    var metaImg = document.querySelector('meta[property="og:image"]');
+                    if (metaImg) pushImg(metaImg.getAttribute('content') || '');
+
+                    var priceEl = document.querySelector('.pdp-price_type_normal, .pdp-product-price span, [class*="pdp-price"]');
+                    if (!price && priceEl) price = parsePrice(priceEl.innerText || '');
+                    var origPriceEl = document.querySelector('.pdp-price_type_deleted');
+                    if (!originalPrice && origPriceEl) originalPrice = parsePrice(origPriceEl.innerText || '');
+                    var shopEl = document.querySelector('.seller-name__detail-name, .pdp-link_theme_black.seller-name__detail-name');
+                    if (!shopName && shopEl) shopName = (shopEl.innerText || '').trim();
+
+                    Array.from(document.querySelectorAll('.item-gallery__thumbnail-image, .pdp-mod-common-image img, img[src*="slatic.net"], img[src*="lazcdn.com"]')).forEach(function (img) {
+                        var src = img.currentSrc || img.src || img.getAttribute('data-src') || '';
+                        if (src && (img.naturalWidth === 0 || img.naturalWidth >= 120)) pushImg(src);
+                    });
+
+                    var specItems = Array.from(document.querySelectorAll('.pdp-mod-specification .key-li'));
+                    specItems.forEach(function (li) {
+                        var k = li.querySelector('.key-title');
+                        var v = li.querySelector('.key-value');
+                        if (k && v && k.innerText && v.innerText) {
+                            attrs.push({ name: k.innerText.trim(), value: v.innerText.trim() });
+                        }
+                    });
+
+                    var ready = Boolean((prodName && prodName.length >= 4) && (images.length > 0 || price > 0));
+                    return {
+                        ready: ready,
+                        waitingAuth: false,
+                        href: href,
+                        item_id: itemId,
+                        product_name: prodName,
+                        shop_name: shopName,
+                        price: price,
+                        original_price: originalPrice,
+                        rating_star: ratingStar,
+                        image_url: images[0] || '',
+                        images: images.slice(0, 20),
+                        attributes: attrs.slice(0, 30),
+                        variations: variations,
+                        description: desc.slice(0, 6000),
+                    };
+                } catch (e) {
+                    return { ready: false, error: String((e && e.message) || e) };
+                }
+            })();
+        `;
+    }
+
+    async resolveLazadaAttachLink(silent = false, forceRefresh = false): Promise<void> {
+        const rawUrl = (this.lazadaAttachForm.rawUrl || '').trim();
+        if (!rawUrl) {
+            if (!silent) this.lazadaAttachError = 'Vui lòng dán link Affiliate hoặc link sản phẩm Lazada.';
+            this._cdr.markForCheck();
+            return;
+        }
+        this.lazadaAttachError = '';
+        this.lazadaAttachResolving = true;
+        this._cdr.markForCheck();
+
+        try {
+            const electron: any = (window as any).electron;
+            const cfg = this._getCurrentLazadaApiConfig();
+            let resolved: any = null;
+            let resolvedFromApi = false;
+            if (electron?.resolveLazadaAffiliateLink || electron?.invoke) {
+                const payload = {
+                    url: rawUrl,
+                    appKey: cfg.lazadaAppKey,
+                    appSecret: cfg.lazadaAppSecret,
+                    userToken: cfg.lazadaUserToken,
+                    subAffId: cfg.lazadaTrackingId,
+                };
+                const res = electron.resolveLazadaAffiliateLink
+                    ? await electron.resolveLazadaAffiliateLink(payload)
+                    : await electron.invoke('resolve-lazada-affiliate-link', payload);
+                if (!res?.success) {
+                    this.lazadaAttachError = res?.error || 'Không thể phân tích link Lazada.';
+                    return;
+                }
+                resolved = res.data;
+                resolvedFromApi = !!res.fromApi;
+            } else {
+                const isAff = this._lazadaOffersService.isRealAffiliateLink(rawUrl);
+                resolved = {
+                    product_link: rawUrl,
+                    offer_link: isAff ? rawUrl : '',
+                    short_link: isAff ? rawUrl : '',
+                    source_url: rawUrl,
+                };
+            }
+
+            if (resolved) {
+                this._lastResolvedLazadaUrl = rawUrl;
+                if (resolved.item_id) this.lazadaAttachForm.item_id = resolved.item_id;
+                if (resolved.shop_id) this.lazadaAttachForm.shop_id = resolved.shop_id;
+                if (resolved.product_link) this.lazadaAttachForm.product_link = resolved.product_link;
+                if (resolved.short_link) this.lazadaAttachForm.short_link = resolved.short_link;
+                if (resolved.offer_link) this.lazadaAttachForm.offer_link = resolved.offer_link;
+                if (resolved.source_url) this.lazadaAttachForm.source_url = resolved.source_url;
+                if (resolved.product_name && (forceRefresh || !this.lazadaAttachForm.product_name)) {
+                    this.lazadaAttachForm.product_name = resolved.product_name;
+                }
+                if (resolved.shop_name && (forceRefresh || !this.lazadaAttachForm.shop_name)) {
+                    this.lazadaAttachForm.shop_name = resolved.shop_name;
+                }
+                if (Number(resolved.price) > 0 && (forceRefresh || !this.lazadaAttachForm.price)) {
+                    this.lazadaAttachForm.price = Number(resolved.price);
+                }
+                if (Number(resolved.commission_rate) > 0 && (forceRefresh || !this.lazadaAttachForm.commission_rate)) {
+                    this.lazadaAttachForm.commission_rate = Number(resolved.commission_rate);
+                }
+                if (Number(resolved.sales) > 0) {
+                    this.lazadaAttachForm.sales = Number(resolved.sales);
+                }
+                if (Array.isArray(resolved.images) && resolved.images.length > 0) {
+                    if (forceRefresh) {
+                        this.lazadaAttachForm.images = [];
+                        this.lazadaAttachForm.image_url = '';
+                    }
+                    this._mergeLazadaAttachImages(resolved.images);
+                } else if (resolved.image_url) {
+                    this._mergeLazadaAttachImages([resolved.image_url]);
+                }
+            }
+
+            const hasBasicDetail =
+                Boolean(this.lazadaAttachForm.image_url) &&
+                Number(this.lazadaAttachForm.price) > 0 &&
+                this.lazadaAttachForm.images.length > 0;
+            const needsDetail = resolvedFromApi ? !hasBasicDetail : forceRefresh || !hasBasicDetail;
+            if (resolvedFromApi && !needsDetail && !silent) {
+                this._toastr.success('Đã lấy thông tin sản phẩm từ Lazada Affiliate Open API.');
+            } else if (needsDetail && (forceRefresh || this._autoOpenedLazadaWebToolsForUrl !== rawUrl)) {
+                this._autoOpenedLazadaWebToolsForUrl = rawUrl;
+                this.captureLazadaAttachFromWebTools(silent, forceRefresh);
+            }
+        } catch (err: any) {
+            this.lazadaAttachError = err?.message || 'Lỗi khi phân tích link Lazada.';
+        } finally {
+            this.lazadaAttachResolving = false;
+            this._cdr.markForCheck();
+        }
+    }
+
+    captureLazadaAttachFromWebTools(silent = false, replaceExisting = false): void {
+        const targetUrl =
+            this.lazadaAttachForm.product_link ||
+            this.lazadaAttachForm.short_link ||
+            this.lazadaAttachForm.rawUrl ||
+            '';
+        if (!targetUrl.trim()) return;
+
+        this._stopLazadaAttachWebToolsCapture();
+        this.lazadaAttachCapturingWebTools = true;
+        this.lazadaAttachNeedWebTools = false;
+        this._cdr.markForCheck();
+
+        window.dispatchEvent(
+            new CustomEvent('open-web-tool', {
+                detail: {
+                    name: 'Lazada Product',
+                    url: targetUrl.trim(),
+                },
+            }),
+        );
+
+        const startedAt = Date.now();
+        const readScript = this._buildLazadaWebToolsReadScript();
+
+        this._lazadaAttachPollTimer = setInterval(async () => {
+            if (!this._attachLazadaDialogRef) {
+                this._stopLazadaAttachWebToolsCapture();
+                return;
+            }
+            if (Date.now() - startedAt > 35000) {
+                this._stopLazadaAttachWebToolsCapture();
+                this.lazadaAttachNeedWebTools = true;
+                this._cdr.markForCheck();
+                return;
+            }
+
+            const wv = this._lazadaOffersService.findLazadaAffiliateWebview();
+            if (!wv || typeof wv.executeJavaScript !== 'function') return;
+            try {
+                const data: any = await wv.executeJavaScript(readScript, true);
+                if (!data || !data.ready) return;
+
+                if (data.item_id) this.lazadaAttachForm.item_id = data.item_id;
+                if (data.product_name && (replaceExisting || !this.lazadaAttachForm.product_name || this.lazadaAttachForm.product_name.startsWith('Sản phẩm Lazada'))) {
+                    this.lazadaAttachForm.product_name = data.product_name;
+                }
+                if (data.shop_name && (replaceExisting || !this.lazadaAttachForm.shop_name)) {
+                    this.lazadaAttachForm.shop_name = data.shop_name;
+                }
+                if (data.price > 0 && (replaceExisting || !this.lazadaAttachForm.price)) {
+                    this.lazadaAttachForm.price = data.price;
+                }
+                if (data.original_price > 0) this.lazadaAttachForm.original_price = data.original_price;
+                if (data.rating_star > 0) this.lazadaAttachForm.rating_star = data.rating_star;
+                if (Array.isArray(data.images) && data.images.length > 0) {
+                    if (replaceExisting) {
+                        this.lazadaAttachForm.images = [];
+                        this.lazadaAttachForm.image_url = '';
+                    }
+                    this._mergeLazadaAttachImages(data.images);
+                }
+                if (Array.isArray(data.attributes) && data.attributes.length > 0) {
+                    this.lazadaAttachForm.attributes = data.attributes;
+                }
+                if (typeof data.description === 'string' && data.description.trim()) {
+                    this.lazadaAttachForm.description = data.description.trim();
+                }
+
+                this._stopLazadaAttachWebToolsCapture();
+                if (!silent) {
+                    this._toastr.success('Đã lấy thông tin sản phẩm Lazada từ Web Tools.');
+                }
+                this._cdr.markForCheck();
+            } catch (_) {}
+        }, 1200);
+    }
+
+    async saveAttachedLazadaOffer(): Promise<void> {
+        if (!this._ensureAffiliateAccess(true)) return;
+        const rawUrl = (this.lazadaAttachForm.rawUrl || '').trim();
+        if (!rawUrl) {
+            this.lazadaAttachError = 'Vui lòng nhập link Lazada.';
+            this._cdr.markForCheck();
+            return;
+        }
+        this.lazadaAttachSaving = true;
+        this.lazadaAttachError = '';
+        this._cdr.markForCheck();
+
+        try {
+            const username = this._getActiveUsername();
+            const isAffRaw = this._lazadaOffersService.isRealAffiliateLink(rawUrl);
+            const shortLink = this.lazadaAttachForm.short_link || (isAffRaw ? rawUrl : '');
+            const offerLink = this.lazadaAttachForm.offer_link || shortLink || rawUrl;
+            const productLink = this.lazadaAttachForm.product_link || rawUrl;
+            const price = Math.max(0, Number(this.lazadaAttachForm.price) || 0);
+            const commRate = Math.max(0, Number(this.lazadaAttachForm.commission_rate) || 0);
+            const commAmt = price > 0 && commRate > 0 ? Math.round((price * commRate) / 100) : 0;
+
+            const images = Array.isArray(this.lazadaAttachForm.images) ? [...this.lazadaAttachForm.images] : [];
+            const imageUrl = (this.lazadaAttachForm.image_url || '').trim() || images[0] || '';
+            if (imageUrl && !images.includes(imageUrl)) images.unshift(imageUrl);
+
+            const id =
+                this.lazadaAttachEditingId ||
+                (this.lazadaAttachForm.item_id
+                    ? `lazada_${this.lazadaAttachForm.item_id}`
+                    : `lazada_${Date.now()}`);
+
+            const doc: ShopeeOfferItem = {
+                _id: id,
+                id,
+                item_id: this.lazadaAttachForm.item_id || '',
+                shop_id: this.lazadaAttachForm.shop_id || '',
+                product_name:
+                    (this.lazadaAttachForm.product_name || '').trim() ||
+                    (this.lazadaAttachForm.item_id ? `Sản phẩm Lazada #${this.lazadaAttachForm.item_id}` : 'Sản phẩm Lazada'),
+                shop_name: (this.lazadaAttachForm.shop_name || '').trim(),
+                price,
+                price_min: price,
+                price_max: price,
+                original_price: Math.max(0, Number(this.lazadaAttachForm.original_price) || 0),
+                commission_rate: commRate,
+                commission_amount: commAmt,
+                sales: Math.max(0, Math.round(Number(this.lazadaAttachForm.sales) || 0)),
+                rating_star: Math.max(0, Number(this.lazadaAttachForm.rating_star) || 0),
+                image_url: imageUrl,
+                images,
+                attributes: Array.isArray(this.lazadaAttachForm.attributes) ? this.lazadaAttachForm.attributes : [],
+                variations: Array.isArray(this.lazadaAttachForm.variations) ? this.lazadaAttachForm.variations : [],
+                description: (this.lazadaAttachForm.description || '').trim(),
+                product_link: productLink,
+                offer_link: offerLink,
+                short_link: shortLink,
+                offer_type: 'lazada_affiliate',
+                source_url: this.lazadaAttachForm.source_url || rawUrl,
+                updatedAt: new Date().toISOString(),
+            };
+
+            const replaceImages = Boolean(this.lazadaAttachEditingId || this._lazadaAttachRemovedImages.length > 0);
+            await this._lazadaOffersService.persistBatch([doc], username, doc.source_url, replaceImages);
+            this._toastr.success(
+                this.lazadaAttachEditingId
+                    ? 'Đã cập nhật sản phẩm Lazada.'
+                    : 'Đã lưu sản phẩm vào kho Lazada Affiliate.',
+            );
+            this.closeAttachLazadaLinkDialog();
+            await this.loadLazadaOffers(true);
+        } catch (err: any) {
+            this.lazadaAttachError = err?.message || 'Không thể lưu sản phẩm Lazada.';
+        } finally {
+            this.lazadaAttachSaving = false;
+            this._cdr.markForCheck();
+        }
+    }
+
     ngOnDestroy(): void {
         this.closeAttachShopeeLinkDialog();
+        this.closeAttachLazadaLinkDialog();
         this.closeAttachTiktokLinkDialog();
         window.removeEventListener('shopee-offers-synced', this._onOffersSynced);
+        window.removeEventListener('lazada-offers-synced', this._onLazadaOffersSynced);
         window.removeEventListener('tiktok-offers-updated', this._onTiktokOffersUpdated);
         this._unsubscribeAll.next(null);
         this._unsubscribeAll.complete();

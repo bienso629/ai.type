@@ -399,6 +399,45 @@ function getArticlesDatabase(username) {
         dbInstance.run(`CREATE INDEX IF NOT EXISTS idx_local_tiktok_offers_updated ON local_tiktok_offers(updated_at DESC)`);
 
         dbInstance.run(`
+            CREATE TABLE IF NOT EXISTS local_lazada_offers (
+                id TEXT PRIMARY KEY,
+                item_id TEXT,
+                shop_id TEXT,
+                username TEXT DEFAULT 'admin',
+                product_name TEXT,
+                shop_name TEXT DEFAULT '',
+                price REAL DEFAULT 0,
+                price_min REAL DEFAULT 0,
+                price_max REAL DEFAULT 0,
+                original_price REAL DEFAULT 0,
+                commission_rate REAL DEFAULT 0,
+                commission_amount REAL DEFAULT 0,
+                sales INTEGER DEFAULT 0,
+                rating_star REAL DEFAULT 0,
+                image_url TEXT DEFAULT '',
+                images TEXT DEFAULT '[]',
+                attributes TEXT DEFAULT '[]',
+                variations TEXT DEFAULT '[]',
+                description TEXT DEFAULT '',
+                product_link TEXT DEFAULT '',
+                offer_link TEXT DEFAULT '',
+                short_link TEXT DEFAULT '',
+                category_id TEXT DEFAULT '',
+                category_name TEXT DEFAULT '',
+                offer_id TEXT DEFAULT '',
+                offer_type TEXT DEFAULT 'lazada_affiliate',
+                source_url TEXT DEFAULT '',
+                synced_at TEXT,
+                created_at TEXT,
+                updated_at TEXT
+            )
+        `);
+        dbInstance.run(`CREATE INDEX IF NOT EXISTS idx_local_lazada_offers_user ON local_lazada_offers(username)`);
+        dbInstance.run(`CREATE INDEX IF NOT EXISTS idx_local_lazada_offers_item ON local_lazada_offers(item_id)`);
+        dbInstance.run(`CREATE INDEX IF NOT EXISTS idx_local_lazada_offers_comm ON local_lazada_offers(commission_rate DESC)`);
+        dbInstance.run(`CREATE INDEX IF NOT EXISTS idx_local_lazada_offers_updated ON local_lazada_offers(updated_at DESC)`);
+
+        dbInstance.run(`
             CREATE TABLE IF NOT EXISTS local_youtube_channels (
                 username TEXT NOT NULL DEFAULT 'admin',
                 channel_key TEXT NOT NULL,
@@ -6848,6 +6887,1115 @@ function registerLocalArticlesHandlers() {
             return { success: true };
         } catch (e) {
             console.error('[delete-local-tiktok-offer] Lỗi:', e);
+            return { success: false, error: e?.message || 'Không thể xóa sản phẩm.' };
+        }
+    });
+
+    function parseLazadaMetadataFromUrl(rawUrl) {
+        const result = {
+            itemId: '',
+            shopId: '',
+            title: '',
+            embeddedUrl: '',
+        };
+        try {
+            const u = new URL(rawUrl);
+            const pathName = decodeURIComponent(u.pathname || '');
+
+            // Dạng phổ biến: /products/<slug>-i123456789-s987654321.html hoặc /products/i123456789.html
+            const mProd = pathName.match(/-i(\d{5,})(?:-s\d+)?(?:\.html)?/i) || pathName.match(/\/i(\d{5,})(?:-s\d+)?(?:\.html)?/i);
+            if (mProd && mProd[1]) {
+                result.itemId = mProd[1];
+                const slugPart = pathName
+                    .replace(/^\/products\//i, '')
+                    .replace(/-i\d+(?:-s\d+)?(?:\.html)?$/i, '')
+                    .replace(/[-_]+/g, ' ')
+                    .trim();
+                if (slugPart && slugPart.length >= 4 && !/^pdp$/i.test(slugPart)) {
+                    result.title = slugPart.slice(0, 260);
+                }
+            }
+
+            const qItem =
+                u.searchParams.get('itemId') ||
+                u.searchParams.get('item_id') ||
+                u.searchParams.get('productId') ||
+                u.searchParams.get('offerId') ||
+                '';
+            if (!result.itemId && /^\d{5,}$/.test(qItem.trim())) {
+                result.itemId = qItem.trim();
+            }
+
+            const qShop =
+                u.searchParams.get('shopId') ||
+                u.searchParams.get('shop_id') ||
+                u.searchParams.get('sellerId') ||
+                u.searchParams.get('seller_id') ||
+                '';
+            if (qShop.trim()) {
+                result.shopId = qShop.trim();
+            }
+
+            const embedded =
+                u.searchParams.get('url') ||
+                u.searchParams.get('target_url') ||
+                u.searchParams.get('redirect') ||
+                u.searchParams.get('origin_link') ||
+                '';
+            if (embedded && /^https?:\/\//i.test(embedded.trim())) {
+                result.embeddedUrl = embedded.trim();
+            }
+        } catch (_) {}
+        return result;
+    }
+
+    function formatLocalLazadaOfferRow(row) {
+        if (!row) return null;
+        let images = [];
+        let attributes = [];
+        let variations = [];
+        try {
+            const parsed = JSON.parse(row.images || '[]');
+            if (Array.isArray(parsed)) images = parsed;
+        } catch (_) {}
+        try {
+            const parsed = JSON.parse(row.attributes || '[]');
+            if (Array.isArray(parsed)) attributes = parsed;
+        } catch (_) {}
+        try {
+            const parsed = JSON.parse(row.variations || '[]');
+            if (Array.isArray(parsed)) variations = parsed;
+        } catch (_) {}
+        return {
+            _id: row.id,
+            id: row.id,
+            item_id: row.item_id || '',
+            shop_id: row.shop_id || '',
+            username: row.username || 'admin',
+            product_name: row.product_name || '',
+            shop_name: row.shop_name || '',
+            price: Number(row.price) || 0,
+            price_min: Number(row.price_min) || Number(row.price) || 0,
+            price_max: Number(row.price_max) || Number(row.price) || 0,
+            original_price: Number(row.original_price) || 0,
+            commission_rate: Number(row.commission_rate) || 0,
+            commission_amount: Number(row.commission_amount) || 0,
+            sales: Number(row.sales) || 0,
+            rating_star: Number(row.rating_star) || 0,
+            image_url: row.image_url || images[0] || '',
+            images,
+            attributes,
+            variations,
+            description: row.description || '',
+            product_link: row.product_link || '',
+            offer_link: row.offer_link || '',
+            short_link: row.short_link || '',
+            category_id: row.category_id || '',
+            category_name: row.category_name || '',
+            offer_id: row.offer_id || '',
+            offer_type: row.offer_type || 'lazada_affiliate',
+            source_url: row.source_url || '',
+            syncedAt: row.synced_at || row.updated_at || '',
+            createdAt: row.created_at || '',
+            updatedAt: row.updated_at || '',
+        };
+    }
+
+    function isRealLazadaAffiliateUrl(u) {
+        const s = String(u || '').trim().toLowerCase();
+        return (
+            /^https?:\/\//.test(s) &&
+            (s.includes('s.lazada.') ||
+                s.includes('c.lazada.') ||
+                s.includes('lzd.co/') ||
+                s.includes('exlaz=') ||
+                s.includes('sub_aff_id=') ||
+                s.includes('laz_trackid=') ||
+                s.includes('aff_short_key=') ||
+                s.includes('click_track_info='))
+        );
+    }
+
+    function mergeLazadaImageList(incoming, existing, cover) {
+        const seen = new Set();
+        const out = [];
+        const normKey = (raw) =>
+            String(raw || '')
+                .trim()
+                .split('?')[0]
+                .replace(/_\d+x\d+q\d+\.(?:jpg|jpeg|png|webp)(?:_\.webp)?$/i, '')
+                .toLowerCase();
+        const pushOne = (raw) => {
+            const u = String(raw || '').trim();
+            if (!u || !/^https?:\/\//i.test(u)) return;
+            const k = normKey(u);
+            if (!k || seen.has(k)) return;
+            seen.add(k);
+            out.push(u);
+        };
+        if (cover) pushOne(cover);
+        if (Array.isArray(incoming)) incoming.forEach(pushOne);
+        if (Array.isArray(existing)) existing.forEach(pushOne);
+        return out.slice(0, 30);
+    }
+
+    const LAZADA_OPEN_API_BASE = 'https://api.lazada.vn/rest';
+
+    function parseCommissionPercent(raw) {
+        if (typeof raw === 'number' && Number.isFinite(raw)) {
+            return raw > 0 && raw <= 1 ? Number((raw * 100).toFixed(2)) : Number(raw.toFixed(2));
+        }
+        const s = String(raw || '').trim();
+        if (!s) return 0;
+        const n = parseFloat(s.replace('%', '').replace(',', '.'));
+        if (!Number.isFinite(n) || n <= 0) return 0;
+        if (!s.includes('%') && n <= 1) return Number((n * 100).toFixed(2));
+        return Number(n.toFixed(2));
+    }
+
+    async function callLazadaOpenApi(apiPath, extraParams = {}, creds = {}) {
+        const appKey = String(creds?.appKey || '').trim();
+        const appSecret = String(creds?.appSecret || '').trim();
+        const userToken = String(creds?.userToken || '').trim();
+        if (!appKey || !appSecret || !userToken) {
+            return {
+                ok: false,
+                code: 'MISSING_CREDENTIALS',
+                error: 'Thiếu LiteApp Key, LiteApp Secret hoặc User Token của Lazada Affiliate.',
+            };
+        }
+
+        const params = {
+            app_key: appKey,
+            timestamp: String(Date.now()),
+            sign_method: 'sha256',
+            userToken,
+        };
+        for (const [k, v] of Object.entries(extraParams || {})) {
+            if (v === undefined || v === null) continue;
+            const sv = String(v).trim();
+            if (!sv) continue;
+            params[k] = sv;
+        }
+
+        const sortedKeys = Object.keys(params).sort();
+        let signBase = apiPath;
+        for (const k of sortedKeys) {
+            signBase += k + params[k];
+        }
+        params.sign = crypto
+            .createHmac('sha256', appSecret)
+            .update(signBase)
+            .digest('hex')
+            .toUpperCase();
+
+        const qs = new URLSearchParams(params).toString();
+        const url = `${LAZADA_OPEN_API_BASE}${apiPath}?${qs}`;
+
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 15000);
+        try {
+            const resp = await fetch(url, {
+                method: 'GET',
+                headers: {
+                    Accept: 'application/json',
+                    'User-Agent': 'AI.Type-LazadaAffiliate/1.0',
+                },
+                signal: controller.signal,
+            });
+            const text = await resp.text();
+            let json = null;
+            try {
+                json = JSON.parse(text);
+            } catch (_) {}
+
+            if (!resp.ok || !json) {
+                return {
+                    ok: false,
+                    code: `HTTP_${resp.status}`,
+                    error: json?.message || `Lazada API trả về HTTP ${resp.status}.`,
+                };
+            }
+            if (String(json.code || '') !== '0' || json?.result?.success === false) {
+                return {
+                    ok: false,
+                    code: String(json.code || 'API_ERROR'),
+                    error:
+                        json?.result?.message ||
+                        json?.message ||
+                        `Lazada API báo lỗi (code=${json.code || 'unknown'}).`,
+                    raw: json,
+                };
+            }
+            return { ok: true, data: json?.result?.data, raw: json };
+        } catch (e) {
+            return {
+                ok: false,
+                code: 'NETWORK_ERROR',
+                error: e?.name === 'AbortError'
+                    ? 'Hết thời gian chờ kết nối Lazada Open API (15s).'
+                    : e?.message || 'Không thể kết nối tới Lazada Open API.',
+            };
+        } finally {
+            clearTimeout(timer);
+        }
+    }
+
+    async function batchGetLazadaPromoLinksByIds(productIds, creds, subAffId = '') {
+        const map = new Map();
+        const uniqueIds = Array.from(
+            new Set(
+                (Array.isArray(productIds) ? productIds : [])
+                    .map((x) => String(x || '').trim())
+                    .filter((x) => /^\d+$/.test(x)),
+            ),
+        );
+        if (uniqueIds.length === 0) return { map, error: '' };
+
+        const cleanSub = String(subAffId || '').trim().slice(0, 64);
+        let lastError = '';
+        const CHUNK = 40;
+        for (let i = 0; i < uniqueIds.length; i += CHUNK) {
+            const slice = uniqueIds.slice(i, i + CHUNK);
+            const params = {
+                inputType: 'productId',
+                inputValue: slice.join(','),
+            };
+            if (cleanSub) params.subAffId = cleanSub;
+            const res = await callLazadaOpenApi('/marketing/getlink', params, creds);
+            if (!res.ok) {
+                lastError = res.error || lastError;
+                continue;
+            }
+            const list = Array.isArray(res?.data?.productBatchGetLinkInfoList)
+                ? res.data.productBatchGetLinkInfoList
+                : [];
+            for (const row of list) {
+                const pid = String(row?.productId || '').trim();
+                const link = String(row?.regularPromotionLink || row?.offerPromotionLink || '').trim();
+                if (!pid || !link) continue;
+                map.set(pid, {
+                    short_link: link,
+                    offer_link: link,
+                    commission_rate: parseCommissionPercent(row?.regularCommission),
+                    product_name: String(row?.productName || '').trim(),
+                });
+            }
+        }
+        return { map, error: lastError };
+    }
+
+    function mapLazadaFeedItemToOffer(raw, linkInfo = null) {
+        if (!raw || typeof raw !== 'object') return null;
+        const productId = String(raw.productId || raw.itemId || '').trim();
+        const productName = String(raw.productName || linkInfo?.product_name || '').trim();
+        if (!productId && !productName) return null;
+
+        const id = productId
+            ? `lazada_${productId}`
+            : `lazada_${crypto.createHash('sha1').update(productName).digest('hex').slice(0, 16)}`;
+        const pictures = Array.isArray(raw.pictures)
+            ? raw.pictures
+                  .map((u) => String(u || '').trim())
+                  .filter((u) => /^https?:\/\//i.test(u))
+            : [];
+        const price = Math.max(0, Math.round(Number(raw.discountPrice) || 0));
+        const commRate =
+            parseCommissionPercent(raw.totalCommissionRate) ||
+            parseCommissionPercent(raw.cpsCommissionRate) ||
+            parseCommissionPercent(linkInfo?.commission_rate);
+        const commAmtRaw = Number(raw.totalCommissionAmount ?? raw.cpsCommissionAmount ?? 0);
+        const commAmt =
+            Number.isFinite(commAmtRaw) && commAmtRaw > 0
+                ? Math.round(commAmtRaw)
+                : price > 0 && commRate > 0
+                  ? Math.round((price * commRate) / 100)
+                  : 0;
+        const sales = Math.max(0, Math.round(Number(raw.sales7d) || 0));
+        const rawBrand = String(raw.brandName || '').trim();
+        const shopName = rawBrand && !/^no\s*brand$/i.test(rawBrand) ? rawBrand : '';
+        const promoLink = String(linkInfo?.short_link || linkInfo?.offer_link || '').trim();
+        const cleanPromo = isRealLazadaAffiliateUrl(promoLink) ? promoLink : '';
+
+        return {
+            _id: id,
+            id,
+            item_id: productId,
+            shop_id: raw.sellerId ? String(raw.sellerId) : '',
+            product_name: productName || (productId ? `Sản phẩm Lazada #${productId}` : 'Sản phẩm Lazada'),
+            shop_name: shopName,
+            price,
+            price_min: price,
+            price_max: price,
+            original_price: 0,
+            commission_rate: commRate,
+            commission_amount: commAmt,
+            sales,
+            rating_star: 0,
+            image_url: pictures[0] || '',
+            images: pictures.slice(0, 30),
+            attributes: [],
+            variations: [],
+            description: '',
+            product_link: productId ? `https://www.lazada.vn/products/i${productId}.html` : '',
+            offer_link: cleanPromo,
+            short_link: cleanPromo,
+            category_id: raw.categoryL1 ? String(raw.categoryL1) : '',
+            category_name: '',
+            offer_id: '',
+            offer_type: raw.bonusOfferFlag ? 'lazada_bonus' : 'lazada_api',
+            source_url: 'https://api.lazada.vn/rest/marketing/product/feed',
+        };
+    }
+
+    /**
+     * Phân tích link Affiliate / sản phẩm Lazada (s.lazada.vn, c.lazada.vn, lzd.co, lazada.vn/products/...)
+     * - Nếu đã có LiteApp Key + LiteApp Secret + User Token -> ưu tiên gọi trực tiếp Lazada Open API
+     *   (/marketing/getlink + /marketing/product/feed theo productIds) để lấy link Affiliate thật, giá, ảnh và hoa hồng.
+     * - Fallback theo dõi chuyển hướng 3xx để lấy item_id, shop_id, tên sơ bộ và giữ nguyên link Affiliate.
+     */
+    ipcMain.handle('resolve-lazada-affiliate-link', async (_event, payload) => {
+        try {
+            const rawText = String(typeof payload === 'string' ? payload : payload?.url || '').trim();
+            if (!rawText) {
+                return { success: false, error: 'Vui lòng nhập hoặc dán link Affiliate / sản phẩm Lazada.' };
+            }
+
+            const creds = {
+                appKey: String(payload?.appKey || '').trim(),
+                appSecret: String(payload?.appSecret || '').trim(),
+                userToken: String(payload?.userToken || '').trim(),
+            };
+            const subAffId = String(payload?.subAffId || '').trim().slice(0, 64);
+            const hasApiCreds = Boolean(creds.appKey && creds.appSecret && creds.userToken);
+
+            const urlMatch = rawText.match(/https?:\/\/[^\s<>"']+/i);
+            if (!urlMatch) {
+                return { success: false, error: 'Không tìm thấy đường dẫn hợp lệ (cần bắt đầu bằng https://).' };
+            }
+            const originalUrl = urlMatch[0].replace(/[),.;!?]+$/, '');
+            let parsedStart;
+            try {
+                parsedStart = new URL(originalUrl);
+            } catch (_) {
+                return { success: false, error: 'Đường dẫn không đúng định dạng URL.' };
+            }
+
+            const host = parsedStart.hostname.toLowerCase();
+            if (!/(?:lazada\.|lzd\.co)/i.test(host)) {
+                return {
+                    success: false,
+                    error: 'Vui lòng nhập link thuộc Lazada (ví dụ: https://s.lazada.vn/... hoặc https://www.lazada.vn/products/...).',
+                };
+            }
+
+            const hintTitle = rawText
+                .replace(urlMatch[0], ' ')
+                .replace(/\s+/g, ' ')
+                .trim()
+                .slice(0, 260);
+
+            let currentUrl = originalUrl;
+            const visited = new Set([currentUrl]);
+            const mergedMeta = parseLazadaMetadataFromUrl(currentUrl);
+
+            const mergeMeta = (incoming) => {
+                if (!incoming) return;
+                if (!mergedMeta.shopId && incoming.shopId) mergedMeta.shopId = incoming.shopId;
+                if (!mergedMeta.itemId && incoming.itemId) mergedMeta.itemId = incoming.itemId;
+                if (!mergedMeta.title && incoming.title) mergedMeta.title = incoming.title;
+            };
+
+            if (mergedMeta.embeddedUrl) {
+                mergeMeta(parseLazadaMetadataFromUrl(mergedMeta.embeddedUrl));
+            }
+
+            let apiPromoLink = '';
+            let apiProductName = '';
+            let apiCommissionRate = 0;
+            let fromApi = false;
+
+            // Tầng 1: Nếu có bộ 3 Lazada Open API -> gọi /marketing/getlink trực tiếp với URL đầu vào
+            if (hasApiCreds) {
+                const glParams = { inputType: 'url', inputValue: originalUrl };
+                if (subAffId) glParams.subAffId = subAffId;
+                const glRes = await callLazadaOpenApi('/marketing/getlink', glParams, creds);
+                if (glRes.ok) {
+                    const urlInfo = Array.isArray(glRes?.data?.urlBatchGetLinkInfoList)
+                        ? glRes.data.urlBatchGetLinkInfoList[0]
+                        : null;
+                    if (urlInfo) {
+                        fromApi = true;
+                        const pid = String(urlInfo.productId || '').trim();
+                        if (pid && !mergedMeta.itemId) mergedMeta.itemId = pid;
+                        const promo = String(urlInfo.regularPromotionLink || urlInfo.offerPromotionLink || '').trim();
+                        if (isRealLazadaAffiliateUrl(promo)) apiPromoLink = promo;
+                        if (urlInfo.productName && !/^no\s*brand$/i.test(String(urlInfo.productName).trim())) {
+                            apiProductName = String(urlInfo.productName).trim();
+                        }
+                        apiCommissionRate = parseCommissionPercent(urlInfo.regularCommission);
+                    }
+                }
+            }
+
+            // Nếu chưa có itemId hoặc vẫn là shortlink -> theo dõi redirect để lấy thêm metadata URL
+            if (!mergedMeta.itemId) {
+                for (let hop = 0; hop < 6; hop++) {
+                    if (mergedMeta.itemId && !/(?:^|\.)(?:s\.lazada\.|c\.lazada\.|lzd\.co)/i.test(new URL(currentUrl).hostname)) {
+                        break;
+                    }
+                    const { statusCode, location } = await inspectSingleRedirectHop(currentUrl, 10000);
+                    if (statusCode >= 300 && statusCode < 400 && location) {
+                        let nextUrl = location;
+                        try {
+                            nextUrl = new URL(location, currentUrl).toString();
+                        } catch (_) {}
+                        if (!nextUrl || visited.has(nextUrl)) break;
+                        visited.add(nextUrl);
+                        currentUrl = nextUrl;
+                        const parsedHop = parseLazadaMetadataFromUrl(nextUrl);
+                        mergeMeta(parsedHop);
+                        if (parsedHop.embeddedUrl) {
+                            mergeMeta(parseLazadaMetadataFromUrl(parsedHop.embeddedUrl));
+                        }
+                    } else {
+                        break;
+                    }
+                }
+            }
+
+            // Nếu đã có itemId nhưng chưa tạo được promoLink từ URL -> gọi /marketing/getlink bằng productId
+            if (hasApiCreds && mergedMeta.itemId && /^\d+$/.test(mergedMeta.itemId) && !apiPromoLink) {
+                const { map } = await batchGetLazadaPromoLinksByIds([mergedMeta.itemId], creds, subAffId);
+                const info = map.get(mergedMeta.itemId);
+                if (info) {
+                    fromApi = true;
+                    if (isRealLazadaAffiliateUrl(info.short_link)) apiPromoLink = info.short_link;
+                    if (!apiCommissionRate && info.commission_rate > 0) apiCommissionRate = info.commission_rate;
+                    if (!apiProductName && info.product_name && !/^no\s*brand$/i.test(info.product_name)) {
+                        apiProductName = info.product_name;
+                    }
+                }
+            }
+
+            // Tầng 2: Nếu có itemId + bộ 3 API -> gọi /marketing/product/feed với productIds để lấy đầy đủ ảnh, giá, hoa hồng, lượt bán
+            let feedItem = null;
+            if (hasApiCreds && mergedMeta.itemId && /^\d+$/.test(mergedMeta.itemId)) {
+                const feedRes = await callLazadaOpenApi(
+                    '/marketing/product/feed',
+                    {
+                        offerType: '1',
+                        limit: '10',
+                        page: '1',
+                        productIds: JSON.stringify([Number(mergedMeta.itemId)]),
+                    },
+                    creds,
+                );
+                if (feedRes.ok && Array.isArray(feedRes.data) && feedRes.data.length > 0) {
+                    feedItem =
+                        feedRes.data.find((x) => String(x?.productId || '') === mergedMeta.itemId) ||
+                        feedRes.data[0];
+                    if (feedItem) fromApi = true;
+                }
+            }
+
+            const shopId = (feedItem?.sellerId ? String(feedItem.sellerId) : '') || mergedMeta.shopId || '';
+            const itemId = mergedMeta.itemId || (feedItem?.productId ? String(feedItem.productId) : '') || '';
+            const shortHash = crypto
+                .createHash('sha1')
+                .update(itemId || originalUrl)
+                .digest('hex')
+                .slice(0, 16);
+            const id = itemId ? `lazada_${itemId}` : `lazada_${shortHash}`;
+
+            const isAffiliateShortOrTracked = isRealLazadaAffiliateUrl(originalUrl);
+            const finalPromoLink = apiPromoLink || (isAffiliateShortOrTracked ? originalUrl : '');
+            const productLink =
+                currentUrl && !/(?:^|\.)(?:s\.lazada\.|c\.lazada\.|lzd\.co)/i.test(new URL(currentUrl).hostname)
+                    ? currentUrl
+                    : itemId
+                      ? `https://www.lazada.vn/products/i${itemId}.html`
+                      : originalUrl;
+
+            const feedPictures = Array.isArray(feedItem?.pictures)
+                ? feedItem.pictures.map((u) => String(u || '').trim()).filter((u) => /^https?:\/\//i.test(u))
+                : [];
+            const price = Math.max(0, Math.round(Number(feedItem?.discountPrice) || 0));
+            const commissionRate =
+                parseCommissionPercent(feedItem?.totalCommissionRate) ||
+                parseCommissionPercent(feedItem?.cpsCommissionRate) ||
+                apiCommissionRate ||
+                0;
+            const rawCommAmt = Number(feedItem?.totalCommissionAmount ?? feedItem?.cpsCommissionAmount ?? 0);
+            const commissionAmount =
+                Number.isFinite(rawCommAmt) && rawCommAmt > 0
+                    ? Math.round(rawCommAmt)
+                    : price > 0 && commissionRate > 0
+                      ? Math.round((price * commissionRate) / 100)
+                      : 0;
+            const sales = Math.max(0, Math.round(Number(feedItem?.sales7d) || 0));
+            const rawBrand = String(feedItem?.brandName || '').trim();
+            const shopName = rawBrand && !/^no\s*brand$/i.test(rawBrand) ? rawBrand : '';
+            const productName =
+                String(feedItem?.productName || '').trim() ||
+                apiProductName ||
+                mergedMeta.title ||
+                hintTitle ||
+                (itemId ? `Sản phẩm Lazada #${itemId}` : 'Sản phẩm Lazada');
+
+            return {
+                success: true,
+                fromApi,
+                data: {
+                    _id: id,
+                    id,
+                    shop_id: shopId,
+                    item_id: itemId,
+                    product_name: productName,
+                    shop_name: shopName,
+                    price,
+                    original_price: 0,
+                    commission_rate: commissionRate,
+                    commission_amount: commissionAmount,
+                    sales,
+                    rating_star: 0,
+                    image_url: feedPictures[0] || '',
+                    images: feedPictures.slice(0, 30),
+                    attributes: [],
+                    variations: [],
+                    description: '',
+                    product_link: productLink,
+                    offer_link: finalPromoLink,
+                    short_link: finalPromoLink,
+                    category_id: feedItem?.categoryL1 ? String(feedItem.categoryL1) : '',
+                    offer_type: feedItem?.bonusOfferFlag ? 'lazada_bonus' : fromApi ? 'lazada_api' : 'lazada_affiliate',
+                    source_url: fromApi ? 'https://api.lazada.vn/rest/marketing/product/feed' : currentUrl,
+                },
+            };
+        } catch (e) {
+            console.error('[resolve-lazada-affiliate-link] Lỗi:', e);
+            return { success: false, error: e?.message || 'Không thể phân tích link Lazada.' };
+        }
+    });
+
+    /**
+     * Đồng bộ danh sách sản phẩm từ Lazada Affiliate Open API (/marketing/product/feed)
+     * kèm tự động tạo link Affiliate rút gọn hàng loạt qua /marketing/getlink (tối đa 40 SP/lần).
+     */
+    ipcMain.handle('lazada-fetch-product-feed', async (_event, payload) => {
+        try {
+            const {
+                appKey = '',
+                appSecret = '',
+                userToken = '',
+                offerType = '1',
+                page = 1,
+                limit = 100,
+                categoryL1 = '',
+                productIds = [],
+                subAffId = '',
+                withAffiliateLinks = true,
+            } = payload || {};
+
+            const creds = { appKey, appSecret, userToken };
+            const reqParams = {
+                offerType: String(offerType || '1'),
+                page: String(Math.max(1, parseInt(page, 10) || 1)),
+                limit: String(Math.min(100, Math.max(1, parseInt(limit, 10) || 100))),
+            };
+            if (categoryL1) reqParams.categoryL1 = String(categoryL1).trim();
+            if (Array.isArray(productIds) && productIds.length > 0) {
+                const nums = productIds
+                    .map((x) => Number(String(x || '').trim()))
+                    .filter((n) => Number.isFinite(n) && n > 0);
+                if (nums.length > 0) {
+                    reqParams.productIds = JSON.stringify(nums);
+                }
+            }
+
+            const feedRes = await callLazadaOpenApi('/marketing/product/feed', reqParams, creds);
+            if (!feedRes.ok) {
+                return {
+                    success: false,
+                    code: feedRes.code || 'API_ERROR',
+                    error: feedRes.error || 'Không thể lấy dữ liệu từ Lazada Affiliate Open API.',
+                    offers: [],
+                };
+            }
+
+            const rawList = Array.isArray(feedRes.data) ? feedRes.data : [];
+            let linkMap = new Map();
+            let linkWarning = '';
+            if (withAffiliateLinks && rawList.length > 0) {
+                const ids = rawList.map((x) => String(x?.productId || '').trim()).filter(Boolean);
+                const gl = await batchGetLazadaPromoLinksByIds(ids, creds, subAffId);
+                linkMap = gl.map;
+                linkWarning = gl.error || '';
+            }
+
+            const offers = rawList
+                .map((raw) => {
+                    const pid = String(raw?.productId || '').trim();
+                    return mapLazadaFeedItemToOffer(raw, pid ? linkMap.get(pid) : null);
+                })
+                .filter(Boolean);
+
+            return {
+                success: true,
+                offers,
+                count: offers.length,
+                page: Number(reqParams.page),
+                limit: Number(reqParams.limit),
+                warning: linkWarning,
+            };
+        } catch (e) {
+            console.error('[lazada-fetch-product-feed] Lỗi:', e);
+            return {
+                success: false,
+                error: e?.message || 'Lỗi khi gọi Lazada Affiliate Product Feed API.',
+                offers: [],
+            };
+        }
+    });
+
+    /**
+     * Tạo link tiếp thị liên kết Lazada Affiliate (https://s.lazada.vn/...) hàng loạt bằng Open API (/marketing/getlink).
+     */
+    ipcMain.handle('generate-lazada-affiliate-links', async (_event, payload) => {
+        try {
+            const {
+                items = [],
+                appKey = '',
+                appSecret = '',
+                userToken = '',
+                subAffId = '',
+            } = payload || {};
+
+            const creds = { appKey, appSecret, userToken };
+            if (!String(appKey || '').trim() || !String(appSecret || '').trim() || !String(userToken || '').trim()) {
+                return {
+                    success: false,
+                    links: [],
+                    error: 'Vui lòng cấu hình đầy đủ LiteApp Key, LiteApp Secret và User Token trong tab Lazada Affiliate.',
+                };
+            }
+
+            const normalizedItems = (Array.isArray(items) ? items : [])
+                .map((it) => ({
+                    id: String(it?._id || it?.id || '').trim(),
+                    item_id: String(it?.item_id || it?.itemId || '').trim(),
+                    product_link: String(it?.product_link || it?.productLink || it?.url || '').trim(),
+                }))
+                .filter((it) => !!it.item_id || !!it.product_link);
+
+            if (normalizedItems.length === 0) {
+                return { success: false, links: [], error: 'Không có sản phẩm Lazada hợp lệ để tạo link Affiliate.' };
+            }
+
+            const links = [];
+            let lastError = '';
+            const cleanSub = String(subAffId || '').trim().slice(0, 64);
+
+            // 1. Nhóm có item_id số -> batch gọi /marketing/getlink với inputType=productId
+            const withPid = normalizedItems.filter((it) => /^\d+$/.test(it.item_id));
+            const withoutPid = normalizedItems.filter((it) => !/^\d+$/.test(it.item_id));
+
+            if (withPid.length > 0) {
+                const { map, error } = await batchGetLazadaPromoLinksByIds(
+                    withPid.map((x) => x.item_id),
+                    creds,
+                    cleanSub,
+                );
+                if (error) lastError = error;
+                for (const it of withPid) {
+                    const found = map.get(it.item_id);
+                    if (found?.short_link) {
+                        links.push({
+                            id: it.id || `lazada_${it.item_id}`,
+                            item_id: it.item_id,
+                            short_link: found.short_link,
+                            offer_link: found.offer_link,
+                            commission_rate: found.commission_rate || 0,
+                        });
+                    } else if (it.product_link) {
+                        withoutPid.push(it);
+                    }
+                }
+            }
+
+            // 2. Nhóm chỉ có URL (hoặc fallback khi productId không trả về) -> gọi inputType=url
+            for (const it of withoutPid) {
+                if (!it.product_link) continue;
+                const params = { inputType: 'url', inputValue: it.product_link };
+                if (cleanSub) params.subAffId = cleanSub;
+                const res = await callLazadaOpenApi('/marketing/getlink', params, creds);
+                if (!res.ok) {
+                    lastError = res.error || lastError;
+                    continue;
+                }
+                const info = Array.isArray(res?.data?.urlBatchGetLinkInfoList)
+                    ? res.data.urlBatchGetLinkInfoList[0]
+                    : null;
+                const link = String(info?.regularPromotionLink || info?.offerPromotionLink || '').trim();
+                if (isRealLazadaAffiliateUrl(link)) {
+                    links.push({
+                        id: it.id || (info?.productId ? `lazada_${info.productId}` : ''),
+                        item_id: it.item_id || String(info?.productId || ''),
+                        short_link: link,
+                        offer_link: link,
+                        commission_rate: parseCommissionPercent(info?.regularCommission),
+                    });
+                } else if (Array.isArray(res?.data?.errorInfoList) && res.data.errorInfoList[0]?.errorMsg) {
+                    lastError = res.data.errorInfoList[0].errorMsg;
+                }
+            }
+
+            return {
+                success: links.length > 0,
+                links,
+                error: links.length > 0 ? '' : lastError || 'Không tạo được link Affiliate từ Lazada Open API.',
+            };
+        } catch (e) {
+            console.error('[generate-lazada-affiliate-links] Lỗi:', e);
+            return { success: false, links: [], error: e?.message || 'Lỗi tạo link Lazada Affiliate.' };
+        }
+    });
+
+    ipcMain.handle('save-local-lazada-offers', async (_event, payload) => {
+        try {
+            const {
+                username = getActiveLocalUsername(),
+                sourceUrl = 'https://adsense.lazada.vn/index.htm',
+                replaceImages = false,
+            } = payload || {};
+            const offers = Array.isArray(payload?.offers)
+                ? payload.offers
+                : payload?.offer && typeof payload.offer === 'object'
+                  ? [payload.offer]
+                  : [];
+
+            const db = getArticlesDatabase(username);
+            const now = new Date().toISOString();
+            const shouldReplaceAllImages = replaceImages === true;
+
+            const existingDetailMap = new Map();
+            if (offers.length > 0) {
+                const candidateIds = offers
+                    .map((raw) => {
+                        if (!raw || typeof raw !== 'object') return '';
+                        const itemId = String(raw.item_id || raw.itemId || '').trim();
+                        const productLink = String(raw.product_link || raw.productLink || '').trim();
+                        const productName = String(raw.product_name || raw.productName || raw.name || '').trim();
+                        return (
+                            String(raw._id || raw.id || '').trim() ||
+                            (itemId
+                                ? `lazada_${itemId}`
+                                : productLink || productName
+                                  ? `lazada_${crypto.createHash('sha1').update(productLink || productName).digest('hex').slice(0, 16)}`
+                                  : '')
+                        );
+                    })
+                    .filter(Boolean);
+
+                if (candidateIds.length > 0) {
+                    const placeholders = candidateIds.map(() => '?').join(',');
+                    const existingRows = await new Promise((resolve) => {
+                        db.all(
+                            `SELECT id, images, attributes, variations, description FROM local_lazada_offers WHERE username = ? AND id IN (${placeholders})`,
+                            [username, ...candidateIds],
+                            (err, rows) => resolve(!err && rows ? rows : []),
+                        );
+                    });
+                    for (const r of existingRows) {
+                        let imgs = [];
+                        let attrs = [];
+                        let vars = [];
+                        try { imgs = JSON.parse(r.images || '[]'); } catch (_) {}
+                        try { attrs = JSON.parse(r.attributes || '[]'); } catch (_) {}
+                        try { vars = JSON.parse(r.variations || '[]'); } catch (_) {}
+                        existingDetailMap.set(r.id, {
+                            images: Array.isArray(imgs) ? imgs : [],
+                            attributes: Array.isArray(attrs) ? attrs : [],
+                            variations: Array.isArray(vars) ? vars : [],
+                            description: typeof r.description === 'string' ? r.description : '',
+                        });
+                    }
+                }
+            }
+
+            const savedCount = offers.length > 0 ? await new Promise((resolve, reject) => {
+                db.serialize(() => {
+                    db.run('BEGIN TRANSACTION');
+                    const stmt = db.prepare(`
+                        INSERT INTO local_lazada_offers (
+                            id, item_id, shop_id, username, product_name, shop_name,
+                            price, price_min, price_max, original_price,
+                            commission_rate, commission_amount,
+                            sales, rating_star, image_url, images, attributes, variations, description,
+                            product_link, offer_link, short_link,
+                            category_id, category_name, offer_id, offer_type, source_url,
+                            synced_at, created_at, updated_at
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        ON CONFLICT(id) DO UPDATE SET
+                            item_id = CASE WHEN excluded.item_id != '' THEN excluded.item_id ELSE local_lazada_offers.item_id END,
+                            shop_id = CASE WHEN excluded.shop_id != '' THEN excluded.shop_id ELSE local_lazada_offers.shop_id END,
+                            product_name = CASE WHEN excluded.product_name != '' THEN excluded.product_name ELSE local_lazada_offers.product_name END,
+                            shop_name = CASE WHEN excluded.shop_name != '' THEN excluded.shop_name ELSE local_lazada_offers.shop_name END,
+                            price = CASE WHEN excluded.price > 0 THEN excluded.price ELSE local_lazada_offers.price END,
+                            price_min = CASE WHEN excluded.price_min > 0 THEN excluded.price_min ELSE local_lazada_offers.price_min END,
+                            price_max = CASE WHEN excluded.price_max > 0 THEN excluded.price_max ELSE local_lazada_offers.price_max END,
+                            original_price = CASE WHEN excluded.original_price > 0 THEN excluded.original_price ELSE local_lazada_offers.original_price END,
+                            commission_rate = CASE WHEN excluded.commission_rate > 0 THEN excluded.commission_rate ELSE local_lazada_offers.commission_rate END,
+                            commission_amount = CASE WHEN excluded.commission_amount > 0 THEN excluded.commission_amount ELSE local_lazada_offers.commission_amount END,
+                            sales = CASE WHEN excluded.sales > 0 THEN excluded.sales ELSE local_lazada_offers.sales END,
+                            rating_star = CASE WHEN excluded.rating_star > 0 THEN excluded.rating_star ELSE local_lazada_offers.rating_star END,
+                            image_url = ${shouldReplaceAllImages ? 'excluded.image_url' : "CASE WHEN excluded.image_url != '' THEN excluded.image_url ELSE local_lazada_offers.image_url END"},
+                            images = ${shouldReplaceAllImages ? 'excluded.images' : "CASE WHEN excluded.images != '' AND excluded.images != '[]' THEN excluded.images ELSE local_lazada_offers.images END"},
+                            attributes = CASE WHEN excluded.attributes != '' AND excluded.attributes != '[]' THEN excluded.attributes ELSE local_lazada_offers.attributes END,
+                            variations = CASE WHEN excluded.variations != '' AND excluded.variations != '[]' THEN excluded.variations ELSE local_lazada_offers.variations END,
+                            description = CASE WHEN length(excluded.description) >= length(COALESCE(local_lazada_offers.description, '')) AND excluded.description != '' THEN excluded.description ELSE local_lazada_offers.description END,
+                            product_link = CASE WHEN excluded.product_link != '' THEN excluded.product_link ELSE local_lazada_offers.product_link END,
+                            offer_link = CASE WHEN excluded.offer_link != '' THEN excluded.offer_link ELSE local_lazada_offers.offer_link END,
+                            short_link = CASE WHEN excluded.short_link != '' THEN excluded.short_link ELSE local_lazada_offers.short_link END,
+                            category_id = CASE WHEN excluded.category_id != '' THEN excluded.category_id ELSE local_lazada_offers.category_id END,
+                            category_name = CASE WHEN excluded.category_name != '' THEN excluded.category_name ELSE local_lazada_offers.category_name END,
+                            offer_id = CASE WHEN excluded.offer_id != '' THEN excluded.offer_id ELSE local_lazada_offers.offer_id END,
+                            offer_type = CASE WHEN excluded.offer_type != '' THEN excluded.offer_type ELSE local_lazada_offers.offer_type END,
+                            source_url = CASE WHEN excluded.source_url != '' THEN excluded.source_url ELSE local_lazada_offers.source_url END,
+                            synced_at = excluded.synced_at,
+                            updated_at = excluded.updated_at
+                    `);
+
+                    let count = 0;
+                    for (const raw of offers) {
+                        if (!raw || typeof raw !== 'object') continue;
+                        const itemId = String(raw.item_id || raw.itemId || '').trim();
+                        const shopId = String(raw.shop_id || raw.shopId || '').trim();
+                        const productName = String(raw.product_name || raw.productName || raw.name || '').trim();
+                        const productLink =
+                            String(raw.product_link || raw.productLink || '').trim() ||
+                            (itemId ? `https://www.lazada.vn/products/i${itemId}.html` : '');
+                        const rawShortLink = String(raw.short_link || raw.shortLink || '').trim();
+                        const rawOfferLink = String(raw.offer_link || raw.offerLink || '').trim();
+                        const cleanShortLink = isRealLazadaAffiliateUrl(rawShortLink) ? rawShortLink : '';
+                        const offerLink = cleanShortLink || (isRealLazadaAffiliateUrl(rawOfferLink) ? rawOfferLink : rawOfferLink);
+                        if (!itemId && !productName && !productLink) continue;
+
+                        const id =
+                            String(raw._id || raw.id || '').trim() ||
+                            (itemId
+                                ? `lazada_${itemId}`
+                                : `lazada_${crypto.createHash('sha1').update(productLink || productName).digest('hex').slice(0, 16)}`);
+
+                        const prevDetail = existingDetailMap.get(id) || { images: [], attributes: [], variations: [], description: '' };
+                        const rawImagesArr = Array.isArray(raw.images) ? raw.images : [];
+                        const imgUrlStr = String(raw.image_url || raw.imageUrl || '').trim();
+                        const shouldReplaceOfferImages = shouldReplaceAllImages || raw.replaceImages === true;
+                        const mergedImages = shouldReplaceOfferImages
+                            ? mergeLazadaImageList(rawImagesArr, [], imgUrlStr)
+                            : mergeLazadaImageList(rawImagesArr, prevDetail.images, imgUrlStr);
+                        const finalImgUrlStr = shouldReplaceOfferImages
+                            ? (imgUrlStr || mergedImages[0] || '')
+                            : imgUrlStr;
+                        const mergedAttrs = Array.isArray(raw.attributes) && raw.attributes.length > 0
+                            ? raw.attributes.slice(0, 40)
+                            : prevDetail.attributes;
+                        const mergedVars = Array.isArray(raw.variations) && raw.variations.length > 0
+                            ? raw.variations.slice(0, 10)
+                            : prevDetail.variations;
+                        const incomingDesc = typeof raw.description === 'string' ? raw.description.trim().slice(0, 8000) : '';
+                        const mergedDesc = incomingDesc.length >= prevDetail.description.length ? incomingDesc : prevDetail.description;
+
+                        const price = Math.max(0, Number(raw.price) || 0);
+                        const commissionRate = Math.max(0, Number(raw.commission_rate ?? raw.commissionRate) || 0);
+                        const commissionAmount =
+                            Number(raw.commission_amount ?? raw.commissionAmount) > 0
+                                ? Math.round(Number(raw.commission_amount ?? raw.commissionAmount))
+                                : price > 0 && commissionRate > 0
+                                  ? Math.round((price * commissionRate) / 100)
+                                  : 0;
+
+                        stmt.run(
+                            id,
+                            itemId,
+                            shopId,
+                            username,
+                            productName || (itemId ? `Sản phẩm Lazada #${itemId}` : 'Sản phẩm Lazada'),
+                            String(raw.shop_name || raw.shopName || '').trim(),
+                            price,
+                            Math.max(0, Number(raw.price_min ?? raw.priceMin ?? price) || 0),
+                            Math.max(0, Number(raw.price_max ?? raw.priceMax ?? price) || 0),
+                            Math.max(0, Number(raw.original_price ?? raw.originalPrice) || 0),
+                            commissionRate,
+                            commissionAmount,
+                            Math.max(0, Math.round(Number(raw.sales) || 0)),
+                            Math.max(0, Number(raw.rating_star ?? raw.ratingStar) || 0),
+                            finalImgUrlStr,
+                            JSON.stringify(mergedImages),
+                            JSON.stringify(mergedAttrs),
+                            JSON.stringify(mergedVars),
+                            mergedDesc,
+                            productLink,
+                            offerLink,
+                            cleanShortLink,
+                            String(raw.category_id || raw.categoryId || '').trim(),
+                            String(raw.category_name || raw.categoryName || '').trim(),
+                            String(raw.offer_id || raw.offerId || '').trim(),
+                            String(raw.offer_type || raw.offerType || 'lazada_affiliate').trim(),
+                            String(raw.source_url || sourceUrl || '').trim(),
+                            now,
+                            String(raw.createdAt || raw.created_at || now),
+                            now,
+                        );
+                        count += 1;
+                    }
+
+                    stmt.finalize((finErr) => {
+                        if (finErr) {
+                            db.run('ROLLBACK');
+                            return reject(finErr);
+                        }
+                        db.run('COMMIT', (comErr) => {
+                            if (comErr) return reject(comErr);
+                            resolve(count);
+                        });
+                    });
+                });
+            }) : 0;
+
+            const totalInDb = await new Promise((resolve) => {
+                db.get('SELECT COUNT(*) as cnt FROM local_lazada_offers WHERE username = ?', [username], (err, r) => {
+                    resolve(!err && r ? Number(r.cnt) || 0 : 0);
+                });
+            });
+
+            return { success: true, saved: savedCount, totalInDb };
+        } catch (e) {
+            console.error('[save-local-lazada-offers] Lỗi:', e);
+            return { success: false, error: e?.message || 'Không thể lưu sản phẩm Lazada.' };
+        }
+    });
+
+    ipcMain.handle('get-local-lazada-offer', async (_event, payload) => {
+        try {
+            const {
+                username = getActiveLocalUsername(),
+                id = '',
+                itemId = '',
+            } = payload || {};
+            const db = getArticlesDatabase(username);
+            const cleanId = String(id || '').trim();
+            const cleanItemId = String(itemId || '').trim();
+
+            let row = null;
+            if (cleanId) {
+                row = await new Promise((resolve) => {
+                    db.get(
+                        'SELECT * FROM local_lazada_offers WHERE id = ? AND username = ? LIMIT 1',
+                        [cleanId, username],
+                        (err, r) => resolve(!err && r ? r : null),
+                    );
+                });
+            }
+            if (!row && cleanItemId) {
+                row = await new Promise((resolve) => {
+                    db.get(
+                        'SELECT * FROM local_lazada_offers WHERE item_id = ? AND username = ? ORDER BY updated_at DESC LIMIT 1',
+                        [cleanItemId, username],
+                        (err, r) => resolve(!err && r ? r : null),
+                    );
+                });
+            }
+            return { success: true, data: row ? formatLocalLazadaOfferRow(row) : null };
+        } catch (e) {
+            return { success: false, error: e?.message || '', data: null };
+        }
+    });
+
+    ipcMain.handle('list-local-lazada-offers', async (_event, payload) => {
+        try {
+            const {
+                username = getActiveLocalUsername(),
+                keyword = '',
+                sortBy = 'updatedAt',
+                pageNumber = 0,
+                size = 50,
+            } = payload || {};
+            const db = getArticlesDatabase(username);
+
+            const orderMap = {
+                commission_rate: 'commission_rate DESC, sales DESC, updated_at DESC',
+                commission_amount: 'commission_amount DESC, sales DESC, updated_at DESC',
+                sales: 'sales DESC, commission_rate DESC, updated_at DESC',
+                price_asc: 'price ASC, updated_at DESC',
+                price_desc: 'price DESC, updated_at DESC',
+                updatedAt: 'updated_at DESC',
+            };
+            const orderClause = orderMap[sortBy] || 'updated_at DESC';
+
+            const trimmedKw = String(keyword || '').trim().toLowerCase();
+            const whereParts = ['username = ?'];
+            const params = [username];
+            if (trimmedKw) {
+                whereParts.push(
+                    '(LOWER(product_name) LIKE ? OR LOWER(shop_name) LIKE ? OR item_id LIKE ? OR LOWER(short_link) LIKE ? OR LOWER(product_link) LIKE ?)',
+                );
+                const likeVal = `%${trimmedKw}%`;
+                params.push(likeVal, likeVal, likeVal, likeVal, likeVal);
+            }
+            const whereSql = whereParts.join(' AND ');
+
+            const totalDocs = await new Promise((resolve) => {
+                db.get(
+                    `SELECT COUNT(*) as cnt FROM local_lazada_offers WHERE ${whereSql}`,
+                    params,
+                    (err, r) => resolve(!err && r ? Number(r.cnt) || 0 : 0),
+                );
+            });
+
+            const safeSize = Math.min(500, Math.max(1, parseInt(size, 10) || 50));
+            const safePage = Math.max(0, parseInt(pageNumber, 10) || 0);
+            const offset = safePage * safeSize;
+
+            const rows = await new Promise((resolve, reject) => {
+                db.all(
+                    `SELECT * FROM local_lazada_offers WHERE ${whereSql} ORDER BY ${orderClause} LIMIT ? OFFSET ?`,
+                    [...params, safeSize, offset],
+                    (err, resultRows) => (err ? reject(err) : resolve(resultRows || [])),
+                );
+            });
+
+            return {
+                success: true,
+                data: {
+                    docs: rows.map(formatLocalLazadaOfferRow),
+                    totalDocs,
+                    page: safePage,
+                    size: safeSize,
+                },
+            };
+        } catch (e) {
+            console.error('[list-local-lazada-offers] Lỗi:', e);
+            return { success: false, error: e?.message || '', data: { docs: [], totalDocs: 0 } };
+        }
+    });
+
+    ipcMain.handle('delete-local-lazada-offer', async (_event, payload) => {
+        try {
+            const { username = getActiveLocalUsername(), id = '' } = payload || {};
+            const cleanId = String(id || '').trim();
+            if (!cleanId) return { success: false, error: 'Thiếu mã sản phẩm cần xóa.' };
+            const db = getArticlesDatabase(username);
+            await new Promise((resolve, reject) => {
+                db.run(
+                    'DELETE FROM local_lazada_offers WHERE id = ? AND username = ?',
+                    [cleanId, username],
+                    (err) => (err ? reject(err) : resolve()),
+                );
+            });
+            return { success: true };
+        } catch (e) {
+            console.error('[delete-local-lazada-offer] Lỗi:', e);
             return { success: false, error: e?.message || 'Không thể xóa sản phẩm.' };
         }
     });
