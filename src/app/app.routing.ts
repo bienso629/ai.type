@@ -101,7 +101,6 @@ export const appRoutes: Route[] = [
             { path: 'synonym',        loadChildren: () => import('app/modules/admin/content/synonym/synonym.module').then(m => m.SynonymModule) },
             { path: 'payment',        loadChildren: () => import('app/modules/microsites/payment/payment.module').then(m => m.PaymentModule) },
             { path: 'settings',       loadChildren: () => import('app/modules/admin/account/settings/settings.module').then(m => m.SettingsModule) },
-            { path: 'links',          loadChildren: () => import('app/modules/admin/marketing/seo-links/seo-links.module').then(m => m.LinksModule) },
             { path: 'gscr',           loadChildren: () => import('app/modules/admin/marketing/seo-report/seo-report.module').then(m => m.GSCReportModule) },
 
             // --- Pro routes (chỉ mở khi đã thanh toán nâng cấp tài khoản lên Pro còn hạn) ---
@@ -121,6 +120,7 @@ export const appRoutes: Route[] = [
             { path: 'face2node', canActivate: [PermissionGuard], data: { requirePro: true, requiredGroup: 'nhóm-thu-thập-dữ-liệu' }, loadChildren: () => import('app/modules/admin/marketing/trend/trend.module').then(m => m.AIFacePostModule) },
             { path: 'data',      canActivate: [PermissionGuard], data: { requirePro: true, requiredGroup: 'nhóm-thu-thập-dữ-liệu' }, loadChildren: () => import('app/modules/admin/marketing/bigdata/bigdata.module').then(m => m.BigDataModule) },
             { path: 'amxh',      canActivate: [PermissionGuard], data: { requirePro: true, requiredGroup: 'nhóm-tự-động-hóa' }, loadChildren: () => import('app/modules/admin/marketing/n8n/n8n.module').then(m => m.AMXHModule) },
+            { path: 'links',     canActivate: [PermissionGuard], data: { requirePro: true, requiredGroup: 'nhóm-seo-và-phân-tích' }, loadChildren: () => import('app/modules/admin/marketing/seo-links/seo-links.module').then(m => m.LinksModule) },
             { path: 'schedule',  redirectTo: 'amxh/schedule', pathMatch: 'full' },
         ]
     },

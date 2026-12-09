@@ -17,16 +17,18 @@ import { Title } from '@angular/platform-browser';
 import { Router } from '@angular/router';
 import { FuseConfigService } from '@fuse/services/config';
 import { FuseConfirmationService } from '@fuse/services/confirmation';
+import { AuthService } from 'app/core/auth/auth.service';
 import { AuthUtils } from 'app/core/auth/auth.utils';
 import { LicenseStateService } from 'app/core/auth/license-state.service';
 import { AppConfig } from 'app/core/config/app.config';
 import { UserService } from 'app/core/user/user.service';
 import { Clipboard } from '@angular/cdk/clipboard';
 import { User } from 'app/core/user/user.types';
+import { ForumService } from 'app/_services/forum';
 import { LicenseKeyService } from 'app/_services/licensekey';
 import { DeviceUUID } from 'device-uuid';
 import { ToastrService } from 'ngx-toastr';
-import { Subject, takeUntil } from 'rxjs';
+import { firstValueFrom, Subject, take, takeUntil, timeout } from 'rxjs';
 import { MultiAccountService } from 'app/_services/multi-account.service';
 import { TranslocoService } from '@jsverse/transloco';
 import {
@@ -251,6 +253,9 @@ export class SettingsActiveComponent implements OnInit, OnDestroy {
                                 return;
                             }
 
+                            // Đồng bộ ngay danh sách nhóm quyền mới nhất từ máy chủ (mua mới & gia hạn)
+                            await this.syncUserGroupsFromForum();
+
                             this.toastr.success(
                                 this._translocoService.translate(
                                     'app.activate_success',
@@ -381,12 +386,55 @@ export class SettingsActiveComponent implements OnInit, OnDestroy {
             });
     }
 
+    private async syncUserGroupsFromForum(): Promise<void> {
+        const currentUser = this._userService.user || this.user;
+        if (!currentUser) {
+            return;
+        }
+        try {
+            const server = currentUser.server || 'vn.s3';
+            const result = await firstValueFrom(
+                this._forumService.getGroups(server).pipe(take(1), timeout(8000)),
+            );
+            if (
+                result &&
+                result.success &&
+                result.data &&
+                Array.isArray(result.data.groups) &&
+                result.data.groups.length > 0
+            ) {
+                this._userService.markGroupsSynced(currentUser);
+                const freshGroups = this._userService.extractGroupsFromForumResponse(
+                    currentUser,
+                    result.data.groups,
+                );
+                const updatedUser: User = { ...currentUser, groups: freshGroups };
+                const updatedToken = AuthUtils._generateJWTToken(updatedUser);
+                this._authService.accessToken = updatedToken;
+                this._userService.user = updatedUser;
+                await this.multiAccountService.setItem('user', updatedUser);
+                await this.multiAccountService.setItem('accessToken', updatedToken);
+                if (updatedUser.email) {
+                    await this.multiAccountService.saveAccount(updatedUser.email, {
+                        user: updatedUser,
+                        profile: updatedUser,
+                        accessToken: updatedToken,
+                    });
+                }
+                await this.multiAccountService.forceSave();
+                this._cdr.markForCheck();
+            }
+        } catch (_) {}
+    }
+
     /**
      * Constructor
      */
     constructor(
         private titleService: Title,
         private _userService: UserService,
+        private _authService: AuthService,
+        private _forumService: ForumService,
         private _licenseKeyService: LicenseKeyService,
         private toastr: ToastrService,
         private clipboard: Clipboard,

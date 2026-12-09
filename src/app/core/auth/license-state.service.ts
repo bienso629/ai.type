@@ -115,6 +115,7 @@ export class LicenseStateService {
         '/amxh',
         '/schedule',
         '/profile',
+        '/links',
     ];
 
     public isLicenseValid(nowMs?: number): boolean {
