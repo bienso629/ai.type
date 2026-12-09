@@ -207,6 +207,10 @@ export class AIToolsComponent implements OnInit, OnDestroy {
         return this._userService.canAccessAutomation(this.user);
     }
 
+    get canUseCheckSeo(): boolean {
+        return this._userService.canAccessSeoAnalytics(this.user);
+    }
+
     get hasPurchasedGroup(): boolean {
         return this._userService.hasPurchasedGroup(this.user);
     }
@@ -225,6 +229,10 @@ export class AIToolsComponent implements OnInit, OnDestroy {
 
     get hasAutomationGroup(): boolean {
         return this._userService.hasGroup(this.user, UserService.AUTOMATION_GROUP_SLUG);
+    }
+
+    get hasSeoAnalyticsGroup(): boolean {
+        return this._userService.hasGroup(this.user, UserService.SEO_ANALYTICS_GROUP_SLUG);
     }
 
     openProTool(commands: any[], queryParams?: any, featureName?: string): void {

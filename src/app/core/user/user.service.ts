@@ -14,6 +14,7 @@ export class UserService {
     public static readonly CHATBOT_GROUP_SLUG = 'nhóm-đã-mua-chatbot';
     public static readonly AFFILIATE_GROUP_SLUG = 'nhóm-làm-affiliate';
     public static readonly AUTOMATION_GROUP_SLUG = 'nhóm-tự-động-hóa';
+    public static readonly SEO_ANALYTICS_GROUP_SLUG = 'nhóm-seo-và-phân-tích';
 
     private _user: ReplaySubject<User> = new ReplaySubject<User>(1);
     private _purchasedGroupRevoked: Subject<{ user: User | null; reason?: string }> = new Subject();
@@ -125,7 +126,8 @@ export class UserService {
         if (
             this.hasPurchasedGroup(user) ||
             this.hasGroup(user, UserService.AUTOMATION_GROUP_SLUG) ||
-            this.hasGroup(user, UserService.AFFILIATE_GROUP_SLUG)
+            this.hasGroup(user, UserService.AFFILIATE_GROUP_SLUG) ||
+            this.hasGroup(user, UserService.SEO_ANALYTICS_GROUP_SLUG)
         ) {
             cn3++;
         }
@@ -291,5 +293,9 @@ export class UserService {
 
     public canAccessAutomation(user: User | null | undefined): boolean {
         return this.isPro() && this.hasGroup(user, UserService.AUTOMATION_GROUP_SLUG);
+    }
+
+    public canAccessSeoAnalytics(user: User | null | undefined): boolean {
+        return this.isPro() && this.hasGroup(user, UserService.SEO_ANALYTICS_GROUP_SLUG);
     }
 }

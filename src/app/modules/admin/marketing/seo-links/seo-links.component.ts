@@ -722,7 +722,16 @@ export class LinksComponent implements OnInit, OnDestroy {
             .subscribe((user: User) => {
                 this.user = user;
 
-
+                if (user && !this._userService.canAccessSeoAnalytics(user)) {
+                    if (!this._userService.isPro()) {
+                        this.toastr.warning('Tính năng "Kiểm tra SEO" dành cho tài khoản Pro. Vui lòng thanh toán nâng cấp tài khoản lên Pro để sử dụng.');
+                        this.router.navigate(['/settings'], { queryParams: { tab: 'active' } });
+                    } else {
+                        this.toastr.error('Chỉ tài khoản thuộc nhóm "nhóm-seo-và-phân-tích" mới được phép sử dụng tính năng Kiểm tra SEO.');
+                        this.router.navigate(['/tools']);
+                    }
+                    return;
+                }
 
                 // lấy bộ sưu tập link
                 this.linkCollections();
