@@ -46,38 +46,6 @@
     outline: none;
 }
 
-.btn-demo-livestream {
-    --mdc-filled-button-container-color: #fef3c7 !important;
-    --mdc-filled-button-label-text-color: #92400e !important;
-    background-color: #fef3c7 !important;
-    color: #92400e !important;
-    border-bottom-color: rgba(180, 83, 9, 0.35) !important;
-
-    .mat-icon {
-        color: #92400e !important;
-    }
-
-    &:hover:not(:disabled) {
-        background-color: #fde68a !important;
-    }
-}
-
-.dark .btn-demo-livestream {
-    --mdc-filled-button-container-color: rgba(245, 158, 11, 0.22) !important;
-    --mdc-filled-button-label-text-color: #fde68a !important;
-    background-color: rgba(245, 158, 11, 0.22) !important;
-    color: #fde68a !important;
-    border-bottom-color: rgba(245, 158, 11, 0.45) !important;
-
-    .mat-icon {
-        color: #fde68a !important;
-    }
-
-    &:hover:not(:disabled) {
-        background-color: rgba(245, 158, 11, 0.32) !important;
-    }
-}
-
 .btn-shopee-attach {
     --mdc-filled-button-container-color: #ffedd5 !important;
     --mdc-filled-button-label-text-color: #c2410c !important;
@@ -107,6 +75,38 @@
 
     &:hover:not(:disabled) {
         background-color: rgba(238, 77, 45, 0.32) !important;
+    }
+}
+
+.btn-lazada-attach {
+    --mdc-filled-button-container-color: #e0e7ff !important;
+    --mdc-filled-button-label-text-color: #1e3a8a !important;
+    background-color: #e0e7ff !important;
+    color: #1e3a8a !important;
+    border-bottom-color: rgba(30, 58, 138, 0.3) !important;
+
+    .mat-icon {
+        color: #1e3a8a !important;
+    }
+
+    &:hover:not(:disabled) {
+        background-color: #c7d2fe !important;
+    }
+}
+
+.dark .btn-lazada-attach {
+    --mdc-filled-button-container-color: rgba(99, 102, 241, 0.22) !important;
+    --mdc-filled-button-label-text-color: #c7d2fe !important;
+    background-color: rgba(99, 102, 241, 0.22) !important;
+    color: #c7d2fe !important;
+    border-bottom-color: rgba(165, 180, 252, 0.4) !important;
+
+    .mat-icon {
+        color: #c7d2fe !important;
+    }
+
+    &:hover:not(:disabled) {
+        background-color: rgba(99, 102, 241, 0.32) !important;
     }
 }
 
