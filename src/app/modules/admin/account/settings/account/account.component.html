@@ -286,6 +286,42 @@
                 </div>
 
                 <div class="w-full mt-2">
+                    <!-- Google PageSpeed API Key -->
+                    <mat-form-field
+                        class="w-full md:w-1/2 mt-2 fuse-mat-dense fuse-mat-emphasized-affix"
+                        [subscriptSizing]="'dynamic'"
+                    >
+                        <mat-label>Google PageSpeed API Key</mat-label>
+                        <mat-icon
+                            class="icon-size-4"
+                            [svgIcon]="'feather:zap'"
+                            matPrefix
+                        ></mat-icon>
+                        <input
+                            [formControlName]="'pageSpeedApiKey'"
+                            [type]="showPageSpeedApiKey ? 'text' : 'password'"
+                            placeholder="AIzaSy... (nhiều key cách nhau bằng dấu ;)"
+                            matInput
+                        />
+                        <button
+                            mat-icon-button
+                            type="button"
+                            matSuffix
+                            (click)="showPageSpeedApiKey = !showPageSpeedApiKey"
+                        >
+                            <mat-icon class="icon-size-4">{{
+                                showPageSpeedApiKey
+                                    ? "visibility_off"
+                                    : "visibility"
+                            }}</mat-icon>
+                        </button>
+                    </mat-form-field>
+                    <div class="mt-1 text-md text-hint">
+                        Tùy chọn: nhập API Key PageSpeed Insights riêng (có thể nhập nhiều key cách nhau bằng dấu ; để tự động xoay vòng).
+                    </div>
+                </div>
+
+                <div class="w-full mt-2">
                     <!-- N8N -->
                     <mat-form-field
                         class="w-full md:w-1/2 mt-2 fuse-mat-dense fuse-mat-emphasized-affix"

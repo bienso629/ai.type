@@ -110,3 +110,64 @@
     0% { transform: translate(-50%, -50%) scale(0.8); opacity: 0.3; }
     100% { transform: translate(-50%, -50%) scale(1.2); opacity: 0; }
 }
+
+/* Domain Progress Donut Chart */
+.domain-donut-wrap {
+    position: relative;
+    width: 76px;
+    height: 76px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+
+.domain-donut-svg {
+    width: 76px;
+    height: 76px;
+    transform: rotate(-90deg);
+}
+
+.domain-donut-track {
+    fill: none;
+    stroke: #e2e8f0;
+    stroke-width: 6;
+}
+
+.dark .domain-donut-track {
+    stroke: rgba(148, 163, 184, 0.25);
+}
+
+.domain-donut-segment {
+    fill: none;
+    stroke-width: 6;
+    stroke-linecap: butt;
+}
+
+.domain-donut-label {
+    position: absolute;
+    font-size: 15px;
+    font-weight: 700;
+    color: var(--text-default, #0f172a);
+    line-height: 1;
+}
+
+/* PageSpeed Lighthouse score ring inside Yearly Summary modal */
+.psi-score-circle {
+    width: 48px;
+    height: 48px;
+    border-radius: 9999px;
+    border-width: 3px;
+    border-style: solid;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 15px;
+    font-weight: 700;
+    line-height: 1;
+}
+
+.domain-yearly-summary-dialog .mat-mdc-dialog-surface {
+    padding: 0 !important;
+    border-radius: 16px !important;
+    overflow: hidden !important;
+}

@@ -62,6 +62,7 @@ export class SettingsAccountComponent implements OnInit {
     geminiKeys: string[] = [''];
     geminiKeysVisibility: boolean[] = [];
     showSearchAPIKey: boolean = false;
+    showPageSpeedApiKey: boolean = false;
     showUmodelverseKey: boolean = false;
     showN8N: boolean = false;
     showFigmaToken: boolean = false;
@@ -201,6 +202,7 @@ export class SettingsAccountComponent implements OnInit {
                 linkDonate: this.accountForm.value['linkDonate'],
                 secretKey: this.accountForm.value['secretKey'],
                 searchAPIKey: this.accountForm.value['searchAPIKey'],
+                pageSpeedApiKey: this.accountForm.value['pageSpeedApiKey'],
                 n8n: this.accountForm.value['n8n'],
                 figmaToken: this.accountForm.value['figmaToken'],
                 figmaMcp: this.accountForm.value['figmaMcp'],
@@ -400,6 +402,7 @@ export class SettingsAccountComponent implements OnInit {
             language: [initialSettings.language || 'vi'],
             secretKey: [initialSettings.secretKey || ''],
             searchAPIKey: [initialSettings.searchAPIKey || ''],
+            pageSpeedApiKey: [initialSettings.pageSpeedApiKey || ''],
             port: [initialSettings.port || ''],
             typelite_plugin: [initialSettings.typelite_plugin || ''],
             chatbot: [initialSettings.chatbot || ''],
@@ -504,6 +507,7 @@ export class SettingsAccountComponent implements OnInit {
             language: settings.language || 'vi',
             secretKey: settings.secretKey || '',
             searchAPIKey: settings.searchAPIKey || '',
+            pageSpeedApiKey: settings.pageSpeedApiKey || '',
             port: settings.port || '',
             typelite_plugin: settings.typelite_plugin || '',
             chatbot: settings.chatbot || '',

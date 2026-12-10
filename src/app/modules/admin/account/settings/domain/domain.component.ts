@@ -3,7 +3,19 @@ import { Title } from '@angular/platform-browser';
 import { ColumnMode, SelectionType } from '@swimlane/ngx-datatable';
 import { UserService } from 'app/core/user/user.service';
 import { User } from 'app/core/user/user.types';
-import { DomainService } from 'app/_services/domain';
+import {
+    DomainService,
+    DOMAIN_TYPE_OPTIONS,
+    DomainTypeKey,
+    DomainTypeOption,
+    getDomainTypeMeta,
+    inferDomainType,
+    normalizeDomainType,
+    normalizeWebsiteDomainInput,
+    readLocalDomainTypes,
+    resolveDomainTypeFrom,
+    writeLocalDomainType,
+} from 'app/_services/domain';
 import { CrawlService } from 'app/_services/crawl';
 import { MultiAccountService } from 'app/_services/multi-account.service';
 import { UserClientService } from 'app/_services/user';
@@ -30,11 +42,16 @@ export class SettingsDomainComponent implements OnInit, OnDestroy {
 
     editing = {};
     rows = [];
+    filteredRows = [];
     selected = [];
     domains: any[] = [];
     domainTargets: any = {};
     domainStatsData: any = {};
     domainStyles: any = {};
+    domainTypes: Record<string, DomainTypeKey> = {};
+    localDomainTypes: Record<string, DomainTypeKey> = {};
+    readonly domainTypeOptions: DomainTypeOption[] = DOMAIN_TYPE_OPTIONS;
+    selectedDomainTypeFilter: string = 'all';
     currentMonthNum: number = new Date().getMonth() + 1;
     selectedMonthNum: number = new Date().getMonth() + 1;
     selectedYear: number = new Date().getFullYear();
@@ -193,12 +210,56 @@ export class SettingsDomainComponent implements OnInit, OnDestroy {
         return '';
     }
 
+    getResolvedDomainType(domain: string, row?: any): DomainTypeKey {
+        const currentUname = this.getCurrentUsername();
+        const localMap = (this.localDomainTypes && Object.keys(this.localDomainTypes).length > 0)
+            ? this.localDomainTypes
+            : readLocalDomainTypes(currentUname);
+        return resolveDomainTypeFrom(
+            domain || row?.domain || '',
+            localMap,
+            this.domainTypes,
+            row?._dbDomainType || row?.domainType,
+        );
+    }
+
+    getDomainTypeBadge(row: any): DomainTypeOption {
+        return getDomainTypeMeta(row?.domainType, row?.domain);
+    }
+
+    onDomainInputChangeInDialog(data: any): void {
+        if (!data || data._domainTypeManuallyPicked) return;
+        data.domainType = inferDomainType(data.domain || '');
+    }
+
+    onDomainTypeFilterChange(): void {
+        this.applyDomainTypeFilter();
+        this.cd.markForCheck();
+    }
+
+    private applyDomainTypeFilter(): void {
+        if (!Array.isArray(this.rows)) {
+            this.filteredRows = [];
+            return;
+        }
+        if (!this.selectedDomainTypeFilter || this.selectedDomainTypeFilter === 'all') {
+            this.filteredRows = [...this.rows];
+            return;
+        }
+        this.filteredRows = this.rows.filter(
+            (r) => this.getResolvedDomainType(r?.domain, r) === this.selectedDomainTypeFilter,
+        );
+    }
+
     private applySettingsToRows(): void {
         const settings = getSettings() || {};
         this.domainTargets = settings.domainTargets || {};
         this.domainStyles = settings.domainStyles || {};
+        this.domainTypes = settings.domainTypes || {};
+        this.localDomainTypes = readLocalDomainTypes(this.getCurrentUsername());
 
         if (!Array.isArray(this.rows) || this.rows.length === 0) {
+            this.filteredRows = [];
             this.cd.markForCheck();
             return;
         }
@@ -211,11 +272,16 @@ export class SettingsDomainComponent implements OnInit, OnDestroy {
             if (r._dbWritingStyle === undefined) {
                 r._dbWritingStyle = r.writingStyle || '';
             }
+            if (r._dbDomainType === undefined) {
+                r._dbDomainType = normalizeDomainType(r.domainType) || '';
+            }
             r.monthlyTarget = this.getResolvedTarget(r.domain, this.selectedMonthNum, r);
             r.writingStyle = this.getResolvedWritingStyle(r.domain, r);
+            r.domainType = this.getResolvedDomainType(r.domain, r);
         });
 
         this.rows = [...this.rows];
+        this.applyDomainTypeFilter();
         this.cd.markForCheck();
     }
 
@@ -237,16 +303,19 @@ export class SettingsDomainComponent implements OnInit, OnDestroy {
                         this.rows = result.data.map((r: any) => ({
                             ...r,
                             _dbMonthlyTarget: Number(r.monthlyTarget) || 0,
-                            _dbWritingStyle: r.writingStyle || ''
+                            _dbWritingStyle: r.writingStyle || '',
+                            _dbDomainType: normalizeDomainType(r.domainType) || ''
                         }));
                         this.applySettingsToRows();
                     } else {
                         this.rows = [];
+                        this.filteredRows = [];
                         this.cd.markForCheck();
                     }
                 },
                 error: () => {
                     this.rows = [];
+                    this.filteredRows = [];
                     this.cd.markForCheck();
                 }
             });
@@ -264,9 +333,12 @@ export class SettingsDomainComponent implements OnInit, OnDestroy {
     }
 
     addNewForm() {
+        const defaultType: DomainTypeKey =
+            normalizeDomainType(this.selectedDomainTypeFilter) || 'website';
         const newRow = {
             "name": "",
             "domain": "",
+            "domainType": defaultType,
             "username": "",
             "password": "",
             "monthlyTarget": 0,
@@ -282,10 +354,17 @@ export class SettingsDomainComponent implements OnInit, OnDestroy {
     }
 
     openEditDialog(row: any, rowIndex: number, isNew: boolean = false) {
+        const actualIndex = isNew ? this.rows.length : this.rows.indexOf(row);
+        const targetIndex = actualIndex >= 0 ? actualIndex : rowIndex;
         const oldDomain = (row?.domain || '').trim();
         const oldMonthlyTarget = Number(row?.monthlyTarget) || 0;
         const oldWritingStyle = row?.writingStyle || '';
-        const data = { ...row };
+        const oldDomainType = this.getResolvedDomainType(oldDomain, row);
+        const data: any = {
+            ...row,
+            domainType: oldDomainType,
+            _domainTypeManuallyPicked: !isNew,
+        };
         const dialogRef = this._dialog.open(this.editDialogTemplate, {
             width: '560px',
             panelClass: 'dlg-primary',
@@ -294,16 +373,23 @@ export class SettingsDomainComponent implements OnInit, OnDestroy {
 
         dialogRef.afterClosed().subscribe(result => {
             if (!result) return;
-            const cleanDom = (result.domain || '').trim();
-            if (!cleanDom) {
+            const rawDom = (result.domain || '').trim();
+            if (!rawDom) {
                 this.toastr.warning('Vui lòng nhập tên miền.');
                 return;
             }
+
+            const resolvedType: DomainTypeKey =
+                normalizeDomainType(result.domainType) || inferDomainType(rawDom);
+            const cleanDom = resolvedType === 'website'
+                ? (normalizeWebsiteDomainInput(rawDom) || rawDom)
+                : rawDom.replace(/\/+$/, '');
 
             const cleanedResult: any = {
                 ...result,
                 domain: cleanDom,
                 name: (result.name || '').trim() || cleanDom,
+                domainType: resolvedType,
                 username: (result.username || '').trim(),
                 password: result.password || '',
                 monthlyTarget: Number(result.monthlyTarget) || 0,
@@ -316,6 +402,7 @@ export class SettingsDomainComponent implements OnInit, OnDestroy {
             };
             delete cleanedResult._showPassword;
             delete cleanedResult._showServerPassword;
+            delete cleanedResult._domainTypeManuallyPicked;
 
             if (!cleanedResult.monthlyTargets || typeof cleanedResult.monthlyTargets !== 'object') {
                 cleanedResult.monthlyTargets = {};
@@ -328,30 +415,36 @@ export class SettingsDomainComponent implements OnInit, OnDestroy {
             };
             cleanedResult._dbMonthlyTarget = cleanedResult.monthlyTarget;
             cleanedResult._dbWritingStyle = cleanedResult.writingStyle;
+            cleanedResult._dbDomainType = resolvedType;
 
             const domainChanged = !isNew && !!oldDomain && oldDomain !== cleanDom;
             const targetChanged = isNew || domainChanged || cleanedResult.monthlyTarget !== oldMonthlyTarget;
             const styleChanged = isNew || domainChanged || cleanedResult.writingStyle !== oldWritingStyle;
+            const typeChanged = isNew || domainChanged || resolvedType !== oldDomainType;
 
-            if (targetChanged || styleChanged) {
+            if (targetChanged || styleChanged || typeChanged) {
                 this.saveDomainSettingsToProfile({
                     domain: cleanDom,
                     oldDomain: domainChanged ? oldDomain : undefined,
                     monthlyTarget: cleanedResult.monthlyTarget,
                     updateTarget: targetChanged,
                     writingStyle: cleanedResult.writingStyle,
-                    updateStyle: styleChanged
+                    updateStyle: styleChanged,
+                    domainType: resolvedType,
+                    updateType: typeChanged
                 });
             }
 
             if (isNew) {
                 this.rows.push(cleanedResult);
                 this.rows = [...this.rows];
+                this.applyDomainTypeFilter();
                 this.add(this.rows.length - 1);
             } else {
-                Object.assign(this.rows[rowIndex], cleanedResult);
+                Object.assign(this.rows[targetIndex], cleanedResult);
                 this.rows = [...this.rows];
-                this.edit(rowIndex, domainChanged ? oldDomain : undefined);
+                this.applyDomainTypeFilter();
+                this.edit(targetIndex, domainChanged ? oldDomain : undefined);
             }
             this.cd.markForCheck();
         });
@@ -362,6 +455,7 @@ export class SettingsDomainComponent implements OnInit, OnDestroy {
             r.monthlyTarget = this.getResolvedTarget(r.domain, this.selectedMonthNum, r);
         });
         this.rows = [...this.rows];
+        this.applyDomainTypeFilter();
         this.cd.markForCheck();
     }
     
@@ -440,12 +534,15 @@ export class SettingsDomainComponent implements OnInit, OnDestroy {
         updateTarget?: boolean;
         writingStyle?: string;
         updateStyle?: boolean;
+        domainType?: DomainTypeKey;
+        updateType?: boolean;
     }): void {
         const currentSettings = getSettings() || {};
         const settings: any = {
             ...currentSettings,
             domainTargets: { ...(currentSettings.domainTargets || {}) },
-            domainStyles: { ...(currentSettings.domainStyles || {}) }
+            domainStyles: { ...(currentSettings.domainStyles || {}) },
+            domainTypes: { ...(currentSettings.domainTypes || {}) }
         };
 
         if (opts.oldDomain && opts.oldDomain !== opts.domain) {
@@ -458,6 +555,11 @@ export class SettingsDomainComponent implements OnInit, OnDestroy {
                 settings.domainStyles[opts.domain] = settings.domainStyles[opts.oldDomain];
             }
             delete settings.domainStyles[opts.oldDomain];
+
+            if (settings.domainTypes[opts.oldDomain] !== undefined && settings.domainTypes[opts.domain] === undefined) {
+                settings.domainTypes[opts.domain] = settings.domainTypes[opts.oldDomain];
+            }
+            delete settings.domainTypes[opts.oldDomain];
         }
 
         if (opts.updateTarget) {
@@ -483,13 +585,24 @@ export class SettingsDomainComponent implements OnInit, OnDestroy {
             settings.domainStyles[opts.domain] = opts.writingStyle || '';
         }
 
+        const currentUname = this.getCurrentUsername();
+
+        if (opts.updateType && opts.domainType) {
+            const existingTypeKey = this.findDomainSettingKey(settings.domainTypes, opts.domain);
+            if (existingTypeKey && existingTypeKey !== opts.domain) {
+                delete settings.domainTypes[existingTypeKey];
+            }
+            settings.domainTypes[opts.domain] = opts.domainType;
+            this.localDomainTypes = writeLocalDomainType(currentUname, opts.domain, opts.domainType);
+        }
+
         this.domainTargets = settings.domainTargets;
         this.domainStyles = settings.domainStyles;
+        this.domainTypes = settings.domainTypes;
 
         updateUserSettingsCache(settings);
         const editor = this.multiAccountService.getItem('editor');
         const following_users = this.multiAccountService.getItem('following_users');
-        const currentUname = this.getCurrentUsername();
 
         this._userClientService.updateProfile({
             profile: {
@@ -501,7 +614,13 @@ export class SettingsDomainComponent implements OnInit, OnDestroy {
             username: currentUname
         })
             .pipe(takeUntil(this._unsubscribeAll))
-            .subscribe();
+            .subscribe((res: any) => {
+                if (!res || res.success === false || res._isFallback) {
+                    this.toastr.warning(
+                        'Đã lưu phân loại tên miền trên máy này, nhưng đồng bộ cấu hình lên server thất bại.',
+                    );
+                }
+            });
     }
 
     saveWritingStyle(domain: string, styleName: string) {
@@ -531,14 +650,22 @@ export class SettingsDomainComponent implements OnInit, OnDestroy {
             .subscribe({
                 next: async (result) => {
                     if (result && result.success) {
-                        this.toastr.success(`Lưu domain mới của bạn xong.`);
+                        if (result._savedLocally) {
+                            this.toastr.warning(result.message || 'Đã lưu tên miền trên máy này.');
+                        } else {
+                            this.toastr.success(`Lưu domain mới của bạn xong.`);
+                        }
                         if (this.rows[index]) {
                             this.rows[index].addnew = false;
+                            if (result._savedLocally) {
+                                this.rows[index]._localOnly = true;
+                            }
                             const newId = result.data?._id || result.data?.id || result._id || result.id;
                             const newRev = result.data?._rev || result.data?.rev || result._rev || result.rev;
                             if (newId) this.rows[index]._id = newId;
                             if (newRev) this.rows[index]._rev = newRev;
                             this.rows = [...this.rows];
+                            this.applyDomainTypeFilter();
                             this.cd.markForCheck();
                         }
                     } else {
@@ -770,6 +897,7 @@ Trả về ĐÚNG định dạng JSON mảng các object:
             }
             
             this.rows = [...this.rows];
+            this.applyDomainTypeFilter();
             this.toastr.success(`Đã phân tích dựa trên nội dung thực tế và lưu thành công ${updatedCount} tên miền!`);
         } catch (error) {
             console.error('Lỗi khi phân tích:', error);
@@ -812,6 +940,8 @@ Trả về ĐÚNG định dạng JSON mảng các object:
         const initialSettings = getSettings() || {};
         this.domainTargets = initialSettings.domainTargets || {};
         this.domainStyles = initialSettings.domainStyles || {};
+        this.domainTypes = initialSettings.domainTypes || {};
+        this.localDomainTypes = readLocalDomainTypes(this.getCurrentUsername());
 
         this.fetch();
         this.fetchStats();
