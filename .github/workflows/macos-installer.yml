@@ -64,10 +64,21 @@ jobs:
           fi
           echo "Runner arch: $ARCH, downloading ffmpeg asset: $FFMPEG_ASSET"
           # Nguồn evermeet.cx/ffmpeg/getrelease đã bị gỡ (HTTP 410), chuyển sang bản tĩnh từ eugeneware/ffmpeg-static
-          curl -fsSL -o ffmpeg-macos "https://github.com/eugeneware/ffmpeg-static/releases/latest/download/${FFMPEG_ASSET}"
+          download_with_retry() {
+            local url="$1"
+            local out="$2"
+            for i in 1 2 3 4 5; do
+              curl -fsSL --retry 3 --retry-delay 5 --retry-all-errors --connect-timeout 30 -o "$out" "$url" && return 0
+              echo "::warning::Download $url failed (attempt $i/5), retrying in 15s..."
+              rm -f "$out"
+              if [ "$i" -eq 5 ]; then return 1; fi
+              sleep 15
+            done
+          }
+          download_with_retry "https://github.com/eugeneware/ffmpeg-static/releases/latest/download/${FFMPEG_ASSET}" "ffmpeg-macos"
           chmod +x ffmpeg-macos
           file ffmpeg-macos
-          curl -fsSL -o yt-dlp-macos https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp_macos
+          download_with_retry "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp_macos" "yt-dlp-macos"
           chmod +x yt-dlp-macos
           mkdir -p bin
           ls -la ffmpeg-macos yt-dlp-macos
