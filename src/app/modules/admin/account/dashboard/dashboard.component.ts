@@ -23,7 +23,20 @@ import { Subject, takeUntil } from 'rxjs';
 import { TranslocoService } from '@jsverse/transloco';
 import { FuseSplashScreenService } from '@fuse/services/splash-screen/splash-screen.service';
 import { MatDialog } from '@angular/material/dialog';
-import { DomainService } from 'app/_services/domain';
+import {
+    DomainService,
+    DOMAIN_TYPE_OPTIONS,
+    DomainTypeKey,
+    DomainTypeOption,
+    getDomainTypeMeta,
+    inferDomainType,
+    normalizeDomainType,
+    readLocalDomainTypes,
+    resolveDomainTypeFrom,
+    collectPageSpeedApiKeys,
+    isPageSpeedQuotaError,
+} from 'app/_services/domain';
+import { TasksService } from 'app/_services/tasks';
 import { ToastrService } from 'ngx-toastr';
 import { ArticlePasswordDialog } from '../../content/ai-writer/tools/article-password-dialog';
 import * as CryptoJS from 'crypto-js';
@@ -38,7 +51,7 @@ import { getSettings, updateUserSettingsCache, isAutoSaveLocalEnabled } from 'ap
     selector: 'dashboard',
     templateUrl: './dashboard.component.html',
     styleUrls: ['./dashboard.component.scss'],
-    providers: [UserClientService, CrawlService, DomainService],
+    providers: [UserClientService, CrawlService, DomainService, TasksService],
     encapsulation: ViewEncapsulation.None,
     changeDetection: ChangeDetectionStrategy.Eager,
     standalone: false,
@@ -63,6 +76,130 @@ export class DashboardComponent implements OnInit, OnDestroy {
     totalVideoProjects: number = 0;
     private profileSyncInterval: any = null;
     statistics: any = null;
+
+    // Dữ liệu block Domains & thống kê tiến độ công việc theo từng domain
+    domainTasks: any[] = [];
+    domainTasksLoading: boolean = false;
+    selectedTaskMonth: string = String(new Date().getMonth() + 1);
+    domainTypes: Record<string, DomainTypeKey> = getSettings()?.domainTypes || {};
+    readonly domainTypeOptions: DomainTypeOption[] = DOMAIN_TYPE_OPTIONS;
+    selectedDomainTypeFilter: string = 'all';
+    domainProgressCards: Array<{
+        domain: string;
+        name: string;
+        domainType: DomainTypeKey;
+        domainTypeLabel: string;
+        domainTypeBadgeClass: string;
+        domainTypeIcon: string;
+        domainTypeIconClass: string;
+        totalTasks: number;
+        doneTasks: number;
+        pendingTasks: number;
+        overdueTasks: number;
+        remainingTasks: number;
+        progressPercent: number;
+        articlesCount: number;
+        monthlyTarget: number;
+        statusLabel: string;
+        statusClass: string;
+        accentColor: string;
+        doneDash: number;
+        overdueDash: number;
+        pendingDash: number;
+        overdueOffset: number;
+        pendingOffset: number;
+        note: string;
+        writingStyle: string;
+        ga4PropertyId: string;
+    }> = [];
+    get filteredDomainProgressCards() {
+        if (!this.selectedDomainTypeFilter || this.selectedDomainTypeFilter === 'all') {
+            return this.domainProgressCards;
+        }
+        return this.domainProgressCards.filter((c) => c.domainType === this.selectedDomainTypeFilter);
+    }
+    totalDomainTasksCount: number = 0;
+    totalDomainDoneCount: number = 0;
+    totalDomainOverdueCount: number = 0;
+    overallDomainTaskPercent: number = 0;
+    readonly donutCircumference: number = 2 * Math.PI * 26;
+
+    // Dialog Tổng kết 1 năm làm việc (Tháng 1–12) & Tình trạng sức khỏe Domain (GSC, PageSpeed, GA4)
+    private _yearlySummaryDialogRef: any = null;
+    private _yearlySummaryReqId = 0;
+    private _healthCache = new Map<string, any>();
+    yearlySummaryDomain: string = '';
+    yearlySummaryTypeLabel: string = 'Website';
+    yearlySummaryGa4PropertyId: string = '';
+    yearlySummaryYear: number = new Date().getFullYear();
+    yearlySummaryIsWebDomain: boolean = true;
+    yearlySummaryLoadingTasks: boolean = false;
+    yearlySummaryMonths: Array<{
+        month: number;
+        label: string;
+        totalTasks: number;
+        doneTasks: number;
+        pendingTasks: number;
+        overdueTasks: number;
+        articlesCount: number;
+        targetCount: number;
+        percent: number;
+    }> = [];
+    yearlySummaryTotals = {
+        totalTasks: 0,
+        doneTasks: 0,
+        pendingTasks: 0,
+        overdueTasks: 0,
+        taskPercent: 0,
+        articlesCount: 0,
+        targetCount: 0,
+        targetPercent: 0,
+        bestMonthLabel: '-',
+        bestMonthDetail: '',
+    };
+    yearlySummaryChartOptions: any = null;
+
+    healthGsc: {
+        loading: boolean;
+        loaded: boolean;
+        error: string;
+        clicks: number;
+        impressions: number;
+        ctr: number;
+        position: number;
+        statusLabel: string;
+        statusClass: string;
+    } = this._createEmptyGscHealth();
+
+    healthPageSpeed: {
+        loading: boolean;
+        loaded: boolean;
+        error: string;
+        strategy: 'desktop' | 'mobile';
+        performance: number | null;
+        seo: number | null;
+        bestPractices: number | null;
+        accessibility: number | null;
+        fcp: string;
+        lcp: string;
+        tbt: string;
+        cls: string;
+        statusLabel: string;
+        statusClass: string;
+    } = this._createEmptyPageSpeedHealth('desktop');
+
+    healthGa: {
+        loading: boolean;
+        loaded: boolean;
+        error: string;
+        missingPropertyId: boolean;
+        totalUsers: number;
+        sessions: number;
+        screenPageViews: number;
+        engagementRate: number;
+        statusLabel: string;
+        statusClass: string;
+    } = this._createEmptyGaHealth();
 
     totalArticles: number = 0;
     activeDomains: number = 0;
@@ -102,6 +239,7 @@ export class DashboardComponent implements OnInit, OnDestroy {
     };
 
     @ViewChild('targetDialogTemplate') targetDialogTemplate: TemplateRef<any>;
+    @ViewChild('domainYearlySummaryDialog') domainYearlySummaryDialog: TemplateRef<any>;
 
     getTargetFor(domain: string, month: number): number {
         if (!this.domainTargets) return 0;
@@ -314,6 +452,10 @@ export class DashboardComponent implements OnInit, OnDestroy {
                         if (result.data.settings) {
                             // [Refactor 2026-11-11] Cap nhat cache RAM tu server, khong ghi local
                             updateUserSettingsCache(result.data.settings);
+                            if (result.data.settings.domainTypes) {
+                                this.domainTypes = { ...result.data.settings.domainTypes };
+                                this.rebuildDomainProgress();
+                            }
                             if (result.data.settings.domainTargets) {
                                 const rawTargets =
                                     result.data.settings.domainTargets;
@@ -327,6 +469,7 @@ export class DashboardComponent implements OnInit, OnDestroy {
                                         rawTargets[rawDomain];
                                 }
                                 this.domainTargets = normalizedTargets;
+                                this.rebuildDomainProgress();
                                 this.updateChart();
                             }
                         }
@@ -369,6 +512,7 @@ export class DashboardComponent implements OnInit, OnDestroy {
                 );
                 if (cached) {
                     this.allDomains = JSON.parse(cached);
+                    this.rebuildDomainProgress();
                     this._changeDetectorRef.markForCheck();
                 }
             } catch (e) {}
@@ -383,7 +527,7 @@ export class DashboardComponent implements OnInit, OnDestroy {
         ) {
             const currentUname = username;
             (window as any).electron
-                .listLocalDomains({ username: currentUname })
+                .listLocalDomains({ username: currentUname, accountUsername: currentUname })
                 .then((res: any) => {
                     if (res && res.success && res.data) {
                         const rawDomains = res.data;
@@ -392,11 +536,33 @@ export class DashboardComponent implements OnInit, OnDestroy {
                             if (d && d.domain) {
                                 const norm = this.normalizeDomain(d.domain);
                                 if (norm && !uniqueDomains.has(norm)) {
-                                    uniqueDomains.set(norm, { domain: norm });
+                                    uniqueDomains.set(norm, {
+                                        ...d,
+                                        domain: norm,
+                                    });
                                 }
                             }
                         });
                         this.allDomains = Array.from(uniqueDomains.values());
+                        try {
+                            localStorage.setItem(
+                                `dashboard_domains_${currentUname}`,
+                                JSON.stringify(
+                                    this.allDomains.map((d) => ({
+                                        domain: d.domain,
+                                        name: d.name || d.domain,
+                                        monthlyTarget: d.monthlyTarget || 0,
+                                        monthlyTargets: d.monthlyTargets,
+                                        writingStyle: d.writingStyle || '',
+                                        note: d.note || '',
+                                        ga4PropertyId: d.ga4PropertyId || '',
+                                        domainType: d.domainType || '',
+                                    })),
+                                ),
+                            );
+                        } catch (_) {}
+                        this.rebuildDomainProgress();
+                        this.updateChart();
                         this._changeDetectorRef.markForCheck();
                         return;
                     }
@@ -435,10 +601,1096 @@ export class DashboardComponent implements OnInit, OnDestroy {
                             }
                         });
                         this.allDomains = Array.from(uniqueDomains.values());
+                        try {
+                            localStorage.setItem(
+                                `dashboard_domains_${username}`,
+                                JSON.stringify(
+                                    this.allDomains.map((d) => ({
+                                        domain: d.domain,
+                                        name: d.name || d.domain,
+                                        monthlyTarget: d.monthlyTarget || 0,
+                                        monthlyTargets: d.monthlyTargets,
+                                        writingStyle: d.writingStyle || '',
+                                        note: d.note || '',
+                                        ga4PropertyId: d.ga4PropertyId || '',
+                                        domainType: d.domainType || '',
+                                    })),
+                                ),
+                            );
+                        } catch (_) {}
+                        this.rebuildDomainProgress();
+                        this.updateChart();
                         this._changeDetectorRef.markForCheck();
                     }
                 },
             });
+    }
+
+    private isTaskDone(t: any): boolean {
+        if (!t) return false;
+        if (t.done === true || t.done === 1) return true;
+        const st = String(t.status || '').toLowerCase().trim();
+        if (st === 'done' || st === 'completed') return true;
+        if (typeof t.meta === 'string' && t.meta.toLowerCase().includes('done')) return true;
+        return false;
+    }
+
+    private isTaskOverdue(t: any, todayStartMs: number): boolean {
+        if (!t || this.isTaskDone(t)) return false;
+        let taskDateMs: number | null = null;
+        if (t.startDate) {
+            const parsed = new Date(t.startDate);
+            if (!isNaN(parsed.getTime())) {
+                taskDateMs = new Date(
+                    parsed.getFullYear(),
+                    parsed.getMonth(),
+                    parsed.getDate(),
+                ).getTime();
+            }
+        } else if (t.year && t.month && t.day) {
+            taskDateMs = new Date(
+                Number(t.year),
+                Number(t.month) - 1,
+                Number(t.day),
+            ).getTime();
+        }
+        return taskDateMs !== null && taskDateMs < todayStartMs;
+    }
+
+    fetchDomainTasks(): void {
+        const username =
+            this.user?.name ||
+            this.multiAccountService.getItem('user')?.name ||
+            'admin';
+        const isAllMonths = this.selectedTaskMonth === 'all';
+        const monthNum = isAllMonths ? undefined : parseInt(this.selectedTaskMonth, 10);
+
+        this.domainTasksLoading = true;
+        this._changeDetectorRef.markForCheck();
+
+        const payload: any = {
+            username,
+            year: this.selectedYear,
+            targetYear: this.selectedYear,
+        };
+        if (!isAllMonths && monthNum) {
+            payload.month = monthNum;
+            payload.onlySelectedMonth = true;
+        }
+
+        this._tasksService
+            .fetch(payload)
+            .pipe(takeUntil(this._unsubscribeAll))
+            .subscribe({
+                next: (res: any) => {
+                    let list: any[] = [];
+                    if (Array.isArray(res)) {
+                        list = res;
+                    } else if (res && Array.isArray(res.data)) {
+                        list = res.data;
+                    } else if (res && Array.isArray(res.result)) {
+                        list = res.result;
+                    }
+                    this.domainTasks = list;
+                    this.domainTasksLoading = false;
+                    this.rebuildDomainProgress();
+                    this._changeDetectorRef.markForCheck();
+                },
+                error: () => {
+                    this.domainTasks = [];
+                    this.domainTasksLoading = false;
+                    this.rebuildDomainProgress();
+                    this._changeDetectorRef.markForCheck();
+                },
+            });
+    }
+
+    onTaskMonthChange(): void {
+        this.fetchDomainTasks();
+    }
+
+    rebuildDomainProgress(): void {
+        const now = new Date();
+        const todayStartMs = new Date(
+            now.getFullYear(),
+            now.getMonth(),
+            now.getDate(),
+        ).getTime();
+        const isAllMonths = this.selectedTaskMonth === 'all';
+        const targetMonth = isAllMonths
+            ? null
+            : parseInt(this.selectedTaskMonth, 10) || now.getMonth() + 1;
+        const domainStatsData = this.statistics?.domainStats || {};
+
+        // Gom danh sách domain từ allDomains (chính thức của người dùng)
+        const domainsMap = new Map<string, any>();
+        for (const d of this.allDomains || []) {
+            const norm = this.normalizeDomain(d?.domain || d?.name || '');
+            if (!norm) continue;
+            if (!domainsMap.has(norm)) {
+                domainsMap.set(norm, { ...d, domain: norm });
+            }
+        }
+
+        // Nhóm tasks theo domain chuẩn hóa
+        const tasksByDomain = new Map<string, any[]>();
+        for (const t of this.domainTasks || []) {
+            if (!t) continue;
+            const norm = this.normalizeDomain(t.domain_id || t.domain || t.domainName || '');
+            if (!norm) continue;
+            if (!tasksByDomain.has(norm)) tasksByDomain.set(norm, []);
+            tasksByDomain.get(norm)!.push(t);
+        }
+
+        const typeUsername =
+            this.user?.name ||
+            this.multiAccountService.getItem('user')?.name ||
+            'admin';
+        const localTypes = readLocalDomainTypes(typeUsername);
+
+        const cards: typeof this.domainProgressCards = [];
+        let grandTotal = 0;
+        let grandDone = 0;
+        let grandOverdue = 0;
+
+        for (const [domNorm, domObj] of domainsMap.entries()) {
+            const matchedTasks = tasksByDomain.get(domNorm) || [];
+            let doneTasks = 0;
+            let overdueTasks = 0;
+            for (const t of matchedTasks) {
+                if (this.isTaskDone(t)) {
+                    doneTasks++;
+                } else if (this.isTaskOverdue(t, todayStartMs)) {
+                    overdueTasks++;
+                }
+            }
+            const totalTasks = matchedTasks.length;
+            const pendingTasks = Math.max(0, totalTasks - doneTasks - overdueTasks);
+            const remainingTasks = Math.max(0, totalTasks - doneTasks);
+
+            grandTotal += totalTasks;
+            grandDone += doneTasks;
+            grandOverdue += overdueTasks;
+
+            // Tính bài viết và chỉ tiêu theo tháng đang xem (hoặc cả năm)
+            let articlesCount = 0;
+            let monthlyTarget = 0;
+            if (isAllMonths) {
+                for (let m = 1; m <= 12; m++) {
+                    articlesCount += Number(domainStatsData?.[domNorm]?.[m] || 0);
+                    monthlyTarget += this.getTargetFor(domNorm, m) || Number(domObj?.monthlyTarget || 0);
+                }
+            } else if (targetMonth) {
+                articlesCount = Number(domainStatsData?.[domNorm]?.[targetMonth] || 0);
+                monthlyTarget = this.getTargetFor(domNorm, targetMonth) || Number(domObj?.monthlyTarget || 0);
+            }
+
+            let progressPercent = 0;
+            if (totalTasks > 0) {
+                progressPercent = Math.min(100, Math.round((doneTasks / totalTasks) * 100));
+            } else if (monthlyTarget > 0) {
+                progressPercent = Math.min(100, Math.round((articlesCount / monthlyTarget) * 100));
+            }
+
+            let statusLabel = 'Chưa có việc';
+            let statusClass = 'bg-slate-100 text-slate-600';
+            let accentColor = '#94a3b8';
+
+            if (totalTasks === 0 && monthlyTarget === 0) {
+                statusLabel = 'Chưa có việc';
+                statusClass = 'bg-slate-100 text-slate-600';
+                accentColor = '#94a3b8';
+            } else if (progressPercent >= 100) {
+                statusLabel = 'Hoàn thành';
+                statusClass = 'bg-emerald-50 text-emerald-700';
+                accentColor = '#10b981';
+            } else if (overdueTasks > 0) {
+                statusLabel = `Trễ ${overdueTasks} việc`;
+                statusClass = 'bg-red-50 text-red-600';
+                accentColor = '#ef4444';
+            } else if (progressPercent >= 50) {
+                statusLabel = 'Đúng tiến độ';
+                statusClass = 'bg-blue-50 text-blue-600';
+                accentColor = '#3b82f6';
+            } else {
+                statusLabel = 'Đang làm';
+                statusClass = 'bg-amber-50 text-amber-700';
+                accentColor = '#f59e0b';
+            }
+
+            // Tính độ dài các cung tròn cho biểu đồ Donut SVG trên từng card domain
+            const C = this.donutCircumference;
+            let doneDash = 0;
+            let overdueDash = 0;
+            let pendingDash = 0;
+            if (totalTasks > 0) {
+                doneDash = (doneTasks / totalTasks) * C;
+                overdueDash = (overdueTasks / totalTasks) * C;
+                pendingDash = (pendingTasks / totalTasks) * C;
+            } else if (progressPercent > 0) {
+                doneDash = (progressPercent / 100) * C;
+            }
+
+            const resolvedType: DomainTypeKey = resolveDomainTypeFrom(
+                domNorm,
+                localTypes,
+                this.domainTypes,
+                domObj?.domainType,
+            );
+            const typeMeta = getDomainTypeMeta(resolvedType, domNorm);
+
+            cards.push({
+                domain: domNorm,
+                name: domObj?.name && domObj.name !== domNorm ? domObj.name : domNorm,
+                domainType: typeMeta.value,
+                domainTypeLabel: typeMeta.label,
+                domainTypeBadgeClass: typeMeta.badgeClass,
+                domainTypeIcon: typeMeta.icon,
+                domainTypeIconClass: typeMeta.iconClass,
+                totalTasks,
+                doneTasks,
+                pendingTasks,
+                overdueTasks,
+                remainingTasks,
+                progressPercent,
+                articlesCount,
+                monthlyTarget,
+                statusLabel,
+                statusClass,
+                accentColor,
+                doneDash,
+                overdueDash,
+                pendingDash,
+                overdueOffset: -doneDash,
+                pendingOffset: -(doneDash + overdueDash),
+                note: domObj?.note || '',
+                writingStyle: domObj?.writingStyle || '',
+                ga4PropertyId: String(domObj?.ga4PropertyId || domObj?.ga4_property_id || '').trim(),
+            });
+        }
+
+        // Sắp xếp: ưu tiên domain có công việc / tiến độ cao lên trước
+        cards.sort((a, b) => {
+            if (b.totalTasks !== a.totalTasks) return b.totalTasks - a.totalTasks;
+            if (b.articlesCount !== a.articlesCount) return b.articlesCount - a.articlesCount;
+            return a.domain.localeCompare(b.domain);
+        });
+
+        this.domainProgressCards = cards;
+        this.totalDomainTasksCount = grandTotal;
+        this.totalDomainDoneCount = grandDone;
+        this.totalDomainOverdueCount = grandOverdue;
+        this.overallDomainTaskPercent =
+            grandTotal > 0 ? Math.min(100, Math.round((grandDone / grandTotal) * 100)) : 0;
+    }
+
+    openDomainSchedule(domain?: string): void {
+        this.router.navigate(['/schedule'], domain ? { queryParams: { domain } } : undefined);
+    }
+
+    openDomainSettings(event?: MouseEvent): void {
+        if (event) event.stopPropagation();
+        if (this._yearlySummaryDialogRef) {
+            this._yearlySummaryDialogRef.close();
+            this._yearlySummaryDialogRef = null;
+        }
+        this.router.navigate(['/settings'], { queryParams: { tab: 'domain' } });
+    }
+
+    openSeoReportPage(): void {
+        if (this._yearlySummaryDialogRef) {
+            this._yearlySummaryDialogRef.close();
+            this._yearlySummaryDialogRef = null;
+        }
+        this.router.navigate(['/gscr']);
+    }
+
+    closeDomainYearlySummary(): void {
+        if (this._yearlySummaryDialogRef) {
+            this._yearlySummaryDialogRef.close();
+            this._yearlySummaryDialogRef = null;
+        }
+    }
+
+    private _createEmptyGscHealth() {
+        return {
+            loading: false,
+            loaded: false,
+            error: '',
+            clicks: 0,
+            impressions: 0,
+            ctr: 0,
+            position: 0,
+            statusLabel: 'Chưa kiểm tra',
+            statusClass: 'bg-slate-100 text-slate-600',
+        };
+    }
+
+    private _createEmptyPageSpeedHealth(strategy: 'desktop' | 'mobile' = 'desktop') {
+        return {
+            loading: false,
+            loaded: false,
+            error: '',
+            strategy,
+            performance: null as number | null,
+            seo: null as number | null,
+            bestPractices: null as number | null,
+            accessibility: null as number | null,
+            fcp: '-',
+            lcp: '-',
+            tbt: '-',
+            cls: '-',
+            statusLabel: 'Chưa kiểm tra',
+            statusClass: 'bg-slate-100 text-slate-600',
+        };
+    }
+
+    private _createEmptyGaHealth() {
+        return {
+            loading: false,
+            loaded: false,
+            error: '',
+            missingPropertyId: false,
+            totalUsers: 0,
+            sessions: 0,
+            screenPageViews: 0,
+            engagementRate: 0,
+            statusLabel: 'Chưa kiểm tra',
+            statusClass: 'bg-slate-100 text-slate-600',
+        };
+    }
+
+    private _isLikelyWebDomain(domain: string): boolean {
+        const clean = this.normalizeDomain(domain);
+        if (!clean || /\s/.test(clean)) return false;
+        return /^[a-z0-9-]+(?:\.[a-z0-9-]+)+$/i.test(clean);
+    }
+
+    private _getYearlyDateRange(year: number): { startDate: string; endDate: string } {
+        const now = new Date();
+        const curYear = now.getFullYear();
+        const startDate = `${year}-01-01`;
+        if (year === curYear) {
+            const mm = String(now.getMonth() + 1).padStart(2, '0');
+            const dd = String(now.getDate()).padStart(2, '0');
+            return { startDate, endDate: `${curYear}-${mm}-${dd}` };
+        }
+        return { startDate, endDate: `${year}-12-31` };
+    }
+
+    private _getTargetForYearMonth(domain: string, year: number, month: number, fallbackMonthlyTarget = 0): number {
+        const prevSelectedYear = this.selectedYear;
+        this.selectedYear = year;
+        const resolved = this.getTargetFor(domain, month);
+        this.selectedYear = prevSelectedYear;
+        return resolved > 0 ? resolved : fallbackMonthlyTarget;
+    }
+
+    openDomainYearlySummary(item: any, event?: MouseEvent): void {
+        if (event) event.stopPropagation();
+        if (!item?.domain || !this.domainYearlySummaryDialog) return;
+
+        this.yearlySummaryDomain = item.domain;
+        this.yearlySummaryTypeLabel = item.domainTypeLabel || getDomainTypeMeta(item.domainType, item.domain).label;
+        this.yearlySummaryGa4PropertyId = String(item.ga4PropertyId || '').trim();
+        this.yearlySummaryYear = this.selectedYear || new Date().getFullYear();
+        const itemType = normalizeDomainType(item.domainType) || inferDomainType(item.domain);
+        this.yearlySummaryIsWebDomain = itemType === 'website' && this._isLikelyWebDomain(item.domain);
+
+        this.healthGsc = this._createEmptyGscHealth();
+        this.healthPageSpeed = this._createEmptyPageSpeedHealth('desktop');
+        this.healthGa = this._createEmptyGaHealth();
+        this.yearlySummaryMonths = [];
+        this.yearlySummaryChartOptions = null;
+
+        this._yearlySummaryDialogRef = this._matDialog.open(this.domainYearlySummaryDialog, {
+            width: '1040px',
+            maxWidth: '96vw',
+            maxHeight: '92vh',
+            autoFocus: false,
+            panelClass: 'domain-yearly-summary-dialog',
+        });
+        this._yearlySummaryDialogRef.afterClosed().subscribe(() => {
+            this._yearlySummaryReqId++;
+            this._yearlySummaryDialogRef = null;
+        });
+
+        this._loadYearlySummaryAll(false);
+    }
+
+    onYearlySummaryYearChange(): void {
+        this._loadYearlySummaryAll(false);
+    }
+
+    refreshDomainYearlyHealth(): void {
+        this._loadYearlySummaryAll(true);
+    }
+
+    switchYearlyPageSpeedStrategy(strategy: 'desktop' | 'mobile'): void {
+        if (this.healthPageSpeed.strategy === strategy && this.healthPageSpeed.loaded) return;
+        this.healthPageSpeed.strategy = strategy;
+        void this._loadHealthPageSpeed(this._yearlySummaryReqId, true);
+    }
+
+    private _loadYearlySummaryAll(forceHealth: boolean): void {
+        const reqId = ++this._yearlySummaryReqId;
+        this._loadYearlyWorkBreakdown(reqId);
+
+        if (!this.yearlySummaryIsWebDomain) {
+            const msg = `Phân loại "${this.yearlySummaryTypeLabel}" — Chỉ áp dụng kiểm tra GSC, PageSpeed và GA4 cho phân loại Website.`;
+            this.healthGsc = {
+                ...this._createEmptyGscHealth(),
+                loaded: true,
+                error: msg,
+                statusLabel: 'Không áp dụng',
+                statusClass: 'bg-slate-100 text-slate-600',
+            };
+            this.healthPageSpeed = {
+                ...this._createEmptyPageSpeedHealth(this.healthPageSpeed.strategy),
+                loaded: true,
+                error: msg,
+                statusLabel: 'Không áp dụng',
+                statusClass: 'bg-slate-100 text-slate-600',
+            };
+            this.healthGa = {
+                ...this._createEmptyGaHealth(),
+                loaded: true,
+                error: msg,
+                statusLabel: 'Không áp dụng',
+                statusClass: 'bg-slate-100 text-slate-600',
+            };
+            this._changeDetectorRef.markForCheck();
+            return;
+        }
+
+        void this._loadHealthGsc(reqId, forceHealth);
+        void this._loadHealthPageSpeed(reqId, forceHealth);
+        void this._loadHealthGa(reqId, forceHealth);
+    }
+
+    private _loadYearlyWorkBreakdown(reqId: number): void {
+        const domain = this.yearlySummaryDomain;
+        const year = this.yearlySummaryYear;
+        const username =
+            this.user?.name ||
+            this.multiAccountService.getItem('user')?.name ||
+            'admin';
+
+        this.yearlySummaryLoadingTasks = true;
+        this._changeDetectorRef.markForCheck();
+
+        this._tasksService
+            .fetch({
+                username,
+                year,
+                targetYear: year,
+            })
+            .pipe(takeUntil(this._unsubscribeAll))
+            .subscribe({
+                next: (res: any) => {
+                    if (reqId !== this._yearlySummaryReqId) return;
+                    let list: any[] = [];
+                    if (Array.isArray(res)) list = res;
+                    else if (res && Array.isArray(res.data)) list = res.data;
+                    else if (res && Array.isArray(res.result)) list = res.result;
+
+                    this._computeYearlyMonthsAndChart(domain, year, list);
+                    this.yearlySummaryLoadingTasks = false;
+                    this._changeDetectorRef.markForCheck();
+                },
+                error: () => {
+                    if (reqId !== this._yearlySummaryReqId) return;
+                    this._computeYearlyMonthsAndChart(domain, year, []);
+                    this.yearlySummaryLoadingTasks = false;
+                    this._changeDetectorRef.markForCheck();
+                },
+            });
+    }
+
+    private _computeYearlyMonthsAndChart(domain: string, year: number, allYearTasks: any[]): void {
+        const now = new Date();
+        const todayStartMs = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+        const domObj = (this.allDomains || []).find(
+            (d) => this.normalizeDomain(d?.domain || d?.name || '') === domain,
+        );
+        const fallbackTarget = Number(domObj?.monthlyTarget || 0);
+        const domainStatsForDomain =
+            year === this.selectedYear ? this.statistics?.domainStats?.[domain] || {} : {};
+
+        // Lọc các công việc thuộc domain này trong năm đã chọn
+        const byMonth = new Map<number, any[]>();
+        for (let m = 1; m <= 12; m++) byMonth.set(m, []);
+
+        for (const t of allYearTasks || []) {
+            if (!t) continue;
+            const tDom = this.normalizeDomain(t.domain_id || t.domain || t.domainName || '');
+            if (tDom !== domain) continue;
+
+            let tYear = Number(t.year) || 0;
+            let tMonth = Number(t.month) || 0;
+            if (t.startDate) {
+                const dt = new Date(t.startDate);
+                if (!isNaN(dt.getTime())) {
+                    tYear = dt.getFullYear();
+                    tMonth = dt.getMonth() + 1;
+                }
+            }
+            if (tYear && tYear !== year) continue;
+            if (tMonth >= 1 && tMonth <= 12) {
+                byMonth.get(tMonth)!.push(t);
+            }
+        }
+
+        const monthsRows: typeof this.yearlySummaryMonths = [];
+        let totalTasks = 0;
+        let doneTasks = 0;
+        let pendingTasks = 0;
+        let overdueTasks = 0;
+        let articlesCount = 0;
+        let targetCount = 0;
+        let bestMonth = 0;
+        let bestScore = -1;
+        let bestMonthDetail = '';
+
+        for (let m = 1; m <= 12; m++) {
+            const mTasks = byMonth.get(m) || [];
+            let mDone = 0;
+            let mOverdue = 0;
+            for (const t of mTasks) {
+                if (this.isTaskDone(t)) mDone++;
+                else if (this.isTaskOverdue(t, todayStartMs)) mOverdue++;
+            }
+            const mTotal = mTasks.length;
+            const mPending = Math.max(0, mTotal - mDone - mOverdue);
+            const mArticlesFromStats = Number(domainStatsForDomain?.[m] || 0);
+            const mArticles =
+                mArticlesFromStats > 0 || year === this.selectedYear
+                    ? mArticlesFromStats
+                    : mTasks.filter((t) => String(t?.id || t?._id || '').startsWith('article_task_')).length;
+            const mTarget = this._getTargetForYearMonth(domain, year, m, fallbackTarget);
+
+            let mPercent = 0;
+            if (mTotal > 0) {
+                mPercent = Math.min(100, Math.round((mDone / mTotal) * 100));
+            } else if (mTarget > 0) {
+                mPercent = Math.min(100, Math.round((mArticles / mTarget) * 100));
+            }
+
+            monthsRows.push({
+                month: m,
+                label: `Tháng ${m}`,
+                totalTasks: mTotal,
+                doneTasks: mDone,
+                pendingTasks: mPending,
+                overdueTasks: mOverdue,
+                articlesCount: mArticles,
+                targetCount: mTarget,
+                percent: mPercent,
+            });
+
+            totalTasks += mTotal;
+            doneTasks += mDone;
+            pendingTasks += mPending;
+            overdueTasks += mOverdue;
+            articlesCount += mArticles;
+            targetCount += mTarget;
+
+            const score = mDone * 2 + mArticles;
+            if (score > bestScore && score > 0) {
+                bestScore = score;
+                bestMonth = m;
+                bestMonthDetail =
+                    mTotal > 0
+                        ? `${mDone}/${mTotal} việc · ${mArticles} bài`
+                        : `${mArticles} bài viết`;
+            }
+        }
+
+        this.yearlySummaryMonths = monthsRows;
+        this.yearlySummaryTotals = {
+            totalTasks,
+            doneTasks,
+            pendingTasks,
+            overdueTasks,
+            taskPercent: totalTasks > 0 ? Math.min(100, Math.round((doneTasks / totalTasks) * 100)) : 0,
+            articlesCount,
+            targetCount,
+            targetPercent: targetCount > 0 ? Math.min(100, Math.round((articlesCount / targetCount) * 100)) : 0,
+            bestMonthLabel: bestMonth > 0 ? `Tháng ${bestMonth}` : 'Chưa có',
+            bestMonthDetail,
+        };
+
+        this.yearlySummaryChartOptions = {
+            series: [
+                {
+                    name: 'Việc hoàn thành',
+                    type: 'column',
+                    data: monthsRows.map((r) => r.doneTasks),
+                },
+                {
+                    name: 'Việc chưa xong',
+                    type: 'column',
+                    data: monthsRows.map((r) => r.pendingTasks + r.overdueTasks),
+                },
+                {
+                    name: 'Bài viết thực tế',
+                    type: 'line',
+                    data: monthsRows.map((r) => r.articlesCount),
+                },
+                {
+                    name: 'Chỉ tiêu bài',
+                    type: 'line',
+                    data: monthsRows.map((r) => r.targetCount),
+                },
+            ],
+            colors: ['#10b981', '#f59e0b', '#3b82f6', '#94a3b8'],
+            chart: {
+                type: 'line',
+                height: 290,
+                stacked: false,
+                fontFamily: 'inherit',
+                toolbar: { show: false },
+                animations: { enabled: false },
+            },
+            stroke: {
+                width: [0, 0, 3, 2],
+                curve: 'smooth',
+                dashArray: [0, 0, 0, 4],
+            },
+            plotOptions: {
+                bar: {
+                    columnWidth: '46%',
+                    borderRadius: 4,
+                },
+            },
+            dataLabels: {
+                enabled: false,
+            },
+            xaxis: {
+                categories: monthsRows.map((r) => `T${r.month}`),
+                labels: {
+                    style: { fontSize: '13px', colors: '#475569' },
+                },
+            },
+            yaxis: {
+                min: 0,
+                labels: {
+                    style: { fontSize: '12px', colors: '#64748b' },
+                },
+            },
+            grid: {
+                borderColor: '#f1f5f9',
+                strokeDashArray: 4,
+            },
+            tooltip: {
+                shared: true,
+                intersect: false,
+            },
+            legend: {
+                position: 'top',
+                horizontalAlign: 'right',
+                fontSize: '13px',
+            },
+        };
+    }
+
+    private async _loadHealthGsc(reqId: number, force: boolean): Promise<void> {
+        const domain = this.yearlySummaryDomain;
+        const year = this.yearlySummaryYear;
+        const cacheKey = `gsc:${domain}:${year}`;
+
+        if (!force && this._healthCache.has(cacheKey)) {
+            this.healthGsc = { ...this._healthCache.get(cacheKey) };
+            this._changeDetectorRef.markForCheck();
+            return;
+        }
+
+        const electron: any = (window as any).electron;
+        if (!electron?.gscQuery) {
+            this.healthGsc = {
+                ...this._createEmptyGscHealth(),
+                loaded: true,
+                error: 'Cần chạy trên ứng dụng AI.Type Desktop để truy vấn Google Search Console.',
+                statusLabel: 'Chưa hỗ trợ',
+                statusClass: 'bg-slate-100 text-slate-600',
+            };
+            this._changeDetectorRef.markForCheck();
+            return;
+        }
+
+        this.healthGsc = { ...this._createEmptyGscHealth(), loading: true };
+        this._changeDetectorRef.markForCheck();
+
+        const { startDate, endDate } = this._getYearlyDateRange(year);
+        try {
+            let res = await electron.gscQuery({
+                startDate,
+                endDate,
+                siteUrl: `https://${domain}/`,
+                mode: 'totals',
+            });
+
+            // Thử thêm dạng Domain Property sc-domain: nếu URL-prefix thiếu quyền
+            if (!res?.success && /sufficient permission|not found|403/i.test(String(res?.error || ''))) {
+                const retry = await electron.gscQuery({
+                    startDate,
+                    endDate,
+                    siteUrl: `sc-domain:${domain}`,
+                    mode: 'totals',
+                });
+                if (retry?.success) res = retry;
+            }
+
+            if (reqId !== this._yearlySummaryReqId) return;
+
+            if (!res?.success) {
+                throw new Error(res?.error || 'Chưa kết nối hoặc tài khoản Google chưa có quyền truy cập domain này trên GSC.');
+            }
+
+            const row = Array.isArray(res.rows) && res.rows.length > 0 ? res.rows[0] : null;
+            const clicks = Math.round(Number(row?.clicks) || 0);
+            const impressions = Math.round(Number(row?.impressions) || 0);
+            const ctr = Number(((Number(row?.ctr) || 0) * 100).toFixed(2));
+            const position = Number((Number(row?.position) || 0).toFixed(1));
+
+            let statusLabel = 'Chưa có lưu lượng';
+            let statusClass = 'bg-slate-100 text-slate-600';
+            if (clicks >= 500 || (clicks > 0 && position > 0 && position <= 12)) {
+                statusLabel = 'Khỏe mạnh';
+                statusClass = 'bg-emerald-50 text-emerald-700';
+            } else if (clicks > 0 || impressions >= 100) {
+                statusLabel = 'Đang tăng trưởng';
+                statusClass = 'bg-blue-50 text-blue-700';
+            } else if (impressions > 0) {
+                statusLabel = 'Cần tối ưu SEO';
+                statusClass = 'bg-amber-50 text-amber-700';
+            }
+
+            const result = {
+                loading: false,
+                loaded: true,
+                error: '',
+                clicks,
+                impressions,
+                ctr,
+                position,
+                statusLabel,
+                statusClass,
+            };
+            this._healthCache.set(cacheKey, result);
+            this.healthGsc = result;
+        } catch (err: any) {
+            if (reqId !== this._yearlySummaryReqId) return;
+            this.healthGsc = {
+                ...this._createEmptyGscHealth(),
+                loaded: true,
+                error: err?.message || 'Không thể lấy dữ liệu Google Search Console.',
+                statusLabel: 'Chưa kết nối',
+                statusClass: 'bg-amber-50 text-amber-700',
+            };
+        } finally {
+            if (reqId === this._yearlySummaryReqId) {
+                this._changeDetectorRef.markForCheck();
+            }
+        }
+    }
+
+    private async _loadHealthPageSpeed(reqId: number, force: boolean): Promise<void> {
+        const domain = this.yearlySummaryDomain;
+        const strategy = this.healthPageSpeed.strategy || 'desktop';
+        const cacheKey = `psi:${domain}:${strategy}`;
+
+        if (!force && this._healthCache.has(cacheKey)) {
+            this.healthPageSpeed = { ...this._healthCache.get(cacheKey) };
+            this._changeDetectorRef.markForCheck();
+            return;
+        }
+
+        this.healthPageSpeed = {
+            ...this._createEmptyPageSpeedHealth(strategy),
+            loading: true,
+        };
+        this._changeDetectorRef.markForCheck();
+
+        try {
+            const savedSettings = getSettings() || this.multiAccountService.getItem('settings') || {};
+            const keys = collectPageSpeedApiKeys(savedSettings?.pageSpeedApiKey);
+            const candidates: string[] = keys.length > 0 ? keys : [''];
+            const targetUrl = `https://${domain}`;
+
+            let data: any = null;
+            let lastErrorMsg = '';
+
+            for (let i = 0; i < candidates.length; i++) {
+                const key = candidates[i];
+                const keyQuery = key ? `&key=${encodeURIComponent(key)}` : '';
+                const apiUrl = `https://www.googleapis.com/pagespeedonline/v5/runPagespeed?url=${encodeURIComponent(targetUrl)}&strategy=${strategy}${keyQuery}&category=performance&category=accessibility&category=best-practices&category=seo`;
+
+                const controller = new AbortController();
+                const timer = setTimeout(() => controller.abort(), 45000);
+                let resp: Response;
+                try {
+                    resp = await fetch(apiUrl, { signal: controller.signal });
+                } finally {
+                    clearTimeout(timer);
+                }
+
+                if (reqId !== this._yearlySummaryReqId) return;
+
+                const parsed = await resp.json().catch(() => null);
+                if (resp.ok && parsed?.lighthouseResult) {
+                    data = parsed;
+                    break;
+                }
+
+                lastErrorMsg = parsed?.error?.message || `PageSpeed trả về lỗi HTTP ${resp.status}`;
+                if (!isPageSpeedQuotaError(resp.status, lastErrorMsg) || i === candidates.length - 1) {
+                    throw new Error(lastErrorMsg);
+                }
+            }
+
+            if (!data?.lighthouseResult) {
+                throw new Error(lastErrorMsg || 'Không thể đo Google PageSpeed Insights.');
+            }
+
+            const cats = data.lighthouseResult.categories || {};
+            const audits = data.lighthouseResult.audits || {};
+            const toScore = (c: any) =>
+                typeof c?.score === 'number' ? Math.round(c.score * 100) : null;
+
+            const performance = toScore(cats['performance']);
+            const seo = toScore(cats['seo']);
+            const bestPractices = toScore(cats['best-practices']);
+            const accessibility = toScore(cats['accessibility']);
+
+            const fcp = String(audits['first-contentful-paint']?.displayValue || '-');
+            const lcp = String(audits['largest-contentful-paint']?.displayValue || '-');
+            const tbt = String(audits['total-blocking-time']?.displayValue || '-');
+            const cls = String(audits['cumulative-layout-shift']?.displayValue || '-');
+
+            let statusLabel = 'Trung bình';
+            let statusClass = 'bg-amber-50 text-amber-700';
+            if (performance !== null && performance >= 85 && (seo === null || seo >= 85)) {
+                statusLabel = 'Tốt';
+                statusClass = 'bg-emerald-50 text-emerald-700';
+            } else if (performance !== null && performance < 50) {
+                statusLabel = 'Chậm · Cần tối ưu';
+                statusClass = 'bg-red-50 text-red-600';
+            }
+
+            const result = {
+                loading: false,
+                loaded: true,
+                error: '',
+                strategy,
+                performance,
+                seo,
+                bestPractices,
+                accessibility,
+                fcp,
+                lcp,
+                tbt,
+                cls,
+                statusLabel,
+                statusClass,
+            };
+            this._healthCache.set(cacheKey, result);
+            this.healthPageSpeed = result;
+        } catch (err: any) {
+            if (reqId !== this._yearlySummaryReqId) return;
+            const errMsg =
+                err?.name === 'AbortError'
+                    ? 'Hết thời gian chờ Google PageSpeed (45s). Hãy bấm Kiểm tra lại.'
+                    : err?.message || 'Không thể kiểm tra Google PageSpeed Insights.';
+            this.healthPageSpeed = {
+                ...this._createEmptyPageSpeedHealth(strategy),
+                loaded: true,
+                error: errMsg,
+                statusLabel: 'Lỗi đo tốc độ',
+                statusClass: 'bg-red-50 text-red-600',
+            };
+        } finally {
+            if (reqId === this._yearlySummaryReqId) {
+                this._changeDetectorRef.markForCheck();
+            }
+        }
+    }
+
+    private async _loadHealthGa(reqId: number, force: boolean): Promise<void> {
+        const domain = this.yearlySummaryDomain;
+        const year = this.yearlySummaryYear;
+        const propId = this.yearlySummaryGa4PropertyId;
+
+        if (!propId) {
+            this.healthGa = {
+                ...this._createEmptyGaHealth(),
+                loaded: true,
+                missingPropertyId: true,
+                error: 'Domain này chưa gắn GA4 Property ID trong mục Cấu hình domain.',
+                statusLabel: 'Chưa gắn GA4',
+                statusClass: 'bg-slate-100 text-slate-600',
+            };
+            this._changeDetectorRef.markForCheck();
+            return;
+        }
+
+        const cacheKey = `ga:${domain}:${propId}:${year}`;
+        if (!force && this._healthCache.has(cacheKey)) {
+            this.healthGa = { ...this._healthCache.get(cacheKey) };
+            this._changeDetectorRef.markForCheck();
+            return;
+        }
+
+        const electron: any = (window as any).electron;
+        if (!electron?.analyticsReport) {
+            this.healthGa = {
+                ...this._createEmptyGaHealth(),
+                loaded: true,
+                error: 'Cần chạy trên ứng dụng AI.Type Desktop để truy vấn Google Analytics 4.',
+                statusLabel: 'Chưa hỗ trợ',
+                statusClass: 'bg-slate-100 text-slate-600',
+            };
+            this._changeDetectorRef.markForCheck();
+            return;
+        }
+
+        this.healthGa = { ...this._createEmptyGaHealth(), loading: true };
+        this._changeDetectorRef.markForCheck();
+
+        const { startDate, endDate } = this._getYearlyDateRange(year);
+        try {
+            const res = await electron.analyticsReport({
+                propertyId: propId,
+                startDate,
+                endDate,
+                metrics: ['totalUsers', 'sessions', 'screenPageViews', 'engagementRate'],
+            });
+
+            if (reqId !== this._yearlySummaryReqId) return;
+
+            if (!res?.success) {
+                throw new Error(res?.error || 'Không lấy được dữ liệu Google Analytics 4.');
+            }
+
+            const summary = res.result;
+            const row0 = summary?.rows?.[0]?.metricValues || [];
+            const metricMap: Record<string, number> = {};
+            (summary?.metricHeaders || []).forEach((m: any, idx: number) => {
+                metricMap[m.name] = Number(row0[idx]?.value ?? 0) || 0;
+            });
+
+            const totalUsers = Math.round(metricMap['totalUsers'] || 0);
+            const sessions = Math.round(metricMap['sessions'] || 0);
+            const screenPageViews = Math.round(metricMap['screenPageViews'] || 0);
+            const engagementRate = Number(((metricMap['engagementRate'] || 0) * 100).toFixed(1));
+
+            let statusLabel = 'Chưa có truy cập';
+            let statusClass = 'bg-slate-100 text-slate-600';
+            if (totalUsers >= 300 && engagementRate >= 45) {
+                statusLabel = 'Khỏe mạnh';
+                statusClass = 'bg-emerald-50 text-emerald-700';
+            } else if (totalUsers > 0) {
+                statusLabel = 'Đang hoạt động';
+                statusClass = 'bg-blue-50 text-blue-700';
+            }
+
+            const result = {
+                loading: false,
+                loaded: true,
+                error: '',
+                missingPropertyId: false,
+                totalUsers,
+                sessions,
+                screenPageViews,
+                engagementRate,
+                statusLabel,
+                statusClass,
+            };
+            this._healthCache.set(cacheKey, result);
+            this.healthGa = result;
+        } catch (err: any) {
+            if (reqId !== this._yearlySummaryReqId) return;
+            this.healthGa = {
+                ...this._createEmptyGaHealth(),
+                loaded: true,
+                error: err?.message || 'Lỗi kết nối Google Analytics 4.',
+                statusLabel: 'Lỗi GA4',
+                statusClass: 'bg-red-50 text-red-600',
+            };
+        } finally {
+            if (reqId === this._yearlySummaryReqId) {
+                this._changeDetectorRef.markForCheck();
+            }
+        }
+    }
+
+    getPageSpeedScoreColorClass(score: number | null): string {
+        if (score === null) return 'text-slate-400 border-slate-200 bg-slate-50';
+        if (score >= 90) return 'text-emerald-700 border-emerald-400 bg-emerald-50';
+        if (score >= 50) return 'text-amber-700 border-amber-400 bg-amber-50';
+        return 'text-red-600 border-red-400 bg-red-50';
+    }
+
+    getOverallDomainHealth(): { label: string; badgeClass: string; desc: string } {
+        if (!this.yearlySummaryIsWebDomain) {
+            return {
+                label: this.yearlySummaryTypeLabel || 'Kênh mạng xã hội',
+                badgeClass: 'bg-slate-100 text-slate-600',
+                desc: 'Chỉ tổng kết tiến độ công việc 12 tháng',
+            };
+        }
+        if (this.healthGsc.loading || this.healthPageSpeed.loading || this.healthGa.loading) {
+            return {
+                label: 'Đang kiểm tra...',
+                badgeClass: 'bg-blue-50 text-blue-700',
+                desc: 'Đang đo GSC, PageSpeed và GA4',
+            };
+        }
+
+        let score = 0;
+        let signals = 0;
+        if (this.healthPageSpeed.loaded && !this.healthPageSpeed.error && this.healthPageSpeed.performance !== null) {
+            signals++;
+            const avgPsi =
+                ((this.healthPageSpeed.performance || 0) + (this.healthPageSpeed.seo || 0)) / 2;
+            score += avgPsi >= 85 ? 2 : avgPsi >= 55 ? 1 : 0;
+        }
+        if (this.healthGsc.loaded && !this.healthGsc.error) {
+            signals++;
+            score += this.healthGsc.clicks >= 500 ? 2 : this.healthGsc.clicks > 0 ? 1 : 0;
+        }
+        if (this.healthGa.loaded && !this.healthGa.error && !this.healthGa.missingPropertyId) {
+            signals++;
+            score += this.healthGa.totalUsers >= 300 ? 2 : this.healthGa.totalUsers > 0 ? 1 : 0;
+        }
+
+        if (signals === 0) {
+            return {
+                label: 'Chưa kết nối đủ',
+                badgeClass: 'bg-slate-100 text-slate-600',
+                desc: 'Kết nối GSC / GA4 hoặc bấm kiểm tra lại',
+            };
+        }
+        const ratio = score / (signals * 2);
+        if (ratio >= 0.75) {
+            return {
+                label: 'Khỏe mạnh',
+                badgeClass: 'bg-emerald-50 text-emerald-700',
+                desc: `Đánh giá từ ${signals}/3 nguồn dữ liệu Google`,
+            };
+        }
+        if (ratio >= 0.4) {
+            return {
+                label: 'Ổn định · Cần đẩy mạnh',
+                badgeClass: 'bg-amber-50 text-amber-700',
+                desc: `Đánh giá từ ${signals}/3 nguồn dữ liệu Google`,
+            };
+        }
+        return {
+            label: 'Cần tối ưu sớm',
+            badgeClass: 'bg-red-50 text-red-600',
+            desc: `Đánh giá từ ${signals}/3 nguồn dữ liệu Google`,
+        };
     }
 
     /**
@@ -447,6 +1699,9 @@ export class DashboardComponent implements OnInit, OnDestroy {
     forceRefresh() {
         localStorage.removeItem('statistics');
         (window as any)['dashboard_statistics_preloaded'] = false;
+        (window as any)['dashboard_domains_preloaded'] = false;
+        this.fetchDomains();
+        this.fetchDomainTasks();
         this.statistic(true);
     }
 
@@ -650,6 +1905,7 @@ export class DashboardComponent implements OnInit, OnDestroy {
         private _matDialog: MatDialog,
         private _changeDetectorRef: ChangeDetectorRef,
         private _domainService: DomainService,
+        private _tasksService: TasksService,
         private toastr: ToastrService,
     ) {
         this.titleService.setTitle(`thống kê | ai.type - công cụ tạo content`);
@@ -686,6 +1942,7 @@ export class DashboardComponent implements OnInit, OnDestroy {
                 const runProfileDataLoad = () => {
                     this.account();
                     this.fetchDomains();
+                    this.fetchDomainTasks();
                     this.collection();
                     this.statistic();
                 };
@@ -735,6 +1992,7 @@ export class DashboardComponent implements OnInit, OnDestroy {
             normalizedTargets[normalized] = rawTargets[rawDomain];
         }
         this.domainTargets = normalizedTargets;
+        this.rebuildDomainProgress();
         this.updateChart();
     }
 
@@ -1076,9 +2334,12 @@ export class DashboardComponent implements OnInit, OnDestroy {
                 };
             }
 
-            let totalDomainsCountForStatus = this.collections
-                ? this.collections.length
-                : 0;
+            let totalDomainsCountForStatus =
+                this.allDomains && this.allDomains.length > 0
+                    ? this.allDomains.length
+                    : this.collections
+                      ? this.collections.length
+                      : 0;
             if (this.activeDomains > totalDomainsCountForStatus / 2) {
                 this.activeDomainsStatus = {
                     text: 'Hoạt động tốt',
@@ -1455,6 +2716,7 @@ export class DashboardComponent implements OnInit, OnDestroy {
                 grid: { padding: { top: 15, bottom: 15, left: 5, right: 5 } },
             };
         }
+        this.rebuildDomainProgress();
     }
 
     onFilterChange() {
@@ -1463,6 +2725,11 @@ export class DashboardComponent implements OnInit, OnDestroy {
 
     onYearChange() {
         // Fetch new data for the selected year
+        const currentYear = new Date().getFullYear();
+        if (this.selectedYear !== currentYear && this.selectedTaskMonth !== 'all') {
+            this.selectedTaskMonth = 'all';
+        }
+        this.fetchDomainTasks();
         this.statistic();
     }
 

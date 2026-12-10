@@ -2092,7 +2092,7 @@ function registerLocalArticlesHandlers() {
             }
 
             delete mergedExtra.plan;
-            const preservedExtraKeys = ['_id', '_rev', 'disabledDates', 'monthlyTargets', 'autoWrite'];
+            const preservedExtraKeys = ['_id', '_rev', 'disabledDates', 'monthlyTargets', 'autoWrite', 'domainType'];
             for (const key of preservedExtraKeys) {
                 if (record[key] !== undefined) {
                     mergedExtra[key] = record[key];

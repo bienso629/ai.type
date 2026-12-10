@@ -198,71 +198,264 @@
                 </div>
             }
         </div>
+        <!-- Domains & Thống kê tiến độ công việc theo từng domain -->
         <div class="p-6 md:p-8">
-            <div class="text-2xl font-semibold tracking-tight leading-8 mb-6">
-                {{ collections?.length || 0 }}
-                {{ "app.your_collections" | transloco }}
+            <div class="flex flex-wrap items-center justify-between gap-4 mb-6">
+                <div>
+                    <div class="text-2xl font-semibold tracking-tight leading-8">
+                        {{ domainProgressCards.length }} domain của bạn
+                    </div>
+                    <div class="text-base text-secondary mt-1">
+                        @if (totalDomainTasksCount > 0) {
+                            <span>
+                                Tiến độ công việc
+                                {{
+                                    selectedTaskMonth === "all"
+                                        ? "năm " + selectedYear
+                                        : "tháng " + selectedTaskMonth + "/" + selectedYear
+                                }}:
+                                <strong class="text-emerald-600">{{ totalDomainDoneCount }}/{{ totalDomainTasksCount }}</strong>
+                                việc hoàn thành ({{ overallDomainTaskPercent }}%)
+                            </span>
+                            @if (totalDomainOverdueCount > 0) {
+                                <span class="text-red-600 font-medium ml-2">
+                                    · {{ totalDomainOverdueCount }} quá hạn
+                                </span>
+                            }
+                        } @else {
+                            <span>
+                                Theo dõi danh sách domain và tiến độ công việc
+                                {{
+                                    selectedTaskMonth === "all"
+                                        ? "năm " + selectedYear
+                                        : "tháng " + selectedTaskMonth + "/" + selectedYear
+                                }}
+                            </span>
+                        }
+                    </div>
+                </div>
+
+                <div class="flex flex-wrap items-center gap-3">
+                    <mat-form-field
+                        appearance="fill"
+                        class="fuse-mat-dense field-hidden-subscript small-select-box w-40"
+                    >
+                        <mat-select [(value)]="selectedDomainTypeFilter">
+                            <mat-option value="all">Tất cả phân loại</mat-option>
+                            @for (opt of domainTypeOptions; track opt.value) {
+                                <mat-option [value]="opt.value">{{ opt.label }}</mat-option>
+                            }
+                        </mat-select>
+                    </mat-form-field>
+
+                    <mat-form-field
+                        appearance="fill"
+                        class="fuse-mat-dense field-hidden-subscript small-select-box w-36"
+                    >
+                        <mat-select
+                            [(value)]="selectedTaskMonth"
+                            (selectionChange)="onTaskMonthChange()"
+                        >
+                            @for (m of monthsList; track m.value) {
+                                <mat-option [value]="m.value">{{ m.label }}</mat-option>
+                            }
+                        </mat-select>
+                    </mat-form-field>
+                </div>
             </div>
 
-            @if (collections && collections.length > 0) {
-                <div
-                    class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-6"
-                >
-                    @for (item of collections; track item) {
-                        <div
-                            [routerLink]="['/collection']"
-                            [queryParams]="{ collectionId: item._id }"
-                            class="flex flex-col bg-card shadow-none border border-gray-200 hover:border-green-600 rounded-xl overflow-hidden cursor-pointer"
-                        >
-                            <div class="p-6 flex flex-col flex-auto">
-                                <div
-                                    class="flex items-center justify-between mb-4"
-                                >
-                                    <div
-                                        class="text-lg font-medium tracking-tight truncate"
-                                        [title]="item.title"
-                                    >
-                                        {{ item.title }}
+            @if (domainProgressCards.length > 0) {
+                <!-- Danh sách thẻ Domain kèm biểu đồ tiến độ riêng -->
+                @if (filteredDomainProgressCards.length > 0) {
+                    <div
+                        class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-6"
+                    >
+                        @for (item of filteredDomainProgressCards; track item.domain) {
+                            <div
+                                (click)="openDomainSchedule(item.domain)"
+                                class="domain-progress-card flex flex-col bg-card shadow-none border border-gray-200 hover:border-green-600 rounded-xl overflow-hidden cursor-pointer transition-colors group"
+                            >
+                                <div class="p-5 flex flex-col flex-auto">
+                                    <!-- Tiêu đề domain & trạng thái -->
+                                    <div class="flex items-start justify-between gap-2 mb-3">
+                                        <div class="min-w-0">
+                                            <div class="flex items-center gap-2 min-w-0">
+                                                <mat-icon
+                                                    class="icon-size-5 shrink-0"
+                                                    [ngClass]="item.domainTypeIconClass"
+                                                    [svgIcon]="item.domainTypeIcon"
+                                                ></mat-icon>
+                                                <div
+                                                    class="text-lg font-semibold tracking-tight truncate"
+                                                    [title]="item.domain"
+                                                >
+                                                    {{ item.domain }}
+                                                </div>
+                                            </div>
+                                            <div class="mt-1">
+                                                <span
+                                                    [ngClass]="item.domainTypeBadgeClass"
+                                                    class="inline-flex items-center px-2 py-0.5 rounded text-sm font-medium"
+                                                >
+                                                    {{ item.domainTypeLabel }}
+                                                </span>
+                                            </div>
+                                        </div>
+                                        <span
+                                            [ngClass]="item.statusClass"
+                                            class="px-2.5 py-0.5 rounded text-sm uppercase tracking-wider font-medium shrink-0"
+                                        >
+                                            {{ item.statusLabel }}
+                                        </span>
                                     </div>
-                                </div>
-                                <div
-                                    class="mt-4 flex items-center justify-between text-xs text-secondary"
-                                >
-                                    <span
-                                        class="flex items-center"
-                                        [title]="
-                                            'app.last_edited_date' | transloco
+
+                                <!-- Biểu đồ vòng tròn (Donut) + số liệu chi tiết -->
+                                <div class="flex items-center gap-4 my-1">
+                                    <div
+                                        class="domain-donut-wrap shrink-0"
+                                        [matTooltip]="
+                                            'Hoàn thành: ' +
+                                            item.doneTasks +
+                                            ' · Đang chờ: ' +
+                                            item.pendingTasks +
+                                            ' · Quá hạn: ' +
+                                            item.overdueTasks
                                         "
                                     >
+                                        <svg class="domain-donut-svg" viewBox="0 0 64 64">
+                                            <circle
+                                                class="domain-donut-track"
+                                                cx="32"
+                                                cy="32"
+                                                r="26"
+                                            />
+                                            @if (item.doneDash > 0) {
+                                                <circle
+                                                    class="domain-donut-segment"
+                                                    cx="32"
+                                                    cy="32"
+                                                    r="26"
+                                                    stroke="#10b981"
+                                                    [attr.stroke-dasharray]="item.doneDash + ' ' + donutCircumference"
+                                                    stroke-dashoffset="0"
+                                                />
+                                            }
+                                            @if (item.overdueDash > 0) {
+                                                <circle
+                                                    class="domain-donut-segment"
+                                                    cx="32"
+                                                    cy="32"
+                                                    r="26"
+                                                    stroke="#ef4444"
+                                                    [attr.stroke-dasharray]="item.overdueDash + ' ' + donutCircumference"
+                                                    [attr.stroke-dashoffset]="item.overdueOffset"
+                                                />
+                                            }
+                                            @if (item.pendingDash > 0) {
+                                                <circle
+                                                    class="domain-donut-segment"
+                                                    cx="32"
+                                                    cy="32"
+                                                    r="26"
+                                                    stroke="#3b82f6"
+                                                    [attr.stroke-dasharray]="item.pendingDash + ' ' + donutCircumference"
+                                                    [attr.stroke-dashoffset]="item.pendingOffset"
+                                                />
+                                            }
+                                        </svg>
+                                        <span class="domain-donut-label">
+                                            {{ item.progressPercent }}%
+                                        </span>
+                                    </div>
+
+                                    <div class="flex-1 min-w-0 flex flex-col gap-1.5 text-base">
+                                        <div class="flex items-center justify-between gap-2">
+                                            <span class="text-secondary flex items-center gap-1.5">
+                                                <span class="w-2.5 h-2.5 rounded-full bg-emerald-500"></span>
+                                                Hoàn thành
+                                            </span>
+                                            <span class="font-semibold text-gray-900">
+                                                {{ item.doneTasks }}/{{ item.totalTasks }}
+                                            </span>
+                                        </div>
+                                        <div class="flex items-center justify-between gap-2">
+                                            <span class="text-secondary flex items-center gap-1.5">
+                                                <span class="w-2.5 h-2.5 rounded-full bg-blue-500"></span>
+                                                Đang chờ
+                                            </span>
+                                            <span class="font-medium text-gray-700">
+                                                {{ item.pendingTasks }}
+                                            </span>
+                                        </div>
+                                        @if (item.overdueTasks > 0) {
+                                            <div class="flex items-center justify-between gap-2">
+                                                <span class="text-red-600 flex items-center gap-1.5">
+                                                    <span class="w-2.5 h-2.5 rounded-full bg-red-500"></span>
+                                                    Quá hạn
+                                                </span>
+                                                <span class="font-semibold text-red-600">
+                                                    {{ item.overdueTasks }}
+                                                </span>
+                                            </div>
+                                        }
+                                        <div class="flex items-center justify-between gap-2 pt-1 border-t border-gray-100 mt-0.5">
+                                            <span class="text-secondary">Bài viết</span>
+                                            <span class="font-medium text-gray-700">
+                                                {{ item.articlesCount }}@if (item.monthlyTarget > 0) {<span class="text-gray-400">/{{ item.monthlyTarget }}</span>}
+                                            </span>
+                                        </div>
+                                    </div>
+                                </div>
+
+                                <!-- Thanh tiến độ mỏng & thao tác nhanh -->
+                                <div class="mt-4 pt-3 border-t border-gray-100 flex items-center justify-between text-base text-secondary">
+                                    <span class="flex items-center gap-1.5 text-emerald-700 font-medium">
                                         <mat-icon
-                                            class="icon-size-4 mr-1.5"
-                                            [svgIcon]="'feather:clock'"
+                                            class="icon-size-4"
+                                            [svgIcon]="'feather:calendar'"
                                         ></mat-icon>
-                                        {{
-                                            item.lastItemUpdatedAt ||
-                                                item.lastUpdatedAt ||
-                                                item.lastUpdated ||
-                                                item.updatedAt | timeago
-                                        }}
+                                        Xem lịch việc
                                     </span>
-                                    <span
-                                        class="bg-blue-50 text-blue-600 px-2 py-0.5 rounded text-[11px] uppercase tracking-wider font-medium"
-                                    >
-                                        {{ item.count || 0 }}
-                                        {{ "app.records" | transloco }}
-                                    </span>
+                                    <div class="flex items-center">
+                                        <button
+                                            type="button"
+                                            mat-icon-button
+                                            (click)="openDomainYearlySummary(item, $event)"
+                                            matTooltip="Tổng kết 1 năm (Tháng 1–12) & Sức khỏe domain (GSC, PageSpeed, GA4)"
+                                            aria-label="Tổng kết năm và sức khỏe domain"
+                                        >
+                                            <mat-icon
+                                                class="icon-size-5"
+                                                [svgIcon]="'feather:bar-chart-2'"
+                                            ></mat-icon>
+                                        </button>
+                                        <button
+                                            type="button"
+                                            mat-icon-button
+                                            (click)="openDomainSettings($event)"
+                                            matTooltip="Cấu hình domain này"
+                                            aria-label="Cấu hình domain"
+                                        >
+                                            <mat-icon
+                                                class="icon-size-5"
+                                                [svgIcon]="'feather:settings'"
+                                            ></mat-icon>
+                                        </button>
+                                    </div>
                                 </div>
                             </div>
                         </div>
                     }
-                </div>
-            }
-
-            <!-- Empty State -->
-            @if (!collections || collections.length === 0) {
+                    </div>
+                } @else {
+                    <div class="py-10 text-center rounded-xl border border-dashed border-gray-200 text-base text-secondary">
+                        Không có domain nào thuộc phân loại này.
+                    </div>
+                }
+            } @else {
+                <!-- Empty State khi chưa có domain nào -->
                 <div class="empty-state-container">
                     <div class="empty-state-card">
-                        <!-- Animated illustration -->
                         <div class="empty-state-icon-wrap">
                             <svg
                                 class="empty-state-svg"
@@ -270,160 +463,35 @@
                                 fill="none"
                                 xmlns="http://www.w3.org/2000/svg"
                             >
-                                <!-- Background Gradient Circle -->
-                                <circle
-                                    cx="60"
-                                    cy="60"
-                                    r="56"
-                                    fill="url(#bgGrad)"
-                                />
-                                <!-- Document Base -->
-                                <rect
-                                    x="28"
-                                    y="28"
-                                    width="52"
-                                    height="68"
-                                    rx="6"
-                                    fill="white"
-                                    fill-opacity="0.15"
-                                    stroke="white"
-                                    stroke-opacity="0.3"
-                                    stroke-width="1.5"
-                                />
-                                <!-- Header line -->
-                                <rect
-                                    x="40"
-                                    y="42"
-                                    width="28"
-                                    height="6"
-                                    rx="3"
-                                    fill="white"
-                                    fill-opacity="0.6"
-                                />
-                                <!-- Text lines -->
-                                <rect
-                                    x="40"
-                                    y="56"
-                                    width="20"
-                                    height="4"
-                                    rx="2"
-                                    fill="white"
-                                    fill-opacity="0.3"
-                                />
-                                <rect
-                                    x="40"
-                                    y="66"
-                                    width="14"
-                                    height="4"
-                                    rx="2"
-                                    fill="white"
-                                    fill-opacity="0.3"
-                                />
-                                <rect
-                                    x="40"
-                                    y="76"
-                                    width="24"
-                                    height="4"
-                                    rx="2"
-                                    fill="white"
-                                    fill-opacity="0.3"
-                                />
-                                <!-- Floating Media Box -->
-                                <rect
-                                    x="52"
-                                    y="48"
-                                    width="44"
-                                    height="34"
-                                    rx="6"
-                                    fill="white"
-                                    fill-opacity="0.25"
-                                    stroke="white"
-                                    stroke-opacity="0.5"
-                                    stroke-width="1.5"
-                                />
-                                <circle
-                                    cx="65"
-                                    cy="58"
-                                    r="3.5"
-                                    fill="white"
-                                    fill-opacity="0.7"
-                                />
-                                <path
-                                    d="M54 75 L63 65 L69 71 L77 61 L93 75"
-                                    fill="none"
-                                    stroke="white"
-                                    stroke-opacity="0.7"
-                                    stroke-width="2"
-                                    stroke-linecap="round"
-                                    stroke-linejoin="round"
-                                />
-                                <!-- Floating Add/Create Button -->
-                                <circle
-                                    cx="82"
-                                    cy="82"
-                                    r="14"
-                                    fill="white"
-                                    fill-opacity="0.95"
-                                />
-                                <path
-                                    d="M82 75 V89 M75 82 H89"
-                                    fill="none"
-                                    stroke="#059669"
-                                    stroke-width="2.5"
-                                    stroke-linecap="round"
-                                />
-                                <!-- Sparkles -->
-                                <circle
-                                    cx="92"
-                                    cy="34"
-                                    r="3"
-                                    fill="#a7f3d0"
-                                    opacity="0.8"
-                                />
-                                <circle
-                                    cx="22"
-                                    cy="46"
-                                    r="2"
-                                    fill="#6ee7b7"
-                                    opacity="0.6"
-                                />
-                                <circle
-                                    cx="34"
-                                    cy="88"
-                                    r="2.5"
-                                    fill="#6ee7b7"
-                                    opacity="0.7"
-                                />
-                                <path
-                                    d="M72 26 L73 30 L77 31 L73 32 L72 36 L71 32 L67 31 L71 30 Z"
-                                    fill="white"
-                                    fill-opacity="0.8"
-                                />
+                                <circle cx="60" cy="60" r="56" fill="url(#bgGradDomain)" />
+                                <circle cx="60" cy="60" r="28" stroke="white" stroke-opacity="0.85" stroke-width="2.5" />
+                                <ellipse cx="60" cy="60" rx="13" ry="28" stroke="white" stroke-opacity="0.65" stroke-width="2" />
+                                <line x1="32" y1="60" x2="88" y2="60" stroke="white" stroke-opacity="0.65" stroke-width="2" />
+                                <line x1="36" y1="47" x2="84" y2="47" stroke="white" stroke-opacity="0.45" stroke-width="1.5" />
+                                <line x1="36" y1="73" x2="84" y2="73" stroke="white" stroke-opacity="0.45" stroke-width="1.5" />
                                 <defs>
-                                    <linearGradient
-                                        id="bgGrad"
-                                        x1="0"
-                                        y1="0"
-                                        x2="120"
-                                        y2="120"
-                                        gradientUnits="userSpaceOnUse"
-                                    >
+                                    <linearGradient id="bgGradDomain" x1="0" y1="0" x2="120" y2="120" gradientUnits="userSpaceOnUse">
                                         <stop stop-color="#10b981" />
                                         <stop offset="1" stop-color="#059669" />
                                     </linearGradient>
                                 </defs>
                             </svg>
-                            <!-- Pulse rings -->
                             <span class="pulse-ring pulse-ring-1"></span>
                             <span class="pulse-ring pulse-ring-2"></span>
                         </div>
-                        <h2 class="empty-state-title">
-                            {{ "app.no_episodes" | transloco }}
-                        </h2>
+                        <h2 class="empty-state-title">Chưa có domain nào</h2>
                         <p class="empty-state-desc">
-                            {{ "app.your_collection_is_empty" | transloco
-                            }}<br />{{ "app.start_working_now" | transloco }}
+                            Thêm tên miền của bạn để theo dõi lịch đăng bài và thống kê tiến độ công việc trực quan ngay tại đây.
                         </p>
+                        <button
+                            type="button"
+                            mat-flat-button
+                            color="primary"
+                            class="mt-4"
+                            (click)="openDomainSettings()"
+                        >
+                            Thêm domain ngay
+                        </button>
                     </div>
                 </div>
             }
@@ -520,3 +588,470 @@
         </div>
     </div>
 </div>
+
+<!-- Hộp thoại Tổng kết 1 năm (Tháng 1–12) & Tình trạng sức khỏe Domain -->
+<ng-template #domainYearlySummaryDialog>
+    <div class="domain-yearly-modal flex flex-col max-h-[88vh]">
+        <!-- Header -->
+        <div class="flex flex-wrap items-center justify-between gap-3 px-6 py-4 border-b border-gray-200 shrink-0">
+            <div class="flex items-center gap-3 min-w-0">
+                <div class="w-10 h-10 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center shrink-0">
+                    <mat-icon class="icon-size-5" [svgIcon]="'feather:bar-chart-2'"></mat-icon>
+                </div>
+                <div class="min-w-0">
+                    <div class="flex flex-wrap items-center gap-2">
+                        <h2 class="text-xl font-bold tracking-tight truncate m-0">
+                            Tổng kết năm {{ yearlySummaryYear }} · {{ yearlySummaryDomain }}
+                        </h2>
+                        @if (getOverallDomainHealth(); as health) {
+                            <span
+                                [ngClass]="health.badgeClass"
+                                class="px-2.5 py-0.5 rounded-full text-sm font-semibold shrink-0"
+                            >
+                                {{ health.label }}
+                            </span>
+                        }
+                    </div>
+                    <div class="text-base text-secondary mt-0.5">
+                        Báo cáo tiến độ từ tháng 1 đến tháng 12 và sức khỏe Google Search Console · PageSpeed · Analytics
+                    </div>
+                </div>
+            </div>
+
+            <div class="flex items-center gap-2 shrink-0">
+                <mat-form-field
+                    appearance="fill"
+                    class="fuse-mat-dense field-hidden-subscript small-select-box w-28"
+                >
+                    <mat-select
+                        [(value)]="yearlySummaryYear"
+                        (selectionChange)="onYearlySummaryYearChange()"
+                    >
+                        @for (y of yearsList; track y) {
+                            <mat-option [value]="y">Năm {{ y }}</mat-option>
+                        }
+                    </mat-select>
+                </mat-form-field>
+
+                <button
+                    type="button"
+                    mat-icon-button
+                    (click)="refreshDomainYearlyHealth()"
+                    [disabled]="healthGsc.loading || healthPageSpeed.loading || healthGa.loading"
+                    matTooltip="Kiểm tra lại toàn bộ chỉ số sức khỏe"
+                >
+                    <mat-icon
+                        class="icon-size-5"
+                        [class.animate-spin]="healthGsc.loading || healthPageSpeed.loading || healthGa.loading"
+                        [svgIcon]="'feather:refresh-cw'"
+                    ></mat-icon>
+                </button>
+
+                <button
+                    type="button"
+                    mat-icon-button
+                    (click)="closeDomainYearlySummary()"
+                    matTooltip="Đóng"
+                >
+                    <mat-icon class="icon-size-5" [svgIcon]="'feather:x'"></mat-icon>
+                </button>
+            </div>
+        </div>
+
+        <!-- Body cuộn dọc -->
+        <div class="p-6 overflow-y-auto flex-1 space-y-6">
+            <!-- 4 KPI Tổng kết cả năm -->
+            <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                <div class="rounded-xl border border-gray-200 bg-card p-4">
+                    <div class="text-base text-secondary font-medium">Công việc cả năm</div>
+                    <div class="text-2xl font-bold mt-1.5 text-gray-900">
+                        {{ yearlySummaryTotals.doneTasks }}/{{ yearlySummaryTotals.totalTasks }}
+                        <span class="text-base font-semibold text-emerald-600 ml-1">
+                            ({{ yearlySummaryTotals.taskPercent }}%)
+                        </span>
+                    </div>
+                    <div class="text-sm text-secondary mt-1">
+                        Đang chờ: {{ yearlySummaryTotals.pendingTasks }}
+                        @if (yearlySummaryTotals.overdueTasks > 0) {
+                            <span class="text-red-600 font-medium ml-1">· Quá hạn: {{ yearlySummaryTotals.overdueTasks }}</span>
+                        }
+                    </div>
+                </div>
+
+                <div class="rounded-xl border border-gray-200 bg-card p-4">
+                    <div class="text-base text-secondary font-medium">Bài viết / Chỉ tiêu năm</div>
+                    <div class="text-2xl font-bold mt-1.5 text-gray-900">
+                        {{ yearlySummaryTotals.articlesCount | number }}
+                        @if (yearlySummaryTotals.targetCount > 0) {
+                            <span class="text-lg font-medium text-secondary">
+                                / {{ yearlySummaryTotals.targetCount | number }}
+                            </span>
+                        }
+                    </div>
+                    <div class="text-sm text-secondary mt-1">
+                        @if (yearlySummaryTotals.targetCount > 0) {
+                            Đạt <strong class="text-blue-600">{{ yearlySummaryTotals.targetPercent }}%</strong> mục tiêu 12 tháng
+                        } @else {
+                            Chưa đặt chỉ tiêu bài viết
+                        }
+                    </div>
+                </div>
+
+                <div class="rounded-xl border border-gray-200 bg-card p-4">
+                    <div class="text-base text-secondary font-medium">Tháng hiệu quả nhất</div>
+                    <div class="text-2xl font-bold mt-1.5 text-indigo-600">
+                        {{ yearlySummaryTotals.bestMonthLabel }}
+                    </div>
+                    <div class="text-sm text-secondary mt-1 truncate">
+                        {{ yearlySummaryTotals.bestMonthDetail || 'Chưa phát sinh dữ liệu trong năm' }}
+                    </div>
+                </div>
+
+                <div class="rounded-xl border border-gray-200 bg-card p-4">
+                    <div class="text-base text-secondary font-medium">Sức khỏe tổng thể</div>
+                    @if (getOverallDomainHealth(); as health) {
+                        <div class="mt-2">
+                            <span
+                                [ngClass]="health.badgeClass"
+                                class="inline-block px-3 py-1 rounded-lg text-base font-semibold"
+                            >
+                                {{ health.label }}
+                            </span>
+                        </div>
+                        <div class="text-sm text-secondary mt-1.5">
+                            {{ health.desc }}
+                        </div>
+                    }
+                </div>
+            </div>
+
+            <!-- Khu vực Tình trạng sức khỏe Domain: GSC + PageSpeed + GA4 -->
+            <div>
+                <div class="flex items-center justify-between mb-3">
+                    <div class="text-lg font-semibold tracking-tight">
+                        Tình trạng sức khỏe domain
+                    </div>
+                    <a
+                        (click)="openSeoReportPage()"
+                        class="text-base font-medium text-blue-600 hover:underline cursor-pointer"
+                    >
+                        Mở Báo cáo SEO chi tiết
+                    </a>
+                </div>
+
+                <div class="grid grid-cols-1 lg:grid-cols-3 gap-4">
+                    <!-- 1. Google Search Console -->
+                    <div class="rounded-xl border border-gray-200 bg-card p-4 flex flex-col">
+                        <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+                            <div class="flex items-center gap-2 font-semibold text-base whitespace-nowrap shrink-0">
+                                <mat-icon class="icon-size-5 text-blue-600 shrink-0" [svgIcon]="'feather:search'"></mat-icon>
+                                <span>Google Search Console</span>
+                            </div>
+                            <span
+                                [ngClass]="healthGsc.statusClass"
+                                class="px-2 py-0.5 rounded text-sm font-medium shrink-0"
+                            >
+                                {{ healthGsc.loading ? 'Đang tải...' : healthGsc.statusLabel }}
+                            </span>
+                        </div>
+
+                        @if (healthGsc.loading) {
+                            <div class="py-6 flex items-center justify-center gap-2 text-base text-secondary">
+                                <mat-icon class="icon-size-4 animate-spin text-blue-600" [svgIcon]="'feather:refresh-cw'"></mat-icon>
+                                <span>Đang truy vấn GSC năm {{ yearlySummaryYear }}...</span>
+                            </div>
+                        } @else if (healthGsc.error) {
+                            <div class="text-base text-amber-700 bg-amber-50 rounded-lg p-3 leading-relaxed">
+                                {{ healthGsc.error }}
+                            </div>
+                        } @else {
+                            <div class="grid grid-cols-2 gap-3 mt-1">
+                                <div class="rounded-lg bg-slate-50 p-2.5">
+                                    <div class="text-sm text-secondary">Lượt nhấp (Clicks)</div>
+                                    <div class="text-xl font-bold text-blue-600 mt-0.5">
+                                        {{ healthGsc.clicks | number }}
+                                    </div>
+                                </div>
+                                <div class="rounded-lg bg-slate-50 p-2.5">
+                                    <div class="text-sm text-secondary">Hiển thị (Impr.)</div>
+                                    <div class="text-xl font-bold text-gray-900 mt-0.5">
+                                        {{ healthGsc.impressions | number }}
+                                    </div>
+                                </div>
+                                <div class="rounded-lg bg-slate-50 p-2.5">
+                                    <div class="text-sm text-secondary">CTR trung bình</div>
+                                    <div class="text-lg font-bold text-emerald-600 mt-0.5">
+                                        {{ healthGsc.ctr }}%
+                                    </div>
+                                </div>
+                                <div class="rounded-lg bg-slate-50 p-2.5">
+                                    <div class="text-sm text-secondary">Vị trí trung bình</div>
+                                    <div class="text-lg font-bold text-indigo-600 mt-0.5">
+                                        {{ healthGsc.position > 0 ? healthGsc.position : '-' }}
+                                    </div>
+                                </div>
+                            </div>
+                        }
+                    </div>
+
+                    <!-- 2. Google PageSpeed Insights -->
+                    <div class="rounded-xl border border-gray-200 bg-card p-4 flex flex-col">
+                        <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+                            <div class="flex items-center gap-2 font-semibold text-base whitespace-nowrap shrink-0">
+                                <mat-icon class="icon-size-5 text-emerald-600 shrink-0" [svgIcon]="'feather:zap'"></mat-icon>
+                                <span class="whitespace-nowrap">Google PageSpeed</span>
+                            </div>
+                            <div class="flex items-center gap-1.5 shrink-0">
+                                <div class="inline-flex rounded-lg border border-gray-200 overflow-hidden text-sm">
+                                    <button
+                                        type="button"
+                                        class="px-2 py-0.5 transition-colors"
+                                        [ngClass]="healthPageSpeed.strategy === 'desktop' ? 'bg-gray-900 text-white font-medium' : 'text-gray-600 hover:bg-gray-100'"
+                                        (click)="switchYearlyPageSpeedStrategy('desktop')"
+                                    >
+                                        PC
+                                    </button>
+                                    <button
+                                        type="button"
+                                        class="px-2 py-0.5 transition-colors"
+                                        [ngClass]="healthPageSpeed.strategy === 'mobile' ? 'bg-gray-900 text-white font-medium' : 'text-gray-600 hover:bg-gray-100'"
+                                        (click)="switchYearlyPageSpeedStrategy('mobile')"
+                                    >
+                                        Mobile
+                                    </button>
+                                </div>
+                                <span
+                                    [ngClass]="healthPageSpeed.statusClass"
+                                    class="px-2 py-0.5 rounded text-sm font-medium shrink-0"
+                                >
+                                    {{ healthPageSpeed.loading ? 'Đang đo...' : healthPageSpeed.statusLabel }}
+                                </span>
+                            </div>
+                        </div>
+
+                        @if (healthPageSpeed.loading) {
+                            <div class="py-6 flex items-center justify-center gap-2 text-base text-secondary">
+                                <mat-icon class="icon-size-4 animate-spin text-emerald-600" [svgIcon]="'feather:refresh-cw'"></mat-icon>
+                                <span>Đang đo PageSpeed Insights ({{ healthPageSpeed.strategy }})...</span>
+                            </div>
+                        } @else if (healthPageSpeed.error) {
+                            <div class="text-base text-red-600 bg-red-50 rounded-lg p-3 leading-relaxed">
+                                {{ healthPageSpeed.error }}
+                            </div>
+                        } @else {
+                            <div class="grid grid-cols-4 gap-2 text-center mt-1">
+                                <div class="flex flex-col items-center">
+                                    <div
+                                        class="psi-score-circle"
+                                        [ngClass]="getPageSpeedScoreColorClass(healthPageSpeed.performance)"
+                                    >
+                                        {{ healthPageSpeed.performance ?? '-' }}
+                                    </div>
+                                    <span class="text-sm text-secondary mt-1">Hiệu suất</span>
+                                </div>
+                                <div class="flex flex-col items-center">
+                                    <div
+                                        class="psi-score-circle"
+                                        [ngClass]="getPageSpeedScoreColorClass(healthPageSpeed.seo)"
+                                    >
+                                        {{ healthPageSpeed.seo ?? '-' }}
+                                    </div>
+                                    <span class="text-sm text-secondary mt-1">SEO</span>
+                                </div>
+                                <div class="flex flex-col items-center">
+                                    <div
+                                        class="psi-score-circle"
+                                        [ngClass]="getPageSpeedScoreColorClass(healthPageSpeed.bestPractices)"
+                                    >
+                                        {{ healthPageSpeed.bestPractices ?? '-' }}
+                                    </div>
+                                    <span class="text-sm text-secondary mt-1">Chuẩn web</span>
+                                </div>
+                                <div class="flex flex-col items-center">
+                                    <div
+                                        class="psi-score-circle"
+                                        [ngClass]="getPageSpeedScoreColorClass(healthPageSpeed.accessibility)"
+                                    >
+                                        {{ healthPageSpeed.accessibility ?? '-' }}
+                                    </div>
+                                    <span class="text-sm text-secondary mt-1">Tiếp cận</span>
+                                </div>
+                            </div>
+                            <div class="grid grid-cols-4 gap-1.5 mt-3 pt-2.5 border-t border-gray-100 text-center text-sm">
+                                <div>
+                                    <div class="text-secondary">FCP</div>
+                                    <div class="font-semibold text-gray-800">{{ healthPageSpeed.fcp }}</div>
+                                </div>
+                                <div>
+                                    <div class="text-secondary">LCP</div>
+                                    <div class="font-semibold text-gray-800">{{ healthPageSpeed.lcp }}</div>
+                                </div>
+                                <div>
+                                    <div class="text-secondary">TBT</div>
+                                    <div class="font-semibold text-gray-800">{{ healthPageSpeed.tbt }}</div>
+                                </div>
+                                <div>
+                                    <div class="text-secondary">CLS</div>
+                                    <div class="font-semibold text-gray-800">{{ healthPageSpeed.cls }}</div>
+                                </div>
+                            </div>
+                        }
+                    </div>
+
+                    <!-- 3. Google Analytics 4 -->
+                    <div class="rounded-xl border border-gray-200 bg-card p-4 flex flex-col">
+                        <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+                            <div class="flex items-center gap-2 font-semibold text-base whitespace-nowrap shrink-0">
+                                <mat-icon class="icon-size-5 text-orange-500 shrink-0" [svgIcon]="'feather:activity'"></mat-icon>
+                                <span>Google Analytics (GA4)</span>
+                            </div>
+                            <span
+                                [ngClass]="healthGa.statusClass"
+                                class="px-2 py-0.5 rounded text-sm font-medium shrink-0"
+                            >
+                                {{ healthGa.loading ? 'Đang tải...' : healthGa.statusLabel }}
+                            </span>
+                        </div>
+
+                        @if (healthGa.loading) {
+                            <div class="py-6 flex items-center justify-center gap-2 text-base text-secondary">
+                                <mat-icon class="icon-size-4 animate-spin text-orange-500" [svgIcon]="'feather:refresh-cw'"></mat-icon>
+                                <span>Đang truy vấn GA4 năm {{ yearlySummaryYear }}...</span>
+                            </div>
+                        } @else if (healthGa.error) {
+                            <div class="text-base text-amber-700 bg-amber-50 rounded-lg p-3 leading-relaxed">
+                                <div>{{ healthGa.error }}</div>
+                                @if (healthGa.missingPropertyId) {
+                                    <button
+                                        type="button"
+                                        mat-stroked-button
+                                        class="mt-2.5"
+                                        (click)="openDomainSettings()"
+                                    >
+                                        Gắn GA4 Property ID
+                                    </button>
+                                }
+                            </div>
+                        } @else {
+                            <div class="grid grid-cols-2 gap-3 mt-1">
+                                <div class="rounded-lg bg-slate-50 p-2.5">
+                                    <div class="text-sm text-secondary">Người dùng</div>
+                                    <div class="text-xl font-bold text-orange-600 mt-0.5">
+                                        {{ healthGa.totalUsers | number }}
+                                    </div>
+                                </div>
+                                <div class="rounded-lg bg-slate-50 p-2.5">
+                                    <div class="text-sm text-secondary">Phiên truy cập</div>
+                                    <div class="text-xl font-bold text-gray-900 mt-0.5">
+                                        {{ healthGa.sessions | number }}
+                                    </div>
+                                </div>
+                                <div class="rounded-lg bg-slate-50 p-2.5">
+                                    <div class="text-sm text-secondary">Lượt xem trang</div>
+                                    <div class="text-lg font-bold text-blue-600 mt-0.5">
+                                        {{ healthGa.screenPageViews | number }}
+                                    </div>
+                                </div>
+                                <div class="rounded-lg bg-slate-50 p-2.5">
+                                    <div class="text-sm text-secondary">Tỷ lệ tương tác</div>
+                                    <div class="text-lg font-bold text-emerald-600 mt-0.5">
+                                        {{ healthGa.engagementRate }}%
+                                    </div>
+                                </div>
+                            </div>
+                        }
+                    </div>
+                </div>
+            </div>
+
+            <!-- Biểu đồ Tổng kết làm việc Tháng 1 -> Tháng 12 -->
+            <div class="rounded-xl border border-gray-200 bg-card p-5">
+                <div class="flex items-center justify-between gap-2 mb-3">
+                    <div class="text-lg font-semibold tracking-tight">
+                        Biểu đồ tiến độ làm việc 12 tháng (Tháng 1 – Tháng 12/{{ yearlySummaryYear }})
+                    </div>
+                    @if (yearlySummaryLoadingTasks) {
+                        <span class="text-base text-secondary">Đang tổng hợp dữ liệu...</span>
+                    }
+                </div>
+
+                @if (yearlySummaryChartOptions) {
+                    <apx-chart
+                        [series]="yearlySummaryChartOptions.series"
+                        [chart]="yearlySummaryChartOptions.chart"
+                        [colors]="yearlySummaryChartOptions.colors"
+                        [stroke]="yearlySummaryChartOptions.stroke"
+                        [plotOptions]="yearlySummaryChartOptions.plotOptions"
+                        [dataLabels]="yearlySummaryChartOptions.dataLabels"
+                        [xaxis]="yearlySummaryChartOptions.xaxis"
+                        [yaxis]="yearlySummaryChartOptions.yaxis"
+                        [grid]="yearlySummaryChartOptions.grid"
+                        [tooltip]="yearlySummaryChartOptions.tooltip"
+                        [legend]="yearlySummaryChartOptions.legend"
+                    >
+                    </apx-chart>
+                }
+            </div>
+
+            <!-- Bảng chi tiết từng tháng (Tháng 1 -> Tháng 12) -->
+            <div class="rounded-xl border border-gray-200 bg-card overflow-hidden">
+                <div class="px-5 py-3.5 border-b border-gray-100 text-lg font-semibold tracking-tight">
+                    Chi tiết theo từng tháng (Tháng 1 – Tháng 12/{{ yearlySummaryYear }})
+                </div>
+                <div class="overflow-x-auto">
+                    <table class="w-full text-left border-collapse text-base">
+                        <thead>
+                            <tr class="bg-slate-50 text-secondary border-b border-gray-200">
+                                <th class="py-2.5 px-4 font-semibold">Tháng</th>
+                                <th class="py-2.5 px-4 font-semibold text-right">Hoàn thành</th>
+                                <th class="py-2.5 px-4 font-semibold text-right">Đang chờ</th>
+                                <th class="py-2.5 px-4 font-semibold text-right">Quá hạn</th>
+                                <th class="py-2.5 px-4 font-semibold text-right">Bài viết / Chỉ tiêu</th>
+                                <th class="py-2.5 px-4 font-semibold w-44">Tiến độ</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @for (row of yearlySummaryMonths; track row.month) {
+                                <tr class="border-b border-gray-100 last:border-b-0 hover:bg-slate-50/70">
+                                    <td class="py-2.5 px-4 font-medium text-gray-900">{{ row.label }}</td>
+                                    <td class="py-2.5 px-4 text-right font-semibold text-emerald-600">
+                                        {{ row.doneTasks }}/{{ row.totalTasks }}
+                                    </td>
+                                    <td class="py-2.5 px-4 text-right text-gray-700">{{ row.pendingTasks }}</td>
+                                    <td class="py-2.5 px-4 text-right" [ngClass]="row.overdueTasks > 0 ? 'text-red-600 font-semibold' : 'text-gray-400'">
+                                        {{ row.overdueTasks }}
+                                    </td>
+                                    <td class="py-2.5 px-4 text-right text-gray-800">
+                                        {{ row.articlesCount }}@if (row.targetCount > 0) {<span class="text-gray-400">/{{ row.targetCount }}</span>}
+                                    </td>
+                                    <td class="py-2.5 px-4">
+                                        <div class="flex items-center gap-2">
+                                            <div class="flex-1 h-2 rounded-full bg-slate-200 overflow-hidden">
+                                                <div
+                                                    class="h-full rounded-full transition-all"
+                                                    [style.width.%]="row.percent"
+                                                    [ngClass]="
+                                                        row.percent >= 100
+                                                            ? 'bg-emerald-500'
+                                                            : row.overdueTasks > 0
+                                                              ? 'bg-red-500'
+                                                              : row.percent >= 50
+                                                                ? 'bg-blue-500'
+                                                                : 'bg-amber-500'
+                                                    "
+                                                ></div>
+                                            </div>
+                                            <span class="w-10 text-right font-semibold text-sm text-gray-700">
+                                                {{ row.percent }}%
+                                            </span>
+                                        </div>
+                                    </td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+    </div>
+</ng-template>

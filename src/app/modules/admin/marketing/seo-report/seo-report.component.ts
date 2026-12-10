@@ -32,7 +32,7 @@ import {
     ApexLegend,
     ApexYAxis,
 } from 'ng-apexcharts';
-import { DomainService } from 'app/_services/domain';
+import { DomainService, collectPageSpeedApiKeys, isPageSpeedQuotaError } from 'app/_services/domain';
 import { WordpressService } from 'app/_services/wordpress';
 import { MultiAccountService } from 'app/_services/multi-account.service';
 
@@ -1884,27 +1884,39 @@ Trả lời ngắn gọn, dạng gạch đầu dòng, tiếng Việt, dễ hiể
         this.isPageSpeedLoading = true;
         this.cd.markForCheck();
 
-        const userSettings = this.multiAccountService.getItem('settings') || {};
-        const pageSpeedApiKey = String(userSettings.pageSpeedApiKey || '').trim();
-        const keyQuery = pageSpeedApiKey ? `&key=${encodeURIComponent(pageSpeedApiKey)}` : '';
+        const userSettings = getSettings() || this.multiAccountService.getItem('settings') || {};
+        const keys = collectPageSpeedApiKeys(userSettings.pageSpeedApiKey);
+        const candidates: string[] = keys.length > 0 ? keys : [''];
         const normalizedUrl = /^https?:\/\//i.test(this.siteUrl)
             ? this.siteUrl
             : `https://${this.siteUrl}`;
-        const apiEndpoint = `https://www.googleapis.com/pagespeedonline/v5/runPagespeed?url=${encodeURIComponent(normalizedUrl)}&strategy=desktop${keyQuery}&category=performance&category=accessibility&category=best-practices&category=seo`;
 
         try {
             this.toastr.info(
                 '⚡ Đang gửi yêu cầu phân tích PageSpeed Insights ngầm... Bạn có thể tiếp tục xem & thao tác các tab khác bình thường!',
             );
-            const response = await fetch(apiEndpoint);
-            if (!response.ok) {
-                const errData = await response.json();
-                throw new Error(
-                    errData.error?.message || `Lỗi HTTP: ${response.status}`,
-                );
+            let data: any = null;
+            let lastErrorMsg = '';
+            for (let i = 0; i < candidates.length; i++) {
+                const key = candidates[i];
+                const keyQuery = key ? `&key=${encodeURIComponent(key)}` : '';
+                const apiEndpoint = `https://www.googleapis.com/pagespeedonline/v5/runPagespeed?url=${encodeURIComponent(normalizedUrl)}&strategy=desktop${keyQuery}&category=performance&category=accessibility&category=best-practices&category=seo`;
+                const response = await fetch(apiEndpoint);
+                const parsed = await response.json().catch(() => null);
+                if (response.ok && parsed?.lighthouseResult) {
+                    data = parsed;
+                    break;
+                }
+                lastErrorMsg = parsed?.error?.message || `Lỗi HTTP: ${response.status}`;
+                if (!isPageSpeedQuotaError(response.status, lastErrorMsg) || i === candidates.length - 1) {
+                    throw new Error(lastErrorMsg);
+                }
+            }
+            if (!data?.lighthouseResult) {
+                throw new Error(lastErrorMsg || 'Không thể lấy dữ liệu PageSpeed Insights.');
             }
 
-            this.pageSpeedData = await response.json();
+            this.pageSpeedData = data;
             this.pageSpeedActiveTab = 'performance';
             this.toastr.success('✅ Đã hoàn tất phân tích PageSpeed Insights!');
         } catch (error: any) {
