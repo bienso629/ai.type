@@ -104,7 +104,7 @@ jobs:
             done
           }
           download_with_retry "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl.zip" "ffmpeg.zip"
-          unzip -q ffmpeg.zip -d ffmpeg_tmp
+          python -m zipfile -e ffmpeg.zip ffmpeg_tmp
           cp ffmpeg_tmp/*/bin/ffmpeg.exe ffmpeg-win.exe
           rm -rf ffmpeg.zip ffmpeg_tmp
           if [ "$INCLUDE_YTDLP" != "false" ]; then
@@ -231,7 +231,7 @@ jobs:
           ls -lh dist-store/*.appx
           APPX_FILE=$(ls dist-store/*.appx | head -n 1)
           echo "=== Inspecting AppxManifest.xml inside $APPX_FILE ==="
-          unzip -p "$APPX_FILE" AppxManifest.xml
+          python -c "import sys, zipfile; print(zipfile.ZipFile(sys.argv[1]).read('AppxManifest.xml').decode('utf-8', errors='replace'))" "$APPX_FILE"
 
       - name: Upload Windows Store AppX artifact
         uses: actions/upload-artifact@v4
