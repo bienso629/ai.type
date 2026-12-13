@@ -2425,6 +2425,25 @@
                                                             [svgIcon]="'heroicons_outline:menu'"
                                                         ></mat-icon>
                                                     </div>
+                                                    @if (
+                                                        getVideoItemThumbnailUrl(
+                                                            item
+                                                        );
+                                                        as videoThumbSrc
+                                                    ) {
+                                                        <img
+                                                            [src]="videoThumbSrc"
+                                                            alt="Thumbnail"
+                                                            referrerpolicy="no-referrer"
+                                                            loading="lazy"
+                                                            class="video-link-thumb shrink-0 mr-2.5 rounded-md object-cover border-0 outline-none shadow-none"
+                                                            (error)="
+                                                                onVideoLinkThumbnailError(
+                                                                    item
+                                                                )
+                                                            "
+                                                        />
+                                                    }
                                                     <!-- Lấy jobState 1 lần -->
                                                     @if (
                                                         getJobState(i);

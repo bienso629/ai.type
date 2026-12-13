@@ -242,6 +242,19 @@
         border-radius: 4px;
     }
 
+    img.video-link-thumb {
+        width: 56px !important;
+        height: 40px !important;
+        min-width: 56px !important;
+        max-width: 56px !important;
+        object-fit: cover;
+        display: block;
+        border: none !important;
+        outline: none !important;
+        box-shadow: none !important;
+        border-radius: 6px;
+    }
+
     .flex-1 {
         font-size: 13px !important;
         line-height: 1.5 !important;
@@ -279,6 +292,19 @@
         max-width: 100%;
         height: auto;
         border-radius: 4px;
+    }
+
+    img.video-link-thumb {
+        width: 56px !important;
+        height: 40px !important;
+        min-width: 56px !important;
+        max-width: 56px !important;
+        object-fit: cover;
+        display: block;
+        border: none !important;
+        outline: none !important;
+        box-shadow: none !important;
+        border-radius: 6px;
     }
 
     .flex-1 {
