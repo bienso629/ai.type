@@ -53,7 +53,7 @@ const {
 } = require("./colab-agent-daemon");
 const { initDatabase } = require("./database");
 const { GoogleGenerativeAI } = require("@google/generative-ai");
-const { exec, execFile, spawn, execSync } = require("child_process");
+const { exec, execFile, spawn, spawnSync, execSync } = require("child_process");
 const os = require("os");
 const path = require("path");
 const http = require("http");
@@ -8200,6 +8200,133 @@ function resolveVideoAssetPath(targetPath) {
     return clean;
 }
 
+const cachedBestH264Encoder = new Map();
+
+function getSafeFfmpegConcurrency() {
+    const logicalCores = Math.max(2, (os.cpus() || []).length);
+    // Giới hạn <= 50% luồng CPU (tối đa 4 cho encoder, 3 cho filtergraph) để tránh 100% all-core gây quá nhiệt / tắt nguồn
+    const encodeThreads = Math.max(2, Math.min(4, Math.floor(logicalCores / 2)));
+    const filterThreads = Math.max(1, Math.min(3, Math.floor(logicalCores / 4) || 2));
+    return { encodeThreads, filterThreads };
+}
+
+function getSafeRenderDimensions(origW, origH, maxLongEdge = 1920) {
+    const safeOrigW = Math.max(2, Number(origW) || 1080);
+    const safeOrigH = Math.max(2, Number(origH) || 1920);
+    const longEdge = Math.max(safeOrigW, safeOrigH);
+    const ratio = longEdge > maxLongEdge ? (maxLongEdge / longEdge) : 1;
+    const width = Math.max(2, Math.round((safeOrigW * ratio) / 2) * 2);
+    const height = Math.max(2, Math.round((safeOrigH * ratio) / 2) * 2);
+    return {
+        width,
+        height,
+        scaleX: width / safeOrigW,
+        scaleY: height / safeOrigH
+    };
+}
+
+function detectBestSafeH264Encoder(ffmpegPath) {
+    const { encodeThreads } = getSafeFfmpegConcurrency();
+    const cpuFallbackArgs = [
+        '-c:v', 'libx264',
+        '-preset', 'veryfast',
+        '-crf', '20',
+        '-x264-params', `threads=${encodeThreads}`
+    ];
+
+    const cacheKey = `${ffmpegPath}|${encodeThreads}`;
+    if (cachedBestH264Encoder.has(cacheKey)) {
+        return cachedBestH264Encoder.get(cacheKey);
+    }
+
+    let candidates = [];
+    if (process.platform === 'darwin') {
+        candidates = [
+            { name: 'h264_videotoolbox', args: ['-c:v', 'h264_videotoolbox', '-q:v', '65'] }
+        ];
+    } else if (process.platform === 'win32') {
+        candidates = [
+            { name: 'h264_nvenc', args: ['-c:v', 'h264_nvenc', '-preset', 'p4', '-cq', '21', '-rc', 'vbr'] },
+            { name: 'h264_qsv', args: ['-c:v', 'h264_qsv', '-global_quality', '22'] },
+            { name: 'h264_amf', args: ['-c:v', 'h264_amf', '-quality', 'speed', '-rc', 'cqp', '-qp_i', '20', '-qp_p', '20'] }
+        ];
+    } else if (process.platform === 'linux') {
+        candidates = [
+            { name: 'h264_nvenc', args: ['-c:v', 'h264_nvenc', '-preset', 'p4', '-cq', '21', '-rc', 'vbr'] }
+        ];
+    }
+
+    for (const cand of candidates) {
+        try {
+            const probe = spawnSync(
+                ffmpegPath,
+                [
+                    '-hide_banner', '-loglevel', 'error',
+                    '-f', 'lavfi', '-i', 'color=c=black:s=256x256:r=30:d=0.1',
+                    ...cand.args,
+                    '-pix_fmt', 'yuv420p',
+                    '-f', 'null', '-'
+                ],
+                { timeout: 5000, windowsHide: true }
+            );
+            if (probe && probe.status === 0) {
+                const chosen = { isHardware: true, name: cand.name, args: cand.args, cpuFallbackArgs };
+                cachedBestH264Encoder.set(cacheKey, chosen);
+                console.log(`[FFmpeg] Kích hoạt GPU hardware encoder: ${cand.name}`);
+                return chosen;
+            }
+        } catch (_) {}
+    }
+
+    const fallback = { isHardware: false, name: 'libx264', args: cpuFallbackArgs, cpuFallbackArgs };
+    cachedBestH264Encoder.set(cacheKey, fallback);
+    console.log(`[FFmpeg] Dùng CPU encoder an toàn nhiệt độ: libx264 (veryfast, threads=${encodeThreads})`);
+    return fallback;
+}
+
+function spawnFfmpegSafe(ffmpegPath, args, logTag) {
+    return new Promise((resolve) => {
+        const child = spawn(ffmpegPath, args, {
+            stdio: ['ignore', 'ignore', 'pipe'],
+            windowsHide: true
+        });
+        try {
+            if (child && child.pid && os.constants && os.constants.priority) {
+                os.setPriority(child.pid, os.constants.priority.PRIORITY_BELOW_NORMAL);
+            }
+        } catch (_) {}
+
+        let stderrData = '';
+        child.stderr.on('data', (d) => {
+            stderrData += d.toString();
+            if (stderrData.length > 32768) {
+                stderrData = stderrData.slice(-16384);
+            }
+        });
+        child.on('close', (code) => {
+            resolve({ code, stderr: stderrData, error: null });
+        });
+        child.on('error', (err) => {
+            resolve({ code: -1, stderr: stderrData, error: err ? err.message : 'Spawn error' });
+        });
+    });
+}
+
+async function runFfmpegRenderWithFallback(ffmpegPath, argsBeforeVideoCodec, argsAfterVideoCodec, logTag) {
+    const enc = detectBestSafeH264Encoder(ffmpegPath);
+    const primaryArgs = [...argsBeforeVideoCodec, ...enc.args, ...argsAfterVideoCodec];
+    console.log(`[${logTag}] Executing FFmpeg (${enc.name}):`, ffmpegPath, primaryArgs.join(' '));
+    let result = await spawnFfmpegSafe(ffmpegPath, primaryArgs, logTag);
+
+    if (result.code !== 0 && enc.isHardware) {
+        console.warn(`[${logTag}] Hardware encoder ${enc.name} lỗi (code=${result.code}), tự động chuyển sang libx264 an toàn...`);
+        const fallbackArgs = [...argsBeforeVideoCodec, ...enc.cpuFallbackArgs, ...argsAfterVideoCodec];
+        result = await spawnFfmpegSafe(ffmpegPath, fallbackArgs, logTag);
+        return { ...result, argsUsed: fallbackArgs, encoderUsed: 'libx264' };
+    }
+    return { ...result, argsUsed: primaryArgs, encoderUsed: enc.name };
+}
+
 ipcMain.handle("render-video-with-frame", async (event, payload) => {
     let { 
         videoPath, 
@@ -8223,8 +8350,12 @@ ipcMain.handle("render-video-with-frame", async (event, payload) => {
     
     try {
         const ffmpegPath = binaries.ffmpeg || "ffmpeg";
-        const W = canvasWidth || 2286;
-        const H = canvasHeight || 4096;
+        const origW = Number(canvasWidth) || 2286;
+        const origH = Number(canvasHeight) || 4096;
+        // Giới hạn cạnh dài tối đa 1920px (Full HD) để giảm 4.5x khối lượng pixel & RAM so với 2286x4096
+        const { width: W, height: H, scaleX, scaleY } = getSafeRenderDimensions(origW, origH, 1920);
+        const targetFps = 30;
+        const { encodeThreads, filterThreads } = getSafeFfmpegConcurrency();
 
         let cleanBgVideoPath = frameBgVideoPath ? resolveVideoAssetPath(frameBgVideoPath) : '';
         let cleanBgPath = resolveVideoAssetPath(frameBgPath || 'src/assets/video_frames/tiktok_frame_bg.jpg');
@@ -8243,14 +8374,15 @@ ipcMain.handle("render-video-with-frame", async (event, payload) => {
             fs.mkdirSync(outDir, { recursive: true });
         }
 
-        const X0 = quad?.topLeft?.x || 172.0;
-        const Y0 = quad?.topLeft?.y || 1238.4;
-        const X1 = quad?.topRight?.x || 2110.0;
-        const Y1 = quad?.topRight?.y || 1162.0;
-        const X2 = quad?.bottomLeft?.x || 33.0;
-        const Y2 = quad?.bottomLeft?.y || 2376.3;
-        const X3 = quad?.bottomRight?.x || 1958.0;
-        const Y3 = quad?.bottomRight?.y || 2275.0;
+        const pickCoord = (v, fallback) => Number.isFinite(Number(v)) ? Number(v) : fallback;
+        const X0 = Number((pickCoord(quad?.topLeft?.x, 172.0) * scaleX).toFixed(2));
+        const Y0 = Number((pickCoord(quad?.topLeft?.y, 1238.4) * scaleY).toFixed(2));
+        const X1 = Number((pickCoord(quad?.topRight?.x, 2110.0) * scaleX).toFixed(2));
+        const Y1 = Number((pickCoord(quad?.topRight?.y, 1162.0) * scaleY).toFixed(2));
+        const X2 = Number((pickCoord(quad?.bottomLeft?.x, 33.0) * scaleX).toFixed(2));
+        const Y2 = Number((pickCoord(quad?.bottomLeft?.y, 2376.3) * scaleY).toFixed(2));
+        const X3 = Number((pickCoord(quad?.bottomRight?.x, 1958.0) * scaleX).toFixed(2));
+        const Y3 = Number((pickCoord(quad?.bottomRight?.y, 2275.0) * scaleY).toFixed(2));
 
         // Chuẩn hoá danh sách Base Clips (Track 0)
         let validBaseClips = [];
@@ -8344,10 +8476,12 @@ ipcMain.handle("render-video-with-frame", async (event, payload) => {
             const escapedFontsDir = flatFontsDir.replace(/\\/g, "/").replace(/:/g, "\\:").replace(/'/g, "\\'");
             
             const previewH = Number(previewHeight) || 570;
-            const marginV = Math.max(15, Math.round((Number(subtitleBottom !== undefined ? subtitleBottom : 20) / previewH) * H));
+            const marginV = Math.max(10, Math.round((Number(subtitleBottom !== undefined ? subtitleBottom : 20) / previewH) * H));
             const cleanFontName = getResolvedFontName(subtitleFontFamily);
-            const primaryFontSize = Math.max(30, Math.round((Number(subtitleFontSize || 24) / previewH) * H));
-            const secondaryFontSize = Math.round(primaryFontSize * 0.85);
+            const primaryFontSize = Math.max(18, Math.round((Number(subtitleFontSize || 24) / previewH) * H));
+            const outlineSize = Math.max(2, Math.round(8 * (H / 4096)));
+            const shadowSize = Math.max(1, Math.round(4 * (H / 4096)));
+            const marginLR = Math.max(20, Math.round(60 * (W / 2286)));
 
             const assContent = `[Script Info]
 ScriptType: v4.00+
@@ -8357,7 +8491,7 @@ ScaledBorderAndShadow: yes
 
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
-Style: Default,${cleanFontName},${primaryFontSize},&H00FFFFFF,&H000000FF,&H00000000,&H80000000,1,0,0,0,100,100,1,0,1,8,4,2,60,60,${marginV},1
+Style: Default,${cleanFontName},${primaryFontSize},&H00FFFFFF,&H000000FF,&H00000000,&H80000000,1,0,0,0,100,100,1,0,1,${outlineSize},${shadowSize},2,${marginLR},${marginLR},${marginV},1
 
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
@@ -8365,7 +8499,7 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
                 const start = formatAssTime(sub.startTime || 0);
                 const end = formatAssTime((sub.startTime || 0) + (sub.duration || 3));
                 const itemFont = getResolvedFontName(sub.fontFamily || subtitleFontFamily);
-                const itemSize = sub.fontSize ? Math.max(40, Math.round((Number(sub.fontSize) / 450) * H)) : primaryFontSize;
+                const itemSize = sub.fontSize ? Math.max(18, Math.round((Number(sub.fontSize) / 450) * H)) : primaryFontSize;
                 const itemSecSize = Math.round(itemSize * 0.85);
                 let textLine = "";
                 if (sub.secondaryText && sub.primaryText) {
@@ -8383,18 +8517,23 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
             subtitleFilter = `subtitles=filename='${escapedAss}':fontsdir='${escapedFontsDir}'`;
         }
 
-        const args = ['-y'];
+        const args = [
+            '-y',
+            '-threads', String(encodeThreads),
+            '-filter_threads', String(filterThreads),
+            '-filter_complex_threads', String(filterThreads)
+        ];
 
-        // 1. Input 0: Background
+        // 1. Input 0: Background (ảnh tĩnh đọc 1 lần rồi loop trong RAM, không -loop 1 decode lại mỗi frame)
         if (hasBgVideo) {
             args.push('-stream_loop', '-1', '-i', cleanBgVideoPath);
         } else {
-            args.push('-loop', '1', '-i', cleanBgPath);
+            args.push('-i', cleanBgPath);
         }
         let currentInputIdx = 1;
 
-        // 2. Input 1: Mask
-        args.push('-loop', '1', '-i', cleanMaskPath);
+        // 2. Input 1: Mask (ảnh tĩnh đọc 1 lần duy nhất)
+        args.push('-i', cleanMaskPath);
         const maskInputIndex = currentInputIdx;
         currentInputIdx++;
 
@@ -8411,29 +8550,38 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
             }
         };
 
-        // 3. Inputs: Base Clips (Track 0)
+        // 3. Inputs: Base Clips (Track 0) - input seeking nhanh (-ss/-t trước -i)
         const baseClipIndices = [];
         for (const bc of validBaseClips) {
+            const trimS = Math.max(0, Number(bc.trimStart) || 0);
+            const dur = Math.max(0.1, Number(bc.duration) || 5);
             if (bc.type === 'image') {
-                args.push('-loop', '1', '-i', bc.cleanPath);
+                args.push('-i', bc.cleanPath);
+                baseClipIndices.push({ inputIndex: currentInputIdx, hasAlpha: true, ...bc });
             } else {
                 const dec = getWebmDecoder(bc.cleanPath);
+                if (trimS > 0) args.push('-ss', String(trimS));
+                args.push('-t', String(dur + 0.25));
                 if (dec) {
                     args.push('-c:v', dec);
                 }
                 args.push('-i', bc.cleanPath);
+                baseClipIndices.push({ inputIndex: currentInputIdx, hasAlpha: !!dec, ...bc });
             }
-            baseClipIndices.push({ inputIndex: currentInputIdx, ...bc });
             currentInputIdx++;
         }
 
         // 4. Inputs: Overlays (Track 1+ và Images)
         const overlayIndices = [];
         for (const ov of validOverlays) {
+            const trimS = Math.max(0, Number(ov.trimStart) || 0);
+            const dur = Math.max(0.1, Number(ov.duration) || 5);
             if (ov.type === 'image') {
-                args.push('-loop', '1', '-i', ov.cleanPath);
+                args.push('-i', ov.cleanPath);
             } else {
                 const dec = getWebmDecoder(ov.cleanPath);
+                if (trimS > 0) args.push('-ss', String(trimS));
+                args.push('-t', String(dur + 0.25));
                 if (dec) {
                     args.push('-c:v', dec);
                 }
@@ -8443,9 +8591,14 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
             currentInputIdx++;
         }
 
-        // 5. Inputs: Audio Clips
+        // 5. Inputs: Audio Clips (-vn để tuyệt đối không giải mã luồng video trùng lặp)
         const audioIndices = [];
         for (const ac of validAudioClips) {
+            const trimS = Math.max(0, Number(ac.trimStart) || 0);
+            const dur = Math.max(0.1, Number(ac.duration) || 5);
+            args.push('-vn');
+            if (trimS > 0) args.push('-ss', String(trimS));
+            args.push('-t', String(dur + 0.25));
             args.push('-i', ac.cleanPath);
             audioIndices.push({ inputIndex: currentInputIdx, ...ac });
             currentInputIdx++;
@@ -8453,39 +8606,43 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 
         let filterParts = [];
 
-        // Scale background
-        filterParts.push(`[0:v]scale=${W}:${H}:flags=lanczos[bg]`);
+        // Scale background (chỉ scale 1 frame duy nhất đối với ảnh tĩnh rồi loop bộ đệm)
+        if (hasBgVideo) {
+            filterParts.push(`[0:v]fps=${targetFps},scale=${W}:${H}:flags=bilinear,setsar=1,format=yuv420p,trim=duration=${maxDur},setpts=PTS-STARTPTS[bg]`);
+        } else {
+            filterParts.push(`[0:v]scale=${W}:${H}:flags=bilinear,setsar=1,format=yuv420p,loop=-1:size=1:start=0,fps=${targetFps},trim=duration=${maxDur},setpts=PTS-STARTPTS[bg]`);
+        }
 
-        // Tạo Base Mockup Screen Canvas (Track 0)
-        filterParts.push(`color=c=black:s=${W}x${H}:d=${maxDur}[base_screen_canvas]`);
+        // Tạo Base Mockup Screen Canvas (Track 0) ở chuẩn yuv420p (nhẹ RAM & bỏ ép RGBA dư thừa)
+        filterParts.push(`color=c=black:s=${W}x${H}:r=${targetFps}:d=${maxDur},format=yuv420p[base_screen_canvas]`);
         let currentScreenBase = '[base_screen_canvas]';
 
         let baseCounter = 0;
         for (const bc of baseClipIndices) {
             const start = Math.max(0, Number(bc.startTime) || 0);
             const end = start + (Number(bc.duration) || 5);
-            const trimS = Math.max(0, Number(bc.trimStart) || 0);
             const dur = Math.max(0.1, Number(bc.duration) || 5);
             const scaledTag = `[bc_scaled_${baseCounter}]`;
             const nextTag = `[bc_comp_${baseCounter}]`;
 
             if (bc.type === 'image') {
-                filterParts.push(`[${bc.inputIndex}:v]scale=${W}:${H}:flags=lanczos,format=rgba,setpts=PTS-STARTPTS+${start}/TB${scaledTag}`);
+                filterParts.push(`[${bc.inputIndex}:v]scale=${W}:${H}:flags=bilinear,setsar=1,format=yuva420p,loop=-1:size=1:start=0,fps=${targetFps},trim=duration=${dur},setpts=PTS-STARTPTS+${start}/TB${scaledTag}`);
             } else {
-                filterParts.push(`[${bc.inputIndex}:v]trim=start=${trimS}:duration=${dur},scale=${W}:${H}:flags=lanczos,format=rgba,setpts=PTS-STARTPTS+${start}/TB${scaledTag}`);
+                const clipFmt = bc.hasAlpha ? 'yuva420p' : 'yuv420p';
+                filterParts.push(`[${bc.inputIndex}:v]fps=${targetFps},scale=${W}:${H}:flags=bilinear,setsar=1,format=${clipFmt},trim=duration=${dur},setpts=PTS-STARTPTS+${start}/TB${scaledTag}`);
             }
-            filterParts.push(`${currentScreenBase}${scaledTag}overlay=0:0:enable='between(t,${start},${end})':eof_action=pass${nextTag}`);
+            filterParts.push(`${currentScreenBase}${scaledTag}overlay=0:0:format=auto:enable='between(t,${start},${end})':eof_action=pass${nextTag}`);
             currentScreenBase = nextTag;
             baseCounter++;
         }
 
-        // Perspective Quad Warp cho màn hình Mockup
-        filterParts.push(`${currentScreenBase}perspective=x0=${X0}:y0=${Y0}:x1=${X1}:y1=${Y1}:x2=${X2}:y2=${Y2}:x3=${X3}:y3=${Y3}:sense=destination:interpolation=cubic[warped]`);
+        // Perspective Quad Warp cho màn hình Mockup (interpolation=linear nhanh hơn cubic ~3-4x, giữ nét chuẩn)
+        filterParts.push(`${currentScreenBase}perspective=x0=${X0}:y0=${Y0}:x1=${X1}:y1=${Y1}:x2=${X2}:y2=${Y2}:x3=${X3}:y3=${Y3}:sense=destination:interpolation=linear[warped]`);
 
-        // Masking màn hình Mockup lồng vào Background
-        filterParts.push(`[${maskInputIndex}:v]scale=${W}:${H}:flags=lanczos,format=gray[mask]`);
-        filterParts.push(`[warped][mask]alphamerge[maskedvid]`);
-        filterParts.push(`[bg][maskedvid]overlay=0:0[base_comp]`);
+        // Masking màn hình Mockup lồng vào Background (scale mask 1 lần duy nhất)
+        filterParts.push(`[${maskInputIndex}:v]scale=${W}:${H}:flags=bilinear,format=gray,loop=-1:size=1:start=0,fps=${targetFps},trim=duration=${maxDur},setpts=PTS-STARTPTS[mask]`);
+        filterParts.push(`[warped][mask]alphamerge=shortest=1[maskedvid]`);
+        filterParts.push(`[bg][maskedvid]overlay=0:0:format=auto:shortest=1[base_comp]`);
         let currentFullBase = '[base_comp]';
 
         // Đè các Track 1+ / Overlay Clips lên trên cùng
@@ -8493,15 +8650,14 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
         for (const ov of overlayIndices) {
             const start = Math.max(0, Number(ov.startTime) || 0);
             const end = start + (Number(ov.duration) || 5);
-            const trimS = Math.max(0, Number(ov.trimStart) || 0);
             const dur = Math.max(0.1, Number(ov.duration) || 5);
             const scaledTag = `[ov_scaled_${ovCounter}]`;
             const nextTag = `[ov_layer_${ovCounter}]`;
 
             if (ov.type === 'image') {
-                filterParts.push(`[${ov.inputIndex}:v]scale=${W}:${H}:force_original_aspect_ratio=decrease,scale=trunc(iw/2)*2:trunc(ih/2)*2,setsar=1,setpts=PTS-STARTPTS+${start}/TB${scaledTag}`);
+                filterParts.push(`[${ov.inputIndex}:v]scale=${W}:${H}:force_original_aspect_ratio=decrease:flags=bilinear,scale=trunc(iw/2)*2:trunc(ih/2)*2,setsar=1,format=yuva420p,loop=-1:size=1:start=0,fps=${targetFps},trim=duration=${dur},setpts=PTS-STARTPTS+${start}/TB${scaledTag}`);
             } else {
-                filterParts.push(`[${ov.inputIndex}:v]trim=start=${trimS}:duration=${dur},scale=${W}:${H}:force_original_aspect_ratio=decrease,scale=trunc(iw/2)*2:trunc(ih/2)*2,setsar=1,setpts=PTS-STARTPTS+${start}/TB${scaledTag}`);
+                filterParts.push(`[${ov.inputIndex}:v]fps=${targetFps},scale=${W}:${H}:force_original_aspect_ratio=decrease:flags=bilinear,scale=trunc(iw/2)*2:trunc(ih/2)*2,setsar=1,trim=duration=${dur},setpts=PTS-STARTPTS+${start}/TB${scaledTag}`);
             }
             filterParts.push(`${currentFullBase}${scaledTag}overlay=(W-w)/2:(H-h)/2:format=auto:enable='between(t,${start},${end})':eof_action=pass${nextTag}`);
             currentFullBase = nextTag;
@@ -8522,12 +8678,12 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
             let aCounter = 0;
             for (const ac of audioIndices) {
                 const startMs = Math.round((Number(ac.startTime) || 0) * 1000);
-                const vol = Number(ac.volume) !== undefined ? Number(ac.volume) : 1;
-                const trimS = Math.max(0, Number(ac.trimStart) || 0);
+                const vol = Number.isFinite(Number(ac.volume)) ? Number(ac.volume) : 1;
                 const dur = Math.max(0.1, Number(ac.duration) || 5);
                 const outAudTag = `[a_processed_${aCounter}]`;
+                const delayPart = startMs > 0 ? `,adelay=${startMs}|${startMs}` : '';
 
-                filterParts.push(`[${ac.inputIndex}:a]atrim=start=${trimS}:duration=${dur},asetpts=PTS-STARTPTS,adelay=${startMs}|${startMs},volume=${vol}${outAudTag}`);
+                filterParts.push(`[${ac.inputIndex}:a]atrim=duration=${dur},asetpts=PTS-STARTPTS${delayPart},volume=${vol}${outAudTag}`);
                 audioPadParts.push(outAudTag);
                 aCounter++;
             }
@@ -8559,16 +8715,14 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
             );
         }
 
-        args.push(
+        const tailArgs = [
             '-t', String(maxDur),
-            '-c:v', 'libx264',
-            '-preset', 'fast',
-            '-crf', '17',
+            '-r', String(targetFps),
+            '-max_muxing_queue_size', '1024',
             '-pix_fmt', 'yuv420p',
+            '-movflags', '+faststart',
             outputPath
-        );
-
-        console.log('[render-video-with-frame] Executing FFmpeg:', ffmpegPath, args.join(' '));
+        ];
 
         const cleanupTempAss = () => {
             if (assFilePath && fs.existsSync(assFilePath)) {
@@ -8576,28 +8730,23 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
             }
         };
 
-        return new Promise((resolve) => {
-            const child = spawn(ffmpegPath, args);
-            let stderrData = '';
-            child.stderr.on('data', (d) => {
-                stderrData += d.toString();
-            });
-            child.on('close', (code) => {
-                cleanupTempAss();
-                if (code === 0) {
-                    console.log('[render-video-with-frame] Xuất video thành công:', outputPath);
-                    resolve({ success: true, outputPath });
-                } else {
-                    console.error('[render-video-with-frame] FFmpeg args:', args.join(' '));
-                    console.error('[render-video-with-frame] Lỗi FFmpeg:', stderrData);
-                    resolve({ success: false, error: `FFmpeg exited with code ${code}: ${stderrData.slice(-1200)}` });
-                }
-            });
-            child.on('error', (err) => {
-                cleanupTempAss();
-                resolve({ success: false, error: err.message });
-            });
-        });
+        try {
+            const runRes = await runFfmpegRenderWithFallback(ffmpegPath, args, tailArgs, 'render-video-with-frame');
+            cleanupTempAss();
+            if (runRes.code === 0) {
+                console.log(`[render-video-with-frame] Xuất video thành công (${W}x${H}, ${runRes.encoderUsed}):`, outputPath);
+                return { success: true, outputPath };
+            }
+            if (runRes.error) {
+                return { success: false, error: runRes.error };
+            }
+            console.error('[render-video-with-frame] FFmpeg args:', runRes.argsUsed.join(' '));
+            console.error('[render-video-with-frame] Lỗi FFmpeg:', runRes.stderr);
+            return { success: false, error: `FFmpeg exited with code ${runRes.code}: ${runRes.stderr.slice(-1200)}` };
+        } catch (spawnErr) {
+            cleanupTempAss();
+            return { success: false, error: spawnErr.message };
+        }
     } catch (e) {
         console.error('[render-video-with-frame] Exception:', e);
         return { success: false, error: e.message };
@@ -8621,6 +8770,8 @@ ipcMain.handle("render-video-with-subtitles", async (event, payload) => {
 
     try {
         const ffmpegPath = binaries.ffmpeg || "ffmpeg";
+        const targetFps = 30;
+        const { encodeThreads, filterThreads } = getSafeFfmpegConcurrency();
 
         // Chuẩn hoá danh sách Base Clips (Track 0)
         let validBaseClips = [];
@@ -8692,27 +8843,28 @@ ipcMain.handle("render-video-with-subtitles", async (event, payload) => {
             fs.mkdirSync(outDir, { recursive: true });
         }
 
-        // Lấy kích thước video chuẩn từ clip đầu tiên
-        let vidW = 1920;
-        let vidH = 1080;
+        // Lấy kích thước video chuẩn từ clip đầu tiên và giới hạn cạnh dài <= 1920px để tránh quá nhiệt khi nguồn 4K
+        let rawVidW = 1920;
+        let rawVidH = 1080;
         const firstProbeTarget = validBaseClips[0]?.cleanPath || validOverlays[0]?.cleanPath;
         if (firstProbeTarget) {
             try {
                 const probeOutput = execSync(`"${ffmpegPath}" -i "${firstProbeTarget}" 2>&1`, { encoding: 'utf-8' });
                 const dimMatch = probeOutput && probeOutput.match(/Video:.*,\s*(\d{3,5})x(\d{3,5})/);
                 if (dimMatch) {
-                    vidW = parseInt(dimMatch[1], 10);
-                    vidH = parseInt(dimMatch[2], 10);
+                    rawVidW = parseInt(dimMatch[1], 10);
+                    rawVidH = parseInt(dimMatch[2], 10);
                 }
             } catch (pe) {
                 const out = (pe && (pe.stdout || pe.stderr || pe.message)) || '';
                 const dimMatch = out.match(/Video:.*,\s*(\d{3,5})x(\d{3,5})/);
                 if (dimMatch) {
-                    vidW = parseInt(dimMatch[1], 10);
-                    vidH = parseInt(dimMatch[2], 10);
+                    rawVidW = parseInt(dimMatch[1], 10);
+                    rawVidH = parseInt(dimMatch[2], 10);
                 }
             }
         }
+        const { width: vidW, height: vidH } = getSafeRenderDimensions(rawVidW, rawVidH, 1920);
 
         // Tính tổng thời lượng xuất video
         let maxDur = Number(totalDuration) || 0;
@@ -8748,7 +8900,6 @@ ipcMain.handle("render-video-with-subtitles", async (event, payload) => {
             const marginV = Math.max(8, Math.round((Number(subtitleBottom !== undefined ? subtitleBottom : 20) / previewH) * vidH));
             const cleanFontName = getResolvedFontName(subtitleFontFamily);
             const primaryFontSize = Math.max(16, Math.round((Number(subtitleFontSize || 24) / previewH) * vidH));
-            const secondaryFontSize = Math.round(primaryFontSize * 0.85);
 
             const assContent = `[Script Info]
 ScriptType: v4.00+
@@ -8784,7 +8935,12 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
             subtitleFilter = `subtitles=filename='${escapedAss}':fontsdir='${escapedFontsDir}'`;
         }
 
-        const args = ['-y'];
+        const args = [
+            '-y',
+            '-threads', String(encodeThreads),
+            '-filter_threads', String(filterThreads),
+            '-filter_complex_threads', String(filterThreads)
+        ];
         let currentInputIdx = 0;
 
         const getWebmDecoder = (filePath) => {
@@ -8803,10 +8959,14 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
         // 1. Inputs: Base Clips (Track 0)
         const baseClipIndices = [];
         for (const bc of validBaseClips) {
+            const trimS = Math.max(0, Number(bc.trimStart) || 0);
+            const dur = Math.max(0.1, Number(bc.duration) || 5);
             if (bc.type === 'image') {
-                args.push('-loop', '1', '-i', bc.cleanPath);
+                args.push('-i', bc.cleanPath);
             } else {
                 const dec = getWebmDecoder(bc.cleanPath);
+                if (trimS > 0) args.push('-ss', String(trimS));
+                args.push('-t', String(dur + 0.25));
                 if (dec) {
                     args.push('-c:v', dec);
                 }
@@ -8819,10 +8979,14 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
         // 2. Inputs: Overlays (Track 1+ và Images)
         const overlayIndices = [];
         for (const ov of validOverlays) {
+            const trimS = Math.max(0, Number(ov.trimStart) || 0);
+            const dur = Math.max(0.1, Number(ov.duration) || 5);
             if (ov.type === 'image') {
-                args.push('-loop', '1', '-i', ov.cleanPath);
+                args.push('-i', ov.cleanPath);
             } else {
                 const dec = getWebmDecoder(ov.cleanPath);
+                if (trimS > 0) args.push('-ss', String(trimS));
+                args.push('-t', String(dur + 0.25));
                 if (dec) {
                     args.push('-c:v', dec);
                 }
@@ -8832,9 +8996,14 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
             currentInputIdx++;
         }
 
-        // 3. Inputs: Audio Clips
+        // 3. Inputs: Audio Clips (-vn tránh giải mã video thừa)
         const audioIndices = [];
         for (const ac of validAudioClips) {
+            const trimS = Math.max(0, Number(ac.trimStart) || 0);
+            const dur = Math.max(0.1, Number(ac.duration) || 5);
+            args.push('-vn');
+            if (trimS > 0) args.push('-ss', String(trimS));
+            args.push('-t', String(dur + 0.25));
             args.push('-i', ac.cleanPath);
             audioIndices.push({ inputIndex: currentInputIdx, ...ac });
             currentInputIdx++;
@@ -8843,7 +9012,7 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
         let filterParts = [];
 
         // Canvas nền tổng thể
-        filterParts.push(`color=c=black:s=${vidW}x${vidH}:d=${maxDur}[canvas_base]`);
+        filterParts.push(`color=c=black:s=${vidW}x${vidH}:r=${targetFps}:d=${maxDur},format=yuv420p[canvas_base]`);
         let currentVideoBase = '[canvas_base]';
 
         // Đè Base Clips (Track 0)
@@ -8851,15 +9020,14 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
         for (const bc of baseClipIndices) {
             const start = Math.max(0, Number(bc.startTime) || 0);
             const end = start + (Number(bc.duration) || 5);
-            const trimS = Math.max(0, Number(bc.trimStart) || 0);
             const dur = Math.max(0.1, Number(bc.duration) || 5);
             const scaledTag = `[bc_scaled_${baseCounter}]`;
             const nextTag = `[bc_comp_${baseCounter}]`;
 
             if (bc.type === 'image') {
-                filterParts.push(`[${bc.inputIndex}:v]scale=${vidW}:${vidH}:force_original_aspect_ratio=decrease,scale=trunc(iw/2)*2:trunc(ih/2)*2,setsar=1,setpts=PTS-STARTPTS+${start}/TB${scaledTag}`);
+                filterParts.push(`[${bc.inputIndex}:v]scale=${vidW}:${vidH}:force_original_aspect_ratio=decrease:flags=bilinear,scale=trunc(iw/2)*2:trunc(ih/2)*2,setsar=1,format=yuva420p,loop=-1:size=1:start=0,fps=${targetFps},trim=duration=${dur},setpts=PTS-STARTPTS+${start}/TB${scaledTag}`);
             } else {
-                filterParts.push(`[${bc.inputIndex}:v]trim=start=${trimS}:duration=${dur},scale=${vidW}:${vidH}:force_original_aspect_ratio=decrease,scale=trunc(iw/2)*2:trunc(ih/2)*2,setsar=1,setpts=PTS-STARTPTS+${start}/TB${scaledTag}`);
+                filterParts.push(`[${bc.inputIndex}:v]fps=${targetFps},scale=${vidW}:${vidH}:force_original_aspect_ratio=decrease:flags=bilinear,scale=trunc(iw/2)*2:trunc(ih/2)*2,setsar=1,trim=duration=${dur},setpts=PTS-STARTPTS+${start}/TB${scaledTag}`);
             }
             filterParts.push(`${currentVideoBase}${scaledTag}overlay=(W-w)/2:(H-h)/2:format=auto:enable='between(t,${start},${end})':eof_action=pass${nextTag}`);
             currentVideoBase = nextTag;
@@ -8871,15 +9039,14 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
         for (const ov of overlayIndices) {
             const start = Math.max(0, Number(ov.startTime) || 0);
             const end = start + (Number(ov.duration) || 5);
-            const trimS = Math.max(0, Number(ov.trimStart) || 0);
             const dur = Math.max(0.1, Number(ov.duration) || 5);
             const scaledTag = `[ov_scaled_${ovCounter}]`;
             const nextTag = `[ov_layer_${ovCounter}]`;
 
             if (ov.type === 'image') {
-                filterParts.push(`[${ov.inputIndex}:v]scale=${vidW}:${vidH}:force_original_aspect_ratio=decrease,scale=trunc(iw/2)*2:trunc(ih/2)*2,setsar=1,setpts=PTS-STARTPTS+${start}/TB${scaledTag}`);
+                filterParts.push(`[${ov.inputIndex}:v]scale=${vidW}:${vidH}:force_original_aspect_ratio=decrease:flags=bilinear,scale=trunc(iw/2)*2:trunc(ih/2)*2,setsar=1,format=yuva420p,loop=-1:size=1:start=0,fps=${targetFps},trim=duration=${dur},setpts=PTS-STARTPTS+${start}/TB${scaledTag}`);
             } else {
-                filterParts.push(`[${ov.inputIndex}:v]trim=start=${trimS}:duration=${dur},scale=${vidW}:${vidH}:force_original_aspect_ratio=decrease,scale=trunc(iw/2)*2:trunc(ih/2)*2,setsar=1,setpts=PTS-STARTPTS+${start}/TB${scaledTag}`);
+                filterParts.push(`[${ov.inputIndex}:v]fps=${targetFps},scale=${vidW}:${vidH}:force_original_aspect_ratio=decrease:flags=bilinear,scale=trunc(iw/2)*2:trunc(ih/2)*2,setsar=1,trim=duration=${dur},setpts=PTS-STARTPTS+${start}/TB${scaledTag}`);
             }
             filterParts.push(`${currentVideoBase}${scaledTag}overlay=(W-w)/2:(H-h)/2:format=auto:enable='between(t,${start},${end})':eof_action=pass${nextTag}`);
             currentVideoBase = nextTag;
@@ -8900,12 +9067,12 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
             let aCounter = 0;
             for (const ac of audioIndices) {
                 const startMs = Math.round((Number(ac.startTime) || 0) * 1000);
-                const vol = Number(ac.volume) !== undefined ? Number(ac.volume) : 1;
-                const trimS = Math.max(0, Number(ac.trimStart) || 0);
+                const vol = Number.isFinite(Number(ac.volume)) ? Number(ac.volume) : 1;
                 const dur = Math.max(0.1, Number(ac.duration) || 5);
                 const outAudTag = `[a_processed_${aCounter}]`;
+                const delayPart = startMs > 0 ? `,adelay=${startMs}|${startMs}` : '';
 
-                filterParts.push(`[${ac.inputIndex}:a]atrim=start=${trimS}:duration=${dur},asetpts=PTS-STARTPTS,adelay=${startMs}|${startMs},volume=${vol}${outAudTag}`);
+                filterParts.push(`[${ac.inputIndex}:a]atrim=duration=${dur},asetpts=PTS-STARTPTS${delayPart},volume=${vol}${outAudTag}`);
                 audioPadParts.push(outAudTag);
                 aCounter++;
             }
@@ -8937,16 +9104,14 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
             );
         }
 
-        args.push(
+        const tailArgs = [
             '-t', String(maxDur),
-            '-c:v', 'libx264',
-            '-preset', 'fast',
-            '-crf', '18',
+            '-r', String(targetFps),
+            '-max_muxing_queue_size', '1024',
             '-pix_fmt', 'yuv420p',
+            '-movflags', '+faststart',
             outputPath
-        );
-
-        console.log('[render-video-with-subtitles] Executing FFmpeg:', ffmpegPath, args.join(' '));
+        ];
 
         const cleanupTempAss = () => {
             if (assFilePath && fs.existsSync(assFilePath)) {
@@ -8954,31 +9119,301 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
             }
         };
 
-        return new Promise((resolve) => {
-            const child = spawn(ffmpegPath, args);
-            let stderrData = '';
-            child.stderr.on('data', (d) => {
-                stderrData += d.toString();
-            });
-            child.on('close', (code) => {
-                cleanupTempAss();
-                if (code === 0) {
-                    console.log('[render-video-with-subtitles] Xuất video thành công:', outputPath);
-                    resolve({ success: true, outputPath });
-                } else {
-                    console.error('[render-video-with-subtitles] FFmpeg args:', args.join(' '));
-                    console.error('[render-video-with-subtitles] Lỗi FFmpeg:', stderrData);
-                    resolve({ success: false, error: `FFmpeg exited with code ${code}: ${stderrData.slice(-1200)}` });
-                }
-            });
-            child.on('error', (err) => {
-                cleanupTempAss();
-                resolve({ success: false, error: err.message });
-            });
-        });
+        try {
+            const runRes = await runFfmpegRenderWithFallback(ffmpegPath, args, tailArgs, 'render-video-with-subtitles');
+            cleanupTempAss();
+            if (runRes.code === 0) {
+                console.log(`[render-video-with-subtitles] Xuất video thành công (${vidW}x${vidH}, ${runRes.encoderUsed}):`, outputPath);
+                return { success: true, outputPath };
+            }
+            if (runRes.error) {
+                return { success: false, error: runRes.error };
+            }
+            console.error('[render-video-with-subtitles] FFmpeg args:', runRes.argsUsed.join(' '));
+            console.error('[render-video-with-subtitles] Lỗi FFmpeg:', runRes.stderr);
+            return { success: false, error: `FFmpeg exited with code ${runRes.code}: ${runRes.stderr.slice(-1200)}` };
+        } catch (spawnErr) {
+            cleanupTempAss();
+            return { success: false, error: spawnErr.message };
+        }
     } catch (e) {
         console.error('[render-video-with-subtitles] Exception:', e);
         return { success: false, error: e.message };
+    }
+});
+
+// =====================================================================
+// FETCH LINK THUMBNAIL (YouTube / Facebook / TikTok / og:image / yt-dlp)
+// =====================================================================
+const linkThumbnailCache = new Map();
+const linkThumbnailInflight = new Map();
+
+function decodeSimpleHtmlEntities(str) {
+    if (!str || typeof str !== 'string') return '';
+    return str
+        .replace(/&amp;/gi, '&')
+        .replace(/&#x26;|&#38;/gi, '&')
+        .replace(/&quot;/gi, '"')
+        .replace(/&#39;|&apos;/gi, "'")
+        .replace(/&lt;/gi, '<')
+        .replace(/&gt;/gi, '>')
+        .trim();
+}
+
+function isPlaceholderThumbnailUrl(imgUrl) {
+    if (!imgUrl || typeof imgUrl !== 'string') return true;
+    const lower = imgUrl.toLowerCase();
+    return (
+        lower.includes('static.xx.fbcdn.net/rsrc.php') ||
+        lower.includes('/images/fb_icon') ||
+        lower.includes('facebook.com/images/') ||
+        lower.endsWith('.ico') ||
+        lower.includes('favicon')
+    );
+}
+
+function extractYoutubeThumbFromUrl(urlStr) {
+    try {
+        const u = new URL(urlStr);
+        const host = u.hostname.toLowerCase().replace(/^www\./, '');
+        let id = '';
+        if (host === 'youtu.be') {
+            id = (u.pathname.split('/').filter(Boolean)[0] || '').trim();
+        } else if (host === 'youtube.com' || host === 'm.youtube.com' || host === 'music.youtube.com') {
+            if (u.pathname === '/watch') {
+                id = (u.searchParams.get('v') || '').trim();
+            } else {
+                const m = u.pathname.match(/^\/(?:shorts|embed|live|v)\/([a-zA-Z0-9_-]{11})/);
+                if (m) id = m[1];
+            }
+        }
+        if (/^[a-zA-Z0-9_-]{11}$/.test(id)) {
+            return `https://i.ytimg.com/vi/${id}/hqdefault.jpg`;
+        }
+    } catch (_) {}
+    return '';
+}
+
+function httpGetBufferOrText(targetUrl, headers = {}, options = {}) {
+    const https = require('https');
+    const maxRedirects = options.maxRedirects || 5;
+    const timeoutMs = options.timeoutMs || 8000;
+    const maxBytes = options.maxBytes || 1500000;
+
+    const doReq = (curUrl, depth) => new Promise((resolve) => {
+        if (depth > maxRedirects) return resolve({ ok: false, error: 'Too many redirects' });
+        try {
+            const parsed = new URL(curUrl);
+            const client = parsed.protocol === 'https:' ? https : http;
+            const req = client.get(curUrl, { headers, timeout: timeoutMs }, (res) => {
+                if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
+                    res.resume();
+                    let nextUrl = res.headers.location;
+                    try { nextUrl = new URL(nextUrl, curUrl).toString(); } catch (_) {}
+                    return resolve(doReq(nextUrl, depth + 1));
+                }
+                if (res.statusCode !== 200) {
+                    res.resume();
+                    return resolve({ ok: false, statusCode: res.statusCode, finalUrl: curUrl });
+                }
+                const chunks = [];
+                let total = 0;
+                res.on('data', (chunk) => {
+                    total += chunk.length;
+                    if (total <= maxBytes) {
+                        chunks.push(chunk);
+                    } else {
+                        req.destroy();
+                    }
+                });
+                res.on('end', () => {
+                    resolve({
+                        ok: true,
+                        statusCode: res.statusCode,
+                        contentType: String(res.headers['content-type'] || ''),
+                        finalUrl: curUrl,
+                        buffer: Buffer.concat(chunks)
+                    });
+                });
+                res.on('close', () => {
+                    if (total > maxBytes && chunks.length > 0) {
+                        resolve({
+                            ok: true,
+                            statusCode: res.statusCode,
+                            contentType: String(res.headers['content-type'] || ''),
+                            finalUrl: curUrl,
+                            buffer: Buffer.concat(chunks)
+                        });
+                    }
+                });
+            });
+            req.on('error', (err) => resolve({ ok: false, error: err.message }));
+            req.on('timeout', () => { req.destroy(); resolve({ ok: false, error: 'Timeout' }); });
+        } catch (err) {
+            resolve({ ok: false, error: err.message });
+        }
+    });
+
+    return doReq(targetUrl, 0);
+}
+
+function extractOgImageFromHtml(htmlText, baseUrl) {
+    if (!htmlText) return '';
+    const patterns = [
+        /<meta[^>]+property=["']og:image:secure_url["'][^>]+content=["']([^"']+)["']/i,
+        /<meta[^>]+content=["']([^"']+)["'][^>]+property=["']og:image:secure_url["']/i,
+        /<meta[^>]+property=["']og:image["'][^>]+content=["']([^"']+)["']/i,
+        /<meta[^>]+content=["']([^"']+)["'][^>]+property=["']og:image["']/i,
+        /<meta[^>]+name=["']twitter:image(?::src)?["'][^>]+content=["']([^"']+)["']/i,
+        /<meta[^>]+content=["']([^"']+)["'][^>]+name=["']twitter:image(?::src)?["']/i
+    ];
+    for (const re of patterns) {
+        const m = htmlText.match(re);
+        if (m && m[1]) {
+            let candidate = decodeSimpleHtmlEntities(m[1]);
+            if (!candidate) continue;
+            try {
+                candidate = new URL(candidate, baseUrl).toString();
+            } catch (_) {}
+            if (/^https?:\/\//i.test(candidate) && !isPlaceholderThumbnailUrl(candidate)) {
+                return candidate;
+            }
+        }
+    }
+    return '';
+}
+
+function guessImageMimeFromBuffer(buf, contentType) {
+    const ct = String(contentType || '').split(';')[0].trim().toLowerCase();
+    if (ct.startsWith('image/')) return ct;
+    if (!buf || buf.length < 12) return '';
+    if (buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) return 'image/jpeg';
+    if (buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47) return 'image/png';
+    if (buf[0] === 0x47 && buf[1] === 0x49 && buf[2] === 0x46) return 'image/gif';
+    if (buf.toString('ascii', 0, 4) === 'RIFF' && buf.toString('ascii', 8, 12) === 'WEBP') return 'image/webp';
+    if (buf.toString('ascii', 4, 8) === 'ftyp') {
+        const brand = buf.toString('ascii', 8, 12);
+        if (brand === 'avif' || brand === 'avis') return 'image/avif';
+    }
+    return '';
+}
+
+async function resolveLinkThumbnailInternal(rawUrl) {
+    const cleanUrl = String(rawUrl || '').trim();
+    if (!/^https?:\/\//i.test(cleanUrl)) {
+        return { success: false, thumbnail: '' };
+    }
+
+    let thumbUrl = extractYoutubeThumbFromUrl(cleanUrl);
+
+    // Thử bóc og:image trực tiếp (nhanh ~200-500ms, xử lý mượt Facebook share/v, Vimeo, bài báo...)
+    if (!thumbUrl) {
+        const isFacebook = /(?:^|\.)(?:facebook\.com|fb\.watch|fb\.com)$/i.test((() => {
+            try { return new URL(cleanUrl).hostname; } catch (_) { return ''; }
+        })());
+        const ua = isFacebook
+            ? 'facebookexternalhit/1.1 (+http://www.facebook.com/externalhit_uatext.php)'
+            : 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36';
+        const pageRes = await httpGetBufferOrText(
+            cleanUrl,
+            { 'User-Agent': ua, 'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8' },
+            { timeoutMs: 8000, maxBytes: 1500000 }
+        );
+        if (pageRes.ok && pageRes.buffer) {
+            const htmlText = pageRes.buffer.toString('utf8');
+            thumbUrl = extractOgImageFromHtml(htmlText, pageRes.finalUrl || cleanUrl);
+        }
+    }
+
+    // Fallback sang yt-dlp --print thumbnail cho TikTok / Douyin / Instagram / các nền tảng video đặc thù
+    if (!thumbUrl && binaries.ytdlp && fs.existsSync(binaries.ytdlp)) {
+        try {
+            thumbUrl = await new Promise((resolve) => {
+                const child = spawn(
+                    binaries.ytdlp,
+                    ['--no-warnings', '--no-playlist', '--skip-download', '--print', 'thumbnail', cleanUrl],
+                    { stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true }
+                );
+                let out = '';
+                const timer = setTimeout(() => {
+                    try { child.kill(); } catch (_) {}
+                    resolve('');
+                }, 12000);
+                child.stdout.on('data', (d) => { out += d.toString(); });
+                child.on('close', () => {
+                    clearTimeout(timer);
+                    const line = out.split(/\r?\n/).map(s => s.trim()).find(s => /^https?:\/\//i.test(s)) || '';
+                    resolve(isPlaceholderThumbnailUrl(line) ? '' : line);
+                });
+                child.on('error', () => {
+                    clearTimeout(timer);
+                    resolve('');
+                });
+            });
+        } catch (_) {}
+    }
+
+    if (!thumbUrl) {
+        return { success: false, thumbnail: '' };
+    }
+
+    // Tải ảnh thumbnail về dạng data URL để miễn nhiễm hoàn toàn lỗi CORS / hotlink Referer từ fbcdn/tiktokcdn
+    try {
+        const imgRes = await httpGetBufferOrText(
+            thumbUrl,
+            {
+                'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
+                'Accept': 'image/avif,image/webp,image/apng,image/*,*/*;q=0.8'
+            },
+            { timeoutMs: 8000, maxBytes: 1500000 }
+        );
+        if (imgRes.ok && imgRes.buffer && imgRes.buffer.length > 100) {
+            const mime = guessImageMimeFromBuffer(imgRes.buffer, imgRes.contentType);
+            if (mime) {
+                const dataUrl = `data:${mime};base64,${imgRes.buffer.toString('base64')}`;
+                return { success: true, thumbnail: dataUrl, thumbnailUrl: thumbUrl };
+            }
+        }
+    } catch (_) {}
+
+    return { success: true, thumbnail: thumbUrl, thumbnailUrl: thumbUrl };
+}
+
+ipcMain.handle("fetch-link-thumbnail", async (_event, payload) => {
+    try {
+        const rawUrl = typeof payload === 'string' ? payload : (payload && payload.url ? payload.url : '');
+        const cleanUrl = String(rawUrl || '').trim();
+        if (!/^https?:\/\//i.test(cleanUrl)) {
+            return { success: false, thumbnail: '' };
+        }
+
+        const now = Date.now();
+        const cached = linkThumbnailCache.get(cleanUrl);
+        if (cached && (now - cached.ts) < 30 * 60 * 1000) {
+            return cached.result;
+        }
+
+        if (linkThumbnailInflight.has(cleanUrl)) {
+            return await linkThumbnailInflight.get(cleanUrl);
+        }
+
+        const promise = resolveLinkThumbnailInternal(cleanUrl)
+            .then((res) => {
+                if (linkThumbnailCache.size >= 500) {
+                    const firstKey = linkThumbnailCache.keys().next().value;
+                    if (firstKey) linkThumbnailCache.delete(firstKey);
+                }
+                linkThumbnailCache.set(cleanUrl, { ts: Date.now(), result: res });
+                return res;
+            })
+            .finally(() => {
+                linkThumbnailInflight.delete(cleanUrl);
+            });
+
+        linkThumbnailInflight.set(cleanUrl, promise);
+        return await promise;
+    } catch (err) {
+        return { success: false, thumbnail: '', error: err ? err.message : 'Unknown error' };
     }
 });
 

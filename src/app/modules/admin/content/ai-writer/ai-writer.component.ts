@@ -2402,6 +2402,98 @@ ${content}`;
         return cached;
     }
 
+    private videoLinkThumbnailCache = new Map<string, SafeUrl | null>();
+    private videoLinkThumbnailRequested = new Set<string>();
+    private videoLinkThumbnailFailed = new Set<string>();
+
+    private extractVideoItemHttpUrl(item: any): string {
+        if (!item || typeof item !== 'string') return '';
+        let text = (this.removeHTML ? this.removeHTML.transform(item) : item.replace(/<[^>]*>/g, '')) || '';
+        text = text.trim();
+        if (!text || text.startsWith('local-video:')) return '';
+        const match = text.match(/https?:\/\/[^\s"'<>]+/i);
+        return match ? match[0].trim() : '';
+    }
+
+    private extractYoutubeInstantThumb(urlStr: string): string {
+        try {
+            const u = new URL(urlStr);
+            const host = u.hostname.toLowerCase().replace(/^www\./, '');
+            let id = '';
+            if (host === 'youtu.be') {
+                id = (u.pathname.split('/').filter(Boolean)[0] || '').trim();
+            } else if (host === 'youtube.com' || host === 'm.youtube.com' || host === 'music.youtube.com') {
+                if (u.pathname === '/watch') {
+                    id = (u.searchParams.get('v') || '').trim();
+                } else {
+                    const m = u.pathname.match(/^\/(?:shorts|embed|live|v)\/([a-zA-Z0-9_-]{11})/);
+                    if (m) id = m[1];
+                }
+            }
+            if (/^[a-zA-Z0-9_-]{11}$/.test(id)) {
+                return `https://i.ytimg.com/vi/${id}/hqdefault.jpg`;
+            }
+        } catch (_) {}
+        return '';
+    }
+
+    getVideoItemThumbnailUrl(item: any): SafeUrl | null {
+        const url = this.extractVideoItemHttpUrl(item);
+        if (!url || this.videoLinkThumbnailFailed.has(url)) return null;
+
+        if (this.videoLinkThumbnailCache.has(url)) {
+            return this.videoLinkThumbnailCache.get(url) || null;
+        }
+
+        const ytThumb = this.extractYoutubeInstantThumb(url);
+        if (ytThumb) {
+            const safe = this.getCachedSafeUrl(ytThumb) || null;
+            this.videoLinkThumbnailCache.set(url, safe);
+            return safe;
+        }
+
+        if (!this.videoLinkThumbnailRequested.has(url)) {
+            this.videoLinkThumbnailRequested.add(url);
+            const electronApi = (window as any)?.electron;
+            const fetcher =
+                typeof electronApi?.fetchLinkThumbnail === 'function'
+                    ? () => electronApi.fetchLinkThumbnail({ url })
+                    : typeof electronApi?.invoke === 'function'
+                        ? () => electronApi.invoke('fetch-link-thumbnail', { url })
+                        : null;
+
+            if (fetcher) {
+                fetcher()
+                    .then((res: any) => {
+                        const rawThumb = typeof res?.thumbnail === 'string' ? res.thumbnail.trim() : '';
+                        if (res?.success && rawThumb) {
+                            const safe = this.getCachedSafeUrl(rawThumb) || null;
+                            this.videoLinkThumbnailCache.set(url, safe);
+                        } else {
+                            this.videoLinkThumbnailCache.set(url, null);
+                        }
+                        this.cd.markForCheck();
+                        try { this.cd.detectChanges(); } catch (_) {}
+                    })
+                    .catch(() => {
+                        this.videoLinkThumbnailCache.set(url, null);
+                    });
+            } else {
+                this.videoLinkThumbnailCache.set(url, null);
+            }
+        }
+
+        return null;
+    }
+
+    onVideoLinkThumbnailError(item: any): void {
+        const url = this.extractVideoItemHttpUrl(item);
+        if (!url) return;
+        this.videoLinkThumbnailFailed.add(url);
+        this.videoLinkThumbnailCache.set(url, null);
+        this.cd.markForCheck();
+    }
+
     getVideoItemPreviewUrl(item: any): SafeUrl | null {
         if (!item || typeof item !== 'string') return null;
         let text = (this.removeHTML ? this.removeHTML.transform(item) : item.replace(/<[^>]*>/g, '')) || '';

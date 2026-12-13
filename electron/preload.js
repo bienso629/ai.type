@@ -36,7 +36,7 @@ const ALLOWED_INVOKE_CHANNELS = new Set([
     'export-local-article-dialog', 'export-project', 'export-subtitles', 'exports:convert-webm-to-mp4',
     'exports:open-folder', 'exports:save-ai-video', 'exports:save-frame', 'exports:save-video', 'exports:trim-mp4',
     'extract-audio', 'extract-last-frame', 'extract-last-frame-old', 'extract-online-video-stream',
-    'extract-video-frames', 'fetch-domain-metadata',
+    'extract-video-frames', 'fetch-domain-metadata', 'fetch-link-thumbnail',
     'fetch-shopee-product-images', 'fetch-tiktok-product-details', 'find-latest-analyzed-video', 'fonts:delete-file', 'fonts:delete-folder',
     'fonts:get-dir', 'fonts:import-file', 'fonts:import-zip', 'fonts:list', 'fonts:open-dir',
     'ga:report', 'generate-lazada-affiliate-links', 'generate-shopee-affiliate-links', 'get-ai-agent-context', 'get-app-version', 'get-colab-auth-status', 'get-colab-models', 'get-colab-voices', 'control-colab-model',
@@ -302,6 +302,7 @@ if (isInternalAppOrigin) contextBridge.exposeInMainWorld('electron', {
     listLocalDomains: (payload) => ipcRenderer.invoke('list-local-domains', payload),
     saveLocalDomain: (payload) => ipcRenderer.invoke('save-local-domain', payload),
     fetchDomainMetadata: (payload) => ipcRenderer.invoke('fetch-domain-metadata', payload),
+    fetchLinkThumbnail: (payload) => ipcRenderer.invoke('fetch-link-thumbnail', payload),
     // ── 3D Design Presets (lưu/nạp danh sách mẫu thiết kế cảnh 3D) ──
     listDesigns: (payload) => ipcRenderer.invoke('designs:list', payload),
     getDesign: (payload) => ipcRenderer.invoke('designs:get', payload),
