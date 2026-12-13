@@ -129,18 +129,7 @@ export class SettingsPluginsComponent implements OnInit, OnDestroy {
     }
 
     syncSettingsToBackend(settings: any) {
-        if (!this.user || !this.user.name) return;
-        const editor = this.multiAccountService.getItem('editor');
-        const following_users = this.multiAccountService.getItem('following_users');
-        this._userClientService.updateProfile({
-            profile: {
-                settings: settings,
-                active_info: this.multiAccountService.getItem('active_info'),
-                editor: (editor && editor !== 'undefined') ? editor : {},
-                following_users: (following_users && following_users !== 'undefined') ? following_users : [],
-            },
-            username: this.user.name
-        }).pipe(takeUntil(this._unsubscribeAll)).subscribe();
+        updateUserSettingsCache(settings, this.user?.name);
     }
 
 
@@ -228,8 +217,9 @@ export class SettingsPluginsComponent implements OnInit, OnDestroy {
             const aiAgent = this.plugins.find(p => p.id === 'ai_agent');
             let settings = getSettings() || {};
 
-            // Đồng bộ trạng thái từ tài khoản (Settings) sang giao diện nếu máy mới/máy khác chưa có config cục bộ
-            if (aiAgent && settings.enableAiAgent !== undefined) {
+            // Chỉ nhận trạng thái từ tài khoản khi máy này CHƯA từng có config cục bộ (enabled === null).
+            // Nếu đã có config (enabled là boolean), trạng thái máy là nguồn chân lý để tránh F5 tự bật lại.
+            if (aiAgent && aiAgent.enabled === null && settings.enableAiAgent !== undefined) {
                 aiAgent.enabled = !!settings.enableAiAgent;
             }
             if (zalo && settings.zaloPluginEnabled !== undefined) {
@@ -381,6 +371,15 @@ export class SettingsPluginsComponent implements OnInit, OnDestroy {
                     settings.aiAgentCliEngine = this.aiAgentCliEngine;
                     updateUserSettingsCache(settings);
                     this.syncSettingsToBackend(settings);
+
+                    // Đảm bảo config cục bộ ghi đúng trạng thái cuối (phòng trường hợp main.js trả success sớm)
+                    try {
+                        (window as any).electronAPI.toggleAiAgent(event.checked, this.aiAgentApiKey, {
+                            cliEngine: this.aiAgentCliEngine,
+                            model: this.aiAgentModel,
+                            maxTurns: Number(this.aiAgentMaxTurns) || 25
+                        });
+                    } catch (_) {}
 
                     this.toastr.success(event.checked ? 'Đã kích hoạt AI Agent cục bộ (AGY / Claude CLI).' : 'Đã hủy kích hoạt AI Agent.');
                 } else {

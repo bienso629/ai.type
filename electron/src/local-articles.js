@@ -1,4 +1,4 @@
-const { ipcMain, dialog, app } = require('electron');
+const { ipcMain, dialog, app, safeStorage } = require('electron');
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
@@ -67,6 +67,186 @@ function getArticlesDbPath(username = 'admin') {
         return adminPath;
     }
     return path.join(dbDir, `articles_${sanitized}.sqlite`);
+}
+
+function canonicalizeLocalDomainKey(rawDomain) {
+    const raw = String(rawDomain || '').trim();
+    if (!raw) return '';
+    if (
+        !/\s/.test(raw) &&
+        (/^https?:\/\//i.test(raw) || /^[a-z0-9-]+(?:\.[a-z0-9-]+)+(?:\/.*)?$/i.test(raw))
+    ) {
+        const stripped = raw
+            .replace(/^https?:\/\//i, '')
+            .replace(/^www\./i, '')
+            .replace(/\/+$/, '')
+            .toLowerCase();
+        if (stripped) return stripped;
+    }
+    return raw;
+}
+
+function loadSyncedBackupCanonicalDomains(sanitizedUser) {
+    const set = new Set();
+    try {
+        const backupDir = path.join(getArticlesDbDir(), 'backup');
+        if (!fs.existsSync(backupDir)) return set;
+        const safePrefix = sanitizeUsername(sanitizedUser || 'admin');
+        const re = new RegExp(`^${safePrefix}_domain_[a-zA-Z0-9_-]+\\.json$`, 'i');
+        const files = fs.readdirSync(backupDir).filter((f) => re.test(f));
+        for (const f of files) {
+            try {
+                const parsed = JSON.parse(fs.readFileSync(path.join(backupDir, f), 'utf8'));
+                if (Array.isArray(parsed)) {
+                    for (const item of parsed) {
+                        const k = canonicalizeLocalDomainKey(item && item.domain);
+                        if (k) set.add(k);
+                    }
+                }
+            } catch (_) {}
+        }
+    } catch (_) {}
+    return set;
+}
+
+function deduplicateLocalDomainsInDb(dbInstance, targetUser = 'admin') {
+    const safeUser = sanitizeUsername(targetUser || getActiveLocalUsername() || 'admin');
+    return new Promise((resolve) => {
+        if (!dbInstance) return resolve(0);
+        dbInstance.all('SELECT * FROM local_domains', [], (err, rows) => {
+            if (err || !Array.isArray(rows) || rows.length === 0) {
+                return resolve(0);
+            }
+
+            const syncedBackupSet = loadSyncedBackupCanonicalDomains(safeUser);
+            const keysToDelete = new Set();
+            const groups = new Map();
+
+            for (const r of rows) {
+                const rawDom = String(r.domain || '').trim();
+                const canonical = canonicalizeLocalDomainKey(rawDom);
+                if (!canonical) {
+                    if (rawDom) keysToDelete.add(rawDom);
+                    continue;
+                }
+
+                let hasSyncId = false;
+                if (r.extra_json) {
+                    try {
+                        const ex = JSON.parse(r.extra_json);
+                        hasSyncId = !!(ex && ex._id);
+                    } catch (_) {}
+                }
+
+                // Loại bỏ các bản ghi tàn dư có tiền tố http(s):// được nạp tự động từ file mẫu cũ
+                // khi người dùng đã đồng bộ danh sách domain thực tế về máy.
+                if (
+                    !hasSyncId &&
+                    /^https?:\/\//i.test(rawDom) &&
+                    syncedBackupSet.size > 0 &&
+                    !syncedBackupSet.has(canonical)
+                ) {
+                    keysToDelete.add(rawDom);
+                    continue;
+                }
+
+                if (!groups.has(canonical)) {
+                    groups.set(canonical, []);
+                }
+                groups.get(canonical).push({ row: r, hasSyncId, rawDom, canonical });
+            }
+
+            const rowsToUpsert = [];
+            const backfillCols = [
+                'username',
+                'password',
+                'ga4_property_id',
+                'server_ip',
+                'server_username',
+                'server_password'
+            ];
+
+            for (const [canonical, items] of groups.entries()) {
+                if (items.length === 1 && items[0].rawDom === canonical) {
+                    continue;
+                }
+
+                items.sort((a, b) => {
+                    if (a.hasSyncId !== b.hasSyncId) return a.hasSyncId ? -1 : 1;
+                    const ta = Date.parse(a.row.updated_at || '') || 0;
+                    const tb = Date.parse(b.row.updated_at || '') || 0;
+                    if (tb !== ta) return tb - ta;
+                    const aCanon = a.rawDom === canonical ? 1 : 0;
+                    const bCanon = b.rawDom === canonical ? 1 : 0;
+                    return bCanon - aCanon;
+                });
+
+                const winner = { ...items[0].row };
+                for (const item of items) {
+                    if (item.rawDom !== canonical) {
+                        keysToDelete.add(item.rawDom);
+                    }
+                }
+                for (const other of items.slice(1)) {
+                    for (const col of backfillCols) {
+                        const curVal = winner[col] ? String(winner[col]).trim() : '';
+                        const otherVal = other.row[col] ? String(other.row[col]).trim() : '';
+                        if (!curVal && otherVal) {
+                            winner[col] = other.row[col];
+                        }
+                    }
+                }
+
+                winner.domain = canonical;
+                const rawName = String(winner.name || '').trim();
+                if (!rawName || (/^https?:\/\//i.test(rawName) && canonicalizeLocalDomainKey(rawName) === canonical)) {
+                    winner.name = canonical;
+                }
+                rowsToUpsert.push(winner);
+            }
+
+            if (keysToDelete.size === 0 && rowsToUpsert.length === 0) {
+                return resolve(0);
+            }
+
+            dbInstance.serialize(() => {
+                dbInstance.run('BEGIN TRANSACTION');
+                for (const delDom of keysToDelete) {
+                    dbInstance.run('DELETE FROM local_domains WHERE domain = ?', [delDom]);
+                }
+                if (rowsToUpsert.length > 0) {
+                    const stmt = dbInstance.prepare(`
+                        INSERT OR REPLACE INTO local_domains (
+                            domain, name, username, password, note, monthly_target, writing_style,
+                            ga4_property_id, server_ip, server_username, server_password, extra_json, created_at, updated_at
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    `);
+                    for (const w of rowsToUpsert) {
+                        stmt.run(
+                            w.domain,
+                            w.name || w.domain,
+                            w.username || '',
+                            w.password || '',
+                            w.note || '',
+                            Number(w.monthly_target) || 0,
+                            w.writing_style || '',
+                            w.ga4_property_id || '',
+                            w.server_ip || '',
+                            w.server_username || '',
+                            w.server_password || '',
+                            w.extra_json || null,
+                            w.created_at || new Date().toISOString(),
+                            w.updated_at || new Date().toISOString()
+                        );
+                    }
+                    stmt.finalize();
+                }
+                dbInstance.run('COMMIT', () => {
+                    resolve(keysToDelete.size + rowsToUpsert.length);
+                });
+            });
+        });
+    });
 }
 
 function getArticlesDatabase(username) {
@@ -487,6 +667,31 @@ function getArticlesDatabase(username) {
         dbInstance.run(`ALTER TABLE local_youtube_videos ADD COLUMN post_uuid TEXT DEFAULT ''`, () => {});
         dbInstance.run(`ALTER TABLE local_youtube_videos ADD COLUMN post_created_at TEXT DEFAULT ''`, () => {});
 
+        dbInstance.run(`
+            CREATE TABLE IF NOT EXISTS local_wp_posts (
+                id TEXT PRIMARY KEY,
+                title TEXT,
+                hostname TEXT,
+                content TEXT,
+                excerpt TEXT,
+                pub_date TEXT,
+                raw_json TEXT,
+                created_at TEXT,
+                updated_at TEXT
+            )
+        `);
+        dbInstance.run(`CREATE INDEX IF NOT EXISTS idx_local_wp_posts_hostname ON local_wp_posts(hostname)`);
+        dbInstance.run(`CREATE INDEX IF NOT EXISTS idx_local_wp_posts_created ON local_wp_posts(created_at DESC)`);
+
+        dbInstance.run(`
+            CREATE TABLE IF NOT EXISTS local_statistics (
+                id TEXT PRIMARY KEY,
+                username TEXT,
+                data_json TEXT,
+                updated_at TEXT
+            )
+        `);
+
         // Tự động nạp dữ liệu kịch bản scripts từ backup nếu bảng đang trống và đúng user admin
         if (sanitized === 'admin') {
             dbInstance.get('SELECT COUNT(*) as count FROM local_scripts', (err, row) => {
@@ -815,66 +1020,62 @@ function getArticlesDatabase(username) {
                 }
             });
 
-            // Tự động nạp dữ liệu tên miền và mật khẩu từ thư mục backup vào local_domains
-            dbInstance.get('SELECT COUNT(*) as count FROM local_domains WHERE password IS NOT NULL AND password != ""', (err, row) => {
-                if (!err && (!row || row.count === 0)) {
-                    try {
-                        const backupCandidates = [
-                            path.join(require('os').homedir(), 'Documents', 'Projects', 'Typing', 'backup', 'admin_domain_2023.json'),
-                            path.join(__dirname, '..', '..', 'backup', 'admin_domain_2023.json')
-                        ];
-                        const backupFile = backupCandidates.find(f => fs.existsSync(f));
-                        if (backupFile) {
-                            const rawContent = fs.readFileSync(backupFile, 'utf8');
-                            const domains = JSON.parse(rawContent);
-                            if (Array.isArray(domains) && domains.length > 0) {
-                                const stmt = dbInstance.prepare(`
-                                    INSERT INTO local_domains (
-                                        domain, name, username, password, note, monthly_target, writing_style,
-                                        ga4_property_id, server_ip, server_username, server_password, created_at, updated_at
-                                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                                    ON CONFLICT(domain) DO UPDATE SET
-                                        name = excluded.name,
-                                        username = excluded.username,
-                                        password = excluded.password,
-                                        note = excluded.note,
-                                        monthly_target = excluded.monthly_target,
-                                        writing_style = excluded.writing_style,
-                                        ga4_property_id = excluded.ga4_property_id,
-                                        server_ip = excluded.server_ip,
-                                        server_username = excluded.server_username,
-                                        server_password = excluded.server_password,
-                                        updated_at = excluded.updated_at
-                                `);
-                                for (const d of domains) {
-                                    if (!d.domain) continue;
-                                    const encPass = encryptDomainPassword(d.password);
-                                    const encServerPass = encryptDomainPassword(d.serverPassword);
-                                    const now = new Date().toISOString();
-                                    stmt.run(
-                                        d.domain,
-                                        d.name || d.domain,
-                                        d.username || '',
-                                        encPass,
-                                        d.note || '',
-                                        d.monthlyTarget || 0,
-                                        d.writingStyle || '',
-                                        d.ga4PropertyId || '',
-                                        d.serverIp || '',
-                                        d.serverUsername || '',
-                                        encServerPass,
-                                        d.createdAt || now,
-                                        d.updatedAt || now
-                                    );
+            // Tự động gộp các bản ghi domain trùng lặp (http/https vs chuẩn hóa) và chỉ nạp từ backup của đúng user khi bảng trống hoàn toàn
+            deduplicateLocalDomainsInDb(dbInstance, sanitized).then(() => {
+                dbInstance.get('SELECT COUNT(*) as count FROM local_domains', (err, row) => {
+                    if (!err && (!row || row.count === 0)) {
+                        try {
+                            const userBackupFile = path.join(getArticlesDbDir(), 'backup', `${sanitized}_domain_2023.json`);
+                            if (fs.existsSync(userBackupFile)) {
+                                const rawContent = fs.readFileSync(userBackupFile, 'utf8');
+                                const domains = JSON.parse(rawContent);
+                                if (Array.isArray(domains) && domains.length > 0) {
+                                    const stmt = dbInstance.prepare(`
+                                        INSERT OR REPLACE INTO local_domains (
+                                            domain, name, username, password, note, monthly_target, writing_style,
+                                            ga4_property_id, server_ip, server_username, server_password, extra_json, created_at, updated_at
+                                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                                    `);
+                                    const extraKeys = ['_id', '_rev', 'disabledDates', 'monthlyTargets', 'autoWrite', 'domainType'];
+                                    for (const d of domains) {
+                                        const cleanDom = canonicalizeLocalDomainKey(d && d.domain);
+                                        if (!cleanDom) continue;
+                                        const encPass = encryptDomainPassword(decryptDomainPassword(d.password || ''));
+                                        const encServerPass = encryptDomainPassword(decryptDomainPassword(d.serverPassword || ''));
+                                        const extra = {};
+                                        for (const k of extraKeys) {
+                                            if (d[k] !== undefined) extra[k] = d[k];
+                                        }
+                                        const now = new Date().toISOString();
+                                        const rawName = (d.name && String(d.name).trim()) || cleanDom;
+                                        const cleanName = (/^https?:\/\//i.test(rawName) && canonicalizeLocalDomainKey(rawName) === cleanDom)
+                                            ? cleanDom
+                                            : rawName;
+                                        stmt.run(
+                                            cleanDom,
+                                            cleanName,
+                                            d.username || '',
+                                            encPass,
+                                            d.note || '',
+                                            Number(d.monthlyTarget) || 0,
+                                            d.writingStyle || '',
+                                            d.ga4PropertyId || '',
+                                            d.serverIp || '',
+                                            d.serverUsername || '',
+                                            encServerPass,
+                                            JSON.stringify(extra),
+                                            d.createdAt || now,
+                                            d.updatedAt || now
+                                        );
+                                    }
+                                    stmt.finalize();
                                 }
-                                stmt.finalize();
-                                console.log(`[local-domains] Đã tự động nạp ${domains.length} tên miền và mật khẩu từ backup.`);
                             }
+                        } catch (backupErr) {
+                            console.error('[local-domains] Lỗi khi nạp từ backup:', backupErr);
                         }
-                    } catch (backupErr) {
-                        console.error('[local-domains] Lỗi khi nạp từ backup:', backupErr);
                     }
-                }
+                });
             });
 
             // Tự động nạp dữ liệu bài viết từ backup nếu bảng local_articles đang trống
@@ -1163,7 +1364,389 @@ function htmlToMarkdownFallback(html) {
     return text;
 }
 
+const PORTABLE_CONFIG_KDF_ITERATIONS = 210000;
+const PORTABLE_DEFAULT_APP_SECRET = 'ai.type.portable.v2::app-default::7f9c2e4b1a8d6035e9c1b4a7d2f8063e';
+const PORTABLE_USER_PASS_PREFIX = 'ai.type.portable.v2::user::';
+
+function enforceOwnerOnlyFileMode(targetPath) {
+    try {
+        if (targetPath && fs.existsSync(targetPath)) {
+            fs.chmodSync(targetPath, 0o600);
+        }
+    } catch (_) {}
+}
+
+function deriveLocalSettingsMachineKey(safeAccountId, saltBuffer) {
+    const secret = `${getMachineKey()}::${safeAccountId}::ai.type.local.vault.v2`;
+    return crypto.pbkdf2Sync(secret, saltBuffer, 150000, 32, 'sha256');
+}
+
+function isOsKeychainAvailable() {
+    try {
+        return !!(
+            safeStorage &&
+            typeof safeStorage.isEncryptionAvailable === 'function' &&
+            safeStorage.isEncryptionAvailable()
+        );
+    } catch (_) {
+        return false;
+    }
+}
+
+function encryptPortableConfigBundle(bundleObj, rawPassword = '') {
+    const cleanPass = typeof rawPassword === 'string' ? rawPassword : '';
+    const passwordProtected = cleanPass.length > 0;
+    const effectivePassphrase = passwordProtected
+        ? `${PORTABLE_USER_PASS_PREFIX}${cleanPass}`
+        : PORTABLE_DEFAULT_APP_SECRET;
+
+    const salt = crypto.randomBytes(16);
+    const iv = crypto.randomBytes(12);
+    const key = crypto.pbkdf2Sync(
+        effectivePassphrase,
+        salt,
+        PORTABLE_CONFIG_KDF_ITERATIONS,
+        32,
+        'sha256'
+    );
+    const plainJson = JSON.stringify(bundleObj || {});
+    const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
+    const encBuf = Buffer.concat([cipher.update(plainJson, 'utf8'), cipher.final()]);
+    const tag = cipher.getAuthTag();
+
+    return {
+        format: 'ai.type.account-settings.encrypted',
+        version: 2,
+        passwordProtected,
+        exportedAt: new Date().toISOString(),
+        salt: salt.toString('base64'),
+        iv: iv.toString('base64'),
+        tag: tag.toString('base64'),
+        cipher: encBuf.toString('base64')
+    };
+}
+
+function decryptPortableConfigBundle(envelope, rawPassword = '') {
+    if (!envelope || typeof envelope !== 'object') {
+        return { ok: false, error: 'Dữ liệu gói cấu hình mã hóa không hợp lệ.' };
+    }
+    const cleanPass = typeof rawPassword === 'string' ? rawPassword : '';
+    if (envelope.passwordProtected && !cleanPass) {
+        return { ok: false, needsPassword: true, error: 'File cấu hình này được bảo vệ bằng mật khẩu.' };
+    }
+    const effectivePassphrase = envelope.passwordProtected
+        ? `${PORTABLE_USER_PASS_PREFIX}${cleanPass}`
+        : PORTABLE_DEFAULT_APP_SECRET;
+
+    try {
+        const iterations = Number(envelope.iterations) > 0
+            ? Math.min(Number(envelope.iterations), 1000000)
+            : PORTABLE_CONFIG_KDF_ITERATIONS;
+        const salt = Buffer.from(String(envelope.salt || ''), 'base64');
+        const iv = Buffer.from(String(envelope.iv || ''), 'base64');
+        const tag = Buffer.from(String(envelope.tag || ''), 'base64');
+        const cipherBuf = Buffer.from(String(envelope.cipher || ''), 'base64');
+        if (salt.length < 8 || iv.length < 12 || tag.length !== 16 || cipherBuf.length === 0) {
+            return { ok: false, error: 'Cấu trúc dữ liệu mã hóa bị hỏng hoặc thiếu tham số.' };
+        }
+
+        const key = crypto.pbkdf2Sync(effectivePassphrase, salt, iterations, 32, 'sha256');
+        const decipher = crypto.createDecipheriv('aes-256-gcm', key, iv);
+        decipher.setAuthTag(tag);
+        const decText = Buffer.concat([decipher.update(cipherBuf), decipher.final()]).toString('utf8');
+        const parsed = JSON.parse(decText);
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+            return { ok: false, error: 'Dữ liệu sau giải mã không đúng định dạng cấu hình.' };
+        }
+        return { ok: true, data: parsed };
+    } catch (_) {
+        return {
+            ok: false,
+            wrongPassword: !!envelope.passwordProtected,
+            error: envelope.passwordProtected
+                ? 'Mật khẩu giải mã không chính xác!'
+                : 'Không thể giải mã file cấu hình (file bị hỏng hoặc đã bị chỉnh sửa).'
+        };
+    }
+}
+
+function getAccountSettingsFilePath(accountId = 'admin') {
+    const safeId = sanitizeUsername(accountId || getActiveLocalUsername() || 'admin');
+    return path.join(getArticlesDbDir(), `account_settings_${safeId}.json`);
+}
+
+function writeLocalAccountSettingsFile(accountId = 'admin', settingsObj = {}) {
+    const resolvedAccount = String(accountId || getActiveLocalUsername() || 'admin').trim() || 'admin';
+    const safeId = sanitizeUsername(resolvedAccount);
+    const filePath = getAccountSettingsFilePath(resolvedAccount);
+    const cleanSettings = (settingsObj && typeof settingsObj === 'object' && !Array.isArray(settingsObj))
+        ? settingsObj
+        : {};
+    const plainJson = JSON.stringify(cleanSettings);
+    const updatedAt = new Date().toISOString();
+
+    let record;
+    if (isOsKeychainAvailable()) {
+        const encryptedBuf = safeStorage.encryptString(plainJson);
+        record = {
+            format: 'ai.type.account-settings.vault',
+            version: 2,
+            m: 1,
+            account: resolvedAccount,
+            updatedAt,
+            cipher: encryptedBuf.toString('base64')
+        };
+    } else {
+        const salt = crypto.randomBytes(16);
+        const iv = crypto.randomBytes(12);
+        const key = deriveLocalSettingsMachineKey(safeId, salt);
+        const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
+        const encBuf = Buffer.concat([cipher.update(plainJson, 'utf8'), cipher.final()]);
+        const tag = cipher.getAuthTag();
+        record = {
+            format: 'ai.type.account-settings.vault',
+            version: 2,
+            m: 2,
+            account: resolvedAccount,
+            updatedAt,
+            salt: salt.toString('base64'),
+            iv: iv.toString('base64'),
+            tag: tag.toString('base64'),
+            cipher: encBuf.toString('base64')
+        };
+    }
+
+    fs.mkdirSync(path.dirname(filePath), { recursive: true });
+    const tmpPath = `${filePath}.tmp`;
+    fs.writeFileSync(tmpPath, JSON.stringify(record, null, 2), { encoding: 'utf8', mode: 0o600 });
+    enforceOwnerOnlyFileMode(tmpPath);
+    fs.renameSync(tmpPath, filePath);
+    enforceOwnerOnlyFileMode(filePath);
+    return { filePath, updatedAt };
+}
+
+function readLocalAccountSettingsFile(accountId = 'admin') {
+    const resolvedAccount = String(accountId || getActiveLocalUsername() || 'admin').trim() || 'admin';
+    const safeId = sanitizeUsername(resolvedAccount);
+    const filePath = getAccountSettingsFilePath(resolvedAccount);
+    try {
+        if (!fs.existsSync(filePath)) {
+            return { exists: false, filePath, settings: null, updatedAt: null };
+        }
+        enforceOwnerOnlyFileMode(filePath);
+        const rawText = fs.readFileSync(filePath, 'utf8').replace(/^\uFEFF/, '');
+        const parsed = JSON.parse(rawText);
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+            return { exists: false, filePath, settings: null, updatedAt: null };
+        }
+
+        // Định dạng Vault v2 đã mã hóa bảo mật trên đĩa
+        if (parsed.format === 'ai.type.account-settings.vault' && parsed.version === 2) {
+            let decJson = '';
+            if (parsed.m === 1 || parsed.mode === 'os-keychain') {
+                if (!isOsKeychainAvailable()) {
+                    return {
+                        exists: false,
+                        filePath,
+                        settings: null,
+                        updatedAt: null,
+                        error: 'Không thể mở khóa dữ liệu cấu hình trên hệ thống này.'
+                    };
+                }
+                decJson = safeStorage.decryptString(Buffer.from(String(parsed.cipher || ''), 'base64'));
+            } else if (parsed.m === 2 || parsed.mode === 'machine-aes-256-gcm') {
+                const salt = Buffer.from(String(parsed.salt || ''), 'base64');
+                const iv = Buffer.from(String(parsed.iv || ''), 'base64');
+                const tag = Buffer.from(String(parsed.tag || ''), 'base64');
+                const cipherBuf = Buffer.from(String(parsed.cipher || ''), 'base64');
+                const key = deriveLocalSettingsMachineKey(safeId, salt);
+                const decipher = crypto.createDecipheriv('aes-256-gcm', key, iv);
+                decipher.setAuthTag(tag);
+                decJson = Buffer.concat([decipher.update(cipherBuf), decipher.final()]).toString('utf8');
+            } else {
+                return { exists: false, filePath, settings: null, updatedAt: null };
+            }
+
+            const settings = JSON.parse(decJson);
+            if (!settings || typeof settings !== 'object' || Array.isArray(settings)) {
+                return { exists: false, filePath, settings: null, updatedAt: null };
+            }
+            return {
+                exists: true,
+                filePath,
+                settings,
+                updatedAt: parsed.updatedAt || null
+            };
+        }
+
+        // Tự động nâng cấp file plaintext v1 cũ sang định dạng Vault v2 mã hóa + quyền 0600
+        const legacySettings = (parsed.settings && typeof parsed.settings === 'object' && !Array.isArray(parsed.settings))
+            ? parsed.settings
+            : parsed;
+        const legacyUpdatedAt = parsed.updatedAt || new Date().toISOString();
+        try {
+            writeLocalAccountSettingsFile(resolvedAccount, legacySettings);
+        } catch (migErr) {
+            console.warn('[LocalAccountSettings] Không thể tự động nâng cấp mã hóa file v1:', migErr);
+        }
+        return {
+            exists: true,
+            filePath,
+            settings: legacySettings,
+            updatedAt: legacyUpdatedAt
+        };
+    } catch (err) {
+        console.error('[LocalAccountSettings] Lỗi đọc/giải mã file cấu hình local:', err);
+        return { exists: false, filePath, settings: null, updatedAt: null, error: err.message };
+    }
+}
+
 function registerLocalArticlesHandlers() {
+    ipcMain.removeHandler('settings-mirror:save');
+    ipcMain.handle('settings-mirror:save', async (_event, payload) => {
+        try {
+            if (payload && typeof payload === 'object' && payload.action === 'export-dialog') {
+                const accountId = String(payload.accountId || getActiveLocalUsername() || 'admin').trim() || 'admin';
+                const safeId = sanitizeUsername(accountId);
+                const dateStr = new Date().toISOString().slice(0, 10);
+                const defaultRootDir = path.dirname(getArticlesDbDir());
+                const defaultPath = path.join(defaultRootDir, `ai-type-config-${safeId}-${dateStr}.json`);
+                const rawBundle = (payload.bundle && typeof payload.bundle === 'object')
+                    ? payload.bundle
+                    : {
+                        format: 'ai.type.account-settings',
+                        version: 1,
+                        exportedAt: new Date().toISOString(),
+                        account: accountId,
+                        settings: (payload.settings && typeof payload.settings === 'object') ? payload.settings : {}
+                    };
+
+                const encryptedEnvelope = rawBundle.format === 'ai.type.account-settings.encrypted'
+                    ? rawBundle
+                    : encryptPortableConfigBundle(rawBundle, payload.password || '');
+
+                const { canceled, filePath } = await dialog.showSaveDialog({
+                    title: 'Xuất cấu hình tài khoản AI.Type đã mã hóa (.json)',
+                    defaultPath,
+                    filters: [{ name: 'AI.Type Encrypted Config (*.json)', extensions: ['json'] }]
+                });
+                if (canceled || !filePath) {
+                    return { ok: false, canceled: true };
+                }
+                const finalPath = filePath.toLowerCase().endsWith('.json') ? filePath : `${filePath}.json`;
+                fs.mkdirSync(path.dirname(finalPath), { recursive: true });
+                fs.writeFileSync(finalPath, JSON.stringify(encryptedEnvelope, null, 2), {
+                    encoding: 'utf8',
+                    mode: 0o600
+                });
+                enforceOwnerOnlyFileMode(finalPath);
+                return {
+                    ok: true,
+                    filePath: finalPath,
+                    passwordProtected: !!encryptedEnvelope.passwordProtected
+                };
+            }
+
+            if (!payload || typeof payload !== 'object') {
+                return { ok: false, error: 'Payload không hợp lệ.' };
+            }
+            const accountId = String(payload.accountId || payload.username || getActiveLocalUsername() || 'admin').trim() || 'admin';
+            if (!payload.settings || typeof payload.settings !== 'object' || Array.isArray(payload.settings)) {
+                return { ok: false, error: 'Thiếu dữ liệu settings hợp lệ.' };
+            }
+            const saved = writeLocalAccountSettingsFile(accountId, payload.settings);
+            return { ok: true, filePath: saved.filePath, updatedAt: saved.updatedAt };
+        } catch (err) {
+            console.error('[LocalAccountSettings] Lỗi lưu/xuất cấu hình local:', err);
+            return { ok: false, error: String((err && err.message) || err) };
+        }
+    });
+
+    ipcMain.removeHandler('settings-mirror:load');
+    ipcMain.handle('settings-mirror:load', async (_event, payload) => {
+        try {
+            if (payload && typeof payload === 'object' && payload.action === 'decrypt-envelope') {
+                const dec = decryptPortableConfigBundle(payload.envelope, payload.password || '');
+                return dec;
+            }
+
+            if (payload && typeof payload === 'object' && payload.action === 'import-dialog') {
+                const defaultRootDir = path.dirname(getArticlesDbDir());
+                const { canceled, filePaths } = await dialog.showOpenDialog({
+                    title: 'Nhập cấu hình tài khoản AI.Type (.json)',
+                    defaultPath: defaultRootDir,
+                    properties: ['openFile'],
+                    filters: [{ name: 'AI.Type Config (*.json)', extensions: ['json'] }]
+                });
+                if (canceled || !Array.isArray(filePaths) || filePaths.length === 0) {
+                    return { ok: false, canceled: true };
+                }
+                const selectedPath = filePaths[0];
+                const rawText = fs.readFileSync(selectedPath, 'utf8').replace(/^\uFEFF/, '');
+                const parsed = JSON.parse(rawText);
+                if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+                    return { ok: false, error: 'File JSON không đúng định dạng cấu hình tài khoản.' };
+                }
+
+                if (parsed.format === 'ai.type.account-settings.encrypted') {
+                    if (parsed.passwordProtected && !payload.password) {
+                        return {
+                            ok: true,
+                            needsPassword: true,
+                            filePath: selectedPath,
+                            encryptedEnvelope: parsed
+                        };
+                    }
+                    const dec = decryptPortableConfigBundle(parsed, payload.password || '');
+                    if (!dec.ok) {
+                        return {
+                            ok: false,
+                            wrongPassword: !!dec.wrongPassword,
+                            needsPassword: !!dec.needsPassword,
+                            filePath: selectedPath,
+                            encryptedEnvelope: parsed,
+                            error: dec.error
+                        };
+                    }
+                    return { ok: true, filePath: selectedPath, data: dec.data };
+                }
+
+                return { ok: true, filePath: selectedPath, data: parsed };
+            }
+
+            const accountId = (payload && typeof payload === 'object')
+                ? (payload.accountId || payload.username || getActiveLocalUsername() || 'admin')
+                : (payload || getActiveLocalUsername() || 'admin');
+            const loaded = readLocalAccountSettingsFile(accountId);
+            return {
+                ok: true,
+                exists: loaded.exists,
+                filePath: loaded.filePath,
+                settings: loaded.settings,
+                updatedAt: loaded.updatedAt
+            };
+        } catch (err) {
+            console.error('[LocalAccountSettings] Lỗi đọc/nhập cấu hình local:', err);
+            return { ok: false, exists: false, settings: null, error: String((err && err.message) || err) };
+        }
+    });
+
+    ipcMain.removeHandler('settings-mirror:clear');
+    ipcMain.handle('settings-mirror:clear', async (_event, payload) => {
+        try {
+            const accountId = (payload && typeof payload === 'object')
+                ? (payload.accountId || payload.username || getActiveLocalUsername() || 'admin')
+                : (payload || getActiveLocalUsername() || 'admin');
+            const filePath = getAccountSettingsFilePath(accountId);
+            if (fs.existsSync(filePath)) {
+                fs.unlinkSync(filePath);
+            }
+            return { ok: true, filePath };
+        } catch (err) {
+            return { ok: false, error: String((err && err.message) || err) };
+        }
+    });
+
     ipcMain.handle('set-active-local-user', async (event, payload) => {
         try {
             const username = (payload && typeof payload === 'object') ? (payload.username || payload.name || payload.email) : payload;
@@ -2060,7 +2643,7 @@ function registerLocalArticlesHandlers() {
         try {
             const isWrapped = !!(domainData && typeof domainData.domain === 'object' && domainData.domain !== null);
             const record = isWrapped ? domainData.domain : domainData;
-            const cleanDomain = (record && typeof record.domain === 'string') ? record.domain.trim() : '';
+            const cleanDomain = canonicalizeLocalDomainKey((record && typeof record.domain === 'string') ? record.domain : '');
             if (!cleanDomain) {
                 return { success: false, error: 'Thiếu domain' };
             }
@@ -2073,13 +2656,18 @@ function registerLocalArticlesHandlers() {
                 || getActiveLocalUsername();
             const db = getArticlesDatabase(targetUser);
             const now = new Date().toISOString();
-            const oldDomain = ((isWrapped ? domainData.oldDomain : record.oldDomain) || '').trim();
-            const lookupDomain = (oldDomain && oldDomain !== cleanDomain) ? oldDomain : cleanDomain;
+            const rawOldDomain = ((isWrapped ? domainData.oldDomain : record.oldDomain) || '').trim();
+            const cleanOldDomain = canonicalizeLocalDomainKey(rawOldDomain);
+            const lookupDomain = (cleanOldDomain && cleanOldDomain !== cleanDomain) ? cleanOldDomain : cleanDomain;
 
             const existingRow = await new Promise((resolve) => {
-                db.get('SELECT created_at, extra_json FROM local_domains WHERE domain = ?', [lookupDomain], (err, row) => {
-                    resolve((!err && row) ? row : null);
-                });
+                db.get(
+                    'SELECT created_at, extra_json FROM local_domains WHERE domain IN (?, ?, ?, ?) LIMIT 1',
+                    [lookupDomain, rawOldDomain || lookupDomain, `https://${lookupDomain}`, `http://${lookupDomain}`],
+                    (err, row) => {
+                        resolve((!err && row) ? row : null);
+                    }
+                );
             });
 
             let mergedExtra = {};
@@ -2092,11 +2680,16 @@ function registerLocalArticlesHandlers() {
             }
 
             delete mergedExtra.plan;
-            const preservedExtraKeys = ['_id', '_rev', 'disabledDates', 'monthlyTargets', 'autoWrite', 'domainType'];
+            const preservedExtraKeys = ['_id', '_rev', 'disabledDates', 'monthlyTargets', 'autoWrite', 'domainType', 'affiliateEnabled'];
             for (const key of preservedExtraKeys) {
                 if (record[key] !== undefined) {
                     mergedExtra[key] = record[key];
                 }
+            }
+            if (record.affiliateSyncKey !== undefined) {
+                mergedExtra.affiliateSyncKey = record.affiliateSyncKey
+                    ? encryptDomainPassword(String(record.affiliateSyncKey))
+                    : '';
             }
 
             const monthlyTargetNum = Number(record.monthlyTarget) || 0;
@@ -2107,8 +2700,14 @@ function registerLocalArticlesHandlers() {
 
             await new Promise((resolve, reject) => {
                 db.serialize(() => {
-                    if (oldDomain && oldDomain !== cleanDomain) {
-                        db.run('DELETE FROM local_domains WHERE domain = ?', [oldDomain]);
+                    const staleVariants = new Set([
+                        `https://${cleanDomain}`,
+                        `http://${cleanDomain}`,
+                    ]);
+                    if (rawOldDomain && rawOldDomain !== cleanDomain) staleVariants.add(rawOldDomain);
+                    if (cleanOldDomain && cleanOldDomain !== cleanDomain) staleVariants.add(cleanOldDomain);
+                    for (const staleDom of staleVariants) {
+                        db.run('DELETE FROM local_domains WHERE domain = ?', [staleDom]);
                     }
                     db.run(`
                         INSERT INTO local_domains (
@@ -2155,6 +2754,7 @@ function registerLocalArticlesHandlers() {
                 message: 'Đã lưu tên miền cục bộ thành công',
                 data: {
                     ...mergedExtra,
+                    affiliateSyncKey: record.affiliateSyncKey || decryptDomainPassword(mergedExtra.affiliateSyncKey || ''),
                     domain: cleanDomain,
                     name: (record.name && String(record.name).trim()) || cleanDomain,
                     username: record.username || '',
@@ -2184,6 +2784,9 @@ function registerLocalArticlesHandlers() {
             const targetUser = (payload && (payload.accountUsername || payload.ownerUsername || payload.username || payload.user)) || getActiveLocalUsername();
             const db = getArticlesDatabase(targetUser);
 
+            // Tự động gộp các bản ghi trùng lặp (http/https vs chuẩn hóa) trước khi trả danh sách
+            await deduplicateLocalDomainsInDb(db, targetUser);
+
             // 1. Lấy tất cả tên miền đã lưu trong bảng local_domains (đã đồng bộ từ JSON backup)
             const savedDomains = await new Promise((resolve, reject) => {
                 db.all('SELECT * FROM local_domains ORDER BY domain ASC', [], (err, rows) => {
@@ -2201,6 +2804,9 @@ function registerLocalArticlesHandlers() {
                         extra = JSON.parse(sd.extra_json) || {};
                         if (extra && typeof extra === 'object') {
                             delete extra.plan;
+                            if (extra.affiliateSyncKey) {
+                                extra.affiliateSyncKey = decryptDomainPassword(extra.affiliateSyncKey);
+                            }
                         }
                     } catch (e) {
                         extra = {};
@@ -2710,7 +3316,7 @@ function registerLocalArticlesHandlers() {
     ipcMain.handle('list-local-wp2md', async (event, payload) => {
         try {
             const { keyword = '', page } = payload || {};
-            const db = getArticlesDatabase();
+            const db = getArticlesDatabase((payload && payload.username) || getActiveLocalUsername());
             const pageSize = page?.size || 25;
             const pageOffset = (page?.pageNumber || 0) * pageSize;
 
@@ -2769,7 +3375,7 @@ function registerLocalArticlesHandlers() {
     ipcMain.handle('get-local-wp2md-total', async (event, payload) => {
         try {
             const { keyword = '' } = payload || {};
-            const db = getArticlesDatabase();
+            const db = getArticlesDatabase((payload && payload.username) || getActiveLocalUsername());
 
             let sql = 'SELECT COUNT(*) as cnt FROM local_wp_posts';
             const params = [];
@@ -2808,7 +3414,7 @@ function registerLocalArticlesHandlers() {
             const { id } = payload || {};
             if (!id) return { success: false, error: 'Thiếu ID' };
 
-            const db = getArticlesDatabase();
+            const db = getArticlesDatabase((payload && payload.username) || getActiveLocalUsername());
             const row = await new Promise((resolve, reject) => {
                 db.get('SELECT * FROM local_wp_posts WHERE id = ?', [id], (err, resultRow) => {
                     if (err) reject(err);
@@ -2853,7 +3459,7 @@ function registerLocalArticlesHandlers() {
             const { id } = payload || {};
             if (!id) return { success: false, error: 'Thiếu ID' };
 
-            const db = getArticlesDatabase();
+            const db = getArticlesDatabase((payload && payload.username) || getActiveLocalUsername());
             const row = await new Promise((resolve, reject) => {
                 db.get('SELECT * FROM local_wp_posts WHERE id = ?', [id], (err, resultRow) => {
                     if (err) reject(err);
@@ -4433,6 +5039,68 @@ function registerLocalArticlesHandlers() {
     });
 
     /**
+     * Tra hàng loạt cờ viết lại bằng AI (is_ai_rewritten) của bài viết Facebook theo id/uuid
+     * Dùng để merge cờ highlight khi danh sách nạp từ server (CouchDB) - server không lưu cờ này
+     */
+    ipcMain.handle('get-local-facebook-posts-ai-flags', async (event, payload) => {
+        try {
+            const targetUser = (payload && payload.username) || getActiveLocalUsername();
+            const db = getArticlesDatabase(targetUser);
+            const ids = Array.isArray(payload?.ids) ? payload.ids.map((v) => String(v).trim()).filter(Boolean) : [];
+            const uuids = Array.isArray(payload?.uuids) ? payload.uuids.map((v) => String(v).trim()).filter(Boolean) : [];
+            const flags = {};
+
+            const collect = (rows) => {
+                for (const r of rows || []) {
+                    if (!r) continue;
+                    if (r.id) flags[String(r.id)] = Boolean(r.is_ai_rewritten);
+                    if (r.uuid !== undefined && r.uuid !== null) flags[String(r.uuid)] = Boolean(r.is_ai_rewritten);
+                }
+            };
+
+            if (ids.length > 0) {
+                const chunkSize = 400;
+                for (let i = 0; i < ids.length; i += chunkSize) {
+                    const chunk = ids.slice(i, i + chunkSize);
+                    const placeholders = chunk.map(() => '?').join(',');
+                    const rows = await new Promise((resolve, reject) => {
+                        db.all(
+                            `SELECT id, uuid, is_ai_rewritten FROM local_facebook_posts WHERE id IN (${placeholders})`,
+                            chunk,
+                            (err, r) => (err ? reject(err) : resolve(r || []))
+                        );
+                    });
+                    collect(rows);
+                }
+            }
+
+            if (uuids.length > 0) {
+                const chunkSize = 400;
+                for (let i = 0; i < uuids.length; i += chunkSize) {
+                    const chunk = uuids.slice(i, i + chunkSize).map((u) => {
+                        const n = Number(u);
+                        return Number.isFinite(n) && String(n) === u ? n : u;
+                    });
+                    const placeholders = chunk.map(() => '?').join(',');
+                    const rows = await new Promise((resolve, reject) => {
+                        db.all(
+                            `SELECT id, uuid, is_ai_rewritten FROM local_facebook_posts WHERE uuid IN (${placeholders}) OR CAST(uuid AS TEXT) IN (${chunk.map(() => '?').join(',')})`,
+                            [...chunk, ...uuids.slice(i, i + chunkSize)],
+                            (err, r) => (err ? reject(err) : resolve(r || []))
+                        );
+                    });
+                    collect(rows);
+                }
+            }
+
+            return { success: true, data: { flags } };
+        } catch (error) {
+            console.error('[get-local-facebook-posts-ai-flags] Lỗi:', error);
+            return { success: true, data: { flags: {} } };
+        }
+    });
+
+    /**
      * Lưu bài viết Facebook (kèm ảnh/video đã tải cục bộ) vào SQLite local
      */
     ipcMain.handle('save-local-facebook-post', async (event, payload) => {
@@ -4793,517 +5461,936 @@ function registerLocalArticlesHandlers() {
         }
     });
 
-    // Handler đồng bộ toàn bộ file backup JSON vào database articles.sqlite cục bộ
+    // Handler ghi file backup theo lô và đồng bộ toàn bộ file backup JSON vào database SQLite cục bộ của tài khoản
     ipcMain.handle('sync-backup-to-local-sqlite', async (event, args) => {
         try {
-            const { username = getActiveLocalUsername(), year = 2023 } = args || {};
-            const db = getArticlesDatabase(username);
+            const {
+                mode = 'sync-sqlite',
+                username = getActiveLocalUsername(),
+                year = 2023
+            } = args || {};
             const backupDir = path.join(getArticlesDbDir(), 'backup');
             if (!fs.existsSync(backupDir)) {
-                return { success: false, message: `Thư mục backup không tồn tại: ${backupDir}` };
+                fs.mkdirSync(backupDir, { recursive: true });
             }
 
-            const results = {};
+            // Chế độ A: Ghi từng lô (chunk) dữ liệu tải từ Server xuống file JSON trong Documents/ai.type/data/backup
+            if (mode === 'write-batch') {
+                const rawDbName = String(args.dbName || '').trim();
+                const safeDbFile = rawDbName.replace(/[^a-zA-Z0-9._$-]/g, '_');
+                if (!safeDbFile) {
+                    return { success: false, error: 'Tên cơ sở dữ liệu không hợp lệ.' };
+                }
+                const tmpPath = path.join(backupDir, `${safeDbFile}.jsonl.tmp`);
+                const finalPath = path.join(backupDir, `${safeDbFile}.json`);
 
-            // 1. Đồng bộ local_articles từ admin_archives_2023.json
-            const archivesFile = path.join(backupDir, `${username}_archives_${year}.json`);
-            if (fs.existsSync(archivesFile)) {
-                try {
-                    const archives = JSON.parse(fs.readFileSync(archivesFile, 'utf8'));
-                    if (Array.isArray(archives) && archives.length > 0) {
-                        await new Promise((resolve, reject) => {
-                            db.serialize(() => {
-                                const stmt = db.prepare(`
-                                    INSERT OR REPLACE INTO local_articles (
-                                        uuid, title, url, content, markdown, domain, username,
-                                        thumbnail, description, source_json, done_json, trash_json,
-                                        seo_json, arr_keyword_json, tags_json, style_json,
-                                        format, is_local, is_encrypted, encrypted_payload,
-                                        created_at, updated_at
-                                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                                `);
-                                for (const doc of archives) {
-                                    const uuid = doc.uuid || doc._id;
-                                    if (!uuid) continue;
-                                    stmt.run(
-                                        uuid,
-                                        doc.title || doc.name || '',
-                                        doc.url || '',
-                                        doc.content || '',
-                                        doc.markdown || '',
-                                        doc.domain || '',
-                                        doc.username || username,
-                                        doc.thumbnail || '',
-                                        doc.description || '',
-                                        JSON.stringify(doc.source || {}),
-                                        JSON.stringify(doc.done || {}),
-                                        JSON.stringify(doc.trash || {}),
-                                        JSON.stringify(doc.seo || {}),
-                                        JSON.stringify(doc.arr_keyword || []),
-                                        JSON.stringify(doc.tags || []),
-                                        JSON.stringify(doc.style || {}),
-                                        doc.format || 'md',
-                                        1,
-                                        0,
-                                        '',
-                                        doc.createdAt || doc.created_at || new Date().toISOString(),
-                                        doc.updatedAt || doc.updated_at || new Date().toISOString()
-                                    );
-                                }
-                                stmt.finalize((err) => (err ? reject(err) : resolve()));
-                            });
-                        });
-                        results.articles = archives.length;
+                if (args.reset) {
+                    fs.writeFileSync(tmpPath, '', 'utf8');
+                }
+                const batchDocs = Array.isArray(args.docs) ? args.docs : [];
+                if (batchDocs.length > 0) {
+                    const lines = batchDocs.map(d => JSON.stringify(d)).join('\n') + '\n';
+                    fs.appendFileSync(tmpPath, lines, 'utf8');
+                }
+                if (args.finalizeDb) {
+                    const rawLines = fs.existsSync(tmpPath)
+                        ? fs.readFileSync(tmpPath, 'utf8').split('\n').filter(Boolean)
+                        : [];
+                    const outStream = fs.createWriteStream(finalPath, { encoding: 'utf8' });
+                    await new Promise((resolve, reject) => {
+                        outStream.on('error', reject);
+                        outStream.on('finish', resolve);
+                        outStream.write('[\n');
+                        for (let i = 0; i < rawLines.length; i++) {
+                            outStream.write(i < rawLines.length - 1 ? `${rawLines[i]},\n` : `${rawLines[i]}\n`);
+                        }
+                        outStream.end(']\n');
+                    });
+                    try {
+                        if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath);
+                    } catch (_) {}
+                }
+                return {
+                    success: true,
+                    mode: 'write-batch',
+                    file: `${safeDbFile}.json`,
+                    written: batchDocs.length,
+                    finalized: !!args.finalizeDb
+                };
+            }
+
+            // Chế độ B: Ghi file metadata tổng kết đợt sao lưu
+            if (mode === 'write-metadata') {
+                const safeUser = sanitizeUsername(username);
+                const metaPath = path.join(backupDir, `_backup_metadata_${safeUser}.json`);
+                fs.writeFileSync(metaPath, JSON.stringify(args.metadata || {}, null, 2), 'utf8');
+                return { success: true, mode: 'write-metadata', file: metaPath };
+            }
+
+            // Chế độ C (mặc định): Nạp toàn bộ file JSON của tài khoản (mọi năm + general) vào SQLite cục bộ
+            activeLocalUsername = sanitizeUsername(username);
+            const db = getArticlesDatabase(username);
+
+            let couchPrefix = `${String(username || '').trim()}_`.toLowerCase().replace(/[^a-z0-9_$-]/g, '_');
+            if (!/^[a-z]/.test(couchPrefix)) {
+                couchPrefix = 'db_' + couchPrefix;
+            }
+            const rawPrefix = `${username}_`;
+            const allBackupFiles = fs.readdirSync(backupDir).filter(f => f.endsWith('.json') && !f.startsWith('_backup_metadata_'));
+
+            const loadDocsForType = (typeName) => {
+                const matchedFiles = allBackupFiles
+                    .filter((fileName) => {
+                        const base = fileName.slice(0, -5); // bỏ .json
+                        let rest = '';
+                        if (base.startsWith(couchPrefix)) {
+                            rest = base.slice(couchPrefix.length);
+                        } else if (base.startsWith(rawPrefix)) {
+                            rest = base.slice(rawPrefix.length);
+                        } else {
+                            return false;
+                        }
+                        const lastIdx = rest.lastIndexOf('_');
+                        const parsedType = lastIdx > 0 ? rest.slice(0, lastIdx) : rest;
+                        return parsedType === typeName;
+                    })
+                    .sort((a, b) => a.localeCompare(b));
+
+                // Fallback tương thích tên file cố định theo year nếu có
+                if (matchedFiles.length === 0) {
+                    const legacyName = `${username}_${typeName}_${year}.json`;
+                    if (fs.existsSync(path.join(backupDir, legacyName))) {
+                        matchedFiles.push(legacyName);
                     }
+                }
+
+                const merged = [];
+                for (const f of matchedFiles) {
+                    try {
+                        const parsed = JSON.parse(fs.readFileSync(path.join(backupDir, f), 'utf8'));
+                        if (Array.isArray(parsed) && parsed.length > 0) {
+                            for (const item of parsed) {
+                                if (item && typeof item === 'object') merged.push(item);
+                            }
+                        }
+                    } catch (err) {
+                        console.error(`[sync-backup-to-local-sqlite] Lỗi đọc file ${f}:`, err.message);
+                    }
+                }
+                return merged;
+            };
+
+            const runBatchTx = (sql, rowsBinder) =>
+                new Promise((resolve, reject) => {
+                    db.serialize(() => {
+                        db.run('BEGIN TRANSACTION');
+                        const stmt = db.prepare(sql);
+                        try {
+                            rowsBinder(stmt);
+                        } catch (bindErr) {
+                            stmt.finalize(() => {
+                                db.run('ROLLBACK', () => reject(bindErr));
+                            });
+                            return;
+                        }
+                        stmt.finalize((err) => {
+                            if (err) {
+                                db.run('ROLLBACK', () => reject(err));
+                            } else {
+                                db.run('COMMIT', (cErr) => (cErr ? reject(cErr) : resolve()));
+                            }
+                        });
+                    });
+                });
+
+            const results = {};
+            const nowIso = new Date().toISOString();
+
+            // 1. Đồng bộ local_articles từ *_archives_*.json
+            const archives = loadDocsForType('archives');
+            if (archives.length > 0) {
+                try {
+                    let count = 0;
+                    await runBatchTx(
+                        `INSERT OR REPLACE INTO local_articles (
+                            uuid, title, url, content, markdown, domain, username,
+                            thumbnail, description, source_json, done_json, trash_json,
+                            seo_json, arr_keyword_json, tags_json, style_json,
+                            format, is_local, is_encrypted, encrypted_payload,
+                            created_at, updated_at
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+                        (stmt) => {
+                            for (const doc of archives) {
+                                const uuid = doc.uuid || doc._id;
+                                if (!uuid) continue;
+                                const doneArr = Array.isArray(doc.done)
+                                    ? doc.done
+                                    : (doc.done && Array.isArray(doc.done.p) ? doc.done.p : []);
+                                const derivedContent =
+                                    doc.content ||
+                                    (doneArr.length > 0 ? doneArr.filter(x => typeof x === 'string').join('\n\n') : '');
+                                const derivedMarkdown =
+                                    doc.markdown || htmlToMarkdownFallback(derivedContent);
+                                const domainStr =
+                                    doc.domain && typeof doc.domain === 'object'
+                                        ? String(doc.domain.domain || '')
+                                        : String(doc.domain || '');
+                                const hasLocalEncPayload = !!(
+                                    doc.encrypted_payload &&
+                                    (typeof doc.encrypted_payload === 'object' || String(doc.encrypted_payload).trim())
+                                );
+                                const encPayloadStr = hasLocalEncPayload
+                                    ? (typeof doc.encrypted_payload === 'string'
+                                        ? doc.encrypted_payload
+                                        : JSON.stringify(doc.encrypted_payload))
+                                    : '';
+
+                                stmt.run(
+                                    String(uuid),
+                                    doc.title || doc.name || '',
+                                    doc.url || '',
+                                    derivedContent,
+                                    derivedMarkdown,
+                                    domainStr,
+                                    doc.username || username,
+                                    doc.thumbnail || '',
+                                    doc.description || (doc.seo && doc.seo.description && doc.seo.description.text) || '',
+                                    JSON.stringify(doc.source || {}),
+                                    JSON.stringify(Array.isArray(doc.done) ? doc.done : doneArr),
+                                    JSON.stringify(doc.trash || []),
+                                    JSON.stringify(doc.seo || {}),
+                                    JSON.stringify(doc.arr_keyword || []),
+                                    JSON.stringify(doc.tags || []),
+                                    JSON.stringify(doc.style || {}),
+                                    doc.format || 'md',
+                                    1,
+                                    hasLocalEncPayload ? 1 : 0,
+                                    encPayloadStr,
+                                    doc.createdAt || doc.created_at || nowIso,
+                                    doc.updatedAt || doc.updated_at || nowIso
+                                );
+                                count++;
+                            }
+                        }
+                    );
+                    results.articles = count;
                 } catch (e) {
                     console.error('[sync-backup-to-local-sqlite] Lỗi nạp archives:', e);
                 }
             }
 
-            // 2. Đồng bộ local_wp_posts từ admin_wp2md_2023.json
-            const wpFile = path.join(backupDir, `${username}_wp2md_${year}.json`);
-            if (fs.existsSync(wpFile)) {
+            // 2. Đồng bộ local_wp_posts từ *_wp2md_*.json
+            const wpPosts = loadDocsForType('wp2md');
+            if (wpPosts.length > 0) {
                 try {
-                    const wpPosts = JSON.parse(fs.readFileSync(wpFile, 'utf8'));
-                    if (Array.isArray(wpPosts) && wpPosts.length > 0) {
-                        await new Promise((resolve, reject) => {
-                            db.serialize(() => {
-                                const stmt = db.prepare(`
-                                    INSERT OR REPLACE INTO local_wp_posts (
-                                        id, title, hostname, content, excerpt, pub_date, raw_json, created_at, updated_at
-                                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-                                `);
-                                for (const p of wpPosts) {
-                                    const id = p.id || p._id;
-                                    if (!id) continue;
-                                    stmt.run(
-                                        String(id),
-                                        p.title || '',
-                                        p.hostname || p.domain || '',
-                                        p.content || '',
-                                        p.excerpt || '',
-                                        p.pub_date || p.date || '',
-                                        JSON.stringify(p),
-                                        p.created_at || p.createdAt || new Date().toISOString(),
-                                        p.updated_at || p.updatedAt || new Date().toISOString()
-                                    );
-                                }
-                                stmt.finalize((err) => (err ? reject(err) : resolve()));
-                            });
-                        });
-                        results.wp_posts = wpPosts.length;
-                    }
+                    let count = 0;
+                    await runBatchTx(
+                        `INSERT OR REPLACE INTO local_wp_posts (
+                            id, title, hostname, content, excerpt, pub_date, raw_json, created_at, updated_at
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+                        (stmt) => {
+                            for (const p of wpPosts) {
+                                const id = p.id || p._id;
+                                if (!id) continue;
+                                const obj = (p.object && typeof p.object === 'object') ? p.object : {};
+                                stmt.run(
+                                    String(id),
+                                    p.title || obj.title || '',
+                                    p.hostname || p.domain || '',
+                                    p.content || obj['content:encoded'] || obj.content || '',
+                                    p.excerpt || obj['excerpt:encoded'] || obj.excerpt || '',
+                                    p.pub_date || obj.pubDate || p.date || '',
+                                    JSON.stringify(p),
+                                    p.created_at || p.createdAt || nowIso,
+                                    p.updated_at || p.updatedAt || nowIso
+                                );
+                                count++;
+                            }
+                        }
+                    );
+                    results.wp_posts = count;
                 } catch (e) {
                     console.error('[sync-backup-to-local-sqlite] Lỗi nạp wp2md:', e);
                 }
             }
 
-            // 3. Đồng bộ local_domains từ admin_domain_2023.json
-            const domainFile = path.join(backupDir, `${username}_domain_${year}.json`);
-            if (fs.existsSync(domainFile)) {
+            // 3. Đồng bộ local_domains từ *_domain_*.json (chuẩn hóa khóa domain, xóa tàn dư trùng lặp http/https & giữ mật khẩu cục bộ)
+            const domains = loadDocsForType('domain');
+            if (domains.length > 0) {
                 try {
-                    const domains = JSON.parse(fs.readFileSync(domainFile, 'utf8'));
-                    if (Array.isArray(domains) && domains.length > 0) {
-                        await new Promise((resolve, reject) => {
-                            db.serialize(() => {
-                                const stmt = db.prepare(`
-                                    INSERT OR REPLACE INTO local_domains (
-                                        domain, name, username, password, note, monthly_target, writing_style,
-                                        ga4_property_id, server_ip, server_username, server_password, created_at, updated_at
-                                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                                `);
-                                for (const d of domains) {
-                                    if (!d.domain) continue;
+                    const existingRows = await new Promise((resolve) => {
+                        db.all('SELECT * FROM local_domains', [], (err, rows) => {
+                            resolve(!err && Array.isArray(rows) ? rows : []);
+                        });
+                    });
+                    const existingByCanon = new Map();
+                    for (const r of existingRows) {
+                        const ck = canonicalizeLocalDomainKey(r.domain);
+                        if (!ck) continue;
+                        const prev = existingByCanon.get(ck) || {};
+                        existingByCanon.set(ck, {
+                            username: prev.username || r.username || '',
+                            password: prev.password || r.password || '',
+                            ga4_property_id: prev.ga4_property_id || r.ga4_property_id || '',
+                            server_ip: prev.server_ip || r.server_ip || '',
+                            server_username: prev.server_username || r.server_username || '',
+                            server_password: prev.server_password || r.server_password || ''
+                        });
+                    }
+
+                    // Khử trùng lặp ngay trong mảng domains từ backup theo khóa chuẩn hóa (ưu tiên bản cập nhật mới nhất)
+                    const dedupedDomainsMap = new Map();
+                    for (const d of domains) {
+                        const cleanDom = canonicalizeLocalDomainKey(d && d.domain);
+                        if (!cleanDom) continue;
+                        const prev = dedupedDomainsMap.get(cleanDom);
+                        if (!prev) {
+                            dedupedDomainsMap.set(cleanDom, d);
+                        } else {
+                            const tPrev = Date.parse(prev.updatedAt || prev.createdAt || '') || 0;
+                            const tCur = Date.parse(d.updatedAt || d.createdAt || '') || 0;
+                            if (tCur >= tPrev) {
+                                dedupedDomainsMap.set(cleanDom, d);
+                            }
+                        }
+                    }
+
+                    let count = 0;
+                    await new Promise((resolve, reject) => {
+                        db.serialize(() => {
+                            db.run('BEGIN TRANSACTION');
+                            db.run('DELETE FROM local_domains');
+                            const stmt = db.prepare(`
+                                INSERT OR REPLACE INTO local_domains (
+                                    domain, name, username, password, note, monthly_target, writing_style,
+                                    ga4_property_id, server_ip, server_username, server_password, extra_json, created_at, updated_at
+                                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                            `);
+                            try {
+                                const extraKeys = ['_id', '_rev', 'disabledDates', 'monthlyTargets', 'autoWrite', 'domainType'];
+                                for (const [cleanDom, d] of dedupedDomainsMap.entries()) {
+                                    const fallbackLocal = existingByCanon.get(cleanDom) || {};
+                                    const plainPwd = decryptDomainPassword(d.password || '');
+                                    const plainServerPwd = decryptDomainPassword(d.serverPassword || '');
+                                    const encPwd = (plainPwd && plainPwd !== '********')
+                                        ? encryptDomainPassword(plainPwd)
+                                        : (fallbackLocal.password || '');
+                                    const encServerPwd = (plainServerPwd && plainServerPwd !== '********')
+                                        ? encryptDomainPassword(plainServerPwd)
+                                        : (fallbackLocal.server_password || '');
+                                    const extra = {};
+                                    for (const k of extraKeys) {
+                                        if (d[k] !== undefined) extra[k] = d[k];
+                                    }
+                                    const rawName = (d.name && String(d.name).trim()) || cleanDom;
+                                    const cleanName = (/^https?:\/\//i.test(rawName) && canonicalizeLocalDomainKey(rawName) === cleanDom)
+                                        ? cleanDom
+                                        : rawName;
                                     stmt.run(
-                                        d.domain,
-                                        d.name || d.domain,
-                                        d.username || username,
-                                        encryptDomainPassword(d.password),
+                                        cleanDom,
+                                        cleanName,
+                                        (d.username && d.username !== '********') ? String(d.username) : (fallbackLocal.username || ''),
+                                        encPwd,
                                         d.note || '',
-                                        d.monthlyTarget || 0,
+                                        Number(d.monthlyTarget) || 0,
                                         d.writingStyle || '',
-                                        d.ga4PropertyId || '',
-                                        d.serverIp || '',
-                                        d.serverUsername || '',
-                                        encryptDomainPassword(d.serverPassword),
-                                        d.createdAt || new Date().toISOString(),
-                                        d.updatedAt || new Date().toISOString()
+                                        d.ga4PropertyId || fallbackLocal.ga4_property_id || '',
+                                        d.serverIp || fallbackLocal.server_ip || '',
+                                        (d.serverUsername && d.serverUsername !== '********') ? String(d.serverUsername) : (fallbackLocal.server_username || ''),
+                                        encServerPwd,
+                                        JSON.stringify(extra),
+                                        d.createdAt || nowIso,
+                                        d.updatedAt || nowIso
                                     );
+                                    count++;
                                 }
-                                stmt.finalize((err) => (err ? reject(err) : resolve()));
+                            } catch (bindErr) {
+                                stmt.finalize(() => {
+                                    db.run('ROLLBACK', () => reject(bindErr));
+                                });
+                                return;
+                            }
+                            stmt.finalize((err) => {
+                                if (err) {
+                                    db.run('ROLLBACK', () => reject(err));
+                                } else {
+                                    db.run('COMMIT', (cErr) => (cErr ? reject(cErr) : resolve()));
+                                }
                             });
                         });
-                        results.domains = domains.length;
-                    }
+                    });
+                    results.domains = count;
                 } catch (e) {
                     console.error('[sync-backup-to-local-sqlite] Lỗi nạp domains:', e);
                 }
             }
 
-            // 4. Đồng bộ local_tasks từ admin_tasks_2023.json
-            const tasksFile = path.join(backupDir, `${username}_tasks_${year}.json`);
-            if (fs.existsSync(tasksFile)) {
+            // 4. Đồng bộ local_tasks từ *_tasks_*.json (suy ra đúng year/month/day từ startDate và name)
+            const tasks = loadDocsForType('tasks');
+            if (tasks.length > 0) {
                 try {
-                    const tasks = JSON.parse(fs.readFileSync(tasksFile, 'utf8'));
-                    if (Array.isArray(tasks) && tasks.length > 0) {
-                        await new Promise((resolve, reject) => {
-                            db.serialize(() => {
-                                const stmt = db.prepare(`
-                                    INSERT OR REPLACE INTO local_tasks (
-                                        id, username, domain_id, year, month, day, title, status, done, task_json, created_at, updated_at
-                                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                                `);
-                                for (const t of tasks) {
-                                    const id = t.id || t._id;
-                                    if (!id) continue;
-                                    stmt.run(
-                                        id,
-                                        t.username || username,
-                                        t.domain_id || t.domain || '',
-                                        parseInt(t.year) || year,
-                                        parseInt(t.month) || 1,
-                                        parseInt(t.day) || 1,
-                                        t.title || '',
-                                        t.status || 'pending',
-                                        t.done ? 1 : 0,
-                                        JSON.stringify(t),
-                                        t.createdAt || t.created_at || new Date().toISOString(),
-                                        t.updatedAt || t.updated_at || new Date().toISOString()
-                                    );
-                                }
-                                stmt.finalize((err) => (err ? reject(err) : resolve()));
-                            });
-                        });
-                        results.tasks = tasks.length;
-                    }
+                    let count = 0;
+                    await runBatchTx(
+                        `INSERT OR REPLACE INTO local_tasks (
+                            id, username, domain_id, year, month, day, title, status, done, task_json, created_at, updated_at
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+                        (stmt) => {
+                            for (const t of tasks) {
+                                const id = t._id || t.id;
+                                if (!id) continue;
+                                const parsedStart = t.startDate ? new Date(t.startDate) : null;
+                                const validStart = parsedStart && !isNaN(parsedStart.getTime());
+                                const tYear = t.year ? parseInt(t.year, 10) : (validStart ? parsedStart.getFullYear() : new Date().getFullYear());
+                                const tMonth = t.month ? parseInt(t.month, 10) : (validStart ? parsedStart.getMonth() + 1 : 1);
+                                const tDay = t.day ? parseInt(t.day, 10) : (validStart ? parsedStart.getDate() : 1);
+                                const tTitle = t.title || t.name || '';
+                                const isDone = !!(t.done || t.isDone || t.completed || t.status === 'done');
+                                const tStatus = t.status || (isDone ? 'done' : 'pending');
+                                const domId = t.domain_id || t.domain || t.domainName || '';
+
+                                stmt.run(
+                                    String(id),
+                                    t.username || username,
+                                    domId,
+                                    tYear,
+                                    tMonth,
+                                    tDay,
+                                    tTitle,
+                                    tStatus,
+                                    isDone ? 1 : 0,
+                                    JSON.stringify({
+                                        ...t,
+                                        _id: String(id),
+                                        id: String(id),
+                                        domain_id: domId,
+                                        year: tYear,
+                                        month: tMonth,
+                                        day: tDay,
+                                        title: tTitle,
+                                        name: tTitle,
+                                        status: tStatus,
+                                        done: isDone
+                                    }),
+                                    t.createdAt || t.created_at || nowIso,
+                                    t.updatedAt || t.updated_at || nowIso
+                                );
+                                count++;
+                            }
+                        }
+                    );
+                    results.tasks = count;
                 } catch (e) {
                     console.error('[sync-backup-to-local-sqlite] Lỗi nạp tasks:', e);
                 }
             }
 
-            // 5. Đồng bộ local_nodes từ admin_nodes_2023.json
-            const nodesFile = path.join(backupDir, `${username}_nodes_${year}.json`);
-            if (fs.existsSync(nodesFile)) {
+            // 5. Đồng bộ local_nodes từ *_nodes_*.json
+            const nodes = loadDocsForType('nodes');
+            if (nodes.length > 0) {
                 try {
-                    const nodes = JSON.parse(fs.readFileSync(nodesFile, 'utf8'));
-                    if (Array.isArray(nodes) && nodes.length > 0) {
-                        await new Promise((resolve, reject) => {
-                            db.serialize(() => {
-                                const stmt = db.prepare(`
-                                    INSERT OR REPLACE INTO local_nodes (
-                                        id, title, url, username, uuids_json, raw_json, created_at, updated_at
-                                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-                                `);
-                                for (const n of nodes) {
-                                    const id = n._id || n.id;
-                                    if (!id) continue;
-                                    let title = n.title;
-                                    if (!title && Array.isArray(n.meta)) {
-                                        for (const m of n.meta) {
-                                            if (m && typeof m === 'object' && ((m.name && m.name.toLowerCase().includes('title')) || (m.property && m.property.toLowerCase().includes('title')))) {
-                                                title = m.content;
-                                                break;
-                                            }
+                    let count = 0;
+                    await runBatchTx(
+                        `INSERT OR REPLACE INTO local_nodes (
+                            id, title, url, username, uuids_json, raw_json, created_at, updated_at
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+                        (stmt) => {
+                            for (const n of nodes) {
+                                const id = n._id || n.id;
+                                if (!id) continue;
+                                let title = n.title;
+                                if (!title && Array.isArray(n.meta)) {
+                                    for (const m of n.meta) {
+                                        if (m && typeof m === 'object' && ((m.name && m.name.toLowerCase().includes('title')) || (m.property && m.property.toLowerCase().includes('title')))) {
+                                            title = m.content;
+                                            break;
                                         }
                                     }
-                                    if (!title && n.heading && Array.isArray(n.heading.h1)) {
-                                        const h1s = n.heading.h1.filter(x => x && x.trim());
-                                        if (h1s.length > 0) title = h1s[0];
-                                    }
-                                    if (!title) title = n.url || 'Node';
-
-                                    stmt.run(
-                                        id,
-                                        title,
-                                        n.url || '',
-                                        username,
-                                        JSON.stringify(n.uuids || []),
-                                        JSON.stringify(n),
-                                        n.createdAt || n.updatedAt || new Date().toISOString(),
-                                        n.updatedAt || new Date().toISOString()
-                                    );
                                 }
-                                stmt.finalize((err) => (err ? reject(err) : resolve()));
-                            });
-                        });
-                        results.nodes = nodes.length;
-                    }
+                                if (!title && n.heading && Array.isArray(n.heading.h1)) {
+                                    const h1s = n.heading.h1.filter(x => x && x.trim());
+                                    if (h1s.length > 0) title = h1s[0];
+                                }
+                                if (!title) title = n.url || 'Node';
+
+                                stmt.run(
+                                    String(id),
+                                    title,
+                                    n.url || '',
+                                    username,
+                                    JSON.stringify(n.uuids || []),
+                                    JSON.stringify(n),
+                                    n.createdAt || n.updatedAt || nowIso,
+                                    n.updatedAt || nowIso
+                                );
+                                count++;
+                            }
+                        }
+                    );
+                    results.nodes = count;
                 } catch (e) {
                     console.error('[sync-backup-to-local-sqlite] Lỗi nạp nodes:', e);
                 }
             }
 
-            // 6. Đồng bộ local_facebook_posts từ admin_facebook_posts_2023.json
-            const fbFile = path.join(backupDir, `${username}_facebook_posts_${year}.json`);
-            if (fs.existsSync(fbFile)) {
+            // 6. Đồng bộ local_facebook_posts từ *_facebook_posts_*.json (giữ đủ video, author, AI rewrite, source_url)
+            const fbPosts = loadDocsForType('facebook_posts');
+            if (fbPosts.length > 0) {
                 try {
-                    const fbPosts = JSON.parse(fs.readFileSync(fbFile, 'utf8'));
-                    if (Array.isArray(fbPosts) && fbPosts.length > 0) {
-                        await new Promise((resolve, reject) => {
-                            db.serialize(() => {
-                                const stmt = db.prepare(`
-                                    INSERT OR REPLACE INTO local_facebook_posts (
-                                        id, uuid, used, facegroup, text, images_json, href_json, source_url, username, created_at, updated_at
-                                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                                `);
-                                for (const f of fbPosts) {
-                                    const id = f._id || f.id;
-                                    if (!id) continue;
-                                    stmt.run(
-                                        id,
-                                        f.uuid || 0,
-                                        f.used ? 1 : 0,
-                                        f.facegroup || '',
-                                        f.text || '',
-                                        JSON.stringify(f.images || []),
-                                        JSON.stringify(f.href || []),
-                                        String(f.sourceUrl || f.source_url || '').trim(),
-                                        username,
-                                        f.createdAt || new Date().toISOString(),
-                                        f.updatedAt || new Date().toISOString()
-                                    );
-                                }
-                                stmt.finalize((err) => (err ? reject(err) : resolve()));
-                            });
-                        });
-                        results.facebook_posts = fbPosts.length;
-                    }
+                    let count = 0;
+                    await runBatchTx(
+                        `INSERT OR REPLACE INTO local_facebook_posts (
+                            id, uuid, used, facegroup, text, original_text, is_ai_rewritten,
+                            images_json, generated_images_json, href_json,
+                            video, video_local, video_url, video_poster, has_video,
+                            author_json, source_url, username, created_at, updated_at
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+                        (stmt) => {
+                            for (const f of fbPosts) {
+                                const id = f._id || f.id;
+                                if (!id) continue;
+                                const videoVal = f.video || null;
+                                const videoLocalVal = f.videoLocal || f.video_local || null;
+                                const videoUrlVal = f.videoUrl || f.video_url || null;
+                                const hasVid = !!(f.hasVideo || f.has_video || videoVal || videoLocalVal || videoUrlVal);
+                                stmt.run(
+                                    String(id),
+                                    f.uuid || 0,
+                                    Number(f.used) > 0 ? Number(f.used) : 0,
+                                    f.facegroup || '',
+                                    f.text || '',
+                                    f.originalText || f.original_text || null,
+                                    (f.isAiRewritten || f.is_ai_rewritten) ? 1 : 0,
+                                    JSON.stringify(Array.isArray(f.images) ? f.images : []),
+                                    JSON.stringify(Array.isArray(f.generatedImages) ? f.generatedImages : []),
+                                    JSON.stringify(Array.isArray(f.href) ? f.href : []),
+                                    videoVal,
+                                    videoLocalVal,
+                                    videoUrlVal,
+                                    f.videoPoster || f.video_poster || null,
+                                    hasVid ? 1 : 0,
+                                    f.author ? JSON.stringify(f.author) : null,
+                                    String(f.sourceUrl || f.source_url || '').trim(),
+                                    username,
+                                    f.createdAt || nowIso,
+                                    f.updatedAt || nowIso
+                                );
+                                count++;
+                            }
+                        }
+                    );
+                    results.facebook_posts = count;
                 } catch (e) {
                     console.error('[sync-backup-to-local-sqlite] Lỗi nạp facebook posts:', e);
                 }
             }
 
             // 7. Đồng bộ local_link_collections & local_links
-            const linkCollectionsFile = path.join(backupDir, `${username}_link_collections_${year}.json`);
-            if (fs.existsSync(linkCollectionsFile)) {
+            const linkCollections = loadDocsForType('link_collections');
+            if (linkCollections.length > 0) {
                 try {
-                    const collections = JSON.parse(fs.readFileSync(linkCollectionsFile, 'utf8'));
-                    if (Array.isArray(collections) && collections.length > 0) {
-                        await new Promise((resolve, reject) => {
-                            db.serialize(() => {
-                                const stmt = db.prepare(`
-                                    INSERT OR REPLACE INTO local_link_collections (id, title, ids_json, username, created_at, updated_at)
-                                    VALUES (?, ?, ?, ?, ?, ?)
-                                `);
-                                for (const c of collections) {
-                                    const id = c._id || c.id;
-                                    if (!id) continue;
-                                    stmt.run(
-                                        id,
-                                        c.title || 'Bộ sưu tập',
-                                        JSON.stringify(c.ids || []),
-                                        username,
-                                        c.createdAt || new Date().toISOString(),
-                                        c.updatedAt || new Date().toISOString()
-                                    );
-                                }
-                                stmt.finalize((err) => (err ? reject(err) : resolve()));
-                            });
-                        });
-                        results.link_collections = collections.length;
-                    }
+                    let count = 0;
+                    await runBatchTx(
+                        `INSERT OR REPLACE INTO local_link_collections (id, title, ids_json, username, created_at, updated_at)
+                         VALUES (?, ?, ?, ?, ?, ?)`,
+                        (stmt) => {
+                            for (const c of linkCollections) {
+                                const id = c._id || c.id;
+                                if (!id) continue;
+                                stmt.run(
+                                    String(id),
+                                    c.title || 'Bộ sưu tập',
+                                    JSON.stringify(c.ids || []),
+                                    username,
+                                    c.createdAt || nowIso,
+                                    c.updatedAt || nowIso
+                                );
+                                count++;
+                            }
+                        }
+                    );
+                    results.link_collections = count;
                 } catch (e) {
                     console.error('[sync-backup-to-local-sqlite] Lỗi nạp link collections:', e);
                 }
             }
 
-            const linksFile = path.join(backupDir, `${username}_links_${year}.json`);
-            if (fs.existsSync(linksFile)) {
+            const links = loadDocsForType('links');
+            if (links.length > 0) {
                 try {
-                    const links = JSON.parse(fs.readFileSync(linksFile, 'utf8'));
-                    if (Array.isArray(links) && links.length > 0) {
-                        await new Promise((resolve, reject) => {
-                            db.serialize(() => {
-                                const stmt = db.prepare(`
-                                    INSERT OR REPLACE INTO local_links (id, link, title, options_json, username, created_at, updated_at)
-                                    VALUES (?, ?, ?, ?, ?, ?, ?)
-                                `);
-                                for (const l of links) {
-                                    const id = l._id || l.id;
-                                    if (!id) continue;
-                                    stmt.run(
-                                        id,
-                                        l.link || '',
-                                        l.title || l.link || '',
-                                        JSON.stringify(l.options || {}),
-                                        username,
-                                        l.createdAt || new Date().toISOString(),
-                                        l.updatedAt || new Date().toISOString()
-                                    );
-                                }
-                                stmt.finalize((err) => (err ? reject(err) : resolve()));
-                            });
-                        });
-                        results.links = links.length;
-                    }
+                    let count = 0;
+                    await runBatchTx(
+                        `INSERT OR REPLACE INTO local_links (id, link, title, options_json, username, created_at, updated_at)
+                         VALUES (?, ?, ?, ?, ?, ?, ?)`,
+                        (stmt) => {
+                            for (const l of links) {
+                                const id = l._id || l.id;
+                                if (!id) continue;
+                                stmt.run(
+                                    String(id),
+                                    l.link || '',
+                                    l.title || l.link || '',
+                                    JSON.stringify(l.options || {}),
+                                    username,
+                                    l.createdAt || nowIso,
+                                    l.updatedAt || nowIso
+                                );
+                                count++;
+                            }
+                        }
+                    );
+                    results.links = count;
                 } catch (e) {
                     console.error('[sync-backup-to-local-sqlite] Lỗi nạp links:', e);
                 }
             }
 
             // 8. Đồng bộ local_gologin_tokens
-            const gologinFile = path.join(backupDir, `${username}_gologin_${year}.json`);
-            if (fs.existsSync(gologinFile)) {
+            const gologinTokens = loadDocsForType('gologin');
+            if (gologinTokens.length > 0) {
                 try {
-                    const tokens = JSON.parse(fs.readFileSync(gologinFile, 'utf8'));
-                    if (Array.isArray(tokens) && tokens.length > 0) {
-                        await new Promise((resolve, reject) => {
-                            db.serialize(() => {
-                                const stmt = db.prepare(`
-                                    INSERT OR REPLACE INTO local_gologin_tokens (id, token, profiles_json, username, created_at, updated_at)
-                                    VALUES (?, ?, ?, ?, ?, ?)
-                                `);
-                                for (const tk of tokens) {
-                                    const id = tk._id || tk.id;
-                                    if (!id) continue;
-                                    stmt.run(
-                                        id,
-                                        tk.token || '',
-                                        JSON.stringify(tk.profiles || []),
-                                        username,
-                                        tk.createdAt || new Date().toISOString(),
-                                        tk.updatedAt || new Date().toISOString()
-                                    );
-                                }
-                                stmt.finalize((err) => (err ? reject(err) : resolve()));
-                            });
-                        });
-                        results.gologin = tokens.length;
-                    }
+                    let count = 0;
+                    await runBatchTx(
+                        `INSERT OR REPLACE INTO local_gologin_tokens (id, token, profiles_json, username, created_at, updated_at)
+                         VALUES (?, ?, ?, ?, ?, ?)`,
+                        (stmt) => {
+                            for (const tk of gologinTokens) {
+                                const id = tk._id || tk.id;
+                                if (!id) continue;
+                                stmt.run(
+                                    String(id),
+                                    tk.token || '',
+                                    JSON.stringify(tk.profiles || []),
+                                    username,
+                                    tk.createdAt || nowIso,
+                                    tk.updatedAt || nowIso
+                                );
+                                count++;
+                            }
+                        }
+                    );
+                    results.gologin = count;
                 } catch (e) {
                     console.error('[sync-backup-to-local-sqlite] Lỗi nạp gologin:', e);
                 }
             }
 
-            // 9. Đồng bộ local_collections từ admin_collections_2023.json
-            const colFile = path.join(backupDir, `${username}_collections_${year}.json`);
-            if (fs.existsSync(colFile)) {
+            // 9. Đồng bộ local_collections từ *_collections_*.json
+            const rawCols = loadDocsForType('collections');
+            if (rawCols.length > 0) {
                 try {
-                    const rawCols = JSON.parse(fs.readFileSync(colFile, 'utf8'));
-                    if (Array.isArray(rawCols) && rawCols.length > 0) {
-                        const collections = rawCols.filter(x => x && x.type === 'collection');
-                        const rels = rawCols.filter(x => x && x.type === 'collection_uuid');
-                        const uuidsByCol = {};
-                        for (const r of rels) {
-                            if (r.collection_id && r.uuid) {
-                                if (!uuidsByCol[r.collection_id]) uuidsByCol[r.collection_id] = [];
-                                if (!uuidsByCol[r.collection_id].includes(r.uuid)) {
-                                    uuidsByCol[r.collection_id].push(r.uuid);
-                                }
+                    const collections = rawCols.filter(x => x && (x.type === 'collection' || (!x.type && x.title)));
+                    const rels = rawCols.filter(x => x && x.type === 'collection_uuid');
+                    const uuidsByCol = {};
+                    for (const r of rels) {
+                        if (r.collection_id && r.uuid) {
+                            if (!uuidsByCol[r.collection_id]) uuidsByCol[r.collection_id] = [];
+                            if (!uuidsByCol[r.collection_id].includes(r.uuid)) {
+                                uuidsByCol[r.collection_id].push(r.uuid);
                             }
                         }
-
-                        await new Promise((resolve, reject) => {
-                            db.serialize(() => {
-                                db.run('DELETE FROM local_collections WHERE id LIKE "rel:%"');
-                                const stmt = db.prepare(`
-                                    INSERT OR REPLACE INTO local_collections (id, title, url, picture, excerpt, username, uuids_json, count, has_script, created_at, updated_at)
-                                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                                `);
-                                for (const c of collections) {
-                                    const id = c._id || c.id;
-                                    if (!id) continue;
-                                    const colUuids = uuidsByCol[id] || (Array.isArray(c.uuids) ? c.uuids : (Array.isArray(c.uuid) ? c.uuid : []));
-                                    stmt.run(
-                                        id,
-                                        c.title || '',
-                                        c.url || '',
-                                        c.picture || '',
-                                        c.excerpt || '',
-                                        username,
-                                        JSON.stringify(colUuids),
-                                        colUuids.length,
-                                        c.has_script ? 1 : 0,
-                                        c.createdAt || new Date().toISOString(),
-                                        c.updatedAt || new Date().toISOString()
-                                    );
-                                }
-                                stmt.finalize((err) => (err ? reject(err) : resolve()));
-                            });
-                        });
-                        results.collections = collections.length;
                     }
+
+                    let count = 0;
+                    await new Promise((resolve) => db.run('DELETE FROM local_collections WHERE id LIKE "rel:%"', () => resolve()));
+                    await runBatchTx(
+                        `INSERT OR REPLACE INTO local_collections (id, title, url, picture, excerpt, username, uuids_json, count, has_script, created_at, updated_at)
+                         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+                        (stmt) => {
+                            for (const c of collections) {
+                                const id = c._id || c.id;
+                                if (!id) continue;
+                                const colUuids = uuidsByCol[id] || (Array.isArray(c.uuids) ? c.uuids : (Array.isArray(c.uuid) ? c.uuid : []));
+                                stmt.run(
+                                    String(id),
+                                    c.title || '',
+                                    c.url || '',
+                                    c.picture || '',
+                                    c.excerpt || '',
+                                    username,
+                                    JSON.stringify(colUuids),
+                                    colUuids.length,
+                                    c.has_script ? 1 : 0,
+                                    c.createdAt || nowIso,
+                                    c.updatedAt || nowIso
+                                );
+                                count++;
+                            }
+                        }
+                    );
+                    results.collections = count;
                 } catch (e) {
                     console.error('[sync-backup-to-local-sqlite] Lỗi nạp collections:', e);
                 }
             }
 
-            // 10. Đồng bộ local_chats từ admin_chatgpt_2023.json
-            const chatsFile = path.join(backupDir, `${username}_chatgpt_${year}.json`);
-            if (fs.existsSync(chatsFile)) {
+            // 10. Đồng bộ local_chats từ *_chatgpt_*.json
+            const chats = loadDocsForType('chatgpt');
+            if (chats.length > 0) {
                 try {
-                    const chats = JSON.parse(fs.readFileSync(chatsFile, 'utf8'));
-                    if (Array.isArray(chats) && chats.length > 0) {
-                        await new Promise((resolve, reject) => {
-                            db.serialize(() => {
-                                const stmt = db.prepare(`
-                                    INSERT OR REPLACE INTO local_chats (id, conversation_id, username, question, content, answer, messages_json, created_at, updated_at)
-                                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-                                `);
-                                for (const c of chats) {
-                                    const id = c._id || c.id;
-                                    if (!id) continue;
-                                    stmt.run(
-                                        id,
-                                        c.conversation_id || c.cid || '',
-                                        username,
-                                        c.question || '',
-                                        c.content || '',
-                                        c.answer || '',
-                                        JSON.stringify(c.messages || []),
-                                        c.createdAt || new Date().toISOString(),
-                                        c.updatedAt || new Date().toISOString()
-                                    );
-                                }
-                                stmt.finalize((err) => (err ? reject(err) : resolve()));
-                            });
-                        });
-                        results.chats = chats.length;
-                    }
+                    let count = 0;
+                    await runBatchTx(
+                        `INSERT OR REPLACE INTO local_chats (id, conversation_id, username, question, content, answer, messages_json, created_at, updated_at)
+                         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+                        (stmt) => {
+                            for (const c of chats) {
+                                const id = c._id || c.id;
+                                if (!id) continue;
+                                stmt.run(
+                                    String(id),
+                                    c.conversation_id || c.cid || '',
+                                    username,
+                                    c.question || '',
+                                    c.content || '',
+                                    c.answer || '',
+                                    JSON.stringify(c.messages || []),
+                                    c.createdAt || nowIso,
+                                    c.updatedAt || nowIso
+                                );
+                                count++;
+                            }
+                        }
+                    );
+                    results.chats = count;
                 } catch (e) {
                     console.error('[sync-backup-to-local-sqlite] Lỗi nạp chats:', e);
                 }
             }
 
-            // 11. Đồng bộ local_scripts từ admin_scripts_2023.json
-            const scriptsFile = path.join(backupDir, `${username}_scripts_${year}.json`);
-            if (fs.existsSync(scriptsFile)) {
+            // 11. Đồng bộ local_scripts từ *_scripts_*.json
+            const scripts = loadDocsForType('scripts');
+            if (scripts.length > 0) {
                 try {
-                    const scripts = JSON.parse(fs.readFileSync(scriptsFile, 'utf8'));
-                    if (Array.isArray(scripts) && scripts.length > 0) {
-                        await new Promise((resolve, reject) => {
-                            db.serialize(() => {
-                                const stmt = db.prepare(`
-                                    INSERT OR REPLACE INTO local_scripts (uuid, username, title, outline, script, created_at, updated_at)
-                                    VALUES (?, ?, ?, ?, ?, ?, ?)
-                                `);
-                                for (const s of scripts) {
-                                    const uuid = s.uuid || s._id || s.id;
-                                    if (!uuid) continue;
-                                    stmt.run(
-                                        uuid,
-                                        username,
-                                        s.title || s.name || '',
-                                        s.outline || '',
-                                        s.script || '',
-                                        s.createdAt || new Date().toISOString(),
-                                        s.updatedAt || new Date().toISOString()
-                                    );
-                                }
-                                stmt.finalize((err) => (err ? reject(err) : resolve()));
-                            });
-                        });
-                        results.scripts = scripts.length;
-                    }
+                    let count = 0;
+                    await runBatchTx(
+                        `INSERT OR REPLACE INTO local_scripts (uuid, username, title, outline, script, created_at, updated_at)
+                         VALUES (?, ?, ?, ?, ?, ?, ?)`,
+                        (stmt) => {
+                            for (const s of scripts) {
+                                const uuid = s.uuid || s._id || s.id;
+                                if (!uuid) continue;
+                                stmt.run(
+                                    String(uuid),
+                                    username,
+                                    s.title || s.name || '',
+                                    typeof s.outline === 'string' ? s.outline : JSON.stringify(s.outline || ''),
+                                    typeof s.script === 'string' ? s.script : JSON.stringify(s.script || ''),
+                                    s.createdAt || nowIso,
+                                    s.updatedAt || nowIso
+                                );
+                                count++;
+                            }
+                        }
+                    );
+                    results.scripts = count;
                 } catch (e) {
                     console.error('[sync-backup-to-local-sqlite] Lỗi nạp scripts:', e);
                 }
             }
 
+            // 12. Đồng bộ local_comments từ *_comments_*.json
+            const comments = loadDocsForType('comments');
+            if (comments.length > 0) {
+                try {
+                    let count = 0;
+                    await runBatchTx(
+                        `INSERT OR REPLACE INTO local_comments (id, uuid, blockid, author, username, comment_json, created_at, updated_at)
+                         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+                        (stmt) => {
+                            for (const cm of comments) {
+                                const id = cm._id || cm.id;
+                                if (!id || !cm.uuid || !cm.blockid) continue;
+                                stmt.run(
+                                    String(id),
+                                    String(cm.uuid),
+                                    String(cm.blockid),
+                                    cm.author || cm.username || username,
+                                    cm.username || username,
+                                    JSON.stringify(cm.comment || {}),
+                                    cm.createdAt || nowIso,
+                                    cm.updatedAt || nowIso
+                                );
+                                count++;
+                            }
+                        }
+                    );
+                    results.comments = count;
+                } catch (e) {
+                    console.error('[sync-backup-to-local-sqlite] Lỗi nạp comments:', e);
+                }
+            }
+
+            // 13. Đồng bộ local_shopee_offers từ *_shopee_offers_*.json
+            const shopeeOffers = loadDocsForType('shopee_offers');
+            if (shopeeOffers.length > 0) {
+                try {
+                    let count = 0;
+                    await runBatchTx(
+                        `INSERT OR REPLACE INTO local_shopee_offers (
+                            id, item_id, shop_id, username, product_name, shop_name,
+                            price, price_min, price_max, original_price,
+                            commission_rate, commission_amount, seller_commission_rate, shopee_commission_rate,
+                            sales, rating_star, image_url, images, attributes, variations, description,
+                            product_link, offer_link, short_link,
+                            category_id, category_name, offer_id, offer_type,
+                            period_start_time, period_end_time, source_url,
+                            synced_at, created_at, updated_at
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+                        (stmt) => {
+                            for (const o of shopeeOffers) {
+                                const id = o._id || o.id;
+                                if (!id) continue;
+                                stmt.run(
+                                    String(id),
+                                    String(o.item_id || o.itemId || ''),
+                                    String(o.shop_id || o.shopId || ''),
+                                    username,
+                                    o.product_name || o.productName || '',
+                                    o.shop_name || o.shopName || '',
+                                    Number(o.price) || 0,
+                                    Number(o.price_min || o.priceMin) || 0,
+                                    Number(o.price_max || o.priceMax) || 0,
+                                    Number(o.original_price || o.originalPrice) || 0,
+                                    Number(o.commission_rate || o.commissionRate) || 0,
+                                    Number(o.commission_amount || o.commissionAmount) || 0,
+                                    Number(o.seller_commission_rate || o.sellerCommissionRate) || 0,
+                                    Number(o.shopee_commission_rate || o.shopeeCommissionRate) || 0,
+                                    Number(o.sales) || 0,
+                                    Number(o.rating_star || o.ratingStar) || 0,
+                                    o.image_url || o.imageUrl || '',
+                                    typeof o.images === 'string' ? o.images : JSON.stringify(Array.isArray(o.images) ? o.images : []),
+                                    typeof o.attributes === 'string' ? o.attributes : JSON.stringify(Array.isArray(o.attributes) ? o.attributes : []),
+                                    typeof o.variations === 'string' ? o.variations : JSON.stringify(Array.isArray(o.variations) ? o.variations : []),
+                                    typeof o.description === 'string' ? o.description : '',
+                                    o.product_link || o.productLink || '',
+                                    o.offer_link || o.offerLink || '',
+                                    o.short_link || o.shortLink || '',
+                                    String(o.category_id || o.categoryId || ''),
+                                    o.category_name || o.categoryName || '',
+                                    String(o.offer_id || o.offerId || ''),
+                                    o.offer_type || o.offerType || 'shopee_affiliate',
+                                    Number(o.period_start_time) || 0,
+                                    Number(o.period_end_time) || 0,
+                                    o.source_url || o.sourceUrl || '',
+                                    o.syncedAt || o.synced_at || nowIso,
+                                    o.createdAt || o.created_at || nowIso,
+                                    o.updatedAt || o.updated_at || nowIso
+                                );
+                                count++;
+                            }
+                        }
+                    );
+                    results.shopee_offers = count;
+                } catch (e) {
+                    console.error('[sync-backup-to-local-sqlite] Lỗi nạp shopee_offers:', e);
+                }
+            }
+
+            // 14. Đồng bộ local_lazada_offers từ *_lazada_offers_*.json (nếu có)
+            const lazadaOffers = loadDocsForType('lazada_offers');
+            if (lazadaOffers.length > 0) {
+                try {
+                    let count = 0;
+                    await runBatchTx(
+                        `INSERT OR REPLACE INTO local_lazada_offers (
+                            id, item_id, shop_id, username, product_name, shop_name,
+                            price, price_min, price_max, original_price,
+                            commission_rate, commission_amount, sales, rating_star,
+                            image_url, images, attributes, variations, description,
+                            product_link, offer_link, short_link,
+                            category_id, category_name, offer_id, offer_type,
+                            source_url, synced_at, created_at, updated_at
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+                        (stmt) => {
+                            for (const o of lazadaOffers) {
+                                const id = o._id || o.id;
+                                if (!id) continue;
+                                stmt.run(
+                                    String(id),
+                                    String(o.item_id || o.itemId || ''),
+                                    String(o.shop_id || o.shopId || ''),
+                                    username,
+                                    o.product_name || o.productName || '',
+                                    o.shop_name || o.shopName || '',
+                                    Number(o.price) || 0,
+                                    Number(o.price_min || o.priceMin) || 0,
+                                    Number(o.price_max || o.priceMax) || 0,
+                                    Number(o.original_price || o.originalPrice) || 0,
+                                    Number(o.commission_rate || o.commissionRate) || 0,
+                                    Number(o.commission_amount || o.commissionAmount) || 0,
+                                    Number(o.sales) || 0,
+                                    Number(o.rating_star || o.ratingStar) || 0,
+                                    o.image_url || o.imageUrl || '',
+                                    typeof o.images === 'string' ? o.images : JSON.stringify(Array.isArray(o.images) ? o.images : []),
+                                    typeof o.attributes === 'string' ? o.attributes : JSON.stringify(Array.isArray(o.attributes) ? o.attributes : []),
+                                    typeof o.variations === 'string' ? o.variations : JSON.stringify(Array.isArray(o.variations) ? o.variations : []),
+                                    typeof o.description === 'string' ? o.description : '',
+                                    o.product_link || o.productLink || '',
+                                    o.offer_link || o.offerLink || '',
+                                    o.short_link || o.shortLink || '',
+                                    String(o.category_id || o.categoryId || ''),
+                                    o.category_name || o.categoryName || '',
+                                    String(o.offer_id || o.offerId || ''),
+                                    o.offer_type || o.offerType || 'lazada_affiliate',
+                                    o.source_url || o.sourceUrl || '',
+                                    o.syncedAt || o.synced_at || nowIso,
+                                    o.createdAt || o.created_at || nowIso,
+                                    o.updatedAt || o.updated_at || nowIso
+                                );
+                                count++;
+                            }
+                        }
+                    );
+                    results.lazada_offers = count;
+                } catch (e) {
+                    console.error('[sync-backup-to-local-sqlite] Lỗi nạp lazada_offers:', e);
+                }
+            }
+
+            // 15. Đồng bộ local_statistics từ *_statistic_*.json
+            const statisticsDocs = loadDocsForType('statistic');
+            if (statisticsDocs.length > 0) {
+                try {
+                    let totalDone = 0;
+                    let totalMoney = 0;
+                    let totalWriting = 0;
+                    for (const st of statisticsDocs) {
+                        const tbl = (st && st.table && typeof st.table === 'object') ? st.table : {};
+                        totalDone += Number(tbl.done || st.done) || 0;
+                        totalMoney += Number(tbl.money || st.money) || 0;
+                        totalWriting += Number(tbl.writing || st.writing) || 0;
+                    }
+                    await new Promise((resolve) => {
+                        db.run(
+                            `INSERT OR REPLACE INTO local_statistics (id, username, data_json, updated_at) VALUES (?, ?, ?, ?)`,
+                            [
+                                'summary',
+                                username,
+                                JSON.stringify({ done: totalDone, money: totalMoney, writing: totalWriting, rawCount: statisticsDocs.length }),
+                                nowIso
+                            ],
+                            () => resolve()
+                        );
+                    });
+                    results.statistics = statisticsDocs.length;
+                } catch (e) {
+                    console.error('[sync-backup-to-local-sqlite] Lỗi nạp statistics:', e);
+                }
+            }
+
+            // Tạo thêm bản snapshot của file SQLite tài khoản vào thư mục backup
+            const userSqlitePath = getArticlesDbPath(username);
+            try {
+                if (fs.existsSync(userSqlitePath)) {
+                    fs.copyFileSync(userSqlitePath, path.join(backupDir, path.basename(userSqlitePath)));
+                }
+            } catch (_) {}
+
             console.log('[sync-backup-to-local-sqlite] Hoàn tất nạp vào SQLite:', results);
             return {
                 success: true,
-                results: results
+                dbPath: userSqlitePath,
+                backupDir,
+                results
             };
         } catch (error) {
             console.error('[sync-backup-to-local-sqlite] Lỗi:', error);
@@ -5760,6 +6847,68 @@ function registerLocalArticlesHandlers() {
     });
 
     /**
+     * Lấy danh sách danh mục đang có sản phẩm trong kho Shopee Offer cục bộ (gộp theo category_id, ưu tiên category_name)
+     */
+    ipcMain.handle('list-local-shopee-offer-categories', async (event, payload) => {
+        try {
+            const username = (payload && payload.username) || getActiveLocalUsername();
+            const db = getArticlesDatabase(username);
+            const rows = await new Promise((resolve) => {
+                db.all(
+                    `SELECT category_id, category_name, COUNT(*) as cnt
+                     FROM local_shopee_offers
+                     WHERE username = ? AND (TRIM(COALESCE(category_id, '')) != '' OR TRIM(COALESCE(category_name, '')) != '')
+                     GROUP BY category_id, category_name`,
+                    [username],
+                    (err, resultRows) => resolve(!err && Array.isArray(resultRows) ? resultRows : []),
+                );
+            });
+            const groups = new Map();
+            for (const r of rows) {
+                const cid = String(r.category_id || '').trim();
+                const cname = String(r.category_name || '').trim();
+                const key = cid || cname;
+                if (!key) continue;
+                const cur = groups.get(key);
+                const cnt = Number(r.cnt) || 0;
+                if (cur) {
+                    cur.count += cnt;
+                    if (!cur.name && cname) cur.name = cname;
+                } else {
+                    groups.set(key, { id: cid, name: cname, count: cnt });
+                }
+            }
+            const data = [...groups.values()]
+                .map((g) => ({ id: g.id, name: g.name || g.id, count: g.count }))
+                .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name, 'vi'));
+            return { success: true, data };
+        } catch (e) {
+            console.error('[list-local-shopee-offer-categories] Lỗi:', e);
+            return { success: false, error: e?.message || '', data: [] };
+        }
+    });
+
+    /**
+     * Đếm số sản phẩm chưa có danh mục trong kho Shopee Offer cục bộ
+     */
+    ipcMain.handle('count-local-shopee-offer-uncategorized', async (event, payload) => {
+        try {
+            const username = (payload && payload.username) || getActiveLocalUsername();
+            const db = getArticlesDatabase(username);
+            const total = await new Promise((resolve) => {
+                db.get(
+                    "SELECT COUNT(*) as cnt FROM local_shopee_offers WHERE username = ? AND TRIM(COALESCE(category_id, '')) = '' AND TRIM(COALESCE(category_name, '')) = ''",
+                    [username],
+                    (err, row) => resolve(!err && row ? Number(row.cnt) || 0 : 0),
+                );
+            });
+            return { success: true, data: total };
+        } catch (e) {
+            return { success: false, error: e?.message || '', data: 0 };
+        }
+    });
+
+    /**
      * Đọc danh sách sản phẩm Shopee Affiliate Offer từ SQLite cục bộ của tài khoản
      */
     ipcMain.handle('list-local-shopee-offers', async (event, payload) => {
@@ -5767,6 +6916,9 @@ function registerLocalArticlesHandlers() {
             const {
                 username = getActiveLocalUsername(),
                 keyword = '',
+                categoryId = '',
+                categoryName = '',
+                uncategorized = false,
                 sortBy = 'updatedAt',
                 page = {}
             } = payload || {};
@@ -5791,6 +6943,22 @@ function registerLocalArticlesHandlers() {
                 whereParts.push('(LOWER(product_name) LIKE ? OR LOWER(shop_name) LIKE ? OR item_id LIKE ? OR LOWER(product_link) LIKE ?)');
                 const likeVal = `%${trimmedKw}%`;
                 params.push(likeVal, likeVal, likeVal, likeVal);
+            }
+            const trimmedCategoryId = String(categoryId || '').trim();
+            const trimmedCategoryName = String(categoryName || '').trim();
+            if (trimmedCategoryId || trimmedCategoryName) {
+                const categoryParts = [];
+                if (trimmedCategoryId) {
+                    categoryParts.push('category_id = ?');
+                    params.push(trimmedCategoryId);
+                }
+                if (trimmedCategoryName) {
+                    categoryParts.push('category_name = ?');
+                    params.push(trimmedCategoryName);
+                }
+                whereParts.push('(' + categoryParts.join(' OR ') + ')');
+            } else if (uncategorized === true) {
+                whereParts.push("TRIM(COALESCE(category_id, '')) = '' AND TRIM(COALESCE(category_name, '')) = ''");
             }
             const whereSql = whereParts.join(' AND ');
 
@@ -7912,11 +9080,76 @@ function registerLocalArticlesHandlers() {
         }
     });
 
+    /**
+     * Lấy danh sách danh mục đang có sản phẩm trong kho Lazada Offer cục bộ (gộp theo category_id)
+     */
+    ipcMain.handle('list-local-lazada-offer-categories', async (_event, payload) => {
+        try {
+            const username = (payload && payload.username) || getActiveLocalUsername();
+            const db = getArticlesDatabase(username);
+            const rows = await new Promise((resolve) => {
+                db.all(
+                    `SELECT category_id, category_name, COUNT(*) as cnt
+                     FROM local_lazada_offers
+                     WHERE username = ? AND (TRIM(COALESCE(category_id, '')) != '' OR TRIM(COALESCE(category_name, '')) != '')
+                     GROUP BY category_id, category_name`,
+                    [username],
+                    (err, resultRows) => resolve(!err && Array.isArray(resultRows) ? resultRows : []),
+                );
+            });
+            const groups = new Map();
+            for (const r of rows) {
+                const cid = String(r.category_id || '').trim();
+                const cname = String(r.category_name || '').trim();
+                const key = cid || cname;
+                if (!key) continue;
+                const cur = groups.get(key);
+                const cnt = Number(r.cnt) || 0;
+                if (cur) {
+                    cur.count += cnt;
+                    if (!cur.name && cname) cur.name = cname;
+                } else {
+                    groups.set(key, { id: cid, name: cname, count: cnt });
+                }
+            }
+            const data = [...groups.values()]
+                .map((g) => ({ id: g.id, name: g.name || g.id, count: g.count }))
+                .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name, 'vi'));
+            return { success: true, data };
+        } catch (e) {
+            console.error('[list-local-lazada-offer-categories] Lỗi:', e);
+            return { success: false, error: e?.message || '', data: [] };
+        }
+    });
+
+    /**
+     * Đếm số sản phẩm chưa có danh mục trong kho Lazada Offer cục bộ
+     */
+    ipcMain.handle('count-local-lazada-offer-uncategorized', async (_event, payload) => {
+        try {
+            const username = (payload && payload.username) || getActiveLocalUsername();
+            const db = getArticlesDatabase(username);
+            const total = await new Promise((resolve) => {
+                db.get(
+                    "SELECT COUNT(*) as cnt FROM local_lazada_offers WHERE username = ? AND TRIM(COALESCE(category_id, '')) = '' AND TRIM(COALESCE(category_name, '')) = ''",
+                    [username],
+                    (err, row) => resolve(!err && row ? Number(row.cnt) || 0 : 0),
+                );
+            });
+            return { success: true, data: total };
+        } catch (e) {
+            return { success: false, error: e?.message || '', data: 0 };
+        }
+    });
+
     ipcMain.handle('list-local-lazada-offers', async (_event, payload) => {
         try {
             const {
                 username = getActiveLocalUsername(),
                 keyword = '',
+                categoryId = '',
+                categoryName = '',
+                uncategorized = false,
                 sortBy = 'updatedAt',
                 pageNumber = 0,
                 size = 50,
@@ -7942,6 +9175,22 @@ function registerLocalArticlesHandlers() {
                 );
                 const likeVal = `%${trimmedKw}%`;
                 params.push(likeVal, likeVal, likeVal, likeVal, likeVal);
+            }
+            const trimmedCategoryId = String(categoryId || '').trim();
+            const trimmedCategoryName = String(categoryName || '').trim();
+            if (trimmedCategoryId || trimmedCategoryName) {
+                const categoryParts = [];
+                if (trimmedCategoryId) {
+                    categoryParts.push('category_id = ?');
+                    params.push(trimmedCategoryId);
+                }
+                if (trimmedCategoryName) {
+                    categoryParts.push('category_name = ?');
+                    params.push(trimmedCategoryName);
+                }
+                whereParts.push('(' + categoryParts.join(' OR ') + ')');
+            } else if (uncategorized === true) {
+                whereParts.push("TRIM(COALESCE(category_id, '')) = '' AND TRIM(COALESCE(category_name, '')) = ''");
             }
             const whereSql = whereParts.join(' AND ');
 

@@ -33,7 +33,7 @@
         class="relative flex flex-0 items-center w-full h-16 px-4 md:px-6 z-49 shadow-none dark:shadow-none border-b dark:border-b bg-card dark:bg-transparent print:hidden"
     >
         <!-- Navigation toggle button -->
-        <div class="flex items-center space-x-1 sm:space-x-1">
+        <div class="flex flex-1 basis-0 items-center space-x-1 sm:space-x-1 shrink-0">
             <button
                 mat-icon-button
                 (click)="toggleNavigation('mainNavigation')"
@@ -72,8 +72,13 @@
             <!-- <search [appearance]="'bar'"></search> -->
         </div>
 
+        <!-- Ô input tìm kiếm nằm chính giữa Header -->
+        <quick-search
+            class="mx-2 sm:mx-4 w-full max-w-xs sm:max-w-md lg:max-w-lg shrink min-w-[160px]"
+        ></quick-search>
+
         <!-- Components -->
-        <div class="flex items-center pl-0 ml-auto space-x-1 sm:space-x-1">
+        <div class="flex flex-1 basis-0 items-center justify-end pl-0 space-x-1 sm:space-x-1 shrink-0">
             <div
                 class="flex items-center px-3 hidden sm:flex"
                 [matTooltip]="

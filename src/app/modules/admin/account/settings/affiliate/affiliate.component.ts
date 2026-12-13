@@ -48,6 +48,10 @@ export class SettingsAffiliateComponent implements OnInit, OnDestroy {
     offerLoadingMore = false;
     offerKeyword = '';
     offerSortBy = 'updatedAt';
+    offerCategory = '';
+    offerCategories: Array<{ id: string; name: string; count: number }> = [];
+    offerCategoriesLoading = false;
+    readonly offerUncategorizedValue = '__uncategorized__';
     offerPage = 0;
     readonly offerPageSize = 50;
     readonly offerRowHeight = 104;
@@ -101,6 +105,10 @@ export class SettingsAffiliateComponent implements OnInit, OnDestroy {
     lazadaOfferLoadingMore = false;
     lazadaOfferKeyword = '';
     lazadaOfferSortBy = 'updatedAt';
+    lazadaOfferCategory = '';
+    lazadaOfferCategories: Array<{ id: string; name: string; count: number }> = [];
+    lazadaOfferCategoriesLoading = false;
+    readonly lazadaUncategorizedValue = '__uncategorized__';
     lazadaOfferPage = 0;
     lazadaSyncState: LazadaOfferSyncState;
     generatingLazadaLinkOfferId: string | null = null;
@@ -209,6 +217,7 @@ export class SettingsAffiliateComponent implements OnInit, OnDestroy {
     private _pendingOfferReload = false;
     private readonly _onOffersSynced = () => {
         this._ngZone.run(() => {
+            this.loadShopeeOfferCategories();
             this.loadShopeeOffers(true);
         });
     };
@@ -219,6 +228,7 @@ export class SettingsAffiliateComponent implements OnInit, OnDestroy {
     };
     private readonly _onLazadaOffersSynced = () => {
         this._ngZone.run(() => {
+            this.loadLazadaOfferCategories();
             this.loadLazadaOffers(true);
         });
     };
@@ -295,6 +305,8 @@ export class SettingsAffiliateComponent implements OnInit, OnDestroy {
                 this.user = user;
                 this._cdr.markForCheck();
                 if (user?.name && this._userService.canAccessAffiliate(user)) {
+                    this.loadShopeeOfferCategories();
+                    this.loadLazadaOfferCategories();
                     this.loadShopeeOffers(true);
                     this.loadLazadaOffers(true);
                     this.loadTiktokOffers();
@@ -331,6 +343,15 @@ export class SettingsAffiliateComponent implements OnInit, OnDestroy {
             .subscribe((st) => {
                 this._ngZone.run(() => {
                     this.storefrontStatus = st;
+                    this._cdr.markForCheck();
+                });
+            });
+        this._storefrontSyncService.config$
+            .pipe(takeUntil(this._unsubscribeAll))
+            .subscribe((cfg) => {
+                this._ngZone.run(() => {
+                    this.storefrontBaseUrl = cfg.baseUrl;
+                    this.storefrontSyncKey = cfg.syncKey;
                     this._cdr.markForCheck();
                 });
             });
@@ -416,48 +437,10 @@ export class SettingsAffiliateComponent implements OnInit, OnDestroy {
             localStorage.getItem('username') ||
             undefined;
 
-        if (!username) {
-            saveSettingsPartial({ affiliate: affiliateValue });
-            this._toastr.success('Đã lưu cấu hình Affiliate!');
-            return;
-        }
-
-        this.isSaving = true;
+        updateUserSettingsCache(updatedSettings, username || undefined);
+        this.isSaving = false;
+        this._toastr.success('Lưu cấu hình Affiliate thành công!');
         this._cdr.markForCheck();
-
-        const editor = this._multiAccountService.getItem('editor');
-        const following_users = this._multiAccountService.getItem('following_users');
-
-        this._userClientService
-            .updateProfile({
-                profile: {
-                    settings: updatedSettings,
-                    active_info: this._multiAccountService.getItem('active_info'),
-                    editor: editor && editor !== 'undefined' ? editor : {},
-                    following_users: following_users && following_users !== 'undefined' ? following_users : []
-                },
-                username
-            })
-            .pipe(takeUntil(this._unsubscribeAll))
-            .subscribe({
-                next: (result: any) => {
-                    this.isSaving = false;
-                    if (result && result.success) {
-                        updateUserSettingsCache(updatedSettings);
-                        this._toastr.success('Lưu cấu hình Affiliate thành công!');
-                    } else {
-                        saveSettingsPartial({ affiliate: affiliateValue }, username);
-                        this._toastr.success('Đã lưu cấu hình Affiliate!');
-                    }
-                    this._cdr.markForCheck();
-                },
-                error: () => {
-                    this.isSaving = false;
-                    saveSettingsPartial({ affiliate: affiliateValue }, username);
-                    this._toastr.error('Không thể đồng bộ lên máy chủ, đã lưu tạm trên phiên hiện tại.');
-                    this._cdr.markForCheck();
-                }
-            });
     }
 
     async loadShopeeOffers(reset = true): Promise<void> {
@@ -557,6 +540,18 @@ export class SettingsAffiliateComponent implements OnInit, OnDestroy {
                             .includes(kw),
                     );
                 }
+                const liveShopeeCat = this.getOfferCategoryFilter();
+                if (liveShopeeCat.uncategorized || liveShopeeCat.categoryId || liveShopeeCat.categoryName) {
+                    items = items.filter((p) => {
+                        const pid = String((p as any).category_id || '').trim();
+                        const pname = String((p as any).category_name || '').trim();
+                        if (liveShopeeCat.uncategorized) return !pid && !pname;
+                        return (
+                            (liveShopeeCat.categoryId && pid === liveShopeeCat.categoryId) ||
+                            (liveShopeeCat.categoryName && pname === liveShopeeCat.categoryName)
+                        );
+                    });
+                }
 
                 this.shopeeOffers = items;
                 this.offerTotalDocs = items.length;
@@ -568,9 +563,13 @@ export class SettingsAffiliateComponent implements OnInit, OnDestroy {
                 return;
             }
 
+            const shopeeCat = this.getOfferCategoryFilter();
             const res = await this._shopeeOffersService.listOffers({
                 username,
                 keyword: this.offerKeyword,
+                categoryId: shopeeCat.categoryId,
+                categoryName: shopeeCat.categoryName,
+                uncategorized: shopeeCat.uncategorized,
                 sortBy: this.offerSortBy,
                 pageNumber: this.offerPage,
                 size: this.offerPageSize,
@@ -603,6 +602,44 @@ export class SettingsAffiliateComponent implements OnInit, OnDestroy {
                 setTimeout(() => this.loadShopeeOffers(true), 120);
             }
         }
+    }
+
+    async loadShopeeOfferCategories(): Promise<void> {
+        this.offerCategoriesLoading = true;
+        this._cdr.markForCheck();
+        try {
+            const username =
+                this.user?.name ||
+                this._multiAccountService.getItem('username') ||
+                localStorage.getItem('username') ||
+                'admin';
+            const cats = await this._shopeeOffersService.listLocalOfferCategories(username);
+            const list = Array.isArray(cats) ? cats : [];
+            const uncategorizedCount = await this._shopeeOffersService.countLocalUncategorizedOffers(username);
+            this.offerCategories = uncategorizedCount > 0
+                ? [...list, { id: this.offerUncategorizedValue, name: 'Chưa phân loại', count: uncategorizedCount }]
+                : list;
+        } catch (_) {
+            this.offerCategories = [];
+        } finally {
+            this.offerCategoriesLoading = false;
+            this._cdr.markForCheck();
+        }
+    }
+
+    getOfferCategoryFilter(): { categoryId: string; categoryName: string; uncategorized: boolean } {
+        const selected = String(this.offerCategory || '');
+        if (!selected) return { categoryId: '', categoryName: '', uncategorized: false };
+        if (selected === this.offerUncategorizedValue) {
+            return { categoryId: '', categoryName: '', uncategorized: true };
+        }
+        const found = (this.offerCategories || []).find((c) => String(c?.id || '') === selected);
+        if (found) return { categoryId: String(found.id || ''), categoryName: '', uncategorized: false };
+        return { categoryId: '', categoryName: selected, uncategorized: false };
+    }
+
+    onShopeeOfferCategoryChange(): void {
+        this.loadShopeeOffers(true);
     }
 
     loadMoreShopeeOffers(): void {
@@ -3625,19 +3662,27 @@ export class SettingsAffiliateComponent implements OnInit, OnDestroy {
         return this._storefrontSyncService.getProductPublicUrl(item, platform);
     }
 
-    saveStorefrontConfig(): void {
-        const cfg = this._storefrontSyncService.saveConfig(this.storefrontBaseUrl, this.storefrontSyncKey);
-        this.storefrontBaseUrl = cfg.baseUrl;
-        this.storefrontSyncKey = cfg.syncKey;
-        this.showStorefrontConfig = false;
-        this._toastr.info('Đang kiểm tra kết nối tới ' + cfg.baseUrl + '...');
-        this._storefrontSyncService.refreshStatus().then((st) => {
-            if (st.connected) {
-                this._toastr.success(`Đã kết nối thành công ${st.shopName} (${st.productCount} SP, ${st.sceneCount} Video 3D)`);
-            } else {
-                this._toastr.error('Không thể kết nối tới ' + cfg.baseUrl + '. Hãy kiểm tra URL hoặc Sync Key.');
-            }
-            this._cdr.markForCheck();
+    get storefrontDomainLabel(): string {
+        return this._storefrontSyncService.extractDomainHost(this.storefrontBaseUrl) || 's.type.vn';
+    }
+
+    get enabledStorefronts(): Array<{ domain: string; baseUrl: string; syncKey: string }> {
+        return this._storefrontSyncService.getEnabledStorefronts();
+    }
+
+    selectActiveStorefrontDomain(domain: string): void {
+        const found = this.enabledStorefronts.find((item) => item.domain === domain);
+        if (!found) return;
+        const username = this._getActiveUsername();
+        this._storefrontSyncService.saveConfig(found.baseUrl, found.syncKey, username);
+        void this._storefrontSyncService.refreshStatus();
+    }
+
+    goToDomainStorefrontConfig(): void {
+        this._router.navigate([], {
+            relativeTo: this._activatedRoute,
+            queryParams: { tab: 'domain' },
+            queryParamsHandling: 'merge',
         });
     }
 
@@ -3709,13 +3754,14 @@ export class SettingsAffiliateComponent implements OnInit, OnDestroy {
     }
 
     get storefrontUploadTooltip(): string {
+        const host = this.storefrontDomainLabel;
         if (this.selectedAffiliateTabIndex === 2) {
-            return 'Đẩy toàn bộ sản phẩm TikTok Shop lên gian hàng s.type.vn';
+            return `Đẩy toàn bộ sản phẩm TikTok Shop lên gian hàng ${host}`;
         }
         if (this.selectedAffiliateTabIndex === 1) {
-            return 'Đẩy toàn bộ sản phẩm Lazada trong kho lên gian hàng s.type.vn';
+            return `Đẩy toàn bộ sản phẩm Lazada trong kho lên gian hàng ${host}`;
         }
-        return 'Đẩy toàn bộ sản phẩm Shopee trong kho lên gian hàng s.type.vn';
+        return `Đẩy toàn bộ sản phẩm Shopee trong kho lên gian hàng ${host}`;
     }
 
     async syncActiveTabOffersToStorefront(): Promise<void> {
@@ -3772,21 +3818,21 @@ export class SettingsAffiliateComponent implements OnInit, OnDestroy {
 
             if (!list.length) {
                 const label = platform === 'tiktok' ? 'TikTok Shop' : platform === 'lazada' ? 'Lazada' : 'Shopee';
-                this._toastr.warning(`Chưa có sản phẩm ${label} nào để đồng bộ lên s.type.vn.`);
+                this._toastr.warning(`Chưa có sản phẩm ${label} nào để đồng bộ lên ${this.storefrontDomainLabel}.`);
                 return;
             }
 
             const platformLabel = platform === 'tiktok' ? 'TikTok Shop' : platform === 'lazada' ? 'Lazada' : 'Shopee';
             this.syncingStorefrontProgressText = `Đang đẩy 0/${list.length} SP...`;
             this._cdr.markForCheck();
-            this._toastr.info(`Đang đồng bộ toàn bộ ${list.length} sản phẩm ${platformLabel} lên s.type.vn...`);
+            this._toastr.info(`Đang đồng bộ toàn bộ ${list.length} sản phẩm ${platformLabel} lên ${this.storefrontDomainLabel}...`);
             const res = await this._storefrontSyncService.syncProducts(list, platform, username, (done, total) => {
                 this.syncingStorefrontProgressText = `Đang đẩy ${done}/${total} SP...`;
                 this._cdr.markForCheck();
             });
-            this._toastr.success(`Đã đồng bộ thành công toàn bộ ${res.syncedCount} sản phẩm lên s.type.vn!`);
+            this._toastr.success(`Đã đồng bộ thành công toàn bộ ${res.syncedCount} sản phẩm lên ${this.storefrontDomainLabel}!`);
         } catch (err: any) {
-            this._toastr.error(err?.message || 'Lỗi đồng bộ hàng loạt lên s.type.vn');
+            this._toastr.error(err?.message || `Lỗi đồng bộ hàng loạt lên ${this.storefrontDomainLabel}`);
         } finally {
             this.syncingStorefrontAllPlatform = null;
             this.syncingStorefrontProgressText = '';
@@ -3797,6 +3843,40 @@ export class SettingsAffiliateComponent implements OnInit, OnDestroy {
     // -------------------------------------------------------------------------
     // LAZADA AFFILIATE: KHO SẢN PHẨM, GẮN LINK & ĐỒNG BỘ (LOGIC GIỐNG SHOPEE)
     // -------------------------------------------------------------------------
+
+    async loadLazadaOfferCategories(): Promise<void> {
+        this.lazadaOfferCategoriesLoading = true;
+        this._cdr.markForCheck();
+        try {
+            const username = this._getActiveUsername();
+            const cats = await this._lazadaOffersService.listLocalOfferCategories(username);
+            const list = Array.isArray(cats) ? cats : [];
+            const uncategorizedCount = await this._lazadaOffersService.countLocalUncategorizedOffers(username);
+            this.lazadaOfferCategories = uncategorizedCount > 0
+                ? [...list, { id: this.lazadaUncategorizedValue, name: 'Chưa phân loại', count: uncategorizedCount }]
+                : list;
+        } catch (_) {
+            this.lazadaOfferCategories = [];
+        } finally {
+            this.lazadaOfferCategoriesLoading = false;
+            this._cdr.markForCheck();
+        }
+    }
+
+    getLazadaOfferCategoryFilter(): { categoryId: string; categoryName: string; uncategorized: boolean } {
+        const selected = String(this.lazadaOfferCategory || '');
+        if (!selected) return { categoryId: '', categoryName: '', uncategorized: false };
+        if (selected === this.lazadaUncategorizedValue) {
+            return { categoryId: '', categoryName: '', uncategorized: true };
+        }
+        const found = (this.lazadaOfferCategories || []).find((c) => String(c?.id || '') === selected);
+        if (found) return { categoryId: String(found.id || ''), categoryName: '', uncategorized: false };
+        return { categoryId: '', categoryName: selected, uncategorized: false };
+    }
+
+    onLazadaOfferCategoryChange(): void {
+        this.loadLazadaOffers(true);
+    }
 
     async loadLazadaOffers(reset = true): Promise<void> {
         if (!this._ensureAffiliateAccess(false)) {
@@ -3820,8 +3900,18 @@ export class SettingsAffiliateComponent implements OnInit, OnDestroy {
             if (this.lazadaOfferSortBy === 'livestream_in_progress') {
                 const allDocs = await this._lazadaOffersService.listAllOffers(username);
                 const kw = (this.lazadaOfferKeyword || '').trim().toLowerCase();
+                const liveLazadaCat = this.getLazadaOfferCategoryFilter();
                 const filtered = allDocs.filter((it) => {
                     if (!this.hasLivestreamDraft(it)) return false;
+                    if (liveLazadaCat.uncategorized || liveLazadaCat.categoryId || liveLazadaCat.categoryName) {
+                        const pid = String((it as any).category_id || '').trim();
+                        const pname = String((it as any).category_name || '').trim();
+                        const catMatched = liveLazadaCat.uncategorized
+                            ? !pid && !pname
+                            : (liveLazadaCat.categoryId && pid === liveLazadaCat.categoryId) ||
+                              (liveLazadaCat.categoryName && pname === liveLazadaCat.categoryName);
+                        if (!catMatched) return false;
+                    }
                     if (!kw) return true;
                     return (
                         String(it.product_name || '').toLowerCase().includes(kw) ||
@@ -3832,9 +3922,13 @@ export class SettingsAffiliateComponent implements OnInit, OnDestroy {
                 this.lazadaOffers = filtered;
                 this.lazadaOfferTotalDocs = filtered.length;
             } else {
+                const lazadaCat = this.getLazadaOfferCategoryFilter();
                 const res = await this._lazadaOffersService.listOffers({
                     username,
                     keyword: this.lazadaOfferKeyword,
+                    categoryId: lazadaCat.categoryId,
+                    categoryName: lazadaCat.categoryName,
+                    uncategorized: lazadaCat.uncategorized,
                     sortBy: this.lazadaOfferSortBy,
                     pageNumber: this.lazadaOfferPage,
                     size: this.offerPageSize,

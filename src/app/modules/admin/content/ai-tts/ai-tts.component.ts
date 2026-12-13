@@ -627,8 +627,8 @@ export class Voice2videoComponent implements OnInit, OnDestroy, AfterViewInit {
                         const rateStr = ratePercent >= 0 ? `+${ratePercent}%` : `${ratePercent}%`;
                         const pitchStr = pitchNum >= 0 ? `+${pitchNum}Hz` : `${pitchNum}Hz`;
 
-                        // Luôn trỏ thẳng domain công khai apiv1.type.vn (trên iPad Capacitor hostname là localhost/capacitor://localhost)
-                        const proxyUrl = 'https://apiv1.type.vn/v1/tts/generate';
+                        // Theo server của tài khoản đang dùng (không còn hard-code apiv1)
+                        const proxyUrl = this.resolveTtsProxyUrl();
 
                         const response = await fetch(proxyUrl, {
                             method: 'POST',
@@ -1013,8 +1013,8 @@ export class Voice2videoComponent implements OnInit, OnDestroy, AfterViewInit {
                 const rateStr = ratePercent >= 0 ? `+${ratePercent}%` : `${ratePercent}%`;
                 const pitchStr = pitchNum >= 0 ? `+${pitchNum}Hz` : `${pitchNum}Hz`;
 
-                // Luôn trỏ thẳng domain công khai apiv1.type.vn (trên iPad Capacitor hostname là localhost/capacitor://localhost)
-                const proxyUrl = 'https://apiv1.type.vn/v1/tts/generate';
+                // Theo server của tài khoản đang dùng (không còn hard-code apiv1)
+                const proxyUrl = this.resolveTtsProxyUrl();
 
                 const response = await fetch(proxyUrl, {
                     method: 'POST',
@@ -1145,6 +1145,25 @@ export class Voice2videoComponent implements OnInit, OnDestroy, AfterViewInit {
             clip.isProcessing = false;
             this.cd.markForCheck();
         }
+    }
+
+    /**
+     * Xác định URL proxy TTS theo server mà tài khoản đang dùng (nguyên tắc:
+     * tài khoản dùng server nào thì gọi server đó). Thứ tự ưu tiên:
+     * 1. server của session/tài khoản hiện tại (multiAccount -> UserService)
+     * 2. fallback 'vn.s3' (domain công khai, thay cho hard-code apiv1 cũ)
+     * Vẫn hỗ trợ iPad Capacitor vì trả về domain công khai, không phải localhost.
+     */
+    private resolveTtsProxyUrl(): string {
+        const apiMap = this.config?.settings?.api || {};
+        const sessionUser: any = this.multiAccountService.getItem('user') || this._userService.user || this.user;
+        const candidate =
+            (sessionUser?.server && apiMap[sessionUser.server])
+                ? sessionUser.server
+                : ((this._userService.user?.server && apiMap[this._userService.user.server])
+                    ? this._userService.user.server
+                    : 'vn.s3');
+        return `${apiMap[candidate] || apiMap['vn.s3'] || 'https://apiv3.type.vn/v1'}/tts/generate`;
     }
 
     private handleTTSError(
