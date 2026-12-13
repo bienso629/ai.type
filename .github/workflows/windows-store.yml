@@ -231,7 +231,7 @@ jobs:
           ls -lh dist-store/*.appx
           APPX_FILE=$(ls dist-store/*.appx | head -n 1)
           echo "=== Inspecting AppxManifest.xml inside $APPX_FILE ==="
-          python -c "import sys, zipfile; print(zipfile.ZipFile(sys.argv[1]).read('AppxManifest.xml').decode('utf-8', errors='replace'))" "$APPX_FILE"
+          python -c "import sys, zipfile; z=zipfile.ZipFile(sys.argv[1]); n=next(x for x in z.namelist() if x.lower()=='appxmanifest.xml'); sys.stdout.buffer.write(z.read(n) + b'\n')" "$APPX_FILE"
 
       - name: Upload Windows Store AppX artifact
         uses: actions/upload-artifact@v4
