@@ -137,6 +137,10 @@ const CANONICAL_CATEGORY_BY_LOWER: Record<string, string> = Object.values(SHOPEE
 export function resolveShopeeCategoryName(categoryId?: string | number | null, categoryName?: string | null): string {
     const rawName = String(categoryName || '').trim();
     if (rawName) {
+        // Trường hợp lỗi: tên danh mục bị quét nhầm thành chính mã ID (vd "100013") -> map về tên chuẩn
+        if (SHOPEE_VN_CATEGORY_MAP[rawName]) {
+            return SHOPEE_VN_CATEGORY_MAP[rawName];
+        }
         const lower = rawName.toLowerCase();
         return CANONICAL_CATEGORY_BY_LOWER[lower] || rawName;
     }
@@ -3181,12 +3185,18 @@ export class ShopeeOffersService {
     async listOffers(params?: {
         username?: string;
         keyword?: string;
+        categoryId?: string;
+        categoryName?: string;
+        uncategorized?: boolean;
         sortBy?: string;
         pageNumber?: number;
         size?: number;
     }): Promise<{ docs: ShopeeOfferItem[]; totalDocs: number; source: 'server' | 'local' }> {
         const username = params?.username || this.getUsername();
         const keyword = params?.keyword || '';
+        const categoryId = String(params?.categoryId || '').trim();
+        const categoryName = String(params?.categoryName || '').trim();
+        const uncategorized = params?.uncategorized === true;
         const sortBy = params?.sortBy || 'updatedAt';
         const pageNumber = params?.pageNumber || 0;
         const size = params?.size || 50;
@@ -3195,9 +3205,11 @@ export class ShopeeOffersService {
         const electron = (window as any).electron;
         const apiBase = this.getApiBase();
         const appToken = this.getActiveToken();
-        if (apiBase && appToken && this.config?.settings?.gen) {
+        // API Server chưa hỗ trợ lọc theo danh mục → khi có bộ lọc danh mục, đọc thẳng từ SQLite cục bộ
+        const hasCategoryFilter = Boolean(categoryId || categoryName || uncategorized);
+        if (apiBase && appToken && this.config?.settings?.gen && !hasCategoryFilter) {
             try {
-                const payload = {
+                const payload: any = {
                     username,
                     year: this.year,
                     appId: 'ai.typing',
@@ -3270,6 +3282,9 @@ export class ShopeeOffersService {
                 const localRes = await electron.listLocalShopeeOffers({
                     username,
                     keyword,
+                    categoryId,
+                    categoryName,
+                    uncategorized,
                     sortBy,
                     page: { pageNumber, size },
                 });
@@ -3287,6 +3302,44 @@ export class ShopeeOffersService {
         }
 
         return { docs: [], totalDocs: 0, source: 'server' };
+    }
+
+    /**
+     * Lấy danh sách danh mục đang có sản phẩm trong kho Shopee Offer cục bộ (để hiển thị bộ lọc danh mục)
+     */
+    async listLocalOfferCategories(username?: string): Promise<Array<{ id: string; name: string; count: number }>> {
+        const electron: any = (window as any).electron;
+        const targetUser = username || this.getUsername();
+        if (electron?.listLocalShopeeOfferCategories || electron?.invoke) {
+            try {
+                const res = electron.listLocalShopeeOfferCategories
+                    ? await electron.listLocalShopeeOfferCategories({ username: targetUser })
+                    : await electron.invoke('list-local-shopee-offer-categories', { username: targetUser });
+                if (res?.success && Array.isArray(res.data)) {
+                    return res.data;
+                }
+            } catch (_) {}
+        }
+        return [];
+    }
+
+    /**
+     * Đếm số sản phẩm chưa có danh mục trong kho Shopee Offer cục bộ
+     */
+    async countLocalUncategorizedOffers(username?: string): Promise<number> {
+        const electron: any = (window as any).electron;
+        const targetUser = username || this.getUsername();
+        if (electron?.countLocalShopeeOfferUncategorized || electron?.invoke) {
+            try {
+                const res = electron.countLocalShopeeOfferUncategorized
+                    ? await electron.countLocalShopeeOfferUncategorized({ username: targetUser })
+                    : await electron.invoke('count-local-shopee-offer-uncategorized', { username: targetUser });
+                if (res?.success) {
+                    return Number(res.data) || 0;
+                }
+            } catch (_) {}
+        }
+        return 0;
     }
 
     /**
@@ -3468,7 +3521,7 @@ export class ShopeeOffersService {
 
         const requestedMode: 'multi_category' | 'current_view' = options?.mode || 'multi_category';
         const keepExisting = options?.keepExisting !== false;
-        const maxSlices = Math.max(1, Math.min(40, options?.maxSlices || 25));
+        const maxSlices = Math.max(1, Math.min(60, options?.maxSlices || 40));
 
         const username = this.getUsername();
         this.clearStopWatchdog();
@@ -3982,9 +4035,9 @@ export class ShopeeOffersService {
                 });
 
                 const disc: any = await this.execJsWithTimeout(webview, SHOPEE_DISCOVER_SLICES_SCRIPT, 15000, signal).catch(() => null);
-                const uiSlices: DiscoveredShopeeSlice[] = Array.isArray(disc?.slices)
-                    ? disc.slices.slice(0, maxSlices)
-                    : [];
+                // Không cắt số danh mục UI theo maxSlices nữa: script khám phá đã tự chặn trần (tối đa 3 select x 40 tuỳ chọn),
+                // cắt ở đây chỉ làm bỏ sót danh mục khi người dùng nâng trần quét.
+                const uiSlices: DiscoveredShopeeSlice[] = Array.isArray(disc?.slices) ? disc.slices : [];
                 const capturedCategories: Array<{ id: string; name: string }> = Array.isArray(disc?.capturedCategories)
                     ? disc.capturedCategories
                     : [];
@@ -4080,7 +4133,6 @@ export class ShopeeOffersService {
                         if (visitedSliceLabels.has(cName.toLowerCase())) continue;
                         visitedSliceLabels.add(cName.toLowerCase());
                         apiVariants.push({ label: cName, categoryId: cId, listType: 3 });
-                        if (apiVariants.length >= maxSlices) break;
                     }
 
                     // Nếu giao diện chỉ tìm được ít hơn 2 danh mục bổ sung và API cũng không trả danh mục -> quét mở rộng theo sort_type & list_type
@@ -4115,10 +4167,10 @@ export class ShopeeOffersService {
                                 totalSlices: grandTotalSlices,
                                 currentSliceLabel: variant.label,
                                 currentPage: 1,
-                                totalPages: 25,
+                                totalPages: 50,
                             });
 
-                            for (let apiPage = 0; apiPage < 25; apiPage++) {
+                            for (let apiPage = 0; apiPage < 50; apiPage++) {
                                 if (!isCurrentRun() || this._cancelRequested) break;
                                 safeUpdateState({
                                     currentPage: apiPage + 1,

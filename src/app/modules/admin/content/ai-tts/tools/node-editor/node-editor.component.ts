@@ -240,6 +240,23 @@ export class NodeEditorComponent
         }
     }
 
+    /**
+     * Xác định URL proxy TTS theo server mà tài khoản đang dùng (nguyên tắc:
+     * tài khoản dùng server nào thì gọi server đó). Fallback cuối cùng 'vn.s3'
+     * (domain công khai) thay cho hard-code apiv1 cũ.
+     */
+    private resolveTtsProxyUrl(): string {
+        const apiMap = this._userClientService.config?.settings?.api || {};
+        const sessionUser: any = this.multiAccountService.getItem('user') || this._userClientService.user;
+        const candidate =
+            (sessionUser?.server && apiMap[sessionUser.server])
+                ? sessionUser.server
+                : ((this._userClientService.user?.server && apiMap[this._userClientService.user.server])
+                    ? this._userClientService.user.server
+                    : 'vn.s3');
+        return `${apiMap[candidate] || apiMap['vn.s3'] || 'https://apiv3.type.vn/v1'}/tts/generate`;
+    }
+
     ngOnInit(): void {
         this.multiAccountService.activeAccount$.subscribe(
             async (sessionData) => {
@@ -262,8 +279,11 @@ export class NodeEditorComponent
                         const aiAgent = list?.find(
                             (p: any) => p.id === 'ai_agent',
                         );
-                        if (aiAgent && aiAgent.enabled !== undefined) {
-                            isAiAgentActive = aiAgent.enabled;
+                        if (aiAgent && aiAgent.enabled !== null && aiAgent.enabled !== undefined) {
+                            isAiAgentActive = aiAgent.enabled === true;
+                        } else if (aiAgent && aiAgent.enabled === null && srvSettings && srvSettings.enableAiAgent !== undefined) {
+                            // Máy chưa có config: dùng trạng thái server
+                            isAiAgentActive = srvSettings.enableAiAgent === true;
                         }
                     } catch (e) {}
                 }
@@ -5297,8 +5317,8 @@ export class NodeEditorComponent
                         const rateStr = ratePercent >= 0 ? `+${ratePercent}%` : `${ratePercent}%`;
                         const pitchStr = pitchNum >= 0 ? `+${pitchNum}Hz` : `${pitchNum}Hz`;
 
-                        // Luôn trỏ thẳng domain công khai apiv1.type.vn (trên iPad Capacitor hostname là localhost/capacitor://localhost)
-                        const proxyUrl = 'https://apiv1.type.vn/v1/tts/generate';
+                        // Theo server của tài khoản đang dùng (không còn hard-code apiv1)
+                        const proxyUrl = this.resolveTtsProxyUrl();
 
                         const response = await fetch(proxyUrl, {
                             method: 'POST',

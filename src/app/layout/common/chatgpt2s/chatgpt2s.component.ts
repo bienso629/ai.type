@@ -410,8 +410,11 @@ export class ChatGPTLayoutComponent implements OnInit, OnDestroy {
             try {
                 const list = await (window as any).electronAPI.getPluginsStatus();
                 const aiAgent = list?.find((p: any) => p.id === 'ai_agent');
-                if (aiAgent && aiAgent.enabled !== undefined) {
-                    isAiAgentEnabled = aiAgent.enabled;
+                if (aiAgent && aiAgent.enabled === null && this.settings?.enableAiAgent !== undefined) {
+                    // Máy chưa có config: dùng trạng thái server
+                    isAiAgentEnabled = this.settings.enableAiAgent === true;
+                } else if (aiAgent && aiAgent.enabled !== null && aiAgent.enabled !== undefined) {
+                    isAiAgentEnabled = aiAgent.enabled === true;
                 }
             } catch(e) {}
         }
@@ -515,8 +518,11 @@ export class ChatGPTLayoutComponent implements OnInit, OnDestroy {
                 try {
                     const list = await (window as any).electronAPI.getPluginsStatus();
                     const aiAgent = list?.find((p: any) => p.id === 'ai_agent');
-                    if (aiAgent && aiAgent.enabled !== undefined) {
-                        isAiAgentEnabled = aiAgent.enabled;
+                    if (aiAgent && aiAgent.enabled === null && settings?.enableAiAgent !== undefined) {
+                        // Máy chưa có config: dùng trạng thái server
+                        isAiAgentEnabled = settings.enableAiAgent === true;
+                    } else if (aiAgent && aiAgent.enabled !== null && aiAgent.enabled !== undefined) {
+                        isAiAgentEnabled = aiAgent.enabled === true;
                     }
                 } catch(err) {}
             }
@@ -960,8 +966,11 @@ export class ChatGPTLayoutComponent implements OnInit, OnDestroy {
                     try {
                         const list = await (window as any).electronAPI.getPluginsStatus();
                         const aiAgent = list?.find((p: any) => p.id === 'ai_agent');
-                        if (aiAgent && aiAgent.enabled !== undefined) {
-                            isAiAgentEnabled = aiAgent.enabled;
+                        if (aiAgent && aiAgent.enabled === null && settings?.enableAiAgent !== undefined) {
+                            // Máy chưa có config: dùng trạng thái server
+                            isAiAgentEnabled = settings.enableAiAgent === true;
+                        } else if (aiAgent && aiAgent.enabled !== null && aiAgent.enabled !== undefined) {
+                            isAiAgentEnabled = aiAgent.enabled === true;
                         }
                     } catch(err) {}
                 }

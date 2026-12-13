@@ -1,6 +1,7 @@
 import { Injectable } from '@angular/core';
 import { BehaviorSubject } from 'rxjs';
 import { resolveShopeeCategoryName, ShopeeOfferItem } from 'app/_services/shopee-offers.service';
+import { getSettings, saveSettingsPartial } from 'app/_services/user-settings.service';
 
 export type StorefrontPlatform = 'shopee' | 'tiktok' | 'lazada' | 'other';
 
@@ -83,36 +84,223 @@ export class StorefrontSyncService {
     private _status$ = new BehaviorSubject<StorefrontSyncStatus>(INITIAL_STATUS);
     readonly status$ = this._status$.asObservable();
 
+    private _config$ = new BehaviorSubject<StorefrontSyncConfig>({
+        baseUrl: DEFAULT_BASE_URL,
+        syncKey: DEFAULT_SYNC_KEY,
+    });
+    readonly config$ = this._config$.asObservable();
+
+    constructor() {
+        const initial = this.getConfig();
+        this._config$.next(initial);
+    }
+
     get currentStatus(): StorefrontSyncStatus {
         return this._status$.value;
     }
 
+    extractDomainHost(url?: string | null): string {
+        const raw = String(url ?? this.getConfig().baseUrl ?? DEFAULT_BASE_URL).trim();
+        return raw
+            .replace(/^https?:\/\//i, '')
+            .replace(/^www\./i, '')
+            .replace(/\/+$/, '')
+            .toLowerCase();
+    }
+
     getConfig(): StorefrontSyncConfig {
+        try {
+            const settingsCfg = getSettings()?.storefrontConfig;
+            if (settingsCfg && typeof settingsCfg === 'object' && settingsCfg.baseUrl) {
+                const resolved: StorefrontSyncConfig = {
+                    baseUrl: this._normalizeBaseUrl(settingsCfg.baseUrl || DEFAULT_BASE_URL),
+                    syncKey: String(settingsCfg.syncKey || DEFAULT_SYNC_KEY).trim(),
+                };
+                if (
+                    this._config$.value.baseUrl !== resolved.baseUrl ||
+                    this._config$.value.syncKey !== resolved.syncKey
+                ) {
+                    this._config$.next(resolved);
+                }
+                return resolved;
+            }
+        } catch (_) {}
+
         try {
             const raw = localStorage.getItem(CONFIG_STORAGE_KEY);
             if (raw) {
                 const parsed = JSON.parse(raw);
-                return {
+                const resolved: StorefrontSyncConfig = {
                     baseUrl: this._normalizeBaseUrl(parsed?.baseUrl || DEFAULT_BASE_URL),
                     syncKey: String(parsed?.syncKey || DEFAULT_SYNC_KEY).trim(),
                 };
+                if (
+                    this._config$.value.baseUrl !== resolved.baseUrl ||
+                    this._config$.value.syncKey !== resolved.syncKey
+                ) {
+                    this._config$.next(resolved);
+                }
+                return resolved;
             }
         } catch (_) {}
+
         return {
             baseUrl: DEFAULT_BASE_URL,
             syncKey: DEFAULT_SYNC_KEY,
         };
     }
 
-    saveConfig(baseUrl: string, syncKey: string): StorefrontSyncConfig {
+    saveConfig(baseUrl: string, syncKey: string, username?: string): StorefrontSyncConfig {
         const cfg: StorefrontSyncConfig = {
             baseUrl: this._normalizeBaseUrl(baseUrl || DEFAULT_BASE_URL),
             syncKey: String(syncKey || DEFAULT_SYNC_KEY).trim(),
         };
+        const host = this.extractDomainHost(cfg.baseUrl);
+        const existingMap = this.getDomainStorefrontsMap();
+        const nextMap: Record<string, { enabled: boolean; baseUrl: string; syncKey: string }> = {
+            ...existingMap,
+        };
+        if (host) {
+            nextMap[host] = {
+                enabled: true,
+                baseUrl: cfg.baseUrl,
+                syncKey: cfg.syncKey,
+            };
+        }
         try {
             localStorage.setItem(CONFIG_STORAGE_KEY, JSON.stringify(cfg));
         } catch (_) {}
+        saveSettingsPartial({ storefrontConfig: cfg, domainStorefronts: nextMap }, username);
+        this._config$.next(cfg);
+        this._status$.next({
+            ...this._status$.value,
+            shopName: host || 's.type.vn',
+            publicUrl: cfg.baseUrl,
+        });
         return cfg;
+    }
+
+    getDomainStorefrontsMap(): Record<string, { enabled: boolean; baseUrl: string; syncKey: string }> {
+        const out: Record<string, { enabled: boolean; baseUrl: string; syncKey: string }> = {};
+        try {
+            const rawMap = getSettings()?.domainStorefronts;
+            if (rawMap && typeof rawMap === 'object' && !Array.isArray(rawMap)) {
+                for (const [k, val] of Object.entries(rawMap as Record<string, any>)) {
+                    const host = this.extractDomainHost(k);
+                    if (!host || !val || typeof val !== 'object') continue;
+                    out[host] = {
+                        enabled: Boolean(val.enabled),
+                        baseUrl: this._normalizeBaseUrl(val.baseUrl || host),
+                        syncKey: String(val.syncKey || DEFAULT_SYNC_KEY).trim(),
+                    };
+                }
+            }
+        } catch (_) {}
+
+        // Tuong thich nguoc voi domain dang duoc cau hinh san trong storefrontConfig
+        if (Object.keys(out).length === 0) {
+            const active = this.getConfig();
+            const activeHost = this.extractDomainHost(active.baseUrl);
+            if (activeHost) {
+                out[activeHost] = {
+                    enabled: true,
+                    baseUrl: active.baseUrl,
+                    syncKey: active.syncKey,
+                };
+            }
+        }
+        return out;
+    }
+
+    getDomainStorefront(
+        domain: string,
+        rowFallback?: { affiliateEnabled?: boolean; affiliateSyncKey?: string },
+    ): { enabled: boolean; syncKey: string } {
+        const host = this.extractDomainHost(domain);
+        if (!host) {
+            return { enabled: false, syncKey: DEFAULT_SYNC_KEY };
+        }
+        const map = this.getDomainStorefrontsMap();
+        if (Object.prototype.hasOwnProperty.call(map, host)) {
+            return {
+                enabled: map[host].enabled,
+                syncKey: map[host].syncKey || DEFAULT_SYNC_KEY,
+            };
+        }
+        if (rowFallback && typeof rowFallback.affiliateEnabled === 'boolean') {
+            return {
+                enabled: rowFallback.affiliateEnabled,
+                syncKey: String(rowFallback.affiliateSyncKey || DEFAULT_SYNC_KEY).trim(),
+            };
+        }
+        return { enabled: false, syncKey: DEFAULT_SYNC_KEY };
+    }
+
+    getEnabledStorefronts(): Array<{ domain: string; baseUrl: string; syncKey: string }> {
+        const map = this.getDomainStorefrontsMap();
+        return Object.entries(map)
+            .filter(([, v]) => v.enabled)
+            .map(([domain, v]) => ({
+                domain,
+                baseUrl: v.baseUrl,
+                syncKey: v.syncKey,
+            }));
+    }
+
+    setDomainStorefront(
+        domain: string,
+        enabled: boolean,
+        syncKey: string,
+        username?: string,
+        oldDomain?: string,
+    ): StorefrontSyncConfig {
+        const host = this.extractDomainHost(domain);
+        const oldHost = oldDomain ? this.extractDomainHost(oldDomain) : '';
+        const nextMap = { ...this.getDomainStorefrontsMap() };
+
+        if (oldHost && oldHost !== host) {
+            delete nextMap[oldHost];
+        }
+
+        const cleanKey = String(syncKey || DEFAULT_SYNC_KEY).trim();
+        const normalizedUrl = this._normalizeBaseUrl(host || DEFAULT_BASE_URL);
+        if (host) {
+            nextMap[host] = {
+                enabled: Boolean(enabled),
+                baseUrl: normalizedUrl,
+                syncKey: cleanKey,
+            };
+        }
+
+        let activeCfg = this.getConfig();
+        const activeHost = this.extractDomainHost(activeCfg.baseUrl);
+
+        if (enabled && host) {
+            activeCfg = {
+                baseUrl: normalizedUrl,
+                syncKey: cleanKey,
+            };
+        } else if (!enabled && (activeHost === host || (oldHost && activeHost === oldHost))) {
+            const remainingEnabled = Object.values(nextMap).find((item) => item.enabled);
+            if (remainingEnabled) {
+                activeCfg = {
+                    baseUrl: remainingEnabled.baseUrl,
+                    syncKey: remainingEnabled.syncKey,
+                };
+            }
+        }
+
+        try {
+            localStorage.setItem(CONFIG_STORAGE_KEY, JSON.stringify(activeCfg));
+        } catch (_) {}
+        saveSettingsPartial({ storefrontConfig: activeCfg, domainStorefronts: nextMap }, username);
+        this._config$.next(activeCfg);
+        this._status$.next({
+            ...this._status$.value,
+            shopName: this.extractDomainHost(activeCfg.baseUrl) || 's.type.vn',
+            publicUrl: activeCfg.baseUrl,
+        });
+        return activeCfg;
     }
 
     private _normalizeBaseUrl(url: string): string {
@@ -229,7 +417,7 @@ export class StorefrontSyncService {
             const data = await resp.json();
             const next: StorefrontSyncStatus = {
                 connected: Boolean(data?.success),
-                shopName: data?.shopName || 's.type.vn',
+                shopName: data?.shopName || this.extractDomainHost(baseUrl) || 's.type.vn',
                 publicUrl: data?.publicUrl || baseUrl,
                 productCount: Number(data?.productCount) || 0,
                 sceneCount: Number(data?.sceneCount) || 0,

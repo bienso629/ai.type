@@ -236,6 +236,14 @@
                 </div>
 
                 <div class="flex flex-wrap items-center gap-3">
+                    @if (hiddenDomainProgressCount > 0) {
+                        <a
+                            [routerLink]="['/schedule']"
+                            class="text-md font-medium text-blue-600 hover:text-blue-700 hover:underline cursor-pointer self-center"
+                        >
+                            Xem tất cả {{ domainProgressCards.length }} domain
+                        </a>
+                    }
                     <mat-form-field
                         appearance="fill"
                         class="fuse-mat-dense field-hidden-subscript small-select-box w-40"
@@ -270,7 +278,7 @@
                     <div
                         class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-6"
                     >
-                        @for (item of filteredDomainProgressCards; track item.domain) {
+                        @for (item of visibleDomainProgressCards; track item.domain) {
                             <div
                                 (click)="openDomainSchedule(item.domain)"
                                 class="domain-progress-card flex flex-col bg-card shadow-none border border-gray-200 hover:border-green-600 rounded-xl overflow-hidden cursor-pointer transition-colors group"
@@ -801,32 +809,12 @@
                                 <mat-icon class="icon-size-5 text-emerald-600 shrink-0" [svgIcon]="'feather:zap'"></mat-icon>
                                 <span class="whitespace-nowrap">Google PageSpeed</span>
                             </div>
-                            <div class="flex items-center gap-1.5 shrink-0">
-                                <div class="inline-flex rounded-lg border border-gray-200 overflow-hidden text-sm">
-                                    <button
-                                        type="button"
-                                        class="px-2 py-0.5 transition-colors"
-                                        [ngClass]="healthPageSpeed.strategy === 'desktop' ? 'bg-gray-900 text-white font-medium' : 'text-gray-600 hover:bg-gray-100'"
-                                        (click)="switchYearlyPageSpeedStrategy('desktop')"
-                                    >
-                                        PC
-                                    </button>
-                                    <button
-                                        type="button"
-                                        class="px-2 py-0.5 transition-colors"
-                                        [ngClass]="healthPageSpeed.strategy === 'mobile' ? 'bg-gray-900 text-white font-medium' : 'text-gray-600 hover:bg-gray-100'"
-                                        (click)="switchYearlyPageSpeedStrategy('mobile')"
-                                    >
-                                        Mobile
-                                    </button>
-                                </div>
-                                <span
-                                    [ngClass]="healthPageSpeed.statusClass"
-                                    class="px-2 py-0.5 rounded text-sm font-medium shrink-0"
-                                >
-                                    {{ healthPageSpeed.loading ? 'Đang đo...' : healthPageSpeed.statusLabel }}
-                                </span>
-                            </div>
+                            <span
+                                [ngClass]="healthPageSpeed.statusClass"
+                                class="px-2 py-0.5 rounded text-sm font-medium shrink-0"
+                            >
+                                {{ healthPageSpeed.loading ? 'Đang đo...' : healthPageSpeed.statusLabel }}
+                            </span>
                         </div>
 
                         @if (healthPageSpeed.loading) {
@@ -896,6 +884,27 @@
                                 </div>
                             </div>
                         }
+
+                        <div class="mt-auto pt-3 flex justify-center">
+                            <div class="inline-flex rounded-lg border border-gray-200 overflow-hidden text-sm">
+                                <button
+                                    type="button"
+                                    class="px-3 py-1 transition-colors"
+                                    [ngClass]="healthPageSpeed.strategy === 'desktop' ? 'bg-gray-900 text-white font-medium' : 'text-gray-600 hover:bg-gray-100'"
+                                    (click)="switchYearlyPageSpeedStrategy('desktop')"
+                                >
+                                    PC
+                                </button>
+                                <button
+                                    type="button"
+                                    class="px-3 py-1 transition-colors"
+                                    [ngClass]="healthPageSpeed.strategy === 'mobile' ? 'bg-gray-900 text-white font-medium' : 'text-gray-600 hover:bg-gray-100'"
+                                    (click)="switchYearlyPageSpeedStrategy('mobile')"
+                                >
+                                    Mobile
+                                </button>
+                            </div>
+                        </div>
                     </div>
 
                     <!-- 3. Google Analytics 4 -->

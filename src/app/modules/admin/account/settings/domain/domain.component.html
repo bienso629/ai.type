@@ -111,6 +111,15 @@
                                 ></mat-icon>
                             </div>
                         }
+                        @if (isStorefrontDomain(row)) {
+                            <span
+                                (click)="openEditDialog(row, rowIndex)"
+                                class="ml-2 px-2 py-0.5 text-xs font-medium rounded-full bg-emerald-50 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-300 shrink-0 cursor-pointer hover:opacity-85"
+                                matTooltip="Đang nhận dữ liệu sản phẩm Affiliate (bấm để cấu hình)"
+                            >
+                                Affiliate
+                            </span>
+                        }
                     </span>
                 </ng-template>
             </ngx-datatable-column>
@@ -469,6 +478,111 @@
                     placeholder="123456789"
                 />
             </mat-form-field>
+
+            @if (data.domainType === "website") {
+                <!-- Dữ liệu sản phẩm Affiliate -->
+                <div
+                    class="text-xs font-bold text-gray-500 dark:text-gray-400 uppercase tracking-wider pt-2"
+                >
+                    Dữ liệu sản phẩm Affiliate
+                </div>
+
+                <div class="flex items-center justify-between gap-3 py-1">
+                    <div class="flex flex-col min-w-0">
+                        <span class="text-sm font-medium text-gray-800 dark:text-gray-100">
+                            Nhận đồng bộ sản phẩm Affiliate &amp; Video 3D
+                        </span>
+                        <span class="text-xs text-secondary">
+                            Bật nếu tên miền này là website bán hàng cần lấy dữ liệu sản phẩm Affiliate
+                        </span>
+                    </div>
+                    <mat-slide-toggle
+                        [color]="'primary'"
+                        [(ngModel)]="data.affiliateEnabled"
+                    ></mat-slide-toggle>
+                </div>
+
+                @if (data.affiliateEnabled) {
+                    <mat-form-field
+                        class="w-full fuse-mat-dense fuse-mat-emphasized-affix"
+                        [subscriptSizing]="'dynamic'"
+                    >
+                        <mat-label>Khóa đồng bộ (X-Sync-Key)</mat-label>
+                        <input
+                            matInput
+                            [type]="data._showAffiliateSyncKey ? 'text' : 'password'"
+                            [(ngModel)]="data.affiliateSyncKey"
+                            placeholder="Nhập khóa đồng bộ của website này..."
+                        />
+                        <mat-icon
+                            matSuffix
+                            class="icon-size-5 cursor-pointer"
+                            (click)="data._showAffiliateSyncKey = !data._showAffiliateSyncKey"
+                            [svgIcon]="
+                                data._showAffiliateSyncKey
+                                    ? 'heroicons_outline:eye'
+                                    : 'heroicons_outline:eye-off'
+                            "
+                        ></mat-icon>
+                    </mat-form-field>
+
+                    <div
+                        class="flex flex-wrap items-center justify-between gap-2 px-3 py-2.5 rounded-lg border bg-gray-50/70 dark:bg-gray-800/40"
+                    >
+                        <div class="flex items-center gap-2 min-w-0">
+                            <span
+                                class="w-2.5 h-2.5 rounded-full shrink-0"
+                                [ngClass]="
+                                    isDialogStorefrontConnected(data)
+                                        ? 'bg-emerald-500'
+                                        : 'bg-amber-400'
+                                "
+                            ></span>
+                            <span class="text-sm text-secondary truncate">
+                                @if (isDialogStorefrontConnected(data)) {
+                                    Đã kết nối ·
+                                    <b>{{ storefrontStatus?.productCount || 0 }}</b>
+                                    sản phẩm ·
+                                    <b>{{ storefrontStatus?.sceneCount || 0 }}</b>
+                                    Video 3D
+                                } @else {
+                                    Đồng bộ sản phẩm Affiliate lên
+                                    <b>{{ cleanDomain(data.domain) || "website" }}</b>
+                                }
+                            </span>
+                        </div>
+                        <button
+                            type="button"
+                            mat-flat-button
+                            color="primary"
+                            class="shrink-0"
+                            [disabled]="
+                                isSyncingAffiliateToWeb ||
+                                !(data.domain || '').trim()
+                            "
+                            (click)="syncAffiliateToDomainWeb(data)"
+                            matTooltip="Đẩy toàn bộ sản phẩm Shopee, Lazada, TikTok trong kho lên website này"
+                        >
+                            <mat-icon
+                                class="icon-size-4 !text-white"
+                                [class.animate-spin]="isSyncingAffiliateToWeb"
+                                [svgIcon]="
+                                    isSyncingAffiliateToWeb
+                                        ? 'feather:refresh-cw'
+                                        : 'feather:upload-cloud'
+                                "
+                            ></mat-icon>
+                            <span class="ml-2">
+                                {{
+                                    isSyncingAffiliateToWeb
+                                        ? syncAffiliateProgressText || "Đang đẩy..."
+                                        : "Lên web"
+                                }}
+                            </span>
+                        </button>
+                    </div>
+                }
+            }
 
             <!-- Server -->
             <div

@@ -26,6 +26,9 @@ import { MatDialog } from '@angular/material/dialog';
 import { Router } from '@angular/router';
 
 import { UserSettingsService, getSettings, updateUserSettingsCache, isAutoSaveLocalEnabled } from 'app/_services/user-settings.service';
+import { StorefrontSyncService, StorefrontSyncStatus } from 'app/_services/storefront-sync.service';
+import { ShopeeOfferItem, ShopeeOffersService } from 'app/_services/shopee-offers.service';
+import { LazadaOffersService } from 'app/_services/lazada-offers.service';
 
 @Component({
     selector: 'settings-domain',
@@ -64,6 +67,10 @@ export class SettingsDomainComponent implements OnInit, OnDestroy {
     SelectionType = SelectionType;
     styles: any[] = [];
 
+    storefrontStatus: StorefrontSyncStatus;
+    isSyncingAffiliateToWeb: boolean = false;
+    syncAffiliateProgressText: string = '';
+
     private _lastFetchedUsername: string = '';
     private _lastAutoSaveLocal: boolean | null = null;
     private _unsubscribeAll: Subject<any> = new Subject<any>();
@@ -94,6 +101,143 @@ export class SettingsDomainComponent implements OnInit, OnDestroy {
     cleanDomain(domain: string): string {
         if (!domain) return '';
         return domain.replace(/^https?:\/\//i, '');
+    }
+
+    isStorefrontDomain(rowOrDomain: any): boolean {
+        const domain = typeof rowOrDomain === 'string' ? rowOrDomain : rowOrDomain?.domain;
+        if (!domain) return false;
+        const rowObj = typeof rowOrDomain === 'object' ? rowOrDomain : undefined;
+        if (this.getResolvedDomainType(domain, rowObj) !== 'website') {
+            return false;
+        }
+        return this._storefrontSyncService.getDomainStorefront(domain, rowObj).enabled;
+    }
+
+    isDialogStorefrontConnected(data: any): boolean {
+        if (!data?.domain || !this.storefrontStatus?.connected) return false;
+        const dialogHost = this.normalizeDomain(data.domain);
+        const activeHost = this._storefrontSyncService.extractDomainHost(
+            this.storefrontStatus.publicUrl || this._storefrontSyncService.getConfig().baseUrl,
+        );
+        return !!dialogHost && dialogHost === activeHost;
+    }
+
+    async syncAffiliateToDomainWeb(data: any): Promise<void> {
+        if (this.isSyncingAffiliateToWeb) return;
+        const rawDom = String(data?.domain || '').trim();
+        if (!rawDom) {
+            this.toastr.warning('Vui lòng nhập tên miền trước khi đẩy lên web.');
+            return;
+        }
+        const host = this.normalizeDomain(rawDom);
+        if (!host) {
+            this.toastr.warning('Tên miền không hợp lệ.');
+            return;
+        }
+
+        const username = this.getCurrentUsername();
+        const syncKey = String(data?.affiliateSyncKey || '').trim();
+        this._storefrontSyncService.setDomainStorefront(host, true, syncKey, username);
+
+        this.isSyncingAffiliateToWeb = true;
+        this.syncAffiliateProgressText = 'Đang đọc kho Affiliate...';
+        this.cd.markForCheck();
+
+        try {
+            let totalSynced = 0;
+            const summaryParts: string[] = [];
+
+            // 1. Shopee
+            this.syncAffiliateProgressText = 'Đang đọc kho Shopee...';
+            this.cd.markForCheck();
+            const shopeeList: ShopeeOfferItem[] = await this._shopeeOffersService
+                .listAllOffers(username, (loaded, total) => {
+                    this.syncAffiliateProgressText = `Đọc Shopee (${loaded}/${total})...`;
+                    this.cd.markForCheck();
+                })
+                .catch(() => []);
+            if (shopeeList.length > 0) {
+                const res = await this._storefrontSyncService.syncProducts(
+                    shopeeList,
+                    'shopee',
+                    username,
+                    (done, total) => {
+                        this.syncAffiliateProgressText = `Đẩy Shopee ${done}/${total}...`;
+                        this.cd.markForCheck();
+                    },
+                );
+                totalSynced += res.syncedCount;
+                summaryParts.push(`Shopee: ${res.syncedCount}`);
+            }
+
+            // 2. Lazada
+            this.syncAffiliateProgressText = 'Đang đọc kho Lazada...';
+            this.cd.markForCheck();
+            const lazadaList: ShopeeOfferItem[] = await this._lazadaOffersService
+                .listAllOffers(username, (loaded, total) => {
+                    this.syncAffiliateProgressText = `Đọc Lazada (${loaded}/${total})...`;
+                    this.cd.markForCheck();
+                })
+                .catch(() => []);
+            if (lazadaList.length > 0) {
+                const res = await this._storefrontSyncService.syncProducts(
+                    lazadaList,
+                    'lazada',
+                    username,
+                    (done, total) => {
+                        this.syncAffiliateProgressText = `Đẩy Lazada ${done}/${total}...`;
+                        this.cd.markForCheck();
+                    },
+                );
+                totalSynced += res.syncedCount;
+                summaryParts.push(`Lazada: ${res.syncedCount}`);
+            }
+
+            // 3. TikTok Shop
+            const electron: any = (window as any).electron;
+            let tiktokList: ShopeeOfferItem[] = [];
+            if (electron?.invoke) {
+                const r = await electron
+                    .invoke('list-local-tiktok-offers', { username })
+                    .catch(() => null);
+                tiktokList = Array.isArray(r?.items)
+                    ? r.items
+                    : Array.isArray(r?.data)
+                      ? r.data
+                      : [];
+            }
+            if (tiktokList.length > 0) {
+                const res = await this._storefrontSyncService.syncProducts(
+                    tiktokList,
+                    'tiktok',
+                    username,
+                    (done, total) => {
+                        this.syncAffiliateProgressText = `Đẩy TikTok ${done}/${total}...`;
+                        this.cd.markForCheck();
+                    },
+                );
+                totalSynced += res.syncedCount;
+                summaryParts.push(`TikTok: ${res.syncedCount}`);
+            }
+
+            this.storefrontStatus = await this._storefrontSyncService.refreshStatus();
+
+            if (totalSynced === 0) {
+                this.toastr.warning(
+                    `Chưa có sản phẩm Affiliate (Shopee/Lazada/TikTok) nào trong kho để đẩy lên ${host}.`,
+                );
+            } else {
+                this.toastr.success(
+                    `Đã đẩy ${totalSynced} sản phẩm (${summaryParts.join(' · ')}) lên ${host}!`,
+                );
+            }
+        } catch (err: any) {
+            this.toastr.error(err?.message || `Không thể đẩy sản phẩm lên ${host}.`);
+        } finally {
+            this.isSyncingAffiliateToWeb = false;
+            this.syncAffiliateProgressText = '';
+            this.cd.markForCheck();
+        }
     }
 
     onSelect({ selected }) {
@@ -360,11 +504,22 @@ export class SettingsDomainComponent implements OnInit, OnDestroy {
         const oldMonthlyTarget = Number(row?.monthlyTarget) || 0;
         const oldWritingStyle = row?.writingStyle || '';
         const oldDomainType = this.getResolvedDomainType(oldDomain, row);
+        const sfState = isNew
+            ? { enabled: false, syncKey: '' }
+            : this._storefrontSyncService.getDomainStorefront(oldDomain, row);
         const data: any = {
             ...row,
             domainType: oldDomainType,
+            affiliateEnabled: sfState.enabled,
+            affiliateSyncKey: sfState.syncKey || '',
             _domainTypeManuallyPicked: !isNew,
         };
+        if (sfState.enabled && oldDomain) {
+            const activeHost = this._storefrontSyncService.extractDomainHost();
+            if (activeHost === this.normalizeDomain(oldDomain)) {
+                void this._storefrontSyncService.refreshStatus();
+            }
+        }
         const dialogRef = this._dialog.open(this.editDialogTemplate, {
             width: '560px',
             panelClass: 'dlg-primary',
@@ -385,6 +540,9 @@ export class SettingsDomainComponent implements OnInit, OnDestroy {
                 ? (normalizeWebsiteDomainInput(rawDom) || rawDom)
                 : rawDom.replace(/\/+$/, '');
 
+            const affEnabled = resolvedType === 'website' && Boolean(result.affiliateEnabled);
+            const affSyncKey = String(result.affiliateSyncKey || '').trim();
+
             const cleanedResult: any = {
                 ...result,
                 domain: cleanDom,
@@ -398,10 +556,13 @@ export class SettingsDomainComponent implements OnInit, OnDestroy {
                 serverIp: (result.serverIp || '').trim(),
                 serverUsername: (result.serverUsername || '').trim(),
                 serverPassword: result.serverPassword || '',
-                note: result.note || ''
+                note: result.note || '',
+                affiliateEnabled: affEnabled,
+                affiliateSyncKey: affSyncKey,
             };
             delete cleanedResult._showPassword;
             delete cleanedResult._showServerPassword;
+            delete cleanedResult._showAffiliateSyncKey;
             delete cleanedResult._domainTypeManuallyPicked;
 
             if (!cleanedResult.monthlyTargets || typeof cleanedResult.monthlyTargets !== 'object') {
@@ -418,6 +579,35 @@ export class SettingsDomainComponent implements OnInit, OnDestroy {
             cleanedResult._dbDomainType = resolvedType;
 
             const domainChanged = !isNew && !!oldDomain && oldDomain !== cleanDom;
+            const affChanged =
+                isNew ||
+                domainChanged ||
+                affEnabled !== sfState.enabled ||
+                (affEnabled && affSyncKey !== (sfState.syncKey || ''));
+
+            if (affChanged || affEnabled) {
+                this._storefrontSyncService.setDomainStorefront(
+                    cleanDom,
+                    affEnabled,
+                    affSyncKey,
+                    this.getCurrentUsername(),
+                    domainChanged ? oldDomain : undefined,
+                );
+                if (affEnabled && affChanged) {
+                    this._storefrontSyncService.refreshStatus().then((st) => {
+                        if (st.connected) {
+                            this.toastr.success(
+                                `Đã kết nối đồng bộ Affiliate với ${this.cleanDomain(cleanDom)} (${st.productCount} sản phẩm · ${st.sceneCount} Video 3D)`,
+                            );
+                        } else {
+                            this.toastr.warning(
+                                `Đã lưu cấu hình nhưng chưa kết nối được tới https://${this.cleanDomain(cleanDom)}. Hãy kiểm tra lại Khóa đồng bộ.`,
+                            );
+                        }
+                        this.cd.markForCheck();
+                    });
+                }
+            }
             const targetChanged = isNew || domainChanged || cleanedResult.monthlyTarget !== oldMonthlyTarget;
             const styleChanged = isNew || domainChanged || cleanedResult.writingStyle !== oldWritingStyle;
             const typeChanged = isNew || domainChanged || resolvedType !== oldDomainType;
@@ -600,27 +790,7 @@ export class SettingsDomainComponent implements OnInit, OnDestroy {
         this.domainStyles = settings.domainStyles;
         this.domainTypes = settings.domainTypes;
 
-        updateUserSettingsCache(settings);
-        const editor = this.multiAccountService.getItem('editor');
-        const following_users = this.multiAccountService.getItem('following_users');
-
-        this._userClientService.updateProfile({
-            profile: {
-                settings: settings,
-                active_info: this.multiAccountService.getItem('active_info'),
-                editor: (editor && editor != 'undefined') ? editor : {},
-                following_users: (following_users && following_users != 'undefined') ? following_users : [],
-            },
-            username: currentUname
-        })
-            .pipe(takeUntil(this._unsubscribeAll))
-            .subscribe((res: any) => {
-                if (!res || res.success === false || res._isFallback) {
-                    this.toastr.warning(
-                        'Đã lưu phân loại tên miền trên máy này, nhưng đồng bộ cấu hình lên server thất bại.',
-                    );
-                }
-            });
+        updateUserSettingsCache(settings, currentUname);
     }
 
     saveWritingStyle(domain: string, styleName: string) {
@@ -718,6 +888,9 @@ export class SettingsDomainComponent implements OnInit, OnDestroy {
         private _crawlService: CrawlService,
         private _userClientService: UserClientService,
         private _userSettingsService: UserSettingsService,
+        private _storefrontSyncService: StorefrontSyncService,
+        private _shopeeOffersService: ShopeeOffersService,
+        private _lazadaOffersService: LazadaOffersService,
         private multiAccountService: MultiAccountService,
         private toastr: ToastrService,
         private _genaiService: GenaiService,
@@ -936,6 +1109,20 @@ Trả về ĐÚNG định dạng JSON mảng các object:
      */
     ngOnInit(): void {
         this.styles = this.multiAccountService.getItem('styles') || [];
+        this.storefrontStatus = this._storefrontSyncService.currentStatus;
+
+        this._storefrontSyncService.status$
+            .pipe(takeUntil(this._unsubscribeAll))
+            .subscribe((st) => {
+                this.storefrontStatus = st;
+                this.cd.markForCheck();
+            });
+
+        this._storefrontSyncService.config$
+            .pipe(takeUntil(this._unsubscribeAll))
+            .subscribe(() => {
+                this.cd.markForCheck();
+            });
 
         const initialSettings = getSettings() || {};
         this.domainTargets = initialSettings.domainTargets || {};

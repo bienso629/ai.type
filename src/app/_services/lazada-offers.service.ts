@@ -728,6 +728,9 @@ export class LazadaOffersService {
     async listOffers(params: {
         username?: string;
         keyword?: string;
+        categoryId?: string;
+        categoryName?: string;
+        uncategorized?: boolean;
         sortBy?: string;
         pageNumber?: number;
         size?: number;
@@ -739,6 +742,9 @@ export class LazadaOffersService {
                 const payload = {
                     username,
                     keyword: params.keyword || '',
+                    categoryId: String(params.categoryId || '').trim(),
+                    categoryName: String(params.categoryName || '').trim(),
+                    uncategorized: params.uncategorized === true,
                     sortBy: params.sortBy || 'updatedAt',
                     pageNumber: params.pageNumber || 0,
                     size: params.size || 50,
@@ -766,10 +772,66 @@ export class LazadaOffersService {
                     String(d.item_id || '').includes(kw),
             );
         }
+        const fallbackCategoryId = String(params.categoryId || '').trim();
+        const fallbackCategoryName = String(params.categoryName || '').trim();
+        if (params.uncategorized === true) {
+            docs = docs.filter((d) => {
+                const pid = String((d as any).category_id || '').trim();
+                const pname = String((d as any).category_name || '').trim();
+                return !pid && !pname;
+            });
+        } else if (fallbackCategoryId || fallbackCategoryName) {
+            docs = docs.filter((d) => {
+                const pid = String((d as any).category_id || '').trim();
+                const pname = String((d as any).category_name || '').trim();
+                return (
+                    (fallbackCategoryId && pid === fallbackCategoryId) ||
+                    (fallbackCategoryName && pname === fallbackCategoryName)
+                );
+            });
+        }
         const totalDocs = docs.length;
         const size = params.size || 50;
         const start = (params.pageNumber || 0) * size;
         return { docs: docs.slice(start, start + size), totalDocs };
+    }
+
+    /**
+     * Lấy danh sách danh mục đang có sản phẩm trong kho Lazada Offer cục bộ (để hiển thị bộ lọc danh mục)
+     */
+    async listLocalOfferCategories(username?: string): Promise<Array<{ id: string; name: string; count: number }>> {
+        const electron: any = (window as any).electron;
+        const targetUser = username || this.getUsername();
+        if (electron?.listLocalLazadaOfferCategories || electron?.invoke) {
+            try {
+                const res = electron.listLocalLazadaOfferCategories
+                    ? await electron.listLocalLazadaOfferCategories({ username: targetUser })
+                    : await electron.invoke('list-local-lazada-offer-categories', { username: targetUser });
+                if (res?.success && Array.isArray(res.data)) {
+                    return res.data;
+                }
+            } catch (_) {}
+        }
+        return [];
+    }
+
+    /**
+     * Đếm số sản phẩm chưa có danh mục trong kho Lazada Offer cục bộ
+     */
+    async countLocalUncategorizedOffers(username?: string): Promise<number> {
+        const electron: any = (window as any).electron;
+        const targetUser = username || this.getUsername();
+        if (electron?.countLocalLazadaOfferUncategorized || electron?.invoke) {
+            try {
+                const res = electron.countLocalLazadaOfferUncategorized
+                    ? await electron.countLocalLazadaOfferUncategorized({ username: targetUser })
+                    : await electron.invoke('count-local-lazada-offer-uncategorized', { username: targetUser });
+                if (res?.success) {
+                    return Number(res.data) || 0;
+                }
+            } catch (_) {}
+        }
+        return 0;
     }
 
     async listAllOffers(

@@ -155,9 +155,15 @@ export class UserComponent implements OnInit, OnDestroy {
 
         const srvSettings = incomingSettings ?? getSettings();
         // Ưu tiên trạng thái enableAiAgent mới nhất từ UserSettingsService (đồng bộ tức thì khi bật/tắt trong Plugins)
+        // Chỉ áp dụng khi máy chưa có config cục bộ; nếu đã có, trạng thái máy là nguồn chân lý
         if (srvSettings && typeof srvSettings.enableAiAgent === 'boolean') {
-            this._applyAiAgentStatus(srvSettings.enableAiAgent);
-            return;
+            const hasLocalConfig = typeof window !== 'undefined'
+                && (window as any).electronAPI?.getPluginsStatus;
+            if (!hasLocalConfig) {
+                this._applyAiAgentStatus(srvSettings.enableAiAgent);
+                return;
+            }
+            // Có desktop: đi xuống đọc trạng thái config cục bộ thay vì tin server
         }
 
         let isAiAgentActive = false;
@@ -166,8 +172,11 @@ export class UserComponent implements OnInit, OnDestroy {
                 const list = await (window as any).electronAPI.getPluginsStatus();
                 if (seq !== this._aiAgentRefreshSeq) return;
                 const aiAgent = list?.find((p: any) => p.id === 'ai_agent');
-                if (aiAgent && aiAgent.enabled !== undefined) {
-                    isAiAgentActive = Boolean(aiAgent.enabled);
+                // enabled === null nghĩa là máy chưa có config: dùng trạng thái server
+                if (aiAgent && aiAgent.enabled === null && srvSettings && typeof srvSettings.enableAiAgent === 'boolean') {
+                    isAiAgentActive = srvSettings.enableAiAgent;
+                } else if (aiAgent && aiAgent.enabled !== null && aiAgent.enabled !== undefined) {
+                    isAiAgentActive = aiAgent.enabled === true;
                 }
             } catch (e) {}
         }

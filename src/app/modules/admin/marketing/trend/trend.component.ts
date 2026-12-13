@@ -173,6 +173,13 @@ export class AIFacePostComponent
     private _loadReqSeq: number = 0;
     private _remoteFilterSkipPages: number = 0;
 
+    // Hàng đợi quét lần lượt toàn bộ link trong bộ sưu tập
+    private _crawlQueueActive: boolean = false;
+    private _crawlQueueCancelled: boolean = false;
+    private _crawlWaiter: (() => void) | null = null;
+    crawlQueueIndex: number = 0;
+    crawlQueueTotal: number = 0;
+
     SelectionType = SelectionType;
 
     // Thêm biến lưu ngày cuối cùng của trang trước (để so sánh khi sang trang mới)
@@ -226,7 +233,8 @@ export class AIFacePostComponent
 
     getPostRowKey(row: any): string {
         if (!row || row.isHeader) return '';
-        const directId = row.uuid || row._id || row.id;
+        // Ưu tiên _id/id (khóa chính DB) trước uuid để khóa nhất quán trước/sau khi lưu
+        const directId = row._id || row.id || row.uuid;
         if (directId) return String(directId).trim();
         const firstHref = Array.isArray(row.href) ? row.href[0] : row.href;
         if (firstHref && typeof firstHref === 'string') return firstHref.trim();
@@ -238,16 +246,96 @@ export class AIFacePostComponent
         if (!row || row.isHeader) return false;
         if (row.isAiRewritten || row._aiRewritten) return true;
         const key = this.getPostRowKey(row);
-        return !!(key && this.rewrittenPostsMap[key]);
+        if (key && this.rewrittenPostsMap[key]) return true;
+        // Tương thích dữ liệu cũ: map từng lưu theo khóa uuid trước khi đổi ưu tiên sang _id
+        const uuidKey = row.uuid ? String(row.uuid).trim() : '';
+        if (uuidKey && uuidKey !== key && this.rewrittenPostsMap[uuidKey]) return true;
+        return false;
     }
 
-    private loadRewrittenPostsMap(): void {
+    private async loadRewrittenPostsMap(): Promise<void> {
+        try {
+            // Chờ IndexedDB nạp xong phiên tài khoản trước khi đọc map, tránh đọc hụt dữ liệu
+            if (this._multiAccountService?.isReady) {
+                await this._multiAccountService.isReady;
+            }
+        } catch (_) {}
         const stored = this._multiAccountService.getItem('trend_rewritten_posts');
         if (stored && typeof stored === 'object' && !Array.isArray(stored)) {
             this.rewrittenPostsMap = { ...stored };
         } else {
             this.rewrittenPostsMap = {};
         }
+        // Đánh dấu lại các row đã nằm sẵn trên bảng (trường hợp nạp chậm hơn danh sách)
+        if (Array.isArray(this.rows) && this.rows.length > 0) {
+            let changed = false;
+            for (const row of this.rows) {
+                if (!row || row.isHeader) continue;
+                if (!row._aiRewritten && this.isRowRewritten(row)) {
+                    row._aiRewritten = true;
+                    changed = true;
+                }
+            }
+            if (changed) {
+                this.rows = [...this.rows];
+            }
+        }
+        this.cd.markForCheck();
+    }
+
+    /**
+     * Tra cờ is_ai_rewritten từ SQLite local cho các row chưa có cờ rồi gán lại
+     * (đồng bộ theo id/uuid, phủ cả trường hợp danh sách nạp từ server)
+     */
+    private async _mergeAiRewrittenFlagsFromLocal(rows: any[]): Promise<void> {
+        try {
+            const pending = (rows || []).filter(
+                (r) => r && !r.isHeader && !r.isAiRewritten && !r._aiRewritten,
+            );
+            if (pending.length === 0) return;
+
+            if (this._multiAccountService?.isReady) {
+                await this._multiAccountService.isReady;
+            }
+
+            const ids = Array.from(
+                new Set(
+                    pending
+                        .map((r) => String(r._id || r.id || '').trim())
+                        .filter(Boolean),
+                ),
+            );
+            const uuids = Array.from(
+                new Set(
+                    pending
+                        .map((r) => (r.uuid !== undefined && r.uuid !== null ? String(r.uuid).trim() : ''))
+                        .filter(Boolean),
+                ),
+            );
+            if (ids.length === 0 && uuids.length === 0) return;
+
+            const flags = await this._crawlService.getFacePostsAiFlags(ids, uuids);
+            if (!flags || Object.keys(flags).length === 0) return;
+
+            let changed = false;
+            const mark = (row: any) => {
+                if (!row || row.isHeader || row.isAiRewritten || row._aiRewritten) return;
+                const idKey = String(row._id || row.id || '').trim();
+                const uuidKey = row.uuid !== undefined && row.uuid !== null ? String(row.uuid).trim() : '';
+                if ((idKey && flags[idKey] === true) || (uuidKey && flags[uuidKey] === true)) {
+                    row._aiRewritten = true;
+                    row.isAiRewritten = true;
+                    changed = true;
+                }
+            };
+            for (const row of rows) mark(row);
+            for (const row of this.rows || []) mark(row);
+
+            if (changed) {
+                this.rows = [...this.rows];
+                this.cd.markForCheck();
+            }
+        } catch (_) {}
     }
 
     private saveRewrittenPostsMap(): void {
@@ -268,6 +356,12 @@ export class AIFacePostComponent
 
     displayFn(domain: any): string {
         return domain && domain.domain ? domain.domain : '';
+    }
+
+    // Id bộ sưu tập đang chọn: bảng bài viết chỉ hiển thị bài thuộc bộ sưu tập này
+    getSelectedCollectionId(): string {
+        const c = this.sitemapForm?.controls?.['collection']?.value;
+        return c && typeof c === 'object' && c['_id'] ? String(c['_id']) : '';
     }
 
     displayCollectionFn(collection: any): string {
@@ -431,7 +525,9 @@ export class AIFacePostComponent
             );
         };
 
-        const postSource = this.normalizeLinkUrl(doc.sourceUrl || doc.source_url || '');
+        const postSource = this.normalizeLinkUrl(
+            doc.sourceUrl || doc.source_url || this.getRememberedPostSource(doc),
+        );
         if (postSource) {
             if (postSource === target) return true;
             if (!isHomeFeed && !isGroupsFeed && matchesSpecificTarget()) return true;
@@ -452,6 +548,46 @@ export class AIFacePostComponent
             return !isGroupPost && hasAnyFbUrl;
         }
         return matchesSpecificTarget();
+    }
+
+    // Server /crawl/facebook/post/archive không luôn trả về sourceUrl của bài viết,
+    // nên ghi nhớ nguồn (link đã quét) theo uuid ngay trên máy để lọc theo link vẫn chạy.
+    private _postSourceMapKey(): string {
+        const uname = String(this.user?.name || 'default').trim().toLowerCase() || 'default';
+        return `ai_type_trend_post_sources_${uname}`;
+    }
+
+    private _readPostSourceMap(): Record<string, string> {
+        try {
+            const raw = localStorage.getItem(this._postSourceMapKey());
+            const parsed = raw ? JSON.parse(raw) : null;
+            return parsed && typeof parsed === 'object' ? parsed : {};
+        } catch (_) {
+            return {};
+        }
+    }
+
+    rememberPostSource(uuid: any, sourceUrl: any): void {
+        const key = String(uuid || '').trim();
+        const url = String(sourceUrl || '').trim();
+        if (!key || !url) return;
+        try {
+            const map = this._readPostSourceMap();
+            map[key] = url;
+            localStorage.setItem(this._postSourceMapKey(), JSON.stringify(map));
+        } catch (_) {}
+    }
+
+    getRememberedPostSource(doc: any): string {
+        if (!doc) return '';
+        const map = this._readPostSourceMap();
+        const keys = [doc.uuid, doc._id, doc.id]
+            .map((k) => String(k || '').trim())
+            .filter(Boolean);
+        for (const k of keys) {
+            if (map[k]) return map[k];
+        }
+        return '';
     }
 
     getActiveFilterLinkLabel(): string {
@@ -519,15 +655,15 @@ export class AIFacePostComponent
                         // Khi đổi bộ sưu tập hoặc link mặc định là nguồn Trend hỗ trợ (Facebook/Netflix) -> lọc bài viết theo Link
                         if ((counter && counter > 0) || (firstLink && this.isSupportedTrendLink(firstLink))) {
                             this.applyLinkFilter(firstLink);
+                        } else {
+                            this.resetTable(true);
                         }
                     } else {
                         this.links = [];
                         this.sitemapForm.controls['domain'].setValue('', {
                             emitEvent: false,
                         });
-                        if (counter && counter > 0) {
-                            this.clearLinkFilter(false);
-                        }
+                        this.clearLinkFilter(false);
                     }
                     this.cd.markForCheck();
                 },
@@ -651,7 +787,7 @@ export class AIFacePostComponent
             .facePosts({
                 username: this.user.name,
                 keyword: this.keyword,
-                facegroup: null,
+                facegroup: this.getSelectedCollectionId() || null,
                 sourceUrl: activeLink || null,
                 link: activeLink || null,
                 page: payloadPage,
@@ -702,6 +838,7 @@ export class AIFacePostComponent
                             // Chèn row dữ liệu thật
                             newRowsWithHeaders.push({
                                 ...doc,
+                                _aiRewritten: doc.isAiRewritten === true || doc._aiRewritten === true,
                                 isHeader: false,
                                 selectable: true,
                             });
@@ -713,6 +850,10 @@ export class AIFacePostComponent
                             ...(this.rows || []),
                             ...newRowsWithHeaders,
                         ];
+
+                        // Merge cờ "đã viết lại bằng AI" từ SQLite cục bộ vào rows
+                        // (cần cho chế độ nạp từ server: CouchDB không lưu cờ isAiRewritten)
+                        this._mergeAiRewrittenFlagsFromLocal(newRowsWithHeaders);
 
                         // Nếu số docs ít hơn size tức là đã đến trang cuối, không cần cộng thêm ảo
                         if (rawDocs.length < payloadPage.size) {
@@ -826,7 +967,47 @@ export class AIFacePostComponent
     }
 
     // tiếp tục quét
+    /**
+     * Danh sách link sẽ quét: toàn bộ link hỗ trợ (Facebook/Netflix) của bộ sưu tập đang chọn.
+     * Nếu link nhập tay trong ô Link* không nằm trong bộ sưu tập thì quét nó trước.
+     */
+    private buildCrawlQueue(inputUrl: string): string[] {
+        const seen = new Set<string>();
+        const queue: string[] = [];
+        const keyOf = (u: string) => this.normalizeLinkUrl(u) || u.toLowerCase();
+
+        (this.links || []).forEach((item: any) => {
+            const url = String(item?.link || '').trim();
+            if (!url || !this.isSupportedTrendLink(url)) return;
+            const key = keyOf(url);
+            if (seen.has(key)) return;
+            seen.add(key);
+            queue.push(url);
+        });
+
+        const typed = String(inputUrl || '').trim();
+        if (typed && !seen.has(keyOf(typed))) {
+            queue.unshift(typed);
+        }
+        return queue;
+    }
+
+    private waitCrawlDone(timeoutMs: number): Promise<void> {
+        return new Promise<void>((resolve) => {
+            const timer = setTimeout(() => {
+                this._crawlWaiter = null;
+                resolve();
+            }, timeoutMs);
+            this._crawlWaiter = () => {
+                clearTimeout(timer);
+                this._crawlWaiter = null;
+                resolve();
+            };
+        });
+    }
+
     async createAllSitemap() {
+        if (this._crawlQueueActive) return;
         const inputUrl = String(this.sitemapForm.controls['domain'].value || '').trim();
 
         // Dừng phiên quét cũ (nếu đang chạy) trước khi mở phiên mới
@@ -839,16 +1020,59 @@ export class AIFacePostComponent
             });
         }
 
-        // Ưu tiên link người dùng nhập trực tiếp trong ô Link*; chỉ fallback sang bộ sưu tập nếu ô trống
-        if (inputUrl) {
-            this.crawl(inputUrl);
-        } else if (this.links && this.links[0]) {
-            this.sitemapForm.controls['domain'].setValue(this.links[0].link);
-            this.crawl(this.links[0].link);
-        } else {
+        const queue = this.buildCrawlQueue(inputUrl);
+        if (queue.length === 0) {
             this.toastr.info(
                 'Vui lòng nhập link Facebook hoặc Netflix (hoặc chọn bộ sưu tập có sẵn link) để quét.',
             );
+            return;
+        }
+
+        const originalFilterLink = this.activeFilterLink;
+        this._crawlQueueActive = true;
+        this._crawlQueueCancelled = false;
+        this.crawlQueueTotal = queue.length;
+        this.loading = true;
+        this.cd.markForCheck();
+
+        try {
+            for (let i = 0; i < queue.length; i++) {
+                if (this._crawlQueueCancelled) break;
+                this.crawlQueueIndex = i + 1;
+                if (queue.length > 1) {
+                    this.toastr.info(`Đang quét link ${i + 1}/${queue.length}: ${this.cleanDomain(queue[i])}`);
+                }
+                this.sitemapForm.controls['domain'].setValue(queue[i], { emitEvent: false });
+                this.cd.markForCheck();
+
+                const done = this.waitCrawlDone(20 * 60 * 1000);
+                try {
+                    await this.crawl(queue[i]);
+                } catch (err) {
+                    console.error('[Trend] Lỗi khi bắt đầu quét link:', queue[i], err);
+                    this._crawlWaiter?.();
+                }
+                await done;
+                // Nỉ một nhịp để tiến trình quét cũ đóng hẳn trước khi mở link kế tiếp
+                await new Promise((r) => setTimeout(r, 1500));
+            }
+        } finally {
+            const wasCancelled = this._crawlQueueCancelled;
+            this._crawlQueueActive = false;
+            this._crawlQueueCancelled = false;
+            this.loading = false;
+            this.crawlQueueIndex = 0;
+            this.crawlQueueTotal = 0;
+            if (queue.length > 1 && !wasCancelled) {
+                this.toastr.success(`Hoàn tất quét ${queue.length} link trong bộ sưu tập.`);
+            }
+            // Trả bộ lọc về link người dùng đang xem trước khi quét để bảng hiển thị đúng
+            const finalLink = originalFilterLink || '';
+            this.sitemapForm.controls['domain'].setValue(finalLink || queue[0], { emitEvent: false });
+            if (this.activeFilterLink !== finalLink) {
+                this.applyLinkFilter(finalLink);
+            }
+            this.cd.markForCheck();
         }
     }
 
@@ -1130,6 +1354,7 @@ export class AIFacePostComponent
                 item.sourceUrl = fallbackSourceUrl;
                 item.source_url = fallbackSourceUrl;
             }
+            this.rememberPostSource(item.uuid, item.sourceUrl || item.source_url);
             this._crawlService
                 .facePostStore({
                     data: item,
@@ -1184,8 +1409,10 @@ export class AIFacePostComponent
     }
 
     async stop() {
+        this._crawlQueueCancelled = true;
         this.loading = false;
         this.cd.markForCheck();
+        this._crawlWaiter?.();
 
         if ((window as any).electron) {
             await (window as any).electron.tools({
@@ -1255,10 +1482,12 @@ export class AIFacePostComponent
             isAiRewritten?: boolean;
             images?: string[];
             generatedImages?: string[];
+            onPersisted?: (persistedRow: any) => void;
         } = {},
     ): void {
         const targetRow = this.currentPreviewSourceRow || this.preview;
         if (!targetRow) return;
+        const onPersistedCb = overrides.onPersisted;
 
         const nextText = overrides.text !== undefined ? overrides.text : (this.preview?.text || targetRow.text || '');
         const nextOriginalText =
@@ -1321,6 +1550,11 @@ export class AIFacePostComponent
                         if (res.data._id && !targetRow._id) targetRow._id = res.data._id;
                         if (res.data.id && !targetRow.id) targetRow.id = res.data.id;
                         if (res.data._id && this.preview && !this.preview._id) this.preview._id = res.data._id;
+                        if (onPersistedCb) {
+                            try {
+                                onPersistedCb({ ...targetRow });
+                            } catch (_) {}
+                        }
                     }
                 },
                 error: (err) => {
@@ -2836,6 +3070,15 @@ export class AIFacePostComponent
                     text: cleaned,
                     originalText: this.originalPreviewText || sourceText,
                     isAiRewritten: true,
+                    onPersisted: (persistedRow: any) => {
+                        // Sau khi biết _id thật, ghi thêm khóa DB vào map để highlight sống sót qua F5
+                        const idKey = persistedRow && this.getPostRowKey(persistedRow);
+                        const idKeyNorm = String(idKey || '').trim();
+                        if (idKeyNorm && this.rewrittenPostsMap[idKeyNorm] !== cleaned) {
+                            this.rewrittenPostsMap[idKeyNorm] = cleaned;
+                            this.saveRewrittenPostsMap();
+                        }
+                    },
                 });
                 if (this.rewriteDialogRef) {
                     this.rewriteDialogRef.close();
@@ -3133,7 +3376,7 @@ export class AIFacePostComponent
                 }
 
                 // nạp danh sách bài viết đã được AI viết lại để highlight
-                this.loadRewrittenPostsMap();
+                void this.loadRewrittenPostsMap();
 
                 // lấy domain
                 this.getDomains();
@@ -3208,7 +3451,9 @@ export class AIFacePostComponent
                     data.action === 'facebook-crawl' ||
                     data.action === 'netflix-crawl'
                 ) {
-                    this.loading = false;
+                    if (!this._crawlQueueActive) {
+                        this.loading = false;
+                    }
                     const sourceLabel =
                         data.action === 'netflix-crawl' ? 'Netflix' : 'Facebook';
                     if (data.success) {
@@ -3229,6 +3474,7 @@ export class AIFacePostComponent
                     } else {
                         this.toastr.error(data.error || `Không thể quét dữ liệu ${sourceLabel}.`);
                     }
+                    this._crawlWaiter?.();
                     this.cd.markForCheck();
                 }
             },

@@ -1,105 +1,4 @@
 <div class="w-full">
-    <!-- Thanh kết nối website bán hàng s.type.vn -->
-    <div class="mb-4 px-4 py-3 rounded-lg border bg-card flex flex-col gap-3">
-        <div class="flex flex-wrap items-center justify-between gap-3">
-            <div class="flex items-center gap-2.5 min-w-0">
-                <span
-                    class="w-2.5 h-2.5 rounded-full shrink-0"
-                    [ngClass]="storefrontStatus?.connected ? 'bg-emerald-500' : 'bg-amber-400'"
-                ></span>
-                <div class="min-w-0">
-                    <div class="text-xl font-semibold flex flex-wrap items-center gap-2">
-                        <span>Website bán hàng s.type.vn</span>
-                        @if (storefrontStatus?.connected) {
-                            <span class="px-2.5 py-0.5 text-base font-semibold rounded-full bg-emerald-50 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-300">
-                                {{ storefrontStatus.productCount }} sản phẩm · {{ storefrontStatus.sceneCount }} Video 3D
-                            </span>
-                        } @else {
-                            <span class="px-2.5 py-0.5 text-base font-semibold rounded-full bg-amber-50 text-amber-700">
-                                Chưa kết nối
-                            </span>
-                        }
-                    </div>
-                    <div class="text-lg text-secondary mt-0.5 truncate">
-                        Đồng bộ sản phẩm Affiliate và video Scene 3D trực tiếp lên <strong>{{ storefrontBaseUrl }}</strong>
-                    </div>
-                </div>
-            </div>
-            <div class="flex items-center gap-2 shrink-0">
-                <button
-                    type="button"
-                    mat-flat-button
-                    color="primary"
-                    [disabled]="syncingStorefrontAllPlatform !== null || !canSyncActiveTabToStorefront"
-                    (click)="syncActiveTabOffersToStorefront()"
-                    [matTooltip]="storefrontUploadTooltip"
-                >
-                    <mat-icon
-                        class="icon-size-4 !text-white"
-                        [class.animate-spin]="syncingStorefrontAllPlatform !== null"
-                        [svgIcon]="syncingStorefrontAllPlatform !== null ? 'feather:refresh-cw' : 'feather:upload-cloud'"
-                    ></mat-icon>
-                    <span class="ml-2">
-                        {{ syncingStorefrontAllPlatform !== null ? (syncingStorefrontProgressText || 'Đang đẩy...') : 'Lên web' }}
-                    </span>
-                </button>
-                <button
-                    type="button"
-                    mat-icon-button
-                    (click)="showStorefrontConfig = !showStorefrontConfig"
-                    [class.bg-primary/10]="showStorefrontConfig"
-                    [class.text-primary]="showStorefrontConfig"
-                    matTooltip="Cấu hình website bán hàng"
-                    aria-label="Cấu hình"
-                >
-                    <mat-icon class="icon-size-5" [svgIcon]="'feather:settings'"></mat-icon>
-                </button>
-            </div>
-        </div>
-
-        @if (showStorefrontConfig) {
-            <div class="pt-3 border-t grid grid-cols-1 md:grid-cols-3 gap-3 items-end">
-                <mat-form-field class="w-full fuse-mat-dense" [subscriptSizing]="'dynamic'">
-                    <mat-label>Địa chỉ website bán hàng</mat-label>
-                    <input
-                        matInput
-                        type="text"
-                        [(ngModel)]="storefrontBaseUrl"
-                        [ngModelOptions]="{ standalone: true }"
-                        placeholder="https://s.type.vn"
-                    />
-                </mat-form-field>
-                <mat-form-field class="w-full fuse-mat-dense" [subscriptSizing]="'dynamic'">
-                    <mat-label>Khóa đồng bộ (X-Sync-Key)</mat-label>
-                    <input
-                        matInput
-                        type="password"
-                        [(ngModel)]="storefrontSyncKey"
-                        [ngModelOptions]="{ standalone: true }"
-                        placeholder="Nhập SYNC_SECRET của s.type.vn"
-                    />
-                </mat-form-field>
-                <div class="flex items-center gap-2">
-                    <button
-                        type="button"
-                        mat-flat-button
-                        color="primary"
-                        (click)="saveStorefrontConfig()"
-                    >
-                        Lưu &amp; kiểm tra
-                    </button>
-                    <button
-                        type="button"
-                        mat-button
-                        (click)="showStorefrontConfig = false"
-                    >
-                        Đóng
-                    </button>
-                </div>
-            </div>
-        }
-    </div>
-
     <form [formGroup]="affiliateForm" (ngSubmit)="save()">
         <mat-tab-group
             class="border rounded-lg"
@@ -311,8 +210,8 @@
                             </div>
                         }
 
-                        <!-- Thanh tìm kiếm & sắp xếp -->
-                        <div class="grid grid-cols-1 md:grid-cols-3 gap-3 mb-4">
+                        <!-- Thanh tìm kiếm, danh mục & sắp xếp -->
+                        <div class="grid grid-cols-1 md:grid-cols-4 gap-3 mb-4">
                             <mat-form-field
                                 class="md:col-span-2 w-full fuse-mat-dense"
                                 [subscriptSizing]="'dynamic'"
@@ -337,6 +236,25 @@
                                         <mat-icon class="icon-size-4" [svgIcon]="'feather:x'"></mat-icon>
                                     </button>
                                 }
+                            </mat-form-field>
+
+                            <mat-form-field
+                                class="w-full fuse-mat-dense"
+                                [subscriptSizing]="'dynamic'"
+                            >
+                                <mat-label>Danh mục</mat-label>
+                                <mat-select
+                                    [(ngModel)]="offerCategory"
+                                    [ngModelOptions]="{ standalone: true }"
+                                    (selectionChange)="onShopeeOfferCategoryChange()"
+                                >
+                                    <mat-option value="">Tất cả danh mục</mat-option>
+                                    @for (cat of offerCategories; track cat.id || cat.name) {
+                                        <mat-option [value]="cat.id || cat.name">
+                                            {{ cat.name || cat.id }} ({{ cat.count }})
+                                        </mat-option>
+                                    }
+                                </mat-select>
                             </mat-form-field>
 
                             <mat-form-field
@@ -473,7 +391,7 @@
                                                     syncingStorefrontOfferId === trackByOfferId(0, item)
                                                         ? 'feather:refresh-cw'
                                                         : isOfferSyncedToStorefront(item, 'shopee')
-                                                          ? 'feather:check-circle'
+                                                          ? 'feather:globe'
                                                           : 'feather:upload-cloud'
                                                 "
                                             ></mat-icon>
@@ -490,7 +408,7 @@
                                             "
                                             aria-label="Livestream"
                                         >
-                                            <mat-icon class="icon-size-4 text-primary" [svgIcon]="'feather:radio'"></mat-icon>
+                                            <mat-icon class="icon-size-4 text-primary" [svgIcon]="'feather:video'"></mat-icon>
                                             @if (hasLivestreamDraft(item)) {
                                                 <span
                                                     class="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-emerald-500 pointer-events-none"
@@ -517,14 +435,7 @@
                                                 [svgIcon]="generatingLinkOfferId === trackByOfferId(0, item) ? 'feather:refresh-cw' : 'feather:copy'"
                                             ></mat-icon>
                                         </button>
-                                        <button
-                                            type="button"
-                                            mat-icon-button
-                                            (click)="openOfferLink(item)"
-                                            [matTooltip]="isRealAffiliateLink(item) ? 'Mở link Affiliate trên Web Tools' : 'Mở trang sản phẩm trên Web Tools'"
-                                        >
-                                            <mat-icon class="icon-size-4" [svgIcon]="'feather:external-link'"></mat-icon>
-                                        </button>
+                                        
                                         <button
                                             type="button"
                                             mat-icon-button
@@ -810,8 +721,8 @@
                             </div>
                         }
 
-                        <!-- Thanh tìm kiếm & sắp xếp -->
-                        <div class="grid grid-cols-1 md:grid-cols-3 gap-3 mb-4">
+                        <!-- Thanh tìm kiếm, danh mục & sắp xếp -->
+                        <div class="grid grid-cols-1 md:grid-cols-4 gap-3 mb-4">
                             <mat-form-field
                                 class="md:col-span-2 w-full fuse-mat-dense"
                                 [subscriptSizing]="'dynamic'"
@@ -836,6 +747,25 @@
                                         <mat-icon class="icon-size-4" [svgIcon]="'feather:x'"></mat-icon>
                                     </button>
                                 }
+                            </mat-form-field>
+
+                            <mat-form-field
+                                class="w-full fuse-mat-dense"
+                                [subscriptSizing]="'dynamic'"
+                            >
+                                <mat-label>Danh mục</mat-label>
+                                <mat-select
+                                    [(ngModel)]="lazadaOfferCategory"
+                                    [ngModelOptions]="{ standalone: true }"
+                                    (selectionChange)="onLazadaOfferCategoryChange()"
+                                >
+                                    <mat-option value="">Tất cả danh mục</mat-option>
+                                    @for (cat of lazadaOfferCategories; track cat.id || cat.name) {
+                                        <mat-option [value]="cat.id || cat.name">
+                                            {{ cat.name || cat.id }} ({{ cat.count }})
+                                        </mat-option>
+                                    }
+                                </mat-select>
                             </mat-form-field>
 
                             <mat-form-field
@@ -973,7 +903,7 @@
                                                     syncingStorefrontOfferId === trackByOfferId(0, item)
                                                         ? 'feather:refresh-cw'
                                                         : isOfferSyncedToStorefront(item, 'lazada')
-                                                          ? 'feather:check-circle'
+                                                          ? 'feather:globe'
                                                           : 'feather:upload-cloud'
                                                 "
                                             ></mat-icon>
@@ -990,7 +920,7 @@
                                             "
                                             aria-label="Livestream"
                                         >
-                                            <mat-icon class="icon-size-4 text-primary" [svgIcon]="'feather:radio'"></mat-icon>
+                                            <mat-icon class="icon-size-4 text-primary" [svgIcon]="'feather:video'"></mat-icon>
                                             @if (hasLivestreamDraft(item)) {
                                                 <span
                                                     class="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-emerald-500 pointer-events-none"
@@ -1017,14 +947,7 @@
                                                 [svgIcon]="generatingLazadaLinkOfferId === trackByOfferId(0, item) ? 'feather:refresh-cw' : 'feather:copy'"
                                             ></mat-icon>
                                         </button>
-                                        <button
-                                            type="button"
-                                            mat-icon-button
-                                            (click)="openLazadaOfferLink(item)"
-                                            matTooltip="Mở link sản phẩm Lazada trên Web Tools"
-                                        >
-                                            <mat-icon class="icon-size-4" [svgIcon]="'feather:external-link'"></mat-icon>
-                                        </button>
+                                        
                                         <button
                                             type="button"
                                             mat-icon-button
@@ -1374,7 +1297,7 @@
                                                         syncingStorefrontOfferId === trackByOfferId(0, item)
                                                             ? 'feather:refresh-cw'
                                                             : isOfferSyncedToStorefront(item, 'tiktok')
-                                                              ? 'feather:check-circle'
+                                                              ? 'feather:globe'
                                                               : 'feather:upload-cloud'
                                                     "
                                                 ></mat-icon>
@@ -1391,7 +1314,7 @@
                                                 "
                                                 aria-label="Livestream"
                                             >
-                                                <mat-icon class="icon-size-4 text-primary" [svgIcon]="'feather:radio'"></mat-icon>
+                                                <mat-icon class="icon-size-4 text-primary" [svgIcon]="'feather:video'"></mat-icon>
                                                 @if (hasLivestreamDraft(item)) {
                                                     <span
                                                         class="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-emerald-500 pointer-events-none"
@@ -1406,14 +1329,7 @@
                                             >
                                                 <mat-icon class="icon-size-4 text-primary" [svgIcon]="'feather:copy'"></mat-icon>
                                             </button>
-                                            <button
-                                                type="button"
-                                                mat-icon-button
-                                                (click)="openOfferLink(item)"
-                                                matTooltip="Mở link sản phẩm trên Web Tools"
-                                            >
-                                                <mat-icon class="icon-size-4" [svgIcon]="'feather:external-link'"></mat-icon>
-                                            </button>
+                                            
                                             <button
                                                 type="button"
                                                 mat-icon-button

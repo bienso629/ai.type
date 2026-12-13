@@ -2015,26 +2015,36 @@ export class GenaiService {
         return settings?.enableAiAgent === true;
     }
 
-    public async getActiveAiProviderLabel(bypassAiAgent = false): Promise<string> {
+    public async getAiAgentRuntimeConfig(): Promise<{ enabled: boolean; cliEngine: string; cliModel: string }> {
         const settingsRaw = this.getSettingsFromStorage();
         const canUsePlugins = this._userService.canAccessPlugins(this._getActiveUser());
-        let isAiAgentActive = canUsePlugins && settingsRaw?.enableAiAgent === true;
-        let cliEngine = settingsRaw?.aiAgentCliEngine || 'auto';
+        let enabled = canUsePlugins && settingsRaw?.enableAiAgent === true;
+        let cliEngine = String(settingsRaw?.aiAgentCliEngine || 'auto');
+        let cliModel = String(settingsRaw?.aiAgentModel || '').trim();
+        if (cliModel === 'default' || cliModel === 'agent') cliModel = '';
         if (canUsePlugins && (window as any).electronAPI?.getPluginsStatus) {
             try {
                 const list = await (window as any).electronAPI.getPluginsStatus();
                 const aiAgent = list?.find((p: any) => p.id === 'ai_agent');
-                if (aiAgent && aiAgent.enabled !== undefined) {
-                    isAiAgentActive = aiAgent.enabled === true || isAiAgentActive;
+                if (aiAgent && aiAgent.enabled === null && settingsRaw?.enableAiAgent !== undefined) {
+                    // Máy chưa có config: dùng trạng thái server
+                    enabled = canUsePlugins && settingsRaw.enableAiAgent === true;
+                } else if (aiAgent && aiAgent.enabled !== null && aiAgent.enabled !== undefined) {
+                    enabled = aiAgent.enabled === true;
                 }
                 if (!settingsRaw?.aiAgentCliEngine && aiAgent?.cliEngine) {
-                    cliEngine = aiAgent.cliEngine;
+                    cliEngine = String(aiAgent.cliEngine);
                 }
             } catch (_) {}
         }
-        if (isAiAgentActive && !bypassAiAgent) {
-            const engLabel = cliEngine === 'agy' ? 'AGY CLI' : (cliEngine === 'claude' ? 'Claude CLI' : 'AGY / Claude CLI');
-            const modelLabel = settingsRaw?.aiAgentModel && settingsRaw.aiAgentModel !== 'default' ? ` · ${settingsRaw.aiAgentModel}` : '';
+        return { enabled, cliEngine, cliModel };
+    }
+
+    public async getActiveAiProviderLabel(bypassAiAgent = false): Promise<string> {
+        const agentCfg = await this.getAiAgentRuntimeConfig();
+        if (agentCfg.enabled && !bypassAiAgent) {
+            const engLabel = agentCfg.cliEngine === 'agy' ? 'AGY CLI' : (agentCfg.cliEngine === 'claude' ? 'Claude CLI' : 'AGY / Claude CLI');
+            const modelLabel = agentCfg.cliModel ? ` · ${agentCfg.cliModel}` : '';
             return `AI Agent cục bộ (${engLabel}${modelLabel})`;
         }
         if (this.isUModelverseEnabled()) {
@@ -2049,6 +2059,11 @@ export class GenaiService {
         const hasAiAgent = this.isAiAgentEnabled();
         const hasSecretKey = !!(settings?.secretKey && settings.secretKey.trim());
         return hasUmodelverse || hasAiAgent || hasSecretKey;
+    }
+
+    public hasGoogleStudioKey(): boolean {
+        const settings = this.getSettingsFromStorage();
+        return !!(settings?.secretKey && String(settings.secretKey).trim());
     }
 
     public get umodelverseUrl(): string {
@@ -2248,9 +2263,12 @@ export class GenaiService {
             try {
                 const list = await (window as any).electronAPI.getPluginsStatus();
                 const aiAgent = list?.find((p: any) => p.id === 'ai_agent');
-                if (aiAgent && aiAgent.enabled !== undefined) {
-                    // Nếu trong settings đã bật hoặc trên desktop plugin đã bật thì kích hoạt AI Agent
-                    isAiAgentActive = aiAgent.enabled === true || isAiAgentActive;
+                if (aiAgent && aiAgent.enabled === null && settingsRaw?.enableAiAgent !== undefined) {
+                    // Máy chưa có config: dùng trạng thái server
+                    isAiAgentActive = settingsRaw.enableAiAgent === true;
+                } else if (aiAgent && aiAgent.enabled !== null && aiAgent.enabled !== undefined) {
+                    // Máy có config cục bộ: trạng thái máy là nguồn chân lý (kể cả false)
+                    isAiAgentActive = aiAgent.enabled === true;
                 }
             } catch(e) {}
         }
@@ -2258,12 +2276,16 @@ export class GenaiService {
         const isVideoRequest = params.config?.responseModalities?.includes('VIDEO');
         const isImageRequest = params.config?.responseModalities?.includes('IMAGE');
         const isImageEdit = (params.config as any)?.isImageEdit === true;
-        const bypassAiAgent = (params.config as any)?.bypassAiAgent === true;
+        const strictProvider = (params.config as any)?.strictProvider as ('ai_agent' | 'mitom' | 'google_studio' | undefined);
+        const bypassAiAgent = (params.config as any)?.bypassAiAgent === true || (!!strictProvider && strictProvider !== 'ai_agent');
+        const bypassUModelverse = (params.config as any)?.bypassUModelverse === true || (!!strictProvider && strictProvider !== 'mitom');
 
         const isUModelverse = this.isUModelverseEnabled();
+        const willUseAiAgent = isAiAgentActive && !isVideoRequest && !bypassAiAgent;
+        const willUseUModelverse = isUModelverse && !bypassUModelverse;
 
         // Lưu model gốc trước khi áp model của Mì Tôm AI để giữ đúng model cho AI Agent (Tầng 1) và Gemini fallback (Tầng 3)
-        if (isUModelverse && !(isAiAgentActive && !isVideoRequest && !bypassAiAgent)) {
+        if (willUseUModelverse && !willUseAiAgent) {
             // Khi Mì Tôm AI được bật (và không dùng AI Agent trước), áp dụng model của Mì Tôm AI
             if ((isImageRequest || isImageEdit) && this._umodelverseImageModel && !bypassModelOverride) {
                 params.model = this._umodelverseImageModel;
@@ -2288,8 +2310,8 @@ export class GenaiService {
         } else if (
             isImageRequest &&
             !isImageEdit &&
-            !(isAiAgentActive && !bypassAiAgent) &&
-            !isUModelverse &&
+            !willUseAiAgent &&
+            !willUseUModelverse &&
             (!params.model || (params.model.includes('gemini-') && !params.model.includes('image')) || params.model.includes('claude'))
         ) {
             params.model = 'imagen-3.0-generate-002';
@@ -2297,7 +2319,6 @@ export class GenaiService {
 
         this._start(scope);
         try {
-            const bypassUModelverse = (params.config as any)?.bypassUModelverse === true;
             const abortSignal: AbortSignal | undefined = (params.config as any)?.abortSignal || (params.config as any)?.signal;
             const throwIfAborted = () => {
                 if (abortSignal?.aborted) {
@@ -2310,14 +2331,21 @@ export class GenaiService {
             let aiAgentError: any = null;
             let umodelverseError: any = null;
 
+            if (strictProvider === 'ai_agent' && !isAiAgentActive) {
+                throw new Error('AI Agent Plugin chưa được bật hoặc chưa sẵn sàng CLI cục bộ trong Cài đặt -> Plugins.');
+            }
+            if (strictProvider === 'mitom' && !isUModelverse) {
+                throw new Error('Mì Tôm AI chưa được bật hoặc chưa cấu hình URL / API Key trong Cài đặt.');
+            }
+
             // 1. Tầng Ưu Tiên 1: AI Agent Plugin cục bộ (AGY CLI / Claude CLI) khi người dùng đã bật!
-            if (isAiAgentActive && !isVideoRequest && !bypassAiAgent) {
+            if (willUseAiAgent) {
                 try {
                     console.log('[GenaiService] Ưu tiên Tầng 1: AI Agent cục bộ (AGY / Claude CLI)...');
                     const agentRes = await this.generateWithAiAgent(params, scope);
                     return agentRes;
                 } catch (agentErr: any) {
-                    if (this.isAbortError(agentErr, abortSignal)) throw agentErr;
+                    if (this.isAbortError(agentErr, abortSignal) || strictProvider === 'ai_agent') throw agentErr;
                     console.warn(`[GenaiService] Tầng 1 AI Agent cục bộ lỗi (${agentErr?.message || agentErr}). Đang chuyển sang tầng dự phòng...`);
                     aiAgentError = agentErr;
                     lastError = agentErr;
@@ -2327,13 +2355,13 @@ export class GenaiService {
             throwIfAborted();
 
             // 2. Tầng Ưu Tiên 2 (và Tầng 1 cho Tạo Video): Mì Tôm AI / UModelverse
-            if (isUModelverse && !bypassUModelverse) {
+            if (willUseUModelverse) {
                 try {
                     const uRes = await this.generateWithUModelverse(params);
                     this.lastUsedProvider = 'Mì Tôm AI';
                     return uRes;
                 } catch (uErr: any) {
-                    if (this.isAbortError(uErr, abortSignal)) throw uErr;
+                    if (this.isAbortError(uErr, abortSignal) || strictProvider === 'mitom') throw uErr;
                     console.warn(`[GenaiService] Mì Tôm AI lỗi (${uErr?.message || uErr}).`);
                     // Tuyệt đối không fallback sang model nào khác nếu đang tạo Video bằng Mì Tôm AI!
                     if (isVideoRequest) {
@@ -2357,7 +2385,7 @@ export class GenaiService {
 
             if (keys.length === 0) {
                 console.error("API Key is missing in localStorage.");
-                throw lastError || new Error("API Key không hợp lệ hoặc chưa được cấu hình.");
+                throw lastError || new Error("Google Studio API Key chưa được cấu hình trong Cài đặt.");
             }
 
             // Xáo trộn mảng keys để random load balancing
@@ -2777,8 +2805,11 @@ export class GenaiService {
             try {
                 const list = await electronAPI.getPluginsStatus();
                 const aiAgent = list?.find((p: any) => p.id === 'ai_agent');
-                if (aiAgent && aiAgent.enabled !== undefined) {
-                    isAiAgentActive = aiAgent.enabled === true || isAiAgentActive;
+                if (aiAgent && aiAgent.enabled === null && settings.enableAiAgent !== undefined) {
+                    // Máy chưa có config: dùng trạng thái server
+                    isAiAgentActive = settings.enableAiAgent === true;
+                } else if (aiAgent && aiAgent.enabled !== null && aiAgent.enabled !== undefined) {
+                    isAiAgentActive = aiAgent.enabled === true;
                 }
                 if (!settings.aiAgentCliEngine && aiAgent?.cliEngine) {
                     cliEngine = aiAgent.cliEngine;

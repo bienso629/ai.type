@@ -45,7 +45,7 @@ import {
     isMasterKey,
 } from 'app/core/auth/crypto.helper';
 
-import { getSettings, updateUserSettingsCache, isAutoSaveLocalEnabled } from 'app/_services/user-settings.service';
+import { getSettings, seedLocalSettingsIfUninitialized, isAutoSaveLocalEnabled } from 'app/_services/user-settings.service';
 
 @Component({
     selector: 'dashboard',
@@ -112,11 +112,22 @@ export class DashboardComponent implements OnInit, OnDestroy {
         writingStyle: string;
         ga4PropertyId: string;
     }> = [];
+    // Chỉ hiển thị tối đa 12 domain đang hoạt động (ưu tiên domain có việc / có bài viết lên trước)
+    readonly maxVisibleDomainCards = 12;
+
     get filteredDomainProgressCards() {
         if (!this.selectedDomainTypeFilter || this.selectedDomainTypeFilter === 'all') {
             return this.domainProgressCards;
         }
         return this.domainProgressCards.filter((c) => c.domainType === this.selectedDomainTypeFilter);
+    }
+
+    get visibleDomainProgressCards() {
+        return this.filteredDomainProgressCards.slice(0, this.maxVisibleDomainCards);
+    }
+
+    get hiddenDomainProgressCount(): number {
+        return Math.max(0, this.filteredDomainProgressCards.length - this.maxVisibleDomainCards);
     }
     totalDomainTasksCount: number = 0;
     totalDomainDoneCount: number = 0;
@@ -450,28 +461,25 @@ export class DashboardComponent implements OnInit, OnDestroy {
                                 result.data.following_users,
                             );
                         if (result.data.settings) {
-                            // [Refactor 2026-11-11] Cap nhat cache RAM tu server, khong ghi local
-                            updateUserSettingsCache(result.data.settings);
-                            if (result.data.settings.domainTypes) {
-                                this.domainTypes = { ...result.data.settings.domainTypes };
-                                this.rebuildDomainProgress();
+                            seedLocalSettingsIfUninitialized(result.data.settings, this.user?.name);
+                        }
+                        const effectiveSettings: any = getSettings() || {};
+                        const resolvedDomainTypes = effectiveSettings.domainTypes || result.data.settings?.domainTypes;
+                        const resolvedDomainTargets = effectiveSettings.domainTargets || result.data.settings?.domainTargets;
+                        if (resolvedDomainTypes) {
+                            this.domainTypes = { ...resolvedDomainTypes };
+                            this.rebuildDomainProgress();
+                        }
+                        if (resolvedDomainTargets) {
+                            const rawTargets = resolvedDomainTargets;
+                            const normalizedTargets: any = {};
+                            for (const rawDomain of Object.keys(rawTargets)) {
+                                const normalized = this.normalizeDomain(rawDomain);
+                                normalizedTargets[normalized] = rawTargets[rawDomain];
                             }
-                            if (result.data.settings.domainTargets) {
-                                const rawTargets =
-                                    result.data.settings.domainTargets;
-                                const normalizedTargets: any = {};
-                                for (const rawDomain of Object.keys(
-                                    rawTargets,
-                                )) {
-                                    const normalized =
-                                        this.normalizeDomain(rawDomain);
-                                    normalizedTargets[normalized] =
-                                        rawTargets[rawDomain];
-                                }
-                                this.domainTargets = normalizedTargets;
-                                this.rebuildDomainProgress();
-                                this.updateChart();
-                            }
+                            this.domainTargets = normalizedTargets;
+                            this.rebuildDomainProgress();
+                            this.updateChart();
                         }
                     }
                 },

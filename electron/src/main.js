@@ -9842,7 +9842,10 @@ ipcMain.handle('get-plugins-status', async (event) => {
             path.join(userPluginsDir, 'ai_agent')
         ].some(p => fs.existsSync(p));
         const agentCanInstall = true;
-        const agentEnabled = isAiAgentEnabled();
+        // enabled = boolean khi máy đã có config cục bộ (nguồn chân lý của máy này),
+        // null khi chưa từng có config (máy mới) để UI nhận trạng thái đồng bộ từ tài khoản
+        const agentConfigExists = fs.existsSync(aiAgentConfigPath);
+        const agentEnabled = agentConfigExists ? isAiAgentEnabled() : null;
         let agentApiKey = '';
         let agentCliEngine = 'auto';
         try {
@@ -9922,6 +9925,7 @@ ipcMain.handle('get-plugins-status', async (event) => {
                 hasBinary: agentHasBinary,
                 canInstall: agentCanInstall,
                 enabled: agentEnabled,
+                hasConfig: agentConfigExists,
                 apiKey: agentApiKey,
                 cliEngine: agentCliEngine,
                 cliStatus,

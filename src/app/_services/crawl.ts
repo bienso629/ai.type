@@ -380,6 +380,18 @@ export class CrawlService {
         }
 
         const item = dataForm?.data || dataForm || {};
+        const electronApi = (window as any).electron;
+        // Server /crawl/facebook/post/update hiện chỉ tăng used (không lưu nội dung),
+        // nên luôn ghi thêm 1 bản vào SQLite cục bộ để giữ text/originalText/isAiRewritten
+        if (electronApi?.saveLocalFacebookPost && item?._id) {
+            try {
+                from(electronApi.saveLocalFacebookPost({
+                    ...dataForm,
+                    data: item,
+                    username: dataForm?.username || this.user?.name,
+                })).pipe(catchError(() => of(null))).subscribe();
+            } catch (_) {}
+        }
         return this.facePostUpdate({
             username: dataForm?.username || this.user?.name,
             id: item._id || item.id,
@@ -391,6 +403,22 @@ export class CrawlService {
             generatedImages: item.generatedImages,
             data: item,
         });
+    }
+
+    /**
+     * Tra hàng loạt cờ "đã viết lại bằng AI" từ SQLite cục bộ theo id/uuid bài viết.
+     * Server CouchDB không lưu cờ này nên cần merge từ local khi nạp danh sách.
+     */
+    public async getFacePostsAiFlags(ids: string[], uuids: string[] = []): Promise<Record<string, boolean>> {
+        try {
+            const electron = (window as any).electron;
+            if (!electron?.getLocalFacebookPostsAiFlags) return {};
+            const res = await electron.getLocalFacebookPostsAiFlags({ ids, uuids });
+            const flags = res?.data?.flags;
+            return flags && typeof flags === 'object' ? flags : {};
+        } catch (_) {
+            return {};
+        }
     }
 
     public statistics(dataForm: any): Observable<any> {

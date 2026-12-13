@@ -19,6 +19,7 @@ import { NotificationsModule } from 'app/layout/common/notifications/notificatio
 import { QuickChatModule } from 'app/layout/common/quick-chat/quick-chat.module';
 import { ChatGPTLayoutModule } from 'app/layout/common/chatgpt2s/chatgpt2s.module';
 import { SearchModule } from 'app/layout/common/search/search.module';
+import { QuickSearchComponent } from 'app/layout/common/quick-search/quick-search.component';
 import { ShortcutsModule } from 'app/layout/common/shortcuts/shortcuts.module';
 import { UserModule } from 'app/layout/common/user/user.module';
 import { SharedModule } from 'app/shared.module';
@@ -33,6 +34,7 @@ import { AiAgentFloatingButtonComponent } from 'app/shared/ai-agent-floating-but
     exports: [ThinLayoutComponent],
     imports: [
         AiAgentFloatingButtonComponent,
+        QuickSearchComponent,
         TranslocoModule,
         MatTooltipModule,
         MatTooltipModule,

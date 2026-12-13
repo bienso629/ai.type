@@ -16,7 +16,7 @@ import { ForumService } from 'app/_services/forum';
 import { MultiAccountService } from 'app/_services/multi-account.service';
 import { AuthUtils } from 'app/core/auth/auth.utils';
 import { LicenseStateService } from 'app/core/auth/license-state.service';
-import { isAutoSaveLocalEnabled, resetUserSettingsCache, updateUserSettingsCache } from 'app/_services/user-settings.service';
+import { isAutoSaveLocalEnabled, resetUserSettingsCache, seedLocalSettingsIfUninitialized } from 'app/_services/user-settings.service';
 import { appConfig } from 'app/core/config/app.config';
 
 @Injectable({
@@ -129,10 +129,9 @@ export class InitialDataResolver
                             if (result.data.editor) this._multiAccountService.setItem('editor', result.data.editor);
                             if (result.data.following_users) this._multiAccountService.setItem('following_users', result.data.following_users);
                             if (result.data.settings && typeof result.data.settings === 'object') {
-                                // [Refactor 2026-11-11] Settings chi nam tren server: cap nhat
-                                // cache RAM + appConfig, khong ghi ban sao local nua.
-                                updateUserSettingsCache(result.data.settings, user.name);
-                                Object.assign(appConfig.settings, result.data.settings);
+                                // Settings luu 100% duoi local: chi khoi tao 1 lan neu may chua tung co file cau hinh local,
+                                // tuyet doi khong cho du lieu server ghi de cau hinh local sau F5.
+                                seedLocalSettingsIfUninitialized(result.data.settings, user.name);
                             }
                         }
                     }),

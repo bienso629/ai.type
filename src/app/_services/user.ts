@@ -150,10 +150,16 @@ export class UserClientService {
     }
 
     public updateProfile(dataForm: any): Observable<any> {
-        // Cập nhật ngay vào cache local để giao diện tức thời
+        const sessionUser: any = this.multiAccountService.getItem('user') || this.user;
+        const explicitName = dataForm && (dataForm.username || dataForm.name);
+        const fallbackLocalName = explicitName || sessionUser?.name || this.multiAccountService.currentAccountId || 'admin';
+
+        // Cấu hình tài khoản (settings) CHỈ lưu trữ cục bộ dưới local, tuyệt đối không đẩy lên server nữa.
+        let localSavedSettings: any = null;
         if (dataForm && dataForm.profile) {
             if (dataForm.profile.settings) {
-                updateUserSettingsCache(dataForm.profile.settings);
+                localSavedSettings = dataForm.profile.settings;
+                updateUserSettingsCache(localSavedSettings, fallbackLocalName);
             }
             if (dataForm.profile.editor) {
                 this.multiAccountService.setItem('editor', dataForm.profile.editor);
@@ -166,14 +172,33 @@ export class UserClientService {
             }
         }
 
+        // Tách bỏ hoàn toàn trường settings khỏi payload gửi lên máy chủ
+        const serverProfile: any = (dataForm && dataForm.profile && typeof dataForm.profile === 'object')
+            ? { ...dataForm.profile }
+            : {};
+        const hadSettings = Object.prototype.hasOwnProperty.call(serverProfile, 'settings');
+        delete serverProfile.settings;
+
+        const hasServerSyncFields = Object.keys(serverProfile).some(
+            (k) => k !== 'active_info' && serverProfile[k] !== undefined,
+        );
+        if (hadSettings && !hasServerSyncFields) {
+            return of({
+                success: true,
+                localOnly: true,
+                message: 'Đã lưu cấu hình người dùng cục bộ.',
+                data: { ...(dataForm?.profile || {}), settings: localSavedSettings },
+            });
+        }
+
         const activeInfoStr = this.multiAccountService.getItem('active_info');
         if (!activeInfoStr) {
-            return of({ success: true, message: 'Đã lưu cấu hình người dùng cục bộ.', data: dataForm?.profile });
+            return of({ success: true, localOnly: true, message: 'Đã lưu cấu hình người dùng cục bộ.', data: dataForm?.profile });
         }
 
         const activeInfoObj = AuthUtils._getActiveInfo(activeInfoStr);
         if (!activeInfoObj || !activeInfoObj['user']) {
-            return of({ success: true, message: 'Đã lưu cấu hình người dùng cục bộ.', data: dataForm?.profile });
+            return of({ success: true, localOnly: true, message: 'Đã lưu cấu hình người dùng cục bộ.', data: dataForm?.profile });
         }
 
         const activeUser = activeInfoObj['user'];
@@ -181,24 +206,24 @@ export class UserClientService {
         const activeUsername = activeUser['username'] || (activeUser['info'] && activeUser['info']['username']);
         const activeOwner = (activeUser['info'] && activeUser['info']['email']) || activeUser['email'] || activeUser['name'];
 
-        dataForm = dataForm || {};
-        dataForm.year = dataForm.year || this.year;
-        dataForm.appId = 'ai.typing';
-        dataForm.appToken = appToken;
+        const serverDataForm: any = {
+            ...(dataForm || {}),
+            profile: serverProfile,
+        };
+        serverDataForm.year = serverDataForm.year || this.year;
+        serverDataForm.appId = 'ai.typing';
+        serverDataForm.appToken = appToken;
 
-        const sessionUser: any = this.multiAccountService.getItem('user') || this.user;
-        // Đồng nhất với backend Profile (req.appInfo.username): ưu tiên username của license/session
-        // thay vì email owner để UpdateProfile và Profile luôn đọc/ghi trên cùng 1 document CouchDB.
-        const targetUsername = activeUsername || (dataForm && (dataForm.username || dataForm.name)) || sessionUser?.name || activeOwner;
-        dataForm.username = targetUsername;
-        dataForm.name = targetUsername;
+        const targetUsername = explicitName || sessionUser?.name || activeUsername || activeOwner;
+        serverDataForm.username = targetUsername;
+        serverDataForm.name = targetUsername;
 
         const server = this.getServerKey(sessionUser);
         const baseUrl = (this.config?.settings?.api && this.config.settings.api[server]) ? this.config.settings.api[server] : 'https://apiv1.type.vn/v1';
         const url = `${baseUrl}/user/profile/update`;
 
         let data = {
-            params: this._h.encrypt(dataForm, this.config.settings.gen)
+            params: this._h.encrypt(serverDataForm, this.config.settings.gen)
         };
 
         return this.http.put<any>(url, data, options).pipe(
@@ -207,15 +232,10 @@ export class UserClientService {
                 if (decoded && (decoded.error || decoded.success === false)) {
                     this.checkAndHandleTokenMismatch(decoded);
                 }
-                if (decoded && decoded.success && !decoded.data && dataForm.profile) {
+                if (decoded && decoded.success && !decoded.data && dataForm?.profile) {
                     decoded.data = dataForm.profile;
                 }
                 return decoded;
-            }),
-            tap(res => {
-                if (res && res.success && res.data) {
-                    if (res.data.settings) updateUserSettingsCache(res.data.settings);
-                }
             }),
             catchError((err) => {
                 this.checkAndHandleTokenMismatch(err);
@@ -281,7 +301,8 @@ export class UserClientService {
         dataForm.appToken = appToken;
 
         const sessionUser: any = this.multiAccountService.getItem('user') || this.user;
-        const targetUsername = activeUsername || (dataForm && (dataForm.name || dataForm.username)) || sessionUser?.name || activeOwner;
+        const explicitName = dataForm && (dataForm.name || dataForm.username);
+        const targetUsername = explicitName || sessionUser?.name || activeUsername || activeOwner;
         dataForm.name = targetUsername;
         dataForm.username = targetUsername;
 
