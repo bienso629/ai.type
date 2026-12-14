@@ -69,10 +69,14 @@ export const TELEGRAM_SUPPORT_TOOL: ToolItem = {
     url: 'https://web.telegram.org/k/#@AITypeSupport_bot',
 };
 
+export const GOOGLE_FLOW_ICON_URL =
+    'https://www.gstatic.com/aitestkitchen/website/flow/favicon/flow_icon_192.png';
+
 export const GOOGLE_FLOW_TOOL: ToolItem = {
     id: 'flow.google.com',
     name: 'Google Flow',
     url: 'https://flow.google.com/',
+    icon: GOOGLE_FLOW_ICON_URL,
 };
 
 export const DEFAULT_WEB_TOOLS: ToolItem[] = [
@@ -316,8 +320,60 @@ export class QuickChatComponent implements OnInit, AfterViewInit, OnDestroy {
         );
     }
 
+    private _getDismissedDefaultsStorageKey(): string {
+        const u = (this.getCurrentUsername() || 'default').trim().toLowerCase();
+        return `ai_type_dismissed_default_webtools_${u}`;
+    }
+
+    private _getDismissedDefaultIds(): Set<string> {
+        try {
+            const raw = localStorage.getItem(this._getDismissedDefaultsStorageKey());
+            if (!raw) return new Set();
+            const parsed = JSON.parse(raw);
+            return new Set(Array.isArray(parsed) ? parsed.map((x) => String(x)) : []);
+        } catch (_) {
+            return new Set();
+        }
+    }
+
+    private _markDefaultToolDismissed(defaultId: string): void {
+        try {
+            const set = this._getDismissedDefaultIds();
+            set.add(defaultId);
+            localStorage.setItem(
+                this._getDismissedDefaultsStorageKey(),
+                JSON.stringify(Array.from(set)),
+            );
+        } catch (_) {}
+    }
+
+    private _unmarkDefaultToolDismissed(defaultId: string): void {
+        try {
+            const set = this._getDismissedDefaultIds();
+            if (set.delete(defaultId)) {
+                localStorage.setItem(
+                    this._getDismissedDefaultsStorageKey(),
+                    JSON.stringify(Array.from(set)),
+                );
+            }
+        } catch (_) {}
+    }
+
+    private _isFlowTool(tool: ToolItem | null | undefined): boolean {
+        if (!tool) return false;
+        if (tool.id === GOOGLE_FLOW_TOOL.id) return true;
+        const rawUrl = String(tool.url || '').trim();
+        if (!rawUrl) return false;
+        try {
+            return new URL(rawUrl).hostname.toLowerCase() === 'flow.google.com';
+        } catch (_) {
+            return /flow\.google\.com/i.test(rawUrl);
+        }
+    }
+
     private ensureDefaultWebTools(list: ToolItem[]): { list: ToolItem[]; changed: boolean } {
         const cloned = (list || []).map((t) => ({ ...t }));
+        const dismissed = this._getDismissedDefaultIds();
         let changed = false;
 
         for (const t of cloned) {
@@ -325,6 +381,10 @@ export class QuickChatComponent implements OnInit, AfterViewInit, OnDestroy {
             const norm = this.normalizeWebToolTargetUrl(t.url);
             if (norm && norm !== t.url) {
                 t.url = norm;
+                changed = true;
+            }
+            if (this._isFlowTool(t) && !String(t.icon || '').trim()) {
+                t.icon = GOOGLE_FLOW_ICON_URL;
                 changed = true;
             }
         }
@@ -339,10 +399,13 @@ export class QuickChatComponent implements OnInit, AfterViewInit, OnDestroy {
             );
         });
 
-        if (existingTelegramIdx === -1) {
+        if (existingTelegramIdx === -1 && !dismissed.has(TELEGRAM_SUPPORT_TOOL.id)) {
             cloned.unshift({ ...TELEGRAM_SUPPORT_TOOL });
             changed = true;
-        } else if (/^https?:\/\/t\.me\/aitypesupport_bot\/?$/i.test(String(cloned[existingTelegramIdx].url || '').trim())) {
+        } else if (
+            existingTelegramIdx >= 0 &&
+            /^https?:\/\/t\.me\/aitypesupport_bot\/?$/i.test(String(cloned[existingTelegramIdx].url || '').trim())
+        ) {
             cloned[existingTelegramIdx].url = TELEGRAM_SUPPORT_TOOL.url;
             changed = true;
         }
@@ -359,24 +422,14 @@ export class QuickChatComponent implements OnInit, AfterViewInit, OnDestroy {
             }
         });
 
-        if (existingForumIdx === -1) {
+        if (existingForumIdx === -1 && !dismissed.has(TYPE_FORUM_TOOL.id)) {
             cloned.unshift({ ...TYPE_FORUM_TOOL });
             changed = true;
         }
 
-        const existingFlowIdx = cloned.findIndex((t) => {
-            if (t?.id === GOOGLE_FLOW_TOOL.id) return true;
-            const rawUrl = String(t?.url || '').trim();
-            if (!rawUrl) return false;
-            try {
-                const host = new URL(rawUrl).hostname.toLowerCase();
-                return host === 'flow.google.com';
-            } catch (_) {
-                return /flow\.google\.com/i.test(rawUrl);
-            }
-        });
+        const existingFlowIdx = cloned.findIndex((t) => this._isFlowTool(t));
 
-        if (existingFlowIdx === -1) {
+        if (existingFlowIdx === -1 && !dismissed.has(GOOGLE_FLOW_TOOL.id)) {
             const geminiIdx = cloned.findIndex((t) => /gemini\.google\.com/i.test(String(t?.url || '')));
             if (geminiIdx >= 0) {
                 cloned.splice(geminiIdx + 1, 0, { ...GOOGLE_FLOW_TOOL });
@@ -457,6 +510,9 @@ export class QuickChatComponent implements OnInit, AfterViewInit, OnDestroy {
             icon: this.newToolIcon || '',
         };
 
+        if (this._isFlowTool(newTool)) {
+            this._unmarkDefaultToolDismissed(GOOGLE_FLOW_TOOL.id);
+        }
         this.tools.push(newTool);
         this.persistTools();
 
@@ -480,10 +536,14 @@ export class QuickChatComponent implements OnInit, AfterViewInit, OnDestroy {
                 const newTool: ToolItem = {
                     id: Date.now().toString(),
                     name: res.name,
-                    url: res.url,
+                    url: this.normalizeWebToolTargetUrl(res.url),
                     icon: res.icon || '',
                 };
 
+                if (this._isFlowTool(newTool)) {
+                    this._unmarkDefaultToolDismissed(GOOGLE_FLOW_TOOL.id);
+                    if (!newTool.icon) newTool.icon = GOOGLE_FLOW_ICON_URL;
+                }
                 this.tools.push(newTool);
                 this.persistTools();
                 this.cd.detectChanges();
@@ -542,6 +602,9 @@ export class QuickChatComponent implements OnInit, AfterViewInit, OnDestroy {
                         hasOsIntegration: !!app.hasOsIntegration,
                     },
                 };
+                if (/flow\.google\.com/i.test(normalizedAppUrl)) {
+                    this._unmarkDefaultToolDismissed(GOOGLE_FLOW_TOOL.id);
+                }
                 const defaultFlowIdx = /flow\.google\.com/i.test(normalizedAppUrl)
                     ? this.tools.findIndex((t) => t?.id === GOOGLE_FLOW_TOOL.id && !t.chromeApp)
                     : -1;
@@ -836,6 +899,23 @@ export class QuickChatComponent implements OnInit, AfterViewInit, OnDestroy {
     }
 
     removeTool(id: string): void {
+        const target = this.tools.find((t) => t.id === id);
+        if (target) {
+            if (this._isFlowTool(target)) {
+                this._markDefaultToolDismissed(GOOGLE_FLOW_TOOL.id);
+            } else if (
+                target.id === TYPE_FORUM_TOOL.id ||
+                /^https?:\/\/(www\.)?type\.vn(\/|$)/i.test(String(target.url || '').trim())
+            ) {
+                this._markDefaultToolDismissed(TYPE_FORUM_TOOL.id);
+            } else if (
+                target.id === TELEGRAM_SUPPORT_TOOL.id ||
+                String(target.url || '').toLowerCase().includes('aitypesupport_bot')
+            ) {
+                this._markDefaultToolDismissed(TELEGRAM_SUPPORT_TOOL.id);
+            }
+        }
+
         this.tools = this.tools.filter((t) => t.id !== id);
         this.persistTools();
         if (this.selectedTool && this.selectedTool.id === id) {
@@ -852,6 +932,7 @@ export class QuickChatComponent implements OnInit, AfterViewInit, OnDestroy {
                 container.removeChild(webview);
             }
         }
+        this.cd.detectChanges();
     }
 
     drop(event: CdkDragDrop<ToolItem[]>) {
@@ -1094,7 +1175,10 @@ export class QuickChatComponent implements OnInit, AfterViewInit, OnDestroy {
             return this.getFavicon(tool.url);
         }
         try {
-            const domain = new URL(tool as string).hostname;
+            const domain = new URL(tool as string).hostname.toLowerCase();
+            if (domain === 'flow.google.com') {
+                return GOOGLE_FLOW_ICON_URL;
+            }
             return `https://www.google.com/s2/favicons?domain=${domain}&sz=64`;
         } catch (e) {
             return './assets/images/logo/favicon.svg';
