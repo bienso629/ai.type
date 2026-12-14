@@ -1,0 +1,249 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AI.Type Session Bridge</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 16px;
+      width: 360px;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      font-size: 13px;
+      color: #1f2937;
+      background: #f8fafc;
+    }
+    .header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 12px;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-weight: 700;
+      font-size: 15px;
+      color: #0f172a;
+    }
+    .brand img {
+      width: 24px;
+      height: 24px;
+      border-radius: 6px;
+      object-fit: cover;
+    }
+    .badge {
+      font-size: 11px;
+      padding: 3px 8px;
+      border-radius: 999px;
+      font-weight: 600;
+      background: #e2e8f0;
+      color: #475569;
+    }
+    .badge.ok {
+      background: #d1fae5;
+      color: #065f46;
+    }
+    .badge.err {
+      background: #fee2e2;
+      color: #991b1b;
+    }
+    .card {
+      background: #ffffff;
+      border-radius: 12px;
+      padding: 12px;
+      margin-bottom: 10px;
+      box-shadow: 0 1px 2px rgba(15, 23, 42, 0.06);
+    }
+    .site-row {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .site-icon {
+      width: 32px;
+      height: 32px;
+      border-radius: 8px;
+      object-fit: cover;
+      background: #f1f5f9;
+      flex-shrink: 0;
+    }
+    .site-info {
+      min-width: 0;
+      flex: 1;
+    }
+    .site-title {
+      font-weight: 600;
+      color: #0f172a;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .site-url {
+      font-size: 11px;
+      color: #64748b;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      margin-top: 2px;
+    }
+    label.field {
+      display: block;
+      margin-bottom: 8px;
+    }
+    label.field span {
+      display: block;
+      font-size: 11px;
+      font-weight: 600;
+      color: #475569;
+      margin-bottom: 4px;
+    }
+    input[type="text"],
+    input[type="number"],
+    input[type="password"] {
+      width: 100%;
+      padding: 8px 10px;
+      border: none;
+      border-radius: 8px;
+      background: #f1f5f9;
+      color: #0f172a;
+      font-size: 13px;
+      outline: none;
+    }
+    input:focus {
+      background: #e2e8f0;
+    }
+    .row-2 {
+      display: flex;
+      gap: 8px;
+    }
+    .row-2 .col-port {
+      width: 96px;
+      flex-shrink: 0;
+    }
+    .row-2 .col-token {
+      flex: 1;
+    }
+    .check-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 12px;
+      color: #334155;
+      margin: 6px 0 2px;
+      cursor: pointer;
+    }
+    .btn {
+      width: 100%;
+      padding: 10px 12px;
+      border: none;
+      border-radius: 10px;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: opacity 0.15s ease;
+    }
+    .btn:disabled {
+      opacity: 0.55;
+      cursor: not-allowed;
+    }
+    .btn-primary {
+      background: #0d9488;
+      color: #ffffff;
+      margin-bottom: 8px;
+    }
+    .btn-primary:hover:not(:disabled) {
+      background: #0f766e;
+    }
+    .btn-secondary {
+      background: #e2e8f0;
+      color: #0f172a;
+    }
+    .btn-secondary:hover:not(:disabled) {
+      background: #cbd5e1;
+    }
+    .status {
+      margin-top: 8px;
+      padding: 8px 10px;
+      border-radius: 8px;
+      font-size: 12px;
+      line-height: 1.45;
+      display: none;
+    }
+    .status.show { display: block; }
+    .status.ok {
+      background: #d1fae5;
+      color: #065f46;
+    }
+    .status.err {
+      background: #fee2e2;
+      color: #991b1b;
+    }
+    .status.info {
+      background: #e0f2fe;
+      color: #075985;
+    }
+    .hint {
+      font-size: 11px;
+      color: #64748b;
+      margin-top: 4px;
+      line-height: 1.4;
+    }
+  </style>
+</head>
+<body>
+  <div class="header">
+    <div class="brand">
+      <img src="icon128.png" alt="AI.Type" />
+      <span>AI.Type Session Bridge</span>
+    </div>
+    <span id="connBadge" class="badge">Đang kiểm tra...</span>
+  </div>
+
+  <div class="card">
+    <div class="site-row">
+      <img id="siteIcon" class="site-icon" src="icon128.png" alt="" />
+      <div class="site-info">
+        <div id="siteTitle" class="site-title">Đang đọc tab hiện tại...</div>
+        <div id="siteUrl" class="site-url"></div>
+      </div>
+    </div>
+    <label class="check-row">
+      <input type="checkbox" id="includeEcosystem" checked />
+      <span>Kèm cookie cùng hệ sinh thái (Google, Meta, TikTok...)</span>
+    </label>
+  </div>
+
+  <div class="card">
+    <div class="row-2">
+      <label class="field col-port">
+        <span>Cổng local</span>
+        <input type="number" id="bridgePort" value="19876" min="1024" max="65535" />
+      </label>
+      <label class="field col-token">
+        <span>Mã ghép đôi từ AI.Type</span>
+        <input type="text" id="bridgeToken" placeholder="Dán mã ghép đôi..." autocomplete="off" />
+      </label>
+    </div>
+    <button id="btnSync" class="btn btn-primary">Đồng bộ thẳng sang AI.Type</button>
+    <div class="hint">
+      Mở AI.Type -> Web Tools -> biểu tượng chìa khóa (Session) để lấy mã ghép đôi 1 lần.
+    </div>
+  </div>
+
+  <div class="card">
+    <label class="field">
+      <span>Mật khẩu mã hóa file xuất (tùy chọn)</span>
+      <input type="password" id="exportPassword" placeholder="Để trống nếu xuất JSON thường" autocomplete="new-password" />
+    </label>
+    <button id="btnExport" class="btn btn-secondary">Xuất file Cookie + Session (.json)</button>
+  </div>
+
+  <div id="statusBox" class="status"></div>
+
+  <script src="popup.js"></script>
+</body>
+</html>

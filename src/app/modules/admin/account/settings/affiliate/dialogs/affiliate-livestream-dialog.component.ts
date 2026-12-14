@@ -13,6 +13,7 @@ import {
     AffiliateLivestreamService,
     AffiliateLivestreamStyle,
     AffiliateLivestreamVoice,
+    AffiliateMediaEngine,
     AffiliateReferenceImage,
     AffiliateReferenceRole,
     AffiliateVideoMode,
@@ -184,6 +185,12 @@ export class AffiliateLivestreamDialogComponent implements OnInit, OnDestroy {
     // Trạng thái xử lý
     isGeneratingScript = false;
     isGeneratingBackdrop = false;
+    backdropStatusText = '';
+    mediaEngine: AffiliateMediaEngine = 'default';
+    flowProjectUrl = '';
+    flowProjectName = '';
+    private readonly MEDIA_ENGINE_STORAGE_KEY = 'affiliate_livestream_media_engine';
+    private _flowCancelRequested = false;
     isGeneratingAffiliateLink = false;
     generatingVideoSceneIds: Record<string, boolean> = {};
     generatingSceneVideoStatus: Record<string, string> = {};
@@ -383,6 +390,23 @@ export class AffiliateLivestreamDialogComponent implements OnInit, OnDestroy {
         return this._livestreamService.isMitomAiEnabled();
     }
 
+    get isGoogleFlowEngine(): boolean {
+        return this.isElectronEnv && this.mediaEngine === 'google_flow';
+    }
+
+    setMediaEngine(engine: AffiliateMediaEngine): void {
+        this.mediaEngine = engine === 'google_flow' ? 'google_flow' : 'default';
+        try {
+            localStorage.setItem(this.MEDIA_ENGINE_STORAGE_KEY, this.mediaEngine);
+        } catch (_) {}
+        this._cdr.markForCheck();
+    }
+
+    cancelFlowGeneration(): void {
+        this._flowCancelRequested = true;
+        this._toastr.info('Đang hủy tác vụ Google Flow...');
+    }
+
     get mitomVideoModelLabel(): string {
         return this._livestreamService.getMitomVideoModel();
     }
@@ -562,6 +586,14 @@ export class AffiliateLivestreamDialogComponent implements OnInit, OnDestroy {
                 }
             } catch (_) {}
         }
+        if (this.isElectronEnv) {
+            try {
+                const savedEngine = localStorage.getItem(this.MEDIA_ENGINE_STORAGE_KEY);
+                if (savedEngine === 'google_flow' || savedEngine === 'default') {
+                    this.mediaEngine = savedEngine;
+                }
+            } catch (_) {}
+        }
     }
 
     ngOnInit(): void {
@@ -642,6 +674,8 @@ export class AffiliateLivestreamDialogComponent implements OnInit, OnDestroy {
                     this.backdropPreviewSrc = normalizedBackdropUrl;
                     this.backdropLocalPath = draft.backdropLocalPath || '';
                     this.backdropAspectRatio = draft.backdropAspectRatio || this.aspectRatio;
+                    this.flowProjectUrl = draft.flowProjectUrl || '';
+                    this.flowProjectName = draft.flowProjectName || '';
                     this.selectedProductImageUrl = draft.selectedProductImageUrl || '';
                     this.hasLoadedDraft = this.scenes.length > 0;
                 }
@@ -705,6 +739,7 @@ export class AffiliateLivestreamDialogComponent implements OnInit, OnDestroy {
     }
 
     ngOnDestroy(): void {
+        this._flowCancelRequested = true;
         if (this._copiedPromptTimer) {
             clearTimeout(this._copiedPromptTimer);
             this._copiedPromptTimer = null;
@@ -1330,10 +1365,11 @@ export class AffiliateLivestreamDialogComponent implements OnInit, OnDestroy {
         ) {
             return;
         }
-        if (!this.isMitomAiEnabled) {
-            this._toastr.warning('Vui lòng bật Mì Tôm AI trong Cài đặt trước khi dựng video.');
+        if (!this.isGoogleFlowEngine && !this.isMitomAiEnabled) {
+            this._toastr.warning('Vui lòng bật Mì Tôm AI trong Cài đặt hoặc chuyển nguồn tạo sang Google Flow (Web Tools) trước khi dựng video.');
             return;
         }
+        this._flowCancelRequested = false;
 
         const activeSubs = (scene.subtitles || []).filter((s) => String(s?.text || '').trim().length > 0);
         if (activeSubs.length === 0) {
@@ -1390,11 +1426,24 @@ export class AffiliateLivestreamDialogComponent implements OnInit, OnDestroy {
                         username: this.username,
                         uuid,
                         scriptTitle: this.scriptTitle,
+                        mediaEngine: this.mediaEngine,
+                        flowProjectUrl: this.flowProjectUrl || undefined,
+                        onStatus: (msg: string) => {
+                            this.generatingSceneVideoStatus = {
+                                ...this.generatingSceneVideoStatus,
+                                [scene.id]: msg,
+                            };
+                            this._cdr.markForCheck();
+                            try { this._cdr.detectChanges(); } catch (_) {}
+                        },
+                        isCancelled: () => this._flowCancelRequested,
                     });
                     this.backdropImageUrl = bgRes.imageUrl;
                     this.backdropPreviewSrc = bgRes.dataUrl || bgRes.imageUrl;
                     this.backdropLocalPath = bgRes.localPath || '';
                     this.backdropAspectRatio = this.aspectRatio;
+                    if (bgRes.flowProjectUrl) this.flowProjectUrl = bgRes.flowProjectUrl;
+                    if (bgRes.flowProjectName) this.flowProjectName = bgRes.flowProjectName;
                     for (const sc of this.scenes) {
                         sc.imageUrl = bgRes.imageUrl;
                     }
@@ -1425,6 +1474,9 @@ export class AffiliateLivestreamDialogComponent implements OnInit, OnDestroy {
                 voice: this.voice,
                 username: this.username,
                 uuid,
+                mediaEngine: this.mediaEngine,
+                flowProjectUrl: this.flowProjectUrl || undefined,
+                isCancelled: () => this._flowCancelRequested,
                 onStatus: (msg: string) => {
                     this.generatingSceneVideoStatus = {
                         ...this.generatingSceneVideoStatus,
@@ -1437,6 +1489,9 @@ export class AffiliateLivestreamDialogComponent implements OnInit, OnDestroy {
                 },
             });
 
+            if (result.flowProjectUrl) this.flowProjectUrl = result.flowProjectUrl;
+            if (result.flowProjectName) this.flowProjectName = result.flowProjectName;
+
             await this.applyImportedSceneVideo(scene, sceneIndex, {
                 url: result.videoUrl,
                 localPath: result.localPath,
@@ -1446,10 +1501,10 @@ export class AffiliateLivestreamDialogComponent implements OnInit, OnDestroy {
                 modelUsed: result.modelUsed,
             });
         } catch (err: any) {
-            console.error('[AffiliateLivestream] Lỗi dựng video cảnh bằng Mì Tôm AI:', err);
+            console.error('[AffiliateLivestream] Lỗi dựng video cảnh:', err);
             this._toastr.error(
                 `Không thể dựng video cho Cảnh ${sceneIndex + 1}: ${err?.message || 'Lỗi không xác định'}`,
-                'Mì Tôm AI',
+                this.isGoogleFlowEngine ? 'Google Flow (Web Tools)' : 'Mì Tôm AI',
                 { timeOut: 8000 },
             );
         } finally {
@@ -1892,54 +1947,57 @@ export class AffiliateLivestreamDialogComponent implements OnInit, OnDestroy {
             .filter((r) => r?.role === 'style')
             .map((r) => r.name)
             .filter(Boolean);
-        const styleRefClause =
-            styleRefNames.length > 0
-                ? `, bắt chước chuẩn 1:1 đường nét, bảng màu và chất liệu mỹ thuật từ ảnh mẫu phong cách (${styleRefNames.map((n) => `"${n}"`).join(', ')})`
-                : '';
+        const hasStyleRef = styleRefNames.length > 0;
+        const effectiveStyleLabel = hasStyleRef
+            ? `mỹ thuật gốc của ảnh "${backdropFileName}" (đồng nhất 1:1 với ảnh mẫu phong cách ${styleRefNames.map((n) => `"${n}"`).join(', ')})`
+            : visualDir.labelVi;
+        const productStrictLockLine = `- Khóa độ chính xác sản phẩm TUYỆT ĐỐI 1:1 (ƯU TIÊN CAO NHẤT): Sản phẩm "${productName}" là vật thể chuẩn thương mại phải giữ nguyên vẹn 100% từ khung hình đầu đến khung hình cuối — đúng tuyệt đối hình dáng, tỉ lệ kích thước so với bàn tay/cơ thể, màu sắc gốc, chi tiết cấu trúc (cánh/camera/nút bấm/cạnh viền/phom dáng/họa tiết/nhãn mác). CHỈ 1 SẢN PHẨM DUY NHẤT (tuyệt đối không nhân bản thành 2 món cùng lúc), TUYỆT ĐỐI KHÔNG biến dạng, không méo mó, không chảy nét, không đổi màu, không thêm/bớt bộ phận hay biến thành mẫu na ná khác. Giữ nhịp chuyển động sản phẩm mượt mà, chắc tay, không tung ném hay xoay giật đột ngột làm gãy hình khối.`;
 
         if (this.isSilentFashionMode) {
             const effectiveDurationSec = Math.max(
                 1,
                 Math.min(this.maxSceneDurationSec, Math.round(Number(sub?.duration) || Math.min(this.maxSubtitleSeconds || 8, 8))),
             );
-            const styleClause = styleName ? ` theo tinh thần thẩm mỹ ${styleName}` : '';
-            const lines: string[] = visualDir.isStylized
+            const styleClause = styleName && !hasStyleRef ? ` theo tinh thần thẩm mỹ ${styleName}` : '';
+            const lines: string[] = visualDir.isStylized || hasStyleRef
                 ? [
-                      `Thước phim ${visualDir.labelVi} trình diễn sản phẩm KHÔNG THOẠI liền mạch (1 cú máy mượt mà, không cắt cảnh đột ngột), tỉ lệ ${this.aspectRatio}, thời lượng ${effectiveDurationSec} giây.`,
-                      `- Định hướng hoạt hình & mỹ thuật (BẮT BUỘC): Khóa chặt phong cách ${visualDir.labelVi} đồng nhất 100% với ảnh "${backdropFileName}"${styleRefClause}; giữ nguyên tạo hình nhân vật hoạt hình, đường nét, mảng sáng tối và bối cảnh vẽ/3D, TUYỆT ĐỐI không biến đổi thành người thật live-action.`,
+                      `Thước phim trình diễn sản phẩm KHÔNG THOẠI liền mạch (1 cú máy mượt mà, không cắt cảnh đột ngột), tỉ lệ ${this.aspectRatio}, thời lượng ${effectiveDurationSec} giây.`,
+                      `- Định hướng mỹ thuật (BẮT BUỘC): Khóa chặt 100% phong cách ${effectiveStyleLabel}; giữ nguyên tạo hình nhân vật, đường nét, mảng sáng tối, chất liệu vẽ và bối cảnh của ảnh "${backdropFileName}", TUYỆT ĐỐI không chảy nét sang phong cách khác hay biến thành người thật live-action.`,
                       `- Khung hình và bối cảnh: Tiếp nối trực tiếp từ ảnh "${backdropFileName}", giữ nguyên vẹn nhân vật, bối cảnh, ánh sáng và sản phẩm; không thêm chữ, phụ đề, tem giá, khung trắng hay biểu tượng mới nào lên khung hình.`,
+                      productStrictLockLine,
                   ]
                 : [
                       `Thước phim người mẫu thời trang lookbook KHÔNG THOẠI liền mạch (1 cú máy mượt mà, không cắt cảnh đột ngột), tỉ lệ ${this.aspectRatio}, thời lượng ${effectiveDurationSec} giây.`,
                       `- Khung hình và bối cảnh: Tiếp nối trực tiếp từ ảnh "${backdropFileName}", giữ nguyên vẹn gương mặt, kiểu tóc, vóc dáng người mẫu, không gian bối cảnh, ánh sáng và phom dáng trang phục; không thêm chữ, phụ đề, tem giá, khung trắng hay biểu tượng mới nào lên khung hình.`,
+                      productStrictLockLine,
                   ];
             if (heldProd) {
                 const variantPart = heldProd.label ? `, phiên bản ${heldProd.label}` : '';
                 lines.push(
-                    visualDir.isStylized
-                        ? `- Sản phẩm nổi bật: Giữ chuẩn nhận diện màu sắc, kiểu dáng và chi tiết đặc trưng của "${productName}"${variantPart} tham chiếu từ ảnh "${heldProd.fileName}", đồng bộ nét vẽ và ánh sáng theo đúng phong cách ${visualDir.labelVi} (không đưa chữ, logo hay nền của ảnh "${heldProd.fileName}" vào khung hình).`
+                    visualDir.isStylized || hasStyleRef
+                        ? `- Sản phẩm nổi bật: Giữ chuẩn nhận diện 1:1 màu sắc, hình khối và chi tiết đặc trưng của "${productName}"${variantPart} tham chiếu từ ảnh "${heldProd.fileName}", đồng bộ nét vẽ và ánh sáng theo đúng phong cách ${effectiveStyleLabel} (không đưa chữ, logo hay nền của ảnh "${heldProd.fileName}" vào khung hình).`
                         : `- Trang phục / sản phẩm nổi bật: Giữ chuẩn 1:1 màu sắc, đường cắt, chất liệu vải và phom dáng của "${productName}"${variantPart} tham chiếu từ ảnh "${heldProd.fileName}" trên người mẫu (chỉ lấy đúng sản phẩm/trang phục thực tế, không đưa chữ, logo hay nền của ảnh "${heldProd.fileName}" vào khung hình).`,
                 );
             } else {
                 lines.push(
-                    `- Trang phục / sản phẩm nổi bật: Giữ chuẩn phom dáng, màu sắc và chi tiết của "${productName}" đúng như ảnh "${backdropFileName}".`,
+                    `- Trang phục / sản phẩm nổi bật: Giữ chuẩn 1:1 phom dáng, màu sắc và cấu trúc chi tiết của "${productName}" đúng như ảnh "${backdropFileName}".`,
                 );
             }
             lines.push(
-                `- Chuyển động và tư thế ${visualDir.isStylized ? 'nhân vật' : 'người mẫu'}${styleClause}: ${dialogue}`,
+                `- Chuyển động và tư thế ${visualDir.isStylized || hasStyleRef ? 'nhân vật' : 'người mẫu'}${styleClause}: ${dialogue}`,
             );
             if (actionCue) {
                 lines.push(`- Góc máy và ánh sáng: ${actionCue}`);
             }
             lines.push(
-                `- Quy tắc TUYỆT ĐỐI KHÔNG THOẠI: ${visualDir.isStylized ? 'Nhân vật' : 'Người mẫu'} hoàn toàn im lặng trong suốt ${effectiveDurationSec} giây video — TUYỆT ĐỐI không nói chuyện, không mở miệng phát âm, không mấp máy môi, không có lời thoại hay giọng đọc thuyết minh, không làm cử chỉ bán hàng livestream hay chỉ vào giỏ hàng. Giữ đôi môi khép tự nhiên hoặc mỉm cười thật nhẹ, di chuyển và tạo dáng mượt mà cuốn hút.`,
+                `- Quy tắc TUYỆT ĐỐI KHÔNG THOẠI: ${visualDir.isStylized || hasStyleRef ? 'Nhân vật' : 'Người mẫu'} hoàn toàn im lặng trong suốt ${effectiveDurationSec} giây video — TUYỆT ĐỐI không nói chuyện, không mở miệng phát âm, không mấp máy môi, không có lời thoại hay giọng đọc thuyết minh, không làm cử chỉ bán hàng livestream hay chỉ vào giỏ hàng. Giữ đôi môi khép tự nhiên hoặc mỉm cười thật nhẹ, di chuyển và tạo dáng mượt mà cuốn hút.`,
             );
             lines.push(
-                visualDir.isStylized
-                    ? `- Chất lượng hình ảnh: Phim ${visualDir.labelVi} sắc nét mượt mà, chuyển động hoạt họa tự nhiên giàu sức sống, giữ ổn định đường nét và màu sắc suốt toàn bộ clip, không chèn phụ đề hay chữ chạy.`
-                    : '- Chất lượng hình ảnh: Quay editorial thời trang 4K sắc nét, ánh sáng tự nhiên, bước đi và chuyển động tà vải chân thực theo vật lý, không chèn phụ đề hay chữ chạy.',
+                visualDir.isStylized || hasStyleRef
+                    ? `- Chất lượng hình ảnh: Giữ cố định 100% đường nét, màu sắc, tạo hình và cấu trúc sản phẩm theo đúng phong cách ${effectiveStyleLabel} suốt toàn bộ clip, không chèn phụ đề hay chữ chạy.`
+                    : '- Chất lượng hình ảnh: Quay editorial thời trang 4K sắc nét, ánh sáng tự nhiên, giữ nguyên hình khối và chi tiết sản phẩm sắc nét không biến dạng, không chèn phụ đề hay chữ chạy.',
             );
-            const refList: string[] = [`"${backdropFileName}" (${visualDir.isStylized ? `ảnh neo ${visualDir.labelVi}` : 'ảnh người mẫu lookbook'})`];
+            const refList: string[] = [`"${backdropFileName}" (ảnh neo khung hình đầu)`];
             if (heldProd) {
                 const labelSuffix = heldProd.label ? ` (${heldProd.label})` : '';
                 refList.push(`"${heldProd.fileName}" (trang phục / sản phẩm nổi bật${labelSuffix})`);
@@ -1959,46 +2017,48 @@ export class AffiliateLivestreamDialogComponent implements OnInit, OnDestroy {
             Math.min(slotDurationSec, estSpeechSec + 1),
         );
 
-        const lines: string[] = visualDir.isStylized
+        const lines: string[] = visualDir.isStylized || hasStyleRef
             ? [
-                  `Cảnh quay video ${visualDir.labelVi} giới thiệu sản phẩm Affiliate liền mạch (1 cú máy cố định, không cắt cảnh), tỉ lệ ${this.aspectRatio}, thời lượng ${effectiveDurationSec} giây.`,
-                  `- Định hướng hoạt hình & mỹ thuật (BẮT BUỘC): Khóa chặt phong cách ${visualDir.labelVi} đồng nhất 100% với ảnh "${backdropFileName}"${styleRefClause}; giữ nguyên tạo hình nhân vật hoạt hình, đường nét, bảng màu và bối cảnh, TUYỆT ĐỐI không biến đổi thành người thật live-action.`,
+                  `Cảnh quay video giới thiệu sản phẩm Affiliate liền mạch (1 cú máy cố định, không cắt cảnh), tỉ lệ ${this.aspectRatio}, thời lượng ${effectiveDurationSec} giây.`,
+                  `- Định hướng mỹ thuật (BẮT BUỘC): Khóa chặt 100% phong cách ${effectiveStyleLabel}; giữ nguyên tạo hình nhân vật, đường nét, bảng màu và bối cảnh của ảnh "${backdropFileName}", TUYỆT ĐỐI không chảy nét sang phong cách khác hay biến thành người thật live-action.`,
                   `- Khung hình và phông nền: Tiếp nối trực tiếp từ ảnh "${backdropFileName}", giữ nguyên vẹn bối cảnh, ánh sáng, bố cục 4 góc khung hình và toàn bộ chữ/banner vốn có sẵn trên nền; không thêm chi tiết hay nhãn dán mới nào lên nền.`,
+                  productStrictLockLine,
               ]
             : [
                   `Cảnh quay livestream giới thiệu sản phẩm liền mạch (1 cú máy cố định, không cắt cảnh), tỉ lệ ${this.aspectRatio}, thời lượng ${effectiveDurationSec} giây.`,
                   `- Khung hình và phông nền: Tiếp nối trực tiếp từ ảnh "${backdropFileName}", giữ nguyên vẹn bối cảnh phòng quay, ánh sáng, bố cục 4 góc khung hình và toàn bộ chữ/banner vốn có sẵn trên nền; giữ nguyên phông nền sạch sẽ, không thêm bất kỳ chi tiết, biểu tượng hay nhãn dán mới nào lên nền.`,
+                  productStrictLockLine,
               ];
 
         if (heldProd) {
             const variantPart = heldProd.label ? `, mẫu ${heldProd.label}` : '';
             lines.push(
-                visualDir.isStylized
-                    ? `- Sản phẩm trên tay: Trong lúc trò chuyện, nhân vật tự nhiên cầm và giơ món sản phẩm (${productName}${variantPart}) tham chiếu từ ảnh "${heldProd.fileName}" hướng về phía ống kính với màu sắc và hình dáng đúng sản phẩm, đồng bộ nét vẽ/ánh sáng theo đúng phong cách ${visualDir.labelVi}; không đưa chữ, khung trắng, góc logo hay nền của ảnh "${heldProd.fileName}" vào khung hình.`
-                    : `- Sản phẩm trên tay: Trong lúc trò chuyện, người dẫn tự nhiên cầm và giơ riêng món sản phẩm (${productName}${variantPart}) tham chiếu từ ảnh "${heldProd.fileName}" hướng về phía ống kính để người xem thấy rõ phom dáng, màu sắc và chất liệu; chỉ lấy duy nhất món đồ cầm trên tay, không đưa chữ, khung trắng, góc logo hay nền của ảnh "${heldProd.fileName}" vào phông nền livestream.`,
+                visualDir.isStylized || hasStyleRef
+                    ? `- Sản phẩm trên tay: Trong lúc trò chuyện, nhân vật tự nhiên cầm và giơ món sản phẩm (${productName}${variantPart}) tham chiếu từ ảnh "${heldProd.fileName}" hướng về phía ống kính với màu sắc, tỉ lệ và hình khối chính xác 1:1, đồng bộ nét vẽ/ánh sáng theo đúng phong cách ${effectiveStyleLabel}; không đưa chữ, khung trắng, góc logo hay nền của ảnh "${heldProd.fileName}" vào khung hình.`
+                    : `- Sản phẩm trên tay: Trong lúc trò chuyện, người dẫn tự nhiên cầm và giơ riêng món sản phẩm (${productName}${variantPart}) tham chiếu từ ảnh "${heldProd.fileName}" hướng về phía ống kính để người xem thấy rõ phom dáng, màu sắc và chất liệu chính xác 1:1; chỉ lấy duy nhất món đồ cầm trên tay, không đưa chữ, khung trắng, góc logo hay nền của ảnh "${heldProd.fileName}" vào phông nền livestream.`,
             );
         } else {
             lines.push(
-                `- Sản phẩm trên tay: ${visualDir.isStylized ? 'Nhân vật hoạt hình' : 'Người dẫn'} nhẹ nhàng cầm và giơ sản phẩm (${productName}) hướng về phía ống kính để thấy rõ màu sắc và chi tiết thực tế, không thêm đồ họa thừa lên phông nền.`,
+                `- Sản phẩm trên tay: ${visualDir.isStylized || hasStyleRef ? 'Nhân vật' : 'Người dẫn'} cầm chắc tay và giơ sản phẩm (${productName}) hướng về phía ống kính giữ đúng 1:1 màu sắc, hình khối và chi tiết thực tế, không thêm đồ họa thừa lên phông nền.`,
             );
         }
 
-        const styleClause = styleName ? ` theo phong cách ${styleName}` : '';
+        const styleClause = styleName && !hasStyleRef ? ` theo phong cách ${styleName}` : '';
         lines.push(
-            `- Diễn xuất và góc quay: ${visualDir.isStylized ? 'Nhân vật' : 'Người dẫn'} trong ảnh "${backdropFileName}" nhìn thẳng vào ống kính, mỉm cười thân thiện${styleClause}, cử chỉ tay sinh động khi giới thiệu sản phẩm.${actionCue ? ` ${actionCue}` : ''}`,
+            `- Diễn xuất và góc quay: ${visualDir.isStylized || hasStyleRef ? 'Nhân vật' : 'Người dẫn'} trong ảnh "${backdropFileName}" nhìn thẳng vào ống kính, mỉm cười thân thiện${styleClause}, cử chỉ tay vững vàng khi giới thiệu sản phẩm.${actionCue ? ` ${actionCue}` : ''}`,
         );
         lines.push(
             `- Lời thoại tiếng Việt (chỉ nói duy nhất 1 lần, chính xác nguyên văn từng chữ với nhịp nói tự nhiên trọn vẹn trong khoảng ${estSpeechSec} giây; không đọc lặp lại câu thoại lần thứ hai, không thêm bớt hay tự nói thêm câu ngoài kịch bản): "${dialogue}"`,
         );
         lines.push(
-            '- Sau khi dứt chữ cuối cùng của câu thoại: Nhân vật ngừng nói hoàn toàn và ngậm miệng mỉm cười rạng rỡ (giữ im lặng phần thời gian còn lại, không phát âm hay mấp máy môi lặp lại lời thoại), chỉ tiếp tục làm các động tác tươi vui giới thiệu sản phẩm (xoay nhẹ khoe phom dáng/chất liệu trước ống kính, vẫy tay thân thiện, gật đầu hào hứng) cho đến hết video.',
+            '- Sau khi dứt chữ cuối cùng của câu thoại: Nhân vật ngừng nói hoàn toàn và ngậm miệng mỉm cười rạng rỡ (giữ im lặng phần thời gian còn lại, không phát âm hay mấp máy môi lặp lại lời thoại), chỉ tiếp tục làm các động tác tươi vui, chậm rãi khoe rõ sản phẩm (xoay nhẹ chắc tay cho thấy rõ chi tiết trước ống kính, gật đầu hào hứng) cho đến hết video.',
         );
         lines.push(
-            visualDir.isStylized
-                ? `- Chất lượng hình ảnh: Phim ${visualDir.labelVi} sắc nét mượt mà, khớp khẩu hình hoạt hình sinh động, giữ nguyên tạo hình và nét vẽ đồng nhất suốt clip, không chèn thêm phụ đề hay chữ chạy mới.`
-                : '- Chất lượng hình ảnh: Quay studio sắc nét, ánh sáng tự nhiên, bàn tay cầm sản phẩm chân thực, chuyển động mượt mà, không chèn thêm phụ đề hay chữ chạy mới.',
+            visualDir.isStylized || hasStyleRef
+                ? `- Chất lượng hình ảnh: Giữ cố định 100% nét vẽ, màu sắc, tạo hình nhân vật và độ sắc nét chuẩn xác của sản phẩm suốt clip, không chèn thêm phụ đề hay chữ chạy mới.`
+                : '- Chất lượng hình ảnh: Quay studio sắc nét, ánh sáng tự nhiên, bàn tay cầm sản phẩm vững vàng giữ sản phẩm không biến dạng, chuyển động mượt mà, không chèn thêm phụ đề hay chữ chạy mới.',
         );
-        const liveRefList: string[] = [`"${backdropFileName}" (${visualDir.isStylized ? `ảnh neo ${visualDir.labelVi}` : 'phông nền livestream'})`];
+        const liveRefList: string[] = [`"${backdropFileName}" (phông nền / ảnh neo khung hình đầu)`];
         if (heldProd) {
             const labelSuffix = heldProd.label ? ` (${heldProd.label})` : '';
             liveRefList.push(`"${heldProd.fileName}" (sản phẩm cầm trên tay${labelSuffix})`);
@@ -4540,6 +4600,8 @@ export class AffiliateLivestreamDialogComponent implements OnInit, OnDestroy {
             backdropImageUrl: this.backdropImageUrl || undefined,
             backdropLocalPath: this.backdropLocalPath || undefined,
             backdropAspectRatio: this.backdropImageUrl ? this.backdropAspectRatio : undefined,
+            flowProjectUrl: this.flowProjectUrl || undefined,
+            flowProjectName: this.flowProjectName || undefined,
             generatedBy: this.generatedBy,
             updatedAt: new Date().toISOString(),
         };
@@ -4548,6 +4610,10 @@ export class AffiliateLivestreamDialogComponent implements OnInit, OnDestroy {
     async generateBackdropOnly(): Promise<boolean> {
         if (this.isGeneratingScript || this.isGeneratingBackdrop || this.isPreparingPreview) return false;
         this.isGeneratingBackdrop = true;
+        this._flowCancelRequested = false;
+        this.backdropStatusText = this.isGoogleFlowEngine
+            ? 'Đang kết nối Google Flow trên Web Tools...'
+            : '';
         this._cdr.markForCheck();
 
         try {
@@ -4569,12 +4635,22 @@ export class AffiliateLivestreamDialogComponent implements OnInit, OnDestroy {
                 username: this.username,
                 uuid,
                 scriptTitle: this.scriptTitle,
+                mediaEngine: this.mediaEngine,
+                flowProjectUrl: this.flowProjectUrl || undefined,
+                onStatus: (msg: string) => {
+                    this.backdropStatusText = msg;
+                    this._cdr.markForCheck();
+                    try { this._cdr.detectChanges(); } catch (_) {}
+                },
+                isCancelled: () => this._flowCancelRequested,
             });
 
             this.backdropImageUrl = res.imageUrl;
             this.backdropPreviewSrc = res.dataUrl || res.imageUrl;
             this.backdropLocalPath = res.localPath || '';
             this.backdropAspectRatio = this.aspectRatio;
+            if (res.flowProjectUrl) this.flowProjectUrl = res.flowProjectUrl;
+            if (res.flowProjectName) this.flowProjectName = res.flowProjectName;
 
             for (const sc of this.scenes) {
                 sc.imageUrl = res.imageUrl;
@@ -4606,6 +4682,7 @@ export class AffiliateLivestreamDialogComponent implements OnInit, OnDestroy {
             return false;
         } finally {
             this.isGeneratingBackdrop = false;
+            this.backdropStatusText = '';
             this._cdr.markForCheck();
             try {
                 this._cdr.detectChanges();
@@ -4734,11 +4811,22 @@ export class AffiliateLivestreamDialogComponent implements OnInit, OnDestroy {
                     username: this.username,
                     uuid,
                     scriptTitle: this.scriptTitle,
+                    mediaEngine: this.mediaEngine,
+                    flowProjectUrl: this.flowProjectUrl || undefined,
+                    onStatus: (msg: string) => {
+                        this.backdropStatusText = msg;
+                        this.generationPhaseText = msg;
+                        this._cdr.markForCheck();
+                        try { this._cdr.detectChanges(); } catch (_) {}
+                    },
+                    isCancelled: () => this._flowCancelRequested,
                 });
                 this.backdropImageUrl = bgRes.imageUrl;
                 this.backdropPreviewSrc = bgRes.dataUrl || bgRes.imageUrl;
                 this.backdropLocalPath = bgRes.localPath || '';
                 this.backdropAspectRatio = this.aspectRatio;
+                if (bgRes.flowProjectUrl) this.flowProjectUrl = bgRes.flowProjectUrl;
+                if (bgRes.flowProjectName) this.flowProjectName = bgRes.flowProjectName;
                 for (const sc of this.scenes) {
                     sc.imageUrl = bgRes.imageUrl;
                 }

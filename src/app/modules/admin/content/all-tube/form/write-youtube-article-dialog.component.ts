@@ -44,8 +44,47 @@ interface ArticleModeOption {
     defaultPrompt: string;
 }
 
+export interface YoutubeTranscriptSegment {
+    index: number;
+    startSec: number;
+    endSec: number;
+    timeLabel: string;
+    endLabel: string;
+    chapter?: string;
+    text: string;
+}
+
+export interface WritingStyleOption {
+    name: string;
+    desc?: string;
+}
+
 const WRITE_ARTICLE_CUSTOM_PROMPT_KEY = 'ai_type_yt_write_article_custom_prompt_v1';
 const WRITE_ARTICLE_MODE_KEY = 'ai_type_yt_write_article_mode_v1';
+const WRITE_ARTICLE_STYLE_KEY = 'ai_type_yt_write_article_style_v1';
+
+const DEFAULT_WRITING_STYLES: WritingStyleOption[] = [
+    {
+        name: 'Phong cách tự do',
+        desc: 'Văn phong thoải mái, gần gũi, dễ tiếp cận với mọi đối tượng độc giả.',
+    },
+    {
+        name: 'Phong cách nghiêm túc, chuyên nghiệp',
+        desc: 'Sử dụng từ ngữ chuẩn mực, cấu trúc chặt chẽ, phù hợp nội dung chuyên sâu hoặc báo chí.',
+    },
+    {
+        name: 'Phong cách hài hước, dí dỏm',
+        desc: 'Lồng ghép yếu tố giải trí, cách diễn đạt thông minh, cuốn hút và tự nhiên.',
+    },
+    {
+        name: 'Phong cách truyền cảm hứng',
+        desc: 'Ngôn từ giàu cảm xúc, sắc nét, tạo động lực và kết nối mạnh mẽ với người đọc.',
+    },
+    {
+        name: 'Phong cách kể chuyện (Storytelling)',
+        desc: 'Dẫn dắt mạch truyện cuốn hút qua từng tình tiết, tạo kịch tính và sự đồng cảm.',
+    },
+];
 
 @Component({
     selector: 'write-youtube-article-dialog',
@@ -80,6 +119,7 @@ export class WriteYoutubeArticleDialogComponent implements OnInit {
     viewCount: number = 0;
     chapters: Array<{ start_time: number; title: string }> = [];
     transcript: string = '';
+    transcriptSegments: YoutubeTranscriptSegment[] = [];
     transcriptLang: string = '';
     transcriptSource: string = '';
     frames: YoutubeVideoFrame[] = [];
@@ -125,6 +165,8 @@ export class WriteYoutubeArticleDialogComponent implements OnInit {
 
     selectedModeId: 'analysis' | 'tutorial' | 'seo_blog' | 'summary' = 'analysis';
     customPrompt: string = '';
+    writingStyles: WritingStyleOption[] = [...DEFAULT_WRITING_STYLES];
+    selectedWritingStyleName: string = '';
 
     // Kết quả bài viết AI tạo ra (cho phép chỉnh sửa trước khi lưu)
     isGeneratingAi: boolean = false;
@@ -188,6 +230,7 @@ export class WriteYoutubeArticleDialogComponent implements OnInit {
             this.customPrompt = this.articleModes[0].defaultPrompt;
         }
 
+        this._loadWritingStyles();
         this._extractPromise = this.loadVideoContext();
         if (this.existingPostUuid || this.isPostAlreadyCreated) {
             this.loadExistingArticle();
@@ -385,6 +428,86 @@ export class WriteYoutubeArticleDialogComponent implements OnInit {
         this._cd.markForCheck();
     }
 
+    get selectedWritingStyle(): WritingStyleOption | null {
+        const name = String(this.selectedWritingStyleName || '').trim();
+        if (!name) return null;
+        return (
+            this.writingStyles.find((s) => s && s.name === name) || {
+                name,
+                desc: '',
+            }
+        );
+    }
+
+    private _loadWritingStyles(): void {
+        try {
+            const cachedStyles = this._multiAccountService?.getItem('styles');
+            if (Array.isArray(cachedStyles) && cachedStyles.length > 0) {
+                const normalized: WritingStyleOption[] = cachedStyles
+                    .filter((s: any) => s && String(s.name || '').trim())
+                    .map((s: any) => ({
+                        name: String(s.name).trim(),
+                        desc: String(s.desc || s.description || '').trim(),
+                    }));
+                if (normalized.length > 0) {
+                    this.writingStyles = normalized;
+                }
+            }
+        } catch (_) {}
+
+        try {
+            const savedStyleName = localStorage.getItem(WRITE_ARTICLE_STYLE_KEY);
+            if (savedStyleName !== null) {
+                const trimmed = savedStyleName.trim();
+                if (!trimmed || this.writingStyles.some((s) => s.name === trimmed)) {
+                    this.selectedWritingStyleName = trimmed;
+                } else {
+                    this.selectedWritingStyleName = '';
+                }
+            }
+        } catch (_) {}
+    }
+
+    onWritingStyleChange(): void {
+        try {
+            localStorage.setItem(
+                WRITE_ARTICLE_STYLE_KEY,
+                String(this.selectedWritingStyleName || '').trim(),
+            );
+        } catch (_) {}
+        this._cd.markForCheck();
+    }
+
+    private _parseFallbackSegmentsFromTranscript(rawTranscript: string): YoutubeTranscriptSegment[] {
+        const text = String(rawTranscript || '').trim();
+        if (!text) return [];
+        const lines = text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+        const out: YoutubeTranscriptSegment[] = [];
+        for (const line of lines) {
+            const m = line.match(/^\[(\d+:\d{2}(?::\d{2})?)(?:\s*-\s*(\d+:\d{2}(?::\d{2})?))?\]\s*(.+)$/);
+            if (m) {
+                out.push({
+                    index: out.length + 1,
+                    startSec: 0,
+                    endSec: 0,
+                    timeLabel: m[1],
+                    endLabel: m[2] || m[1],
+                    text: m[3].trim(),
+                });
+            } else {
+                out.push({
+                    index: out.length + 1,
+                    startSec: 0,
+                    endSec: 0,
+                    timeLabel: '',
+                    endLabel: '',
+                    text: line,
+                });
+            }
+        }
+        return out;
+    }
+
     onCustomPromptChange(): void {
         try {
             localStorage.setItem(WRITE_ARTICLE_CUSTOM_PROMPT_KEY, this.customPrompt || '');
@@ -563,6 +686,10 @@ export class WriteYoutubeArticleDialogComponent implements OnInit {
                 this.viewCount = Number(res.viewCount || 0);
                 this.chapters = Array.isArray(res.chapters) ? res.chapters : [];
                 this.transcript = String(res.transcript || '').trim();
+                this.transcriptSegments =
+                    Array.isArray(res.transcriptSegments) && res.transcriptSegments.length > 0
+                        ? res.transcriptSegments
+                        : this._parseFallbackSegmentsFromTranscript(this.transcript);
                 this.transcriptLang = res.transcriptLang || '';
                 this.transcriptSource = res.transcriptSource || '';
                 this.frames = Array.isArray(res.frames) ? res.frames : [];
@@ -611,7 +738,7 @@ export class WriteYoutubeArticleDialogComponent implements OnInit {
                     : '(Không chia chương)';
 
             const transcriptSection = this.transcript
-                ? `=== PHỤ ĐỀ / LỜI THOẠI TRÍCH XUẤT (${this.transcriptSource || 'phụ đề'}, ngôn ngữ: ${this.transcriptLang || 'auto'}) ===\n${this.transcript.slice(0, 45000)}`
+                ? `=== PHỤ ĐỀ / LỜI THOẠI TRÍCH XUẤT CHI TIẾT THEO TỪNG ĐOẠN (${this.transcriptSegments.length > 0 ? `${this.transcriptSegments.length} đoạn, ` : ''}${this.transcriptSource || 'phụ đề'}, ngôn ngữ: ${this.transcriptLang || 'auto'}) ===\n${this.transcript.slice(0, 180000)}`
                 : `=== PHỤ ĐỀ / LỜI THOẠI ===\n(Video không có phụ đề văn bản sẵn — hãy lắng nghe trực tiếp tệp âm thanh MP3 đính kèm và quan sát kỹ chuỗi khung hình video đính kèm để nắm trọn nội dung.)`;
 
             const modalityNotes: string[] = [
@@ -641,6 +768,11 @@ export class WriteYoutubeArticleDialogComponent implements OnInit {
             const userInstruction =
                 (this.customPrompt || '').trim() || this.selectedMode.defaultPrompt;
 
+            const activeWritingStyle = this.selectedWritingStyle;
+            const writingStyleSection = activeWritingStyle
+                ? `\n\n=== PHONG CÁCH VIẾT BẮT BUỘC ===\n- Tên phong cách: ${activeWritingStyle.name}${activeWritingStyle.desc ? `\n- Mô tả phong cách: ${activeWritingStyle.desc}` : ''}\nHãy áp dụng nhất quán giọng văn, nhịp điệu, cách dùng từ và cảm xúc đúng theo phong cách viết này xuyên suốt toàn bộ bài viết.`
+                : '';
+
             const promptText = `Bạn là biên tập viên và chuyên gia phân tích nội dung đa phương thức hàng đầu.
 Nhiệm vụ của bạn là viết một **${this.selectedMode.label}** chất lượng cao bằng tiếng Việt dựa trên toàn bộ dữ liệu thực tế của video YouTube dưới đây:
 ${modalityNotes.join('\n')}
@@ -659,10 +791,10 @@ ${(this.videoDescription || '(Trống)').slice(0, 6000)}
 ${transcriptSection}
 
 === YÊU CẦU TÙY CHỈNH CỦA NGƯỜI DÙNG (CUSTOM PROMPT - ƯU TIÊN TUÂN THỦ) ===
-${userInstruction}
+${userInstruction}${writingStyleSection}
 
 === QUY TẮC TRÌNH BÀY BẮT BUỘC ===
-1. Bám sát dữ liệu thật từ tiêu đề, mô tả, lời thoại/âm thanh và hình ảnh trong video; tuyệt đối không bịa đặt thông tin ngoài ngữ cảnh hoặc nói chung chung sáo rỗng.
+1. Bám sát ĐẦY ĐỦ dữ liệu thật xuyên suốt từ đoạn đầu đến đoạn cuối của video (tuyệt đối không bỏ sót diễn biến phần giữa hay phần kết, không bịa đặt thông tin ngoài ngữ cảnh hoặc nói chung chung sáo rỗng).
 2. Trình bày nội dung bài viết ("articleMarkdown") bằng Markdown chuẩn, rõ ràng, giàu chiều sâu:
    - Sử dụng "## " cho các tiêu đề phần lớn (H2) và "### " cho các mục nhỏ (H3).
    - Sử dụng danh sách gạch đầu dòng "- " hoặc đánh số "1. " cho các bước hướng dẫn / luận điểm liệt kê.

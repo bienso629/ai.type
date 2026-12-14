@@ -5024,45 +5024,388 @@ function ytDecodeHtmlEntities(str) {
         .replace(/&nbsp;/g, " ");
 }
 
-function ytParseSubtitleText(rawText, ext) {
-    if (!rawText) return "";
-    const lines = [];
+function ytFormatTimestampLabel(sec) {
+    const total = Math.max(0, Math.floor(Number(sec || 0)));
+    const h = Math.floor(total / 3600);
+    const m = Math.floor((total % 3600) / 60);
+    const s = total % 60;
+    if (h > 0) {
+        return `${h}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
+    }
+    return `${m}:${String(s).padStart(2, "0")}`;
+}
+
+function ytParseVttTimeToSec(ts) {
+    const clean = String(ts || "").trim().replace(",", ".");
+    const parts = clean.split(":").map((p) => Number(p));
+    if (parts.some((n) => !Number.isFinite(n))) return 0;
+    if (parts.length === 3) return parts[0] * 3600 + parts[1] * 60 + parts[2];
+    if (parts.length === 2) return parts[0] * 60 + parts[1];
+    return parts[0] || 0;
+}
+
+function ytCleanCueText(raw) {
+    if (!raw) return "";
+    return ytDecodeHtmlEntities(String(raw).replace(/<[^>]+>/g, " "))
+        .replace(/[\u200B-\u200D\uFEFF]/g, "")
+        .replace(/\r?\n+/g, " ")
+        .replace(/\s+/g, " ")
+        .trim();
+}
+
+function ytStripRollingOverlap(prevText, nextText) {
+    if (!prevText || !nextText) return nextText;
+    if (nextText === prevText) return "";
+    if (nextText.startsWith(prevText)) {
+        return nextText.slice(prevText.length).trim();
+    }
+    // Khử phần lặp đuôi-đầu ở phụ đề cuộn VTT của YouTube (so khớp theo ranh giới từ)
+    const prevWords = prevText.split(/\s+/);
+    const nextWords = nextText.split(/\s+/);
+    const maxCheck = Math.min(prevWords.length, nextWords.length, 14);
+    for (let k = maxCheck; k >= 2; k--) {
+        const tail = prevWords.slice(-k).join(" ").toLowerCase();
+        const head = nextWords.slice(0, k).join(" ").toLowerCase();
+        if (tail === head) {
+            return nextWords.slice(k).join(" ").trim();
+        }
+    }
+    return nextText;
+}
+
+function ytParseTimedCues(rawText, ext) {
+    if (!rawText) return [];
+    const cues = [];
+
     if (ext === "json3" || rawText.trim().startsWith("{")) {
         try {
             const parsed = JSON.parse(rawText);
             for (const ev of (parsed.events || [])) {
                 if (!Array.isArray(ev.segs)) continue;
-                const line = ev.segs.map((s) => s.utf8 || "").join("").replace(/\s+/g, " ").trim();
-                if (line && line !== "\n") lines.push(line);
+                const text = ytCleanCueText(ev.segs.map((s) => s.utf8 || "").join(""));
+                if (!text) continue;
+                const startSec = Math.max(0, Number(ev.tStartMs || 0) / 1000);
+                const durSec = Math.max(0.2, Number(ev.dDurationMs || 2000) / 1000);
+                cues.push({ startSec, endSec: startSec + durSec, text });
             }
         } catch (_) {}
+    } else if (ext === "srv1" || /<transcript[\s>]/i.test(rawText.slice(0, 400))) {
+        const re = /<text\b[^>]*start="([^"]+)"(?:[^>]*dur="([^"]+)")?[^>]*>([\s\S]*?)<\/text>/gi;
+        let m;
+        while ((m = re.exec(rawText)) !== null) {
+            const startSec = Math.max(0, Number(m[1]) || 0);
+            const durSec = Math.max(0.2, Number(m[2]) || 2);
+            const text = ytCleanCueText(m[3]);
+            if (text) cues.push({ startSec, endSec: startSec + durSec, text });
+        }
     } else {
-        const rawLines = rawText.split(/\r?\n/);
-        for (const l of rawLines) {
-            const trimmed = l.trim();
-            if (!trimmed) continue;
-            if (/^(WEBVTT|Kind:|Language:|NOTE\b|STYLE\b)/i.test(trimmed)) continue;
-            if (/^\d+$/.test(trimmed)) continue;
-            if (/-->/.test(trimmed)) continue;
-            const cleaned = ytDecodeHtmlEntities(trimmed.replace(/<[^>]+>/g, " ")).replace(/\s+/g, " ").trim();
-            if (cleaned) lines.push(cleaned);
+        // VTT / SRT
+        const blocks = rawText.split(/\r?\n\s*\r?\n/);
+        for (const block of blocks) {
+            const lines = block.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+            const timeIdx = lines.findIndex((l) => l.includes("-->"));
+            if (timeIdx < 0) continue;
+            const timeParts = lines[timeIdx].split("-->");
+            if (timeParts.length < 2) continue;
+            const startSec = ytParseVttTimeToSec(timeParts[0].trim().split(/\s+/)[0]);
+            const endSec = Math.max(startSec + 0.2, ytParseVttTimeToSec(timeParts[1].trim().split(/\s+/)[0]));
+            const text = ytCleanCueText(lines.slice(timeIdx + 1).join(" "));
+            if (text) cues.push({ startSec, endSec, text });
         }
     }
 
-    const deduped = [];
-    for (const line of lines) {
-        const prev = deduped[deduped.length - 1];
-        if (prev === line) continue;
-        if (prev && line.startsWith(prev) && line.length > prev.length) {
-            deduped[deduped.length - 1] = line;
-            continue;
+    cues.sort((a, b) => a.startSec - b.startSec);
+
+    // Khử trùng lặp / rolling overlap nhưng giữ nguyên mốc thời gian chuẩn
+    const cleaned = [];
+    for (const cue of cues) {
+        const prev = cleaned[cleaned.length - 1];
+        if (prev) {
+            if (cue.text === prev.text) {
+                prev.endSec = Math.max(prev.endSec, cue.endSec);
+                continue;
+            }
+            if (cue.text.startsWith(prev.text) && cue.text.length > prev.text.length && (cue.startSec - prev.startSec) < 5) {
+                prev.text = cue.text;
+                prev.endSec = Math.max(prev.endSec, cue.endSec);
+                continue;
+            }
+            const trimmedOverlap = ytStripRollingOverlap(prev.text, cue.text);
+            if (!trimmedOverlap) {
+                prev.endSec = Math.max(prev.endSec, cue.endSec);
+                continue;
+            }
+            cue.text = trimmedOverlap;
         }
-        deduped.push(line);
+        cleaned.push(cue);
+    }
+    return cleaned;
+}
+
+function ytSplitSentencesWithTiming(text, startSec, endSec) {
+    const clean = String(text || "").replace(/\s+/g, " ").trim();
+    if (!clean) return [];
+
+    // Tách đúng tại dấu kết câu (. ! ? …) theo ngữ nghĩa, tránh cắt nhầm số thập phân (1.5) hay viết tắt (TP., Dr., Mr.)
+    const parts = [];
+    let lastIdx = 0;
+    const punctRe = /([.!?…]+["'”’»)\]]*)(?:\s+|$)/g;
+    let m;
+    while ((m = punctRe.exec(clean)) !== null) {
+        const endPos = m.index + m[1].length;
+        const candidate = clean.slice(lastIdx, endPos).trim();
+        // Bỏ qua dấu chấm thuộc số thập phân (3.14) hoặc viết tắt ngắn (TP., Dr., Mr., Ms., St., ThS., TS.)
+        const charBefore = m.index > 0 ? clean[m.index - 1] : "";
+        const charAfter = endPos < clean.length ? clean[endPos] : "";
+        const isDecimal = m[1] === "." && /\d/.test(charBefore) && /\d/.test(charAfter);
+        const isAbbrev = m[1] === "." && /(?:^|\s)(?:TP|TS|ThS|GS|PGS|Dr|Mr|Mrs|Ms|St|No|Vol|vs|etc)\.$/i.test(candidate);
+        if (isDecimal || isAbbrev) continue;
+
+        if (candidate) {
+            parts.push({ text: candidate, endedSentence: true });
+            lastIdx = m.index + m[0].length;
+        }
+    }
+    const tail = clean.slice(lastIdx).trim();
+    if (tail) {
+        parts.push({ text: tail, endedSentence: false });
+    }
+    if (parts.length <= 1) {
+        return parts.map((p) => ({ text: p.text, startSec, endSec, endedSentence: p.endedSentence }));
     }
 
-    const full = deduped.join("\n");
-    if (full.length <= 12000) return full;
-    return `${full.slice(0, 6000)}\n...\n${full.slice(-5500)}`;
+    const totalLen = Math.max(1, parts.reduce((acc, p) => acc + p.text.length, 0));
+    const span = Math.max(0.2, endSec - startSec);
+    let cursor = startSec;
+    return parts.map((p, idx) => {
+        const share = (p.text.length / totalLen) * span;
+        const pStart = cursor;
+        const pEnd = idx === parts.length - 1 ? endSec : Math.min(endSec, cursor + share);
+        cursor = pEnd;
+        return { text: p.text, startSec: pStart, endSec: pEnd, endedSentence: p.endedSentence };
+    });
+}
+
+function ytSplitUnpunctuatedChunk(text, startSec, endSec, maxChars = 155) {
+    const clean = String(text || "").replace(/\s+/g, " ").trim();
+    if (clean.length <= maxChars) {
+        return [{ text: clean, startSec, endSec }];
+    }
+    const pieces = [];
+    let rest = clean;
+    while (rest.length > maxChars) {
+        let cut = -1;
+        // Ưu tiên cắt tại dấu phẩy / chấm phẩy / hai chấm trong khoảng [65..maxChars]
+        for (let i = Math.min(maxChars, rest.length - 1); i >= 65; i--) {
+            if (rest[i] === "," || rest[i] === ";" || rest[i] === ":") {
+                cut = i + 1;
+                break;
+            }
+        }
+        // Không có dấu phẩy thì cắt tại ranh giới từ gần maxChars nhất
+        if (cut < 0) {
+            cut = rest.lastIndexOf(" ", maxChars);
+            if (cut < 50) cut = rest.indexOf(" ", maxChars);
+            if (cut < 0) cut = maxChars;
+        }
+        const head = rest.slice(0, cut).trim();
+        if (head) pieces.push(head);
+        rest = rest.slice(cut).trim();
+    }
+    if (rest) pieces.push(rest);
+
+    const totalLen = Math.max(1, pieces.reduce((acc, s) => acc + s.length, 0));
+    const span = Math.max(0.2, endSec - startSec);
+    let cursor = startSec;
+    return pieces.map((s, idx) => {
+        const pStart = cursor;
+        const pEnd = idx === pieces.length - 1 ? endSec : Math.min(endSec, cursor + (s.length / totalLen) * span);
+        cursor = pEnd;
+        return { text: s, startSec: pStart, endSec: pEnd };
+    });
+}
+
+function ytExtractSubtitleSegments(rawText, ext, chapters = []) {
+    const cues = ytParseTimedCues(rawText, ext);
+    if (cues.length === 0) {
+        return { transcript: "", segments: [] };
+    }
+
+    const sortedChapters = Array.isArray(chapters)
+        ? [...chapters]
+              .filter((c) => c && Number.isFinite(Number(c.start_time)))
+              .sort((a, b) => Number(a.start_time) - Number(b.start_time))
+        : [];
+
+    const getChapterAt = (sec) => {
+        let title = "";
+        for (const ch of sortedChapters) {
+            if (Number(ch.start_time) <= sec + 0.5) title = String(ch.title || "").trim();
+            else break;
+        }
+        return title;
+    };
+
+    // Bước 1: Ghép các cue vỡ dòng thành đúng từng câu hoàn chỉnh giữ nguyên mốc startSec/endSec
+    const sentences = [];
+    let curText = "";
+    let curStart = null;
+    let curEnd = 0;
+    let curChapter = "";
+
+    const flushSentence = (endedByPause = false) => {
+        const txt = curText.replace(/\s+/g, " ").trim();
+        if (!txt) {
+            curText = "";
+            curStart = null;
+            return;
+        }
+        const st = curStart !== null ? curStart : 0;
+        const en = Math.max(st + 0.3, curEnd);
+        if (txt.length > 220 && !/[.!?…]$/.test(txt)) {
+            const subs = ytSplitUnpunctuatedChunk(txt, st, en, 155);
+            for (const sub of subs) {
+                sentences.push({
+                    text: sub.text,
+                    startSec: sub.startSec,
+                    endSec: sub.endSec,
+                    chapter: curChapter,
+                    endedByPause,
+                });
+            }
+        } else {
+            sentences.push({
+                text: txt,
+                startSec: st,
+                endSec: en,
+                chapter: curChapter,
+                endedByPause,
+            });
+        }
+        curText = "";
+        curStart = null;
+    };
+
+    for (let i = 0; i < cues.length; i++) {
+        const cue = cues[i];
+        const nextChapter = getChapterAt(cue.startSec);
+        const gapFromPrev = curStart !== null ? (cue.startSec - curEnd) : 0;
+
+        // Ngắt câu khi đổi chương, hoặc có khoảng lặng rõ >= 1.1s, hoặc có ký hiệu đổi người nói
+        const startsNewSpeaker = /^(?:>>|-\s|—\s|–\s)/.test(cue.text);
+        if (curText && ((nextChapter && nextChapter !== curChapter) || gapFromPrev >= 1.1 || startsNewSpeaker)) {
+            flushSentence(gapFromPrev >= 1.1);
+        }
+
+        const pieces = ytSplitSentencesWithTiming(cue.text, cue.startSec, cue.endSec);
+        for (const piece of pieces) {
+            if (curStart === null) {
+                curStart = piece.startSec;
+                curChapter = getChapterAt(piece.startSec);
+            }
+            curText = curText ? `${curText} ${piece.text}` : piece.text;
+            curEnd = Math.max(curEnd, piece.endSec);
+
+            if (piece.endedSentence) {
+                flushSentence(false);
+            } else if (curText.length >= 280) {
+                // Phụ đề tự động hoàn toàn không có dấu chấm: ngắt gọn tại dấu phẩy/mệnh đề để giữ đoạn nhỏ chuẩn nghĩa
+                flushSentence(false);
+            }
+        }
+    }
+    flushSentence(false);
+
+    // Bước 2: Gom thành từng đoạn ngắn trọn nghĩa ("đoạn càng nhỏ càng chuẩn": mỗi đoạn 1 câu hoàn chỉnh >= 65 ký tự, hoặc gộp 2 câu rất ngắn tối đa ~160 ký tự)
+    const segments = [];
+    let segBuf = null;
+
+    const commitSeg = () => {
+        if (!segBuf) return;
+        const cleanTxt = segBuf.text.replace(/\s+/g, " ").trim();
+        if (!cleanTxt) {
+            segBuf = null;
+            return;
+        }
+        const st = Math.max(0, Math.round(segBuf.startSec * 10) / 10);
+        const en = Math.max(st, Math.round(segBuf.endSec * 10) / 10);
+        segments.push({
+            index: segments.length + 1,
+            startSec: st,
+            endSec: en,
+            timeLabel: ytFormatTimestampLabel(st),
+            endLabel: ytFormatTimestampLabel(en),
+            chapter: segBuf.chapter || "",
+            text: cleanTxt,
+        });
+        segBuf = null;
+    };
+
+    for (let i = 0; i < sentences.length; i++) {
+        const s = sentences[i];
+        if (!segBuf) {
+            segBuf = { ...s };
+        } else {
+            const gap = s.startSec - segBuf.endSec;
+            const sameChapter = (s.chapter || "") === (segBuf.chapter || "");
+            const combinedLen = segBuf.text.length + 1 + s.text.length;
+            const shouldMerge =
+                sameChapter &&
+                gap < 1.0 &&
+                !segBuf.endedByPause &&
+                (segBuf.text.length < 65 || s.text.length < 32) &&
+                combinedLen <= 175;
+
+            if (shouldMerge) {
+                segBuf.text = `${segBuf.text} ${s.text}`;
+                segBuf.endSec = Math.max(segBuf.endSec, s.endSec);
+                segBuf.endedByPause = s.endedByPause;
+            } else {
+                commitSeg();
+                segBuf = { ...s };
+            }
+        }
+
+        // Đoạn đã đủ 1 ý trọn vẹn (>= 65 ký tự) hoặc gặp ngắt nhịp -> chốt ngay để giữ đoạn thật nhỏ & chuẩn
+        if (segBuf && (segBuf.text.length >= 65 || segBuf.endedByPause)) {
+            // Nếu câu kế tiếp là mảnh rất ngắn (< 28 ký tự) thuộc cùng nhịp, chờ vòng sau ghép vào tránh mồ côi
+            const peek = sentences[i + 1];
+            const peekTiny =
+                peek &&
+                peek.text.length < 28 &&
+                (peek.chapter || "") === (segBuf.chapter || "") &&
+                (peek.startSec - segBuf.endSec) < 0.8 &&
+                (segBuf.text.length + 1 + peek.text.length) <= 185;
+            if (!peekTiny) {
+                commitSeg();
+            }
+        }
+    }
+    commitSeg();
+
+    // Chuẩn hóa mốc kết thúc không chồng lấn sang đoạn kế tiếp (YouTube json3 thường kéo dài dDurationMs thêm 1-2s)
+    for (let i = 0; i < segments.length - 1; i++) {
+        if (segments[i].endSec > segments[i + 1].startSec) {
+            segments[i].endSec = Math.max(segments[i].startSec, segments[i + 1].startSec);
+            segments[i].endLabel = ytFormatTimestampLabel(segments[i].endSec);
+        }
+    }
+
+    // Xuất toàn bộ 100% nội dung có mốc thời gian chuẩn (TUYỆT ĐỐI không cắt bỏ phần giữa video)
+    const transcript = segments
+        .map((seg) => {
+            const range = seg.endLabel && seg.endLabel !== seg.timeLabel
+                ? `[${seg.timeLabel} - ${seg.endLabel}]`
+                : `[${seg.timeLabel}]`;
+            return `${range} ${seg.text}`;
+        })
+        .join("\n");
+
+    return { transcript, segments };
+}
+
+function ytParseSubtitleText(rawText, ext, chapters = []) {
+    return ytExtractSubtitleSegments(rawText, ext, chapters).transcript;
 }
 
 function ytReadImageDimensions(buf) {
@@ -5529,7 +5872,7 @@ ipcMain.handle("youtube-extract-video-context", async (_event, payload) => {
             } catch (_) {}
         }
 
-        const YT_CONTEXT_CACHE_VERSION = 3;
+        const YT_CONTEXT_CACHE_VERSION = 4;
 
         if (!forceRefresh && prevCache) {
             const hasUpgradedQuality = Number(prevCache.cacheVersion || 0) >= YT_CONTEXT_CACHE_VERSION;
@@ -5601,10 +5944,14 @@ ipcMain.handle("youtube-extract-video-context", async (_event, payload) => {
             }
         }
 
-        // Trích xuất phụ đề / transcript từ yt-dlp JSON
+        // Trích xuất phụ đề / transcript theo từng đoạn nhỏ có ý nghĩa kèm mốc thời gian chuẩn (không cắt bớt phần giữa)
         let transcript = "";
+        let transcriptSegments = [];
         let transcriptLang = "";
         let transcriptSource = "";
+        const parsedChapters = Array.isArray(info?.chapters)
+            ? info.chapters.map((c) => ({ start_time: c.start_time, title: c.title }))
+            : (prevCache?.chapters || []);
         if (info) {
             const langPriority = ["vi", "vi-VN", "vi-orig", "en", "en-US", "en-GB", "en-orig"];
             const extPriority = ["json3", "vtt", "srv1"];
@@ -5632,10 +5979,12 @@ ipcMain.handle("youtube-extract-video-context", async (_event, payload) => {
             const track = pickTrack(info.subtitles, "Phụ đề gốc") || pickTrack(info.automatic_captions, "Phụ đề tự động");
             if (track && track.url) {
                 try {
-                    const subResp = await fetch(track.url, { signal: AbortSignal.timeout(8000) });
+                    const subResp = await fetch(track.url, { signal: AbortSignal.timeout(12000) });
                     if (subResp.ok) {
                         const rawSub = await subResp.text();
-                        transcript = ytParseSubtitleText(rawSub, track.ext);
+                        const extractedSub = ytExtractSubtitleSegments(rawSub, track.ext, parsedChapters);
+                        transcript = extractedSub.transcript;
+                        transcriptSegments = extractedSub.segments;
                         transcriptLang = track.lang;
                         transcriptSource = track.source;
                     }
@@ -5643,7 +5992,7 @@ ipcMain.handle("youtube-extract-video-context", async (_event, payload) => {
             }
         }
 
-        // Trích xuất khung hình đại diện chất lượng cao nhất xuyên suốt video (tự động co giãn số lượng theo độ dài video, chạy pool 6 luồng chống nghẽn YouTube)
+        // Trích xuất khung hình đại diện chất lượng cao nhất bám sát các đoạn có ý nghĩa xuyên suốt video (chạy pool 6 luồng chống nghẽn YouTube)
         const durationSec = Number(info?.duration || prevCache?.duration || 0);
         const requestedFrameCount = ytComputeTargetFrameCount(durationSec, explicitFrameCount, autoFrameCount);
         let frames = [];
@@ -5653,32 +6002,64 @@ ipcMain.handle("youtube-extract-video-context", async (_event, payload) => {
             const candidateStreamUrls = ytPickBestVideoStreamUrls(info);
 
             if (candidateStreamUrls.length > 0 && durationSec > 0) {
-                let ratios = [];
-                if (requestedFrameCount <= 4) {
-                    ratios = durationSec <= 8 ? [0.1, 0.35, 0.65, 0.9] : [0.12, 0.37, 0.62, 0.85];
-                } else {
-                    const startRatio = durationSec > 60 ? 0.03 : 0.06;
-                    const spanRatio = 1 - startRatio * 2;
-                    for (let i = 0; i < requestedFrameCount; i++) {
-                        ratios.push(startRatio + (spanRatio * i) / (requestedFrameCount - 1));
+                // Chọn mốc thời gian bám sát tâm các đoạn phụ đề có nghĩa (hoặc chia đều nếu không có phụ đề)
+                const samplePoints = [];
+                if (transcriptSegments.length >= 2) {
+                    const count = Math.min(requestedFrameCount, transcriptSegments.length);
+                    const usedSec = new Set();
+                    for (let i = 0; i < count; i++) {
+                        const segIdx = count === 1
+                            ? 0
+                            : Math.min(transcriptSegments.length - 1, Math.round((i * (transcriptSegments.length - 1)) / (count - 1)));
+                        const seg = transcriptSegments[segIdx];
+                        const midSec = Math.max(0.2, Math.min(durationSec - 0.2, (seg.startSec + seg.endSec) / 2));
+                        const secKey = Math.round(midSec);
+                        if (!usedSec.has(secKey)) {
+                            usedSec.add(secKey);
+                            samplePoints.push({
+                                sec: midSec,
+                                segmentIndex: seg.index,
+                                segmentText: seg.text.slice(0, 140),
+                            });
+                        }
+                    }
+                }
+                if (samplePoints.length < 2) {
+                    samplePoints.length = 0;
+                    let ratios = [];
+                    if (requestedFrameCount <= 4) {
+                        ratios = durationSec <= 8 ? [0.1, 0.35, 0.65, 0.9] : [0.12, 0.37, 0.62, 0.85];
+                    } else {
+                        const startRatio = durationSec > 60 ? 0.03 : 0.06;
+                        const spanRatio = 1 - startRatio * 2;
+                        for (let i = 0; i < requestedFrameCount; i++) {
+                            ratios.push(startRatio + (spanRatio * i) / (requestedFrameCount - 1));
+                        }
+                    }
+                    for (const r of ratios) {
+                        samplePoints.push({
+                            sec: Math.max(0.2, Math.min(durationSec - 0.2, durationSec * r)),
+                            segmentIndex: null,
+                            segmentText: "",
+                        });
                     }
                 }
                 for (const streamUrl of candidateStreamUrls) {
-                    const extracted = new Array(ratios.length).fill(null);
-                    const concurrency = Math.min(6, ratios.length);
+                    const extracted = new Array(samplePoints.length).fill(null);
+                    const concurrency = Math.min(6, samplePoints.length);
                     let nextIdx = 0;
                     const worker = async () => {
-                        while (nextIdx < ratios.length) {
+                        while (nextIdx < samplePoints.length) {
                             const idx = nextIdx++;
-                            const r = ratios[idx];
-                            const sec = Math.max(0.2, Math.min(durationSec - 0.2, durationSec * r));
+                            const pt = samplePoints[idx];
+                            const sec = pt.sec;
                             const b64 = await ytExtractFrameFromStream(ffmpegPath, streamUrl, sec);
                             if (!b64) continue;
-                            const mm = Math.floor(sec / 60);
-                            const ss = String(Math.floor(sec % 60)).padStart(2, "0");
                             extracted[idx] = {
-                                label: `${mm}:${ss}`,
+                                label: ytFormatTimestampLabel(sec),
                                 timestampSec: Math.round(sec),
+                                segmentIndex: pt.segmentIndex,
+                                segmentText: pt.segmentText,
                                 mimeType: "image/jpeg",
                                 base64: b64,
                             };
@@ -5690,7 +6071,7 @@ ipcMain.handle("youtube-extract-video-context", async (_event, payload) => {
                         frames = validFrames;
                         frameSource = "video_keyframes";
                     }
-                    if (frames.length >= Math.max(2, Math.floor(requestedFrameCount * 0.5))) {
+                    if (frames.length >= Math.max(2, Math.floor(samplePoints.length * 0.5))) {
                         break;
                     }
                 }
@@ -5843,8 +6224,9 @@ ipcMain.handle("youtube-extract-video-context", async (_event, payload) => {
             channelId: apiSnippet?.channelId || info?.channel_id || prevCache?.channelId || "",
             duration: Number(info?.duration || prevCache?.duration || 0),
             viewCount: Number(info?.view_count || prevCache?.viewCount || 0),
-            chapters: Array.isArray(info?.chapters) ? info.chapters.map((c) => ({ start_time: c.start_time, title: c.title })) : (prevCache?.chapters || []),
+            chapters: parsedChapters,
             transcript: transcript || prevCache?.transcript || "",
+            transcriptSegments: transcriptSegments.length > 0 ? transcriptSegments : (Array.isArray(prevCache?.transcriptSegments) ? prevCache.transcriptSegments : []),
             transcriptLang: transcriptLang || prevCache?.transcriptLang || "",
             transcriptSource: transcriptSource || prevCache?.transcriptSource || "",
             frames: includeFrames ? frames : (prevCache?.frames || []),
@@ -12167,8 +12549,2636 @@ app.whenReady().then(async () => {
         }
     });
 
+    // ===== CHROME WEB APPS IMPORTER & NATIVE PROFILE LAUNCHER (WEB TOOLS) =====
+    const CHROME_DEFAULT_WEBAPP_IDS = new Set([
+        "aghbiahbpaijignceidepookljebhfak", // Google Drive
+        "agimnkijcaahngcdmfeangaknmldooml", // YouTube
+        "fhihpiojkbmbpdjeoajapmgkhlnakfjf", // Google Sheets
+        "fmgjjmmmlfnkbppncabfkddbjimcfncm", // Gmail
+        "kefjledonklijopmnomlcbpllchaibag", // Google Slides
+        "mpnpojknpmmopombnjdcgaaiekajbnjb", // Google Docs
+        "pommaclcbfghclhalboakcipcmmndhcj", // Google Chat
+    ]);
+
+    const ALLOWED_CHROMIUM_BIN_NAMES = new Set([
+        "google-chrome",
+        "google-chrome-stable",
+        "google-chrome-beta",
+        "google-chrome-unstable",
+        "chrome",
+        "chrome.exe",
+        "chrome_proxy.exe",
+        "chromium",
+        "chromium-browser",
+        "chromium.exe",
+        "brave",
+        "brave-browser",
+        "brave.exe",
+        "msedge",
+        "msedge.exe",
+        "msedge_proxy.exe",
+        "microsoft-edge",
+        "microsoft-edge-stable",
+        "Google Chrome",
+        "Chromium",
+        "Brave Browser",
+        "Microsoft Edge",
+    ]);
+
+    function getChromiumBrowserConfigs() {
+        const home = os.homedir();
+        if (process.platform === "win32") {
+            const localAppData = process.env.LOCALAPPDATA || path.join(home, "AppData", "Local");
+            const pf = process.env.PROGRAMFILES || "C:\\Program Files";
+            const pf86 = process.env["PROGRAMFILES(X86)"] || "C:\\Program Files (x86)";
+            return [
+                {
+                    id: "chrome",
+                    name: "Google Chrome",
+                    userDataDirs: [path.join(localAppData, "Google", "Chrome", "User Data")],
+                    executables: [
+                        path.join(pf, "Google", "Chrome", "Application", "chrome.exe"),
+                        path.join(pf86, "Google", "Chrome", "Application", "chrome.exe"),
+                        path.join(localAppData, "Google", "Chrome", "Application", "chrome.exe"),
+                    ],
+                },
+                {
+                    id: "edge",
+                    name: "Microsoft Edge",
+                    userDataDirs: [path.join(localAppData, "Microsoft", "Edge", "User Data")],
+                    executables: [
+                        path.join(pf86, "Microsoft", "Edge", "Application", "msedge.exe"),
+                        path.join(pf, "Microsoft", "Edge", "Application", "msedge.exe"),
+                        path.join(localAppData, "Microsoft", "Edge", "Application", "msedge.exe"),
+                    ],
+                },
+                {
+                    id: "brave",
+                    name: "Brave",
+                    userDataDirs: [path.join(localAppData, "BraveSoftware", "Brave-Browser", "User Data")],
+                    executables: [
+                        path.join(pf, "BraveSoftware", "Brave-Browser", "Application", "brave.exe"),
+                        path.join(pf86, "BraveSoftware", "Brave-Browser", "Application", "brave.exe"),
+                        path.join(localAppData, "BraveSoftware", "Brave-Browser", "Application", "brave.exe"),
+                    ],
+                },
+                {
+                    id: "chromium",
+                    name: "Chromium",
+                    userDataDirs: [path.join(localAppData, "Chromium", "User Data")],
+                    executables: [
+                        path.join(localAppData, "Chromium", "Application", "chrome.exe"),
+                        path.join(pf, "Chromium", "Application", "chrome.exe"),
+                    ],
+                },
+            ];
+        }
+        if (process.platform === "darwin") {
+            const appSupport = path.join(home, "Library", "Application Support");
+            return [
+                {
+                    id: "chrome",
+                    name: "Google Chrome",
+                    userDataDirs: [path.join(appSupport, "Google", "Chrome")],
+                    executables: [
+                        "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+                        path.join(home, "Applications", "Google Chrome.app", "Contents", "MacOS", "Google Chrome"),
+                    ],
+                },
+                {
+                    id: "edge",
+                    name: "Microsoft Edge",
+                    userDataDirs: [path.join(appSupport, "Microsoft Edge")],
+                    executables: [
+                        "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
+                        path.join(home, "Applications", "Microsoft Edge.app", "Contents", "MacOS", "Microsoft Edge"),
+                    ],
+                },
+                {
+                    id: "brave",
+                    name: "Brave",
+                    userDataDirs: [path.join(appSupport, "BraveSoftware", "Brave-Browser")],
+                    executables: [
+                        "/Applications/Brave Browser.app/Contents/MacOS/Brave Browser",
+                        path.join(home, "Applications", "Brave Browser.app", "Contents", "MacOS", "Brave Browser"),
+                    ],
+                },
+                {
+                    id: "chromium",
+                    name: "Chromium",
+                    userDataDirs: [path.join(appSupport, "Chromium")],
+                    executables: [
+                        "/Applications/Chromium.app/Contents/MacOS/Chromium",
+                        path.join(home, "Applications", "Chromium.app", "Contents", "MacOS", "Chromium"),
+                    ],
+                },
+            ];
+        }
+        return [
+            {
+                id: "chrome",
+                name: "Google Chrome",
+                userDataDirs: [path.join(home, ".config", "google-chrome")],
+                executables: [
+                    "/opt/google/chrome/google-chrome",
+                    "/usr/bin/google-chrome",
+                    "/usr/bin/google-chrome-stable",
+                ],
+            },
+            {
+                id: "chromium",
+                name: "Chromium",
+                userDataDirs: [
+                    path.join(home, ".config", "chromium"),
+                    path.join(home, "snap", "chromium", "common", "chromium"),
+                ],
+                executables: [
+                    "/usr/bin/chromium",
+                    "/usr/bin/chromium-browser",
+                    "/snap/bin/chromium",
+                ],
+            },
+            {
+                id: "brave",
+                name: "Brave",
+                userDataDirs: [path.join(home, ".config", "BraveSoftware", "Brave-Browser")],
+                executables: [
+                    "/usr/bin/brave-browser",
+                    "/opt/brave.com/brave/brave-browser",
+                ],
+            },
+            {
+                id: "edge",
+                name: "Microsoft Edge",
+                userDataDirs: [path.join(home, ".config", "microsoft-edge")],
+                executables: [
+                    "/usr/bin/microsoft-edge",
+                    "/usr/bin/microsoft-edge-stable",
+                ],
+            },
+        ];
+    }
+
+    function detectBrowserIdFromPath(execOrDir) {
+        const low = String(execOrDir || "").toLowerCase();
+        if (low.includes("msedge") || low.includes("microsoft-edge") || low.includes("microsoft edge")) return "edge";
+        if (low.includes("brave")) return "brave";
+        if (low.includes("chromium")) return "chromium";
+        if (low.includes("chrome")) return "chrome";
+        return "chrome";
+    }
+
+    function isAllowedChromiumExecutable(execPath) {
+        if (!execPath || typeof execPath !== "string") return false;
+        const base = path.basename(execPath);
+        if (ALLOWED_CHROMIUM_BIN_NAMES.has(base)) return true;
+        if (ALLOWED_CHROMIUM_BIN_NAMES.has(base.toLowerCase())) return true;
+        return false;
+    }
+
+    function resolveChromiumExecutable(browserId, preferredExec, preferWindowsProxy = false) {
+        if (preferredExec && isAllowedChromiumExecutable(preferredExec) && fs.existsSync(preferredExec)) {
+            if (process.platform === "win32" && preferWindowsProxy) {
+                const dir = path.dirname(preferredExec);
+                const proxyName = browserId === "edge" ? "msedge_proxy.exe" : "chrome_proxy.exe";
+                const proxyPath = path.join(dir, proxyName);
+                if (fs.existsSync(proxyPath)) return proxyPath;
+            }
+            return preferredExec;
+        }
+        const configs = getChromiumBrowserConfigs();
+        const cfg = configs.find((c) => c.id === browserId) || configs[0];
+        const candidates = [
+            ...(cfg ? cfg.executables : []),
+            ...configs.flatMap((c) => c.executables),
+        ];
+        for (const p of candidates) {
+            if (p && fs.existsSync(p)) {
+                if (process.platform === "win32" && preferWindowsProxy) {
+                    const dir = path.dirname(p);
+                    const proxyName = browserId === "edge" ? "msedge_proxy.exe" : "chrome_proxy.exe";
+                    const proxyPath = path.join(dir, proxyName);
+                    if (fs.existsSync(proxyPath)) return proxyPath;
+                }
+                return p;
+            }
+        }
+        const fallback = getChromePath();
+        return fallback && fs.existsSync(fallback) ? fallback : null;
+    }
+
+    function tokenizeCommandLine(cmdLine) {
+        const tokens = [];
+        let cur = "";
+        let quote = null;
+        let escape = false;
+        const str = String(cmdLine || "");
+        for (let i = 0; i < str.length; i++) {
+            const ch = str[i];
+            if (escape) {
+                cur += ch;
+                escape = false;
+                continue;
+            }
+            if (ch === "\\" && quote !== "'") {
+                if (process.platform === "win32" && quote !== '"') {
+                    cur += ch;
+                } else {
+                    escape = true;
+                }
+                continue;
+            }
+            if (quote) {
+                if (ch === quote) quote = null;
+                else cur += ch;
+                continue;
+            }
+            if (ch === '"' || ch === "'") {
+                quote = ch;
+                continue;
+            }
+            if (/\s/.test(ch)) {
+                if (cur.length > 0) {
+                    tokens.push(cur);
+                    cur = "";
+                }
+                continue;
+            }
+            cur += ch;
+        }
+        if (cur.length > 0) tokens.push(cur);
+        return tokens;
+    }
+
+    function extractChromeArgsInfo(tokens) {
+        let profileDirectory = "";
+        let appId = "";
+        let appUrl = "";
+        let userDataDir = "";
+        for (let i = 0; i < tokens.length; i++) {
+            const t = tokens[i];
+            if (t.startsWith("--profile-directory=")) {
+                profileDirectory = t.slice("--profile-directory=".length);
+            } else if (t === "--profile-directory" && tokens[i + 1]) {
+                profileDirectory = tokens[++i];
+            } else if (t.startsWith("--app-id=")) {
+                appId = t.slice("--app-id=".length);
+            } else if (t === "--app-id" && tokens[i + 1]) {
+                appId = tokens[++i];
+            } else if (t.startsWith("--app=")) {
+                appUrl = t.slice("--app=".length);
+            } else if (t === "--app" && tokens[i + 1]) {
+                appUrl = tokens[++i];
+            } else if (t.startsWith("--user-data-dir=")) {
+                userDataDir = t.slice("--user-data-dir=".length);
+            } else if (t === "--user-data-dir" && tokens[i + 1]) {
+                userDataDir = tokens[++i];
+            }
+        }
+        return { profileDirectory, appId, appUrl, userDataDir };
+    }
+
+    // Pure-JS Snappy + LevelDB SSTable/WAL + WebAppProto reader (read-only, zero native deps, never locks Chrome)
+    function chromeLdbSnappyUncompress(src) {
+        let pos = 0;
+        const len = src.length;
+        let uLen = 0;
+        let shift = 0;
+        while (pos < len) {
+            const b = src[pos++];
+            uLen |= (b & 0x7f) << shift;
+            if ((b & 0x80) === 0) break;
+            shift += 7;
+            if (shift > 35) return null;
+        }
+        if (uLen < 0 || uLen > 32 * 1024 * 1024) return null;
+        const out = Buffer.allocUnsafe(uLen);
+        let outPos = 0;
+        while (pos < len && outPos < uLen) {
+            const tag = src[pos++];
+            const type = tag & 0x03;
+            if (type === 0) {
+                let litLen = (tag >> 2) + 1;
+                if (litLen > 60) {
+                    const extra = litLen - 60;
+                    if (pos + extra > len) return null;
+                    litLen = 0;
+                    for (let i = 0; i < extra; i++) litLen |= src[pos++] << (8 * i);
+                    litLen += 1;
+                }
+                if (pos + litLen > len || outPos + litLen > uLen) return null;
+                src.copy(out, outPos, pos, pos + litLen);
+                pos += litLen;
+                outPos += litLen;
+            } else {
+                let copyLen = 0;
+                let offset = 0;
+                if (type === 1) {
+                    copyLen = ((tag >> 2) & 0x07) + 4;
+                    if (pos >= len) return null;
+                    offset = ((tag & 0xe0) << 3) | src[pos++];
+                } else if (type === 2) {
+                    copyLen = (tag >> 2) + 1;
+                    if (pos + 2 > len) return null;
+                    offset = src[pos] | (src[pos + 1] << 8);
+                    pos += 2;
+                } else {
+                    copyLen = (tag >> 2) + 1;
+                    if (pos + 4 > len) return null;
+                    offset = (src[pos] | (src[pos + 1] << 8) | (src[pos + 2] << 16) | (src[pos + 3] << 24)) >>> 0;
+                    pos += 4;
+                }
+                if (offset <= 0 || offset > outPos || outPos + copyLen > uLen) return null;
+                for (let i = 0; i < copyLen; i++) {
+                    out[outPos] = out[outPos - offset];
+                    outPos++;
+                }
+            }
+        }
+        return outPos === uLen ? out : null;
+    }
+
+    function chromeLdbReadVarint(buf, offset) {
+        let val = 0;
+        let shift = 0;
+        let pos = offset;
+        while (pos < buf.length && shift < 56) {
+            const b = buf[pos++];
+            val += (b & 0x7f) * Math.pow(2, shift);
+            if ((b & 0x80) === 0) return { val, next: pos };
+            shift += 7;
+        }
+        return null;
+    }
+
+    function chromeProtoParseFields(buf) {
+        const fields = {};
+        let pos = 0;
+        while (pos < buf.length) {
+            const tag = chromeLdbReadVarint(buf, pos);
+            if (!tag || tag.val <= 0) break;
+            pos = tag.next;
+            const fieldNum = Math.floor(tag.val / 8);
+            const wireType = tag.val & 7;
+            let val;
+            if (wireType === 0) {
+                const v = chromeLdbReadVarint(buf, pos);
+                if (!v) break;
+                val = v.val;
+                pos = v.next;
+            } else if (wireType === 1) {
+                if (pos + 8 > buf.length) break;
+                val = buf.subarray(pos, pos + 8);
+                pos += 8;
+            } else if (wireType === 2) {
+                const l = chromeLdbReadVarint(buf, pos);
+                if (!l || l.val < 0 || pos + l.val > buf.length) break;
+                pos = l.next;
+                val = buf.subarray(pos, pos + l.val);
+                pos += l.val;
+            } else if (wireType === 5) {
+                if (pos + 4 > buf.length) break;
+                val = buf.subarray(pos, pos + 4);
+                pos += 4;
+            } else {
+                break;
+            }
+            if (!fields[fieldNum]) fields[fieldNum] = [];
+            fields[fieldNum].push(val);
+        }
+        return fields;
+    }
+
+    function chromeLdbScanTable(buf, onEntry) {
+        if (!buf || buf.length < 48) return;
+        const footer = buf.subarray(buf.length - 48);
+        if (footer.readUInt32LE(40) !== 0x8b80fb57 || footer.readUInt32LE(44) !== 0xdb477524) return;
+        const metaOff = chromeLdbReadVarint(footer, 0);
+        if (!metaOff) return;
+        const metaSize = chromeLdbReadVarint(footer, metaOff.next);
+        if (!metaSize) return;
+        const idxOff = chromeLdbReadVarint(footer, metaSize.next);
+        if (!idxOff) return;
+        const idxSize = chromeLdbReadVarint(footer, idxOff.next);
+        if (!idxSize) return;
+
+        const readBlock = (off, size) => {
+            if (off < 0 || size < 0 || off + size + 5 > buf.length) return null;
+            const raw = buf.subarray(off, off + size);
+            const compType = buf[off + size];
+            if (compType === 0) return raw;
+            if (compType === 1) return chromeLdbSnappyUncompress(raw);
+            return null;
+        };
+
+        const iterBlock = (block, cb) => {
+            if (!block || block.length < 4) return;
+            const numRestarts = block.readUInt32LE(block.length - 4);
+            const limit = block.length - 4 - numRestarts * 4;
+            if (limit <= 0 || limit > block.length) return;
+            let pos = 0;
+            let lastKey = Buffer.alloc(0);
+            while (pos < limit) {
+                const sh = chromeLdbReadVarint(block, pos); if (!sh) break; pos = sh.next;
+                const un = chromeLdbReadVarint(block, pos); if (!un) break; pos = un.next;
+                const vl = chromeLdbReadVarint(block, pos); if (!vl) break; pos = vl.next;
+                if (sh.val > lastKey.length || pos + un.val + vl.val > limit) break;
+                const key = Buffer.concat([lastKey.subarray(0, sh.val), block.subarray(pos, pos + un.val)]);
+                pos += un.val;
+                const val = block.subarray(pos, pos + vl.val);
+                pos += vl.val;
+                lastKey = key;
+                cb(key, val);
+            }
+        };
+
+        const indexBlock = readBlock(idxOff.val, idxSize.val);
+        if (!indexBlock) return;
+        iterBlock(indexBlock, (_ikey, handle) => {
+            const bo = chromeLdbReadVarint(handle, 0); if (!bo) return;
+            const bs = chromeLdbReadVarint(handle, bo.next); if (!bs) return;
+            const dataBlock = readBlock(bo.val, bs.val);
+            if (!dataBlock) return;
+            iterBlock(dataBlock, (ikey, val) => {
+                if (ikey.length < 8) return;
+                const userKey = ikey.subarray(0, ikey.length - 8);
+                const valType = ikey[ikey.length - 8];
+                const seq = Number(ikey.readBigUInt64LE(ikey.length - 8) >> 8n);
+                onEntry(userKey, val, valType, seq);
+            });
+        });
+    }
+
+    function chromeLdbScanLog(buf, onEntry) {
+        if (!buf || buf.length < 7) return;
+        let pos = 0;
+        let frag = [];
+        while (pos + 7 <= buf.length) {
+            const blockRem = 32768 - (pos % 32768);
+            if (blockRem < 7) {
+                pos += blockRem;
+                continue;
+            }
+            const len = buf.readUInt16LE(pos + 4);
+            const type = buf[pos + 6];
+            pos += 7;
+            if (pos + len > buf.length) break;
+            const payload = buf.subarray(pos, pos + len);
+            pos += len;
+            if (type === 0) continue;
+            if (type === 1 || type === 2) frag = [payload];
+            else if (type === 3 || type === 4) frag.push(payload);
+            else continue;
+            if (type === 1 || type === 4) {
+                const batch = Buffer.concat(frag);
+                frag = [];
+                if (batch.length < 12) continue;
+                let seq = Number(batch.readBigUInt64LE(0));
+                const count = batch.readUInt32LE(8);
+                let bp = 12;
+                for (let i = 0; i < count && bp < batch.length; i++) {
+                    const vt = batch[bp++];
+                    const kl = chromeLdbReadVarint(batch, bp); if (!kl) break; bp = kl.next;
+                    if (bp + kl.val > batch.length) break;
+                    const key = batch.subarray(bp, bp + kl.val); bp += kl.val;
+                    let val = Buffer.alloc(0);
+                    if (vt === 1) {
+                        const vl = chromeLdbReadVarint(batch, bp); if (!vl) break; bp = vl.next;
+                        if (bp + vl.val > batch.length) break;
+                        val = batch.subarray(bp, bp + vl.val); bp += vl.val;
+                    }
+                    onEntry(key, val, vt, seq++);
+                }
+            }
+        }
+    }
+
+    function readChromeProfileWebApps(profilePath) {
+        const results = new Map();
+        const ldbDir = path.join(profilePath, "Sync Data", "LevelDB");
+        if (!fs.existsSync(ldbDir)) return results;
+        const latest = new Map();
+        const onEntry = (uk, val, vt, seq) => {
+            if (!uk || uk.length < 13) return;
+            // Prefix "web_apps-dt-" (12 bytes)
+            if (uk[0] !== 0x77 || uk[1] !== 0x65 || uk[2] !== 0x62 || uk[3] !== 0x5f) return;
+            const ks = uk.toString("utf8");
+            if (!ks.startsWith("web_apps-dt-")) return;
+            const prev = latest.get(ks);
+            if (!prev || seq > prev.seq) latest.set(ks, { seq, vt, val });
+        };
+
+        let files = [];
+        try {
+            files = fs.readdirSync(ldbDir);
+        } catch (_) {
+            return results;
+        }
+        for (const fn of files) {
+            if (!fn.endsWith(".ldb") && !fn.endsWith(".log")) continue;
+            const fp = path.join(ldbDir, fn);
+            try {
+                const st = fs.statSync(fp);
+                if (!st.isFile() || st.size <= 0 || st.size > 64 * 1024 * 1024) continue;
+                const buf = fs.readFileSync(fp);
+                if (fn.endsWith(".ldb")) chromeLdbScanTable(buf, onEntry);
+                else chromeLdbScanLog(buf, onEntry);
+            } catch (_) {}
+        }
+
+        for (const [k, rec] of latest.entries()) {
+            if (rec.vt !== 1) continue;
+            const appId = k.slice("web_apps-dt-".length);
+            if (!appId || appId === "DATABASE_METADATA" || !/^[a-z0-9]{16,64}$/i.test(appId)) continue;
+            try {
+                const f = chromeProtoParseFields(rec.val);
+                let startUrl = "";
+                let syncName = "";
+                if (f[1] && Buffer.isBuffer(f[1][0])) {
+                    const sd = chromeProtoParseFields(f[1][0]);
+                    if (sd[1] && Buffer.isBuffer(sd[1][0])) startUrl = sd[1][0].toString("utf8").trim();
+                    if (sd[2] && Buffer.isBuffer(sd[2][0])) syncName = sd[2][0].toString("utf8").trim();
+                }
+                const protoName = f[2] && Buffer.isBuffer(f[2][0]) ? f[2][0].toString("utf8").trim() : "";
+                const scopeUrl = f[6] && Buffer.isBuffer(f[6][0]) ? f[6][0].toString("utf8").trim() : "";
+                const url = /^https?:\/\//i.test(startUrl)
+                    ? startUrl
+                    : (/^https?:\/\//i.test(scopeUrl) ? scopeUrl : "");
+                if (!url) continue; // skip chrome:// internal PWAs like password-manager
+
+                const installState = typeof f[8]?.[0] === "number" ? f[8][0] : -1;
+                const hasOsStateBlob = !!(f[59] && Buffer.isBuffer(f[59][0]) && f[59][0].length > 0);
+                const hasOsIntegration = installState === 1 || hasOsStateBlob;
+                const lastLaunchTime = typeof f[15]?.[0] === "number" ? f[15][0] : 0;
+                const externalConfigStr = f[52]
+                    ? f[52].map((b) => (Buffer.isBuffer(b) ? b.toString("utf8") : "")).join(" ")
+                    : "";
+                const isChromeDefaultMarker = externalConfigStr.includes("usp=chrome_default");
+                const isDefaultApp = !hasOsIntegration && (
+                    isChromeDefaultMarker ||
+                    (CHROME_DEFAULT_WEBAPP_IDS.has(appId) && !lastLaunchTime)
+                );
+
+                results.set(appId, {
+                    appId,
+                    name: protoName || syncName || url,
+                    url,
+                    installState,
+                    hasOsIntegration,
+                    isDefaultApp,
+                    lastLaunchTime,
+                });
+            } catch (_) {}
+        }
+        return results;
+    }
+
+    function readChromeAppIconDataUrl(candidatePaths) {
+        const list = (Array.isArray(candidatePaths) ? candidatePaths : [candidatePaths]).filter(Boolean);
+        for (const fp of list) {
+            try {
+                if (!fs.existsSync(fp)) continue;
+                const st = fs.statSync(fp);
+                if (!st.isFile() || st.size <= 0 || st.size > 8 * 1024 * 1024) continue;
+                const ext = path.extname(fp).toLowerCase();
+                if (ext === ".svg" && st.size <= 32 * 1024) {
+                    return `data:image/svg+xml;base64,${fs.readFileSync(fp).toString("base64")}`;
+                }
+                if (ext === ".png" && st.size <= 24 * 1024) {
+                    return `data:image/png;base64,${fs.readFileSync(fp).toString("base64")}`;
+                }
+                if (nativeImage && typeof nativeImage.createFromPath === "function") {
+                    const img = nativeImage.createFromPath(fp);
+                    if (img && !img.isEmpty()) {
+                        const sz = img.getSize();
+                        const finalImg = (sz.width > 96 || sz.height > 96)
+                            ? img.resize({ width: 96, height: 96, quality: "good" })
+                            : img;
+                        const pngBuf = finalImg.toPNG();
+                        if (pngBuf && pngBuf.length > 0) {
+                            return `data:image/png;base64,${pngBuf.toString("base64")}`;
+                        }
+                    }
+                }
+                if (ext === ".png") {
+                    return `data:image/png;base64,${fs.readFileSync(fp).toString("base64")}`;
+                }
+            } catch (_) {}
+        }
+        return "";
+    }
+
+    function findChromeManifestIconPaths(profilePath, appId) {
+        if (!profilePath || !appId) return [];
+        const base = path.join(profilePath, "Web Applications", "Manifest Resources", appId);
+        const preferredSizes = ["96.png", "128.png", "64.png", "192.png", "256.png", "48.png", "512.png", "32.png"];
+        const dirs = [
+            path.join(base, "Icons"),
+            path.join(base, "Trusted Icons", "Icons"),
+            path.join(base, "Icons Maskable"),
+        ];
+        const out = [];
+        for (const d of dirs) {
+            if (!fs.existsSync(d)) continue;
+            for (const sz of preferredSizes) {
+                const fp = path.join(d, sz);
+                if (fs.existsSync(fp)) out.push(fp);
+            }
+        }
+        return out;
+    }
+
+    function parseLinuxDesktopShortcut(filePath) {
+        try {
+            const text = fs.readFileSync(filePath, "utf8");
+            const lines = text.split(/\r?\n/);
+            let inMain = false;
+            const kv = {};
+            for (const rawLine of lines) {
+                const line = rawLine.trim();
+                if (!line || line.startsWith("#")) continue;
+                if (line.startsWith("[")) {
+                    inMain = line === "[Desktop Entry]";
+                    continue;
+                }
+                if (!inMain) continue;
+                const eq = line.indexOf("=");
+                if (eq === -1) continue;
+                const k = line.slice(0, eq).trim();
+                const v = line.slice(eq + 1).trim();
+                if (!(k in kv)) kv[k] = v;
+            }
+            if (!kv.Exec) return null;
+            const tokens = tokenizeCommandLine(kv.Exec);
+            if (!tokens.length) return null;
+            const execBin = tokens[0];
+            const argsInfo = extractChromeArgsInfo(tokens.slice(1));
+            const wmClass = kv.StartupWMClass || "";
+            if (!argsInfo.appId && wmClass.startsWith("crx_")) {
+                argsInfo.appId = wmClass.slice(4);
+            }
+            if (!argsInfo.appId && !argsInfo.appUrl) return null;
+            if (!isAllowedChromiumExecutable(execBin)) return null;
+
+            const browserId = detectBrowserIdFromPath(execBin);
+            const iconCandidates = [];
+            if (kv.Icon) {
+                if (path.isAbsolute(kv.Icon)) {
+                    iconCandidates.push(kv.Icon);
+                } else {
+                    const home = os.homedir();
+                    for (const sz of ["128x128", "96x96", "64x64", "256x256", "512x512", "48x48"]) {
+                        iconCandidates.push(path.join(home, ".local", "share", "icons", "hicolor", sz, "apps", `${kv.Icon}.png`));
+                    }
+                }
+            }
+            return {
+                name: kv.Name || "",
+                url: argsInfo.appUrl || "",
+                appId: argsInfo.appId || "",
+                browserId,
+                profileDirectory: argsInfo.profileDirectory || "Default",
+                userDataDir: argsInfo.userDataDir || "",
+                executablePath: execBin,
+                shortcutPath: filePath,
+                iconCandidates,
+                hasOsIntegration: true,
+            };
+        } catch (_) {
+            return null;
+        }
+    }
+
+    function parseMacChromeAppBundle(bundlePath) {
+        try {
+            const plistPath = path.join(bundlePath, "Contents", "Info.plist");
+            if (!fs.existsSync(plistPath)) return null;
+            const res = spawnSync("/usr/bin/plutil", ["-convert", "json", "-o", "-", plistPath], {
+                encoding: "utf8",
+                timeout: 4000,
+            });
+            if (res.status !== 0 || !res.stdout) return null;
+            const info = JSON.parse(res.stdout);
+            const appId = String(info.CrAppModeShortcutID || "").trim();
+            const url = String(info.CrAppModeShortcutURL || "").trim();
+            if (!appId && !url) return null;
+            const profileDirRaw = String(info.CrAppModeProfileDir || "Default").trim();
+            const profileDirectory = path.basename(profileDirRaw) || "Default";
+            const userDataDir = String(info.CrAppModeUserDataDir || "").trim();
+            const name = String(info.CFBundleDisplayName || info.CFBundleName || path.basename(bundlePath, ".app")).trim();
+            const browserId = detectBrowserIdFromPath(userDataDir || info.CrAppModeUserDataDir || bundlePath);
+            const iconCandidates = [];
+            if (info.CFBundleIconFile) {
+                const iconFile = info.CFBundleIconFile.endsWith(".icns")
+                    ? info.CFBundleIconFile
+                    : `${info.CFBundleIconFile}.icns`;
+                iconCandidates.push(path.join(bundlePath, "Contents", "Resources", iconFile));
+            }
+            return {
+                name,
+                url,
+                appId,
+                browserId,
+                profileDirectory,
+                userDataDir,
+                executablePath: "",
+                shortcutPath: bundlePath,
+                iconCandidates,
+                hasOsIntegration: true,
+            };
+        } catch (_) {
+            return null;
+        }
+    }
+
+    function parseWindowsLnkShortcut(lnkPath) {
+        try {
+            if (process.platform !== "win32" || typeof shell.readShortcutLink !== "function") return null;
+            const link = shell.readShortcutLink(lnkPath);
+            if (!link || !link.target) return null;
+            if (!isAllowedChromiumExecutable(link.target)) return null;
+            const tokens = tokenizeCommandLine(link.args || "");
+            const argsInfo = extractChromeArgsInfo(tokens);
+            if (!argsInfo.appId && !argsInfo.appUrl) return null;
+            const browserId = detectBrowserIdFromPath(link.target);
+            const iconCandidates = [];
+            if (link.icon && fs.existsSync(link.icon) && /\.(ico|png)$/i.test(link.icon)) {
+                iconCandidates.push(link.icon);
+            }
+            return {
+                name: path.basename(lnkPath, path.extname(lnkPath)),
+                url: argsInfo.appUrl || "",
+                appId: argsInfo.appId || "",
+                browserId,
+                profileDirectory: argsInfo.profileDirectory || "Default",
+                userDataDir: argsInfo.userDataDir || "",
+                executablePath: link.target,
+                shortcutPath: lnkPath,
+                iconCandidates,
+                hasOsIntegration: true,
+            };
+        } catch (_) {
+            return null;
+        }
+    }
+
+    function scanOsChromeShortcuts() {
+        const shortcuts = [];
+        const home = os.homedir();
+        if (process.platform === "linux") {
+            const dirs = [
+                path.join(home, ".local", "share", "applications"),
+                path.join(home, "Desktop"),
+            ];
+            for (const dir of dirs) {
+                if (!fs.existsSync(dir)) continue;
+                try {
+                    for (const fn of fs.readdirSync(dir)) {
+                        if (!fn.endsWith(".desktop")) continue;
+                        const parsed = parseLinuxDesktopShortcut(path.join(dir, fn));
+                        if (parsed) shortcuts.push(parsed);
+                    }
+                } catch (_) {}
+            }
+        } else if (process.platform === "darwin") {
+            const dirs = [
+                path.join(home, "Applications", "Chrome Apps.localized"),
+                "/Applications/Chrome Apps.localized",
+                path.join(home, "Applications", "Edge Apps.localized"),
+                path.join(home, "Applications", "Brave Browser Apps.localized"),
+                path.join(home, "Applications", "Chromium Apps.localized"),
+            ];
+            for (const dir of dirs) {
+                if (!fs.existsSync(dir)) continue;
+                try {
+                    for (const fn of fs.readdirSync(dir)) {
+                        if (!fn.endsWith(".app")) continue;
+                        const parsed = parseMacChromeAppBundle(path.join(dir, fn));
+                        if (parsed) shortcuts.push(parsed);
+                    }
+                } catch (_) {}
+            }
+        } else if (process.platform === "win32") {
+            const appData = process.env.APPDATA || path.join(home, "AppData", "Roaming");
+            const dirs = [
+                path.join(appData, "Microsoft", "Windows", "Start Menu", "Programs", "Chrome Apps"),
+                path.join(appData, "Microsoft", "Windows", "Start Menu", "Programs", "Brave Apps"),
+                path.join(appData, "Microsoft", "Windows", "Start Menu", "Programs"),
+                path.join(home, "Desktop"),
+            ];
+            for (const dir of dirs) {
+                if (!fs.existsSync(dir)) continue;
+                try {
+                    for (const fn of fs.readdirSync(dir)) {
+                        if (!fn.toLowerCase().endsWith(".lnk")) continue;
+                        const parsed = parseWindowsLnkShortcut(path.join(dir, fn));
+                        if (parsed) shortcuts.push(parsed);
+                    }
+                } catch (_) {}
+            }
+        }
+        return shortcuts;
+    }
+
+    function readChromeLocalStateProfiles(userDataDir) {
+        const map = {};
+        try {
+            const lsPath = path.join(userDataDir, "Local State");
+            if (!fs.existsSync(lsPath)) return map;
+            const parsed = JSON.parse(fs.readFileSync(lsPath, "utf8"));
+            const infoCache = parsed?.profile?.info_cache || {};
+            for (const [dirName, meta] of Object.entries(infoCache)) {
+                map[dirName] = {
+                    name: String(meta?.name || dirName).trim(),
+                    email: String(meta?.user_name || "").trim(),
+                };
+            }
+        } catch (_) {}
+        return map;
+    }
+
+    function scanInstalledChromeApps() {
+        const browsers = getChromiumBrowserConfigs();
+        const osShortcuts = scanOsChromeShortcuts();
+        const merged = new Map();
+
+        // Index OS shortcuts first so LevelDB entries can inherit shortcutPath / executablePath
+        const shortcutByKey = new Map();
+        for (const sc of osShortcuts) {
+            const key = `${sc.browserId}::${sc.profileDirectory}::${sc.appId || sc.url}`;
+            shortcutByKey.set(key, sc);
+        }
+
+        // Scan Chrome/Chromium/Edge/Brave profiles via read-only LevelDB WebAppProto
+        for (const browser of browsers) {
+            for (const userDataDir of browser.userDataDirs) {
+                if (!fs.existsSync(userDataDir)) continue;
+                const profilesMeta = readChromeLocalStateProfiles(userDataDir);
+                let entries = [];
+                try {
+                    entries = fs.readdirSync(userDataDir, { withFileTypes: true });
+                } catch (_) {
+                    continue;
+                }
+                const profileDirs = entries
+                    .filter((e) => e.isDirectory() && (e.name === "Default" || /^Profile \d+$/i.test(e.name) || profilesMeta[e.name]))
+                    .map((e) => e.name);
+
+                for (const profileDir of profileDirs) {
+                    const profilePath = path.join(userDataDir, profileDir);
+                    const pMeta = profilesMeta[profileDir] || { name: profileDir, email: "" };
+                    const webApps = readChromeProfileWebApps(profilePath);
+
+                    for (const [appId, wa] of webApps.entries()) {
+                        const key = `${browser.id}::${profileDir}::${appId}`;
+                        const sc = shortcutByKey.get(key);
+                        const hasOsIntegration = !!(wa.hasOsIntegration || sc);
+                        const iconPaths = [
+                            ...findChromeManifestIconPaths(profilePath, appId),
+                            ...(sc?.iconCandidates || []),
+                        ];
+                        const icon = readChromeAppIconDataUrl(iconPaths);
+                        merged.set(key, {
+                            id: `chrome-app:${browser.id}:${profileDir}:${appId}`,
+                            name: (sc && sc.name) || wa.name || wa.url,
+                            url: wa.url || (sc && sc.url) || "",
+                            icon,
+                            appId,
+                            browserId: browser.id,
+                            browserName: browser.name,
+                            profileDirectory: profileDir,
+                            profileName: pMeta.name || profileDir,
+                            profileEmail: pMeta.email || "",
+                            userDataDir,
+                            executablePath: (sc && sc.executablePath) || resolveChromiumExecutable(browser.id, "") || "",
+                            shortcutPath: (sc && sc.shortcutPath) || "",
+                            hasOsIntegration,
+                            isDefaultApp: hasOsIntegration ? false : !!wa.isDefaultApp,
+                            lastLaunchTime: wa.lastLaunchTime || 0,
+                        });
+                    }
+                }
+            }
+        }
+
+        // Add any standalone OS shortcuts (e.g. --app=<url> shortcuts or custom --user-data-dir) not yet merged
+        for (const sc of osShortcuts) {
+            const key = `${sc.browserId}::${sc.profileDirectory}::${sc.appId || sc.url}`;
+            if (merged.has(key)) continue;
+            const browser = browsers.find((b) => b.id === sc.browserId) || browsers[0];
+            const userDataDir = sc.userDataDir || (browser?.userDataDirs.find((d) => fs.existsSync(d)) || "");
+            const profilesMeta = userDataDir ? readChromeLocalStateProfiles(userDataDir) : {};
+            const pMeta = profilesMeta[sc.profileDirectory] || { name: sc.profileDirectory, email: "" };
+            const profilePath = userDataDir ? path.join(userDataDir, sc.profileDirectory) : "";
+            let resolvedUrl = sc.url || "";
+            if (!resolvedUrl && sc.appId && profilePath && fs.existsSync(profilePath)) {
+                const webApps = readChromeProfileWebApps(profilePath);
+                const found = webApps.get(sc.appId);
+                if (found?.url) resolvedUrl = found.url;
+            }
+            const iconPaths = [
+                ...(sc.appId && profilePath ? findChromeManifestIconPaths(profilePath, sc.appId) : []),
+                ...(sc.iconCandidates || []),
+            ];
+            const icon = readChromeAppIconDataUrl(iconPaths);
+            merged.set(key, {
+                id: `chrome-app:${sc.browserId}:${sc.profileDirectory}:${sc.appId || resolvedUrl || sc.name}`,
+                name: sc.name || resolvedUrl || sc.appId,
+                url: resolvedUrl,
+                icon,
+                appId: sc.appId || "",
+                browserId: sc.browserId,
+                browserName: browser?.name || "Google Chrome",
+                profileDirectory: sc.profileDirectory,
+                profileName: pMeta.name || sc.profileDirectory,
+                profileEmail: pMeta.email || "",
+                userDataDir,
+                executablePath: sc.executablePath || resolveChromiumExecutable(sc.browserId, "") || "",
+                shortcutPath: sc.shortcutPath || "",
+                hasOsIntegration: true,
+                isDefaultApp: false,
+                lastLaunchTime: 0,
+            });
+        }
+
+        const list = Array.from(merged.values());
+        list.sort((a, b) => {
+            if (a.hasOsIntegration !== b.hasOsIntegration) return a.hasOsIntegration ? -1 : 1;
+            if (a.isDefaultApp !== b.isDefaultApp) return a.isDefaultApp ? 1 : -1;
+            if ((b.lastLaunchTime || 0) !== (a.lastLaunchTime || 0)) {
+                return (b.lastLaunchTime || 0) - (a.lastLaunchTime || 0);
+            }
+            return String(a.name || "").localeCompare(String(b.name || ""), "vi");
+        });
+        return list;
+    }
+
+    function buildCleanChromeSpawnEnv() {
+        const env = { ...process.env };
+        delete env.ELECTRON_RUN_AS_NODE;
+        delete env.CHROME_DESKTOP;
+        delete env.APPIMAGE;
+        delete env.APPDIR;
+        delete env.OWD;
+        delete env.ARGV0;
+        if (process.platform === "linux") {
+            if (env.ORIGINAL_XDG_CURRENT_DESKTOP) {
+                env.XDG_CURRENT_DESKTOP = env.ORIGINAL_XDG_CURRENT_DESKTOP;
+                delete env.ORIGINAL_XDG_CURRENT_DESKTOP;
+            }
+            if (env.LD_LIBRARY_PATH && env.LD_LIBRARY_PATH.includes("/tmp/.mount_")) {
+                const cleaned = env.LD_LIBRARY_PATH
+                    .split(":")
+                    .filter((seg) => seg && !seg.includes("/tmp/.mount_"))
+                    .join(":");
+                if (cleaned) env.LD_LIBRARY_PATH = cleaned;
+                else delete env.LD_LIBRARY_PATH;
+            }
+        }
+        return env;
+    }
+
+    async function launchImportedChromeApp(payload) {
+        try {
+            const p = payload && typeof payload === "object" ? payload : {};
+            const meta = p.chromeApp && typeof p.chromeApp === "object" ? p.chromeApp : p;
+            const rawUrl = String(p.url || meta.url || "").trim();
+            const safeUrl = /^https?:\/\//i.test(rawUrl) ? rawUrl : "";
+            const rawAppId = String(meta.appId || "").trim();
+            const safeAppId = /^[a-z0-9]{16,64}$/i.test(rawAppId) ? rawAppId : "";
+            const rawProfile = String(meta.profileDirectory || "Default").trim();
+            const safeProfile = rawProfile && !/[\/\\\0]|\.\./.test(rawProfile) ? rawProfile : "Default";
+            const browserId = String(meta.browserId || "chrome").trim();
+            const shortcutPath = String(meta.shortcutPath || "").trim();
+            const hasOsIntegration = !!meta.hasOsIntegration;
+            const userDataDir = String(meta.userDataDir || "").trim();
+
+            if (!safeAppId && !safeUrl && !shortcutPath) {
+                return { success: false, error: "Thiếu thông tin ứng dụng Chrome (appId hoặc URL)." };
+            }
+
+            // macOS: ưu tiên mở thẳng .app bundle của Chrome App để giữ Dock icon & profile gốc
+            if (process.platform === "darwin" && shortcutPath && shortcutPath.endsWith(".app") && fs.existsSync(shortcutPath)) {
+                const child = spawn("/usr/bin/open", ["-a", shortcutPath], {
+                    detached: true,
+                    stdio: "ignore",
+                    env: buildCleanChromeSpawnEnv(),
+                });
+                child.unref();
+                return { success: true, mode: "chrome-app-macos-bundle", shortcutPath };
+            }
+
+            const useAppIdFlag = !!(safeAppId && (hasOsIntegration || !safeUrl));
+            const executable = resolveChromiumExecutable(browserId, meta.executablePath, useAppIdFlag);
+            if (!executable) {
+                if (safeUrl) {
+                    await shell.openExternal(safeUrl);
+                    return { success: true, mode: "external-fallback", url: safeUrl };
+                }
+                return { success: false, error: "Không tìm thấy trình duyệt Google Chrome trên máy." };
+            }
+
+            const args = [];
+            if (userDataDir && fs.existsSync(userDataDir)) {
+                const defaultDirs = (getChromiumBrowserConfigs().find((c) => c.id === browserId)?.userDataDirs || [])
+                    .map((d) => path.resolve(d));
+                if (!defaultDirs.includes(path.resolve(userDataDir))) {
+                    args.push(`--user-data-dir=${userDataDir}`);
+                }
+            }
+            args.push(`--profile-directory=${safeProfile}`);
+            if (useAppIdFlag) {
+                args.push(`--app-id=${safeAppId}`);
+            } else if (safeUrl) {
+                args.push(`--app=${safeUrl}`);
+            } else {
+                args.push(`--app-id=${safeAppId}`);
+            }
+
+            const child = spawn(executable, args, {
+                detached: true,
+                stdio: "ignore",
+                shell: false,
+                windowsHide: false,
+                env: buildCleanChromeSpawnEnv(),
+            });
+            child.on("error", (err) => {
+                console.error("[WebTools ChromeApp] Spawn error:", err?.message || err);
+            });
+            child.unref();
+            return { success: true, mode: "chrome-app", executable, args };
+        } catch (err) {
+            return { success: false, error: err?.message || String(err) };
+        }
+    }
+
+    ipcMain.handle("webtools:scan-chrome-apps", async () => {
+        try {
+            const apps = scanInstalledChromeApps();
+            return { success: true, apps };
+        } catch (err) {
+            return { success: false, apps: [], error: err?.message || String(err) };
+        }
+    });
+
+    ipcMain.handle("webtools:pick-chrome-app-shortcut", async () => {
+        try {
+            const home = os.homedir();
+            let defaultPath = home;
+            let filters = [];
+            let properties = ["openFile"];
+            if (process.platform === "linux") {
+                const p = path.join(home, ".local", "share", "applications");
+                if (fs.existsSync(p)) defaultPath = p;
+                filters = [{ name: "Chrome App Shortcut (.desktop)", extensions: ["desktop"] }];
+            } else if (process.platform === "win32") {
+                const appData = process.env.APPDATA || path.join(home, "AppData", "Roaming");
+                const p = path.join(appData, "Microsoft", "Windows", "Start Menu", "Programs", "Chrome Apps");
+                if (fs.existsSync(p)) defaultPath = p;
+                filters = [{ name: "Chrome App Shortcut (.lnk)", extensions: ["lnk"] }];
+            } else if (process.platform === "darwin") {
+                const p = path.join(home, "Applications", "Chrome Apps.localized");
+                if (fs.existsSync(p)) defaultPath = p;
+                filters = [{ name: "Chrome App (.app)", extensions: ["app"] }];
+            }
+
+            const result = await dialog.showOpenDialog(mainWindow, {
+                title: "Chọn shortcut ứng dụng do Chrome tạo",
+                defaultPath,
+                filters,
+                properties,
+            });
+            if (result.canceled || !result.filePaths?.length) {
+                return { success: false, canceled: true };
+            }
+            const filePath = result.filePaths[0];
+            let parsed = null;
+            if (process.platform === "linux") parsed = parseLinuxDesktopShortcut(filePath);
+            else if (process.platform === "darwin") parsed = parseMacChromeAppBundle(filePath);
+            else if (process.platform === "win32") parsed = parseWindowsLnkShortcut(filePath);
+
+            if (!parsed) {
+                return {
+                    success: false,
+                    error: "Tệp đã chọn không phải là shortcut ứng dụng do Chrome/Chromium tạo (--app-id hoặc --app).",
+                };
+            }
+
+            const browsers = getChromiumBrowserConfigs();
+            const browser = browsers.find((b) => b.id === parsed.browserId) || browsers[0];
+            const userDataDir = parsed.userDataDir || (browser?.userDataDirs.find((d) => fs.existsSync(d)) || "");
+            const profilesMeta = userDataDir ? readChromeLocalStateProfiles(userDataDir) : {};
+            const pMeta = profilesMeta[parsed.profileDirectory] || { name: parsed.profileDirectory, email: "" };
+            const profilePath = userDataDir ? path.join(userDataDir, parsed.profileDirectory) : "";
+            let resolvedUrl = parsed.url || "";
+            let resolvedName = parsed.name || "";
+            if (parsed.appId && profilePath && fs.existsSync(profilePath)) {
+                const webApps = readChromeProfileWebApps(profilePath);
+                const found = webApps.get(parsed.appId);
+                if (found) {
+                    if (!resolvedUrl && found.url) resolvedUrl = found.url;
+                    if (!resolvedName && found.name) resolvedName = found.name;
+                }
+            }
+            const iconPaths = [
+                ...(parsed.appId && profilePath ? findChromeManifestIconPaths(profilePath, parsed.appId) : []),
+                ...(parsed.iconCandidates || []),
+            ];
+            const icon = readChromeAppIconDataUrl(iconPaths);
+            const appItem = {
+                id: `chrome-app:${parsed.browserId}:${parsed.profileDirectory}:${parsed.appId || resolvedUrl || resolvedName}`,
+                name: resolvedName || resolvedUrl || parsed.appId,
+                url: resolvedUrl,
+                icon,
+                appId: parsed.appId || "",
+                browserId: parsed.browserId,
+                browserName: browser?.name || "Google Chrome",
+                profileDirectory: parsed.profileDirectory,
+                profileName: pMeta.name || parsed.profileDirectory,
+                profileEmail: pMeta.email || "",
+                userDataDir,
+                executablePath: parsed.executablePath || resolveChromiumExecutable(parsed.browserId, "") || "",
+                shortcutPath: parsed.shortcutPath || filePath,
+                hasOsIntegration: true,
+                isDefaultApp: false,
+                lastLaunchTime: 0,
+            };
+            return { success: true, app: appItem };
+        } catch (err) {
+            return { success: false, error: err?.message || String(err) };
+        }
+    });
+
+    ipcMain.handle("webtools:launch-chrome-app", async (_event, payload) => {
+        return await launchImportedChromeApp(payload);
+    });
+
+    // ===== WEB TOOLS COOKIE & SESSION IMPORT / EXPORT + CHROME EXTENSION BRIDGE =====
+    const WEBTOOLS_BRIDGE_DEFAULT_PORT = 19876;
+    const webToolsPendingStorage = new Map(); // key: `${partition}::${origin}` -> { localStorage, sessionStorage, userAgent, updatedAt }
+    let webToolsBridgeServer = null;
+    let webToolsBridgePort = WEBTOOLS_BRIDGE_DEFAULT_PORT;
+    let webToolsBridgeToken = "";
+    let webToolsActiveSyncTarget = null; // { partition, toolId, toolName, setAt }
+    let webToolsRegisteredTools = []; // [{ id, name, url, partition }]
+    let webToolsPendingExtensionJob = null; // { jobId, url, partition, toolId, createdAt }
+    const webToolsExtensionJobWaiters = new Set(); // Set<{ res, timer }>
+    const webToolsExtensionJobResolvers = new Map(); // jobId -> resolve(result)
+    let webToolsAutoSyncState = null; // { stopRequested, browser, process, partition }
+
+    function getWebToolsBridgeTokenPath() {
+        return path.join(app.getPath("userData"), "webtools-bridge-token.json");
+    }
+
+    function getWebToolsPartitionMetaPath() {
+        return path.join(app.getPath("userData"), "webtools-partition-meta.json");
+    }
+
+    function loadWebToolsPartitionMeta() {
+        try {
+            const p = getWebToolsPartitionMetaPath();
+            if (fs.existsSync(p)) {
+                const parsed = JSON.parse(fs.readFileSync(p, "utf8"));
+                if (parsed && typeof parsed === "object") return parsed;
+            }
+        } catch (_) {}
+        return {};
+    }
+
+    function saveWebToolsPartitionMeta(meta) {
+        try {
+            const p = getWebToolsPartitionMetaPath();
+            fs.writeFileSync(p, JSON.stringify(meta, null, 2), { encoding: "utf8", mode: 0o600 });
+        } catch (_) {}
+    }
+
+    const webToolsConfiguredPartitions = new Set(["persist:gemini-webview"]);
+    const WEBTOOLS_ANONYMOUS_COOKIE_NAMES = new Set([
+        "NID", "AEC", "SOCS", "CONSENT", "OTZ", "_ga", "_gid", "_gat", "_fbp", "_fbc", "__cf_bm", "cf_clearance",
+    ]);
+
+    function isGoogleServiceHost(hostname) {
+        const h = String(hostname || "").toLowerCase().replace(/^www\./, "");
+        return (
+            h === "google.com" ||
+            h.endsWith(".google.com") ||
+            h === "google.com.vn" ||
+            h.endsWith(".google.com.vn") ||
+            h === "youtube.com" ||
+            h.endsWith(".youtube.com") ||
+            h === "labs.google" ||
+            h.endsWith(".labs.google")
+        );
+    }
+
+    function hasRealAuthCookiesForHost(cookies, targetHost) {
+        const list = Array.isArray(cookies) ? cookies : [];
+        if (list.length === 0) return false;
+        const host = String(targetHost || "").toLowerCase().replace(/^www\./, "");
+
+        if (isGoogleServiceHost(host)) {
+            return list.some((c) => {
+                if (!c || !c.name || !c.value) return false;
+                const dom = String(c.domain || "").toLowerCase();
+                const n = String(c.name);
+                return (
+                    (dom.includes("google.com") || dom.includes("youtube.com") || dom.includes("labs.google")) &&
+                    (
+                        n === "SID" ||
+                        n === "__Secure-1PSID" ||
+                        n === "__Secure-3PSID" ||
+                        n === "HSID" ||
+                        n === "SAPISID" ||
+                        n === "OSID" ||
+                        n === "__Secure-OSID" ||
+                        n === "LSID" ||
+                        n === "__Host-1PLSID" ||
+                        n === "__Host-3PLSID" ||
+                        n === "__Host-next-auth.session-token" ||
+                        n === "__Secure-next-auth.session-token"
+                    )
+                );
+            });
+        }
+
+        if (host.includes("facebook.com") || host.includes("messenger.com")) {
+            const hasCUser = list.some((c) => c?.name === "c_user" && c?.value);
+            const hasXs = list.some((c) => c?.name === "xs" && c?.value);
+            return hasCUser && hasXs;
+        }
+
+        if (host.includes("shopee.")) {
+            return list.some((c) => (c?.name === "SPC_EC" || c?.name === "SPC_ST" || c?.name === "SPC_U") && c?.value);
+        }
+
+        if (host.includes("tiktok.com")) {
+            return list.some((c) => (c?.name === "sessionid" || c?.name === "sid_tt" || c?.name === "sessionid_ss") && c?.value);
+        }
+
+        return list.some((c) => {
+            if (!c || !c.name || !c.value) return false;
+            const n = String(c.name);
+            if (WEBTOOLS_ANONYMOUS_COOKIE_NAMES.has(n) || n.startsWith("_ga_")) return false;
+            return true;
+        });
+    }
+
+    function ensureWebToolPartitionConfigured(partition) {
+        if (!partition || !partition.startsWith("persist:") || webToolsConfiguredPartitions.has(partition)) {
+            return;
+        }
+        webToolsConfiguredPartitions.add(partition);
+        try {
+            const targetSess = session.fromPartition(partition);
+            const partUa = getWebToolsPartitionUserAgent(partition) || trueAgent;
+            if (partUa && typeof targetSess.setUserAgent === "function") {
+                targetSess.setUserAgent(partUa);
+            }
+
+            // Đồng bộ User-Agent + Sec-CH-UA khớp Chrome thật cho mọi partition Web Tools tách biệt (giống persist:gemini-webview)
+            targetSess.webRequest.onBeforeSendHeaders({ urls: ["*://*/*"] }, (details, callback) => {
+                const activeUa = getWebToolsPartitionUserAgent(partition) || trueAgent;
+                const majorMatch = activeUa.match(/Chrome\/(\d+)/);
+                const chromeMajor = majorMatch ? majorMatch[1] : null;
+                if (chromeMajor) {
+                    const alignedChUa = `"Google Chrome";v="${chromeMajor}", "Chromium";v="${chromeMajor}", "Not_A Brand";v="24"`;
+                    if (details.requestHeaders["Sec-CH-UA"]) details.requestHeaders["Sec-CH-UA"] = alignedChUa;
+                    if (details.requestHeaders["sec-ch-ua"]) details.requestHeaders["sec-ch-ua"] = alignedChUa;
+                    delete details.requestHeaders["Sec-CH-UA-Full-Version-List"];
+                    delete details.requestHeaders["sec-ch-ua-full-version-list"];
+                    delete details.requestHeaders["Sec-CH-UA-Full-Version"];
+                    delete details.requestHeaders["sec-ch-ua-full-version"];
+                }
+                if (details.requestHeaders["User-Agent"]) {
+                    details.requestHeaders["User-Agent"] = activeUa;
+                } else if (details.requestHeaders["user-agent"]) {
+                    details.requestHeaders["user-agent"] = activeUa;
+                } else {
+                    details.requestHeaders["User-Agent"] = activeUa;
+                }
+                callback({ requestHeaders: details.requestHeaders });
+            });
+
+            targetSess.setPermissionRequestHandler((_webContents, _permission, callback) => callback(true));
+            targetSess.setPermissionCheckHandler(() => true);
+        } catch (_) {}
+    }
+
+    function setWebToolsPartitionUserAgent(partition, userAgent) {
+        if (!partition || !userAgent || typeof userAgent !== "string") return;
+        const cleanUa = userAgent.trim();
+        if (!cleanUa) return;
+        const meta = loadWebToolsPartitionMeta();
+        meta[partition] = {
+            ...(meta[partition] || {}),
+            userAgent: cleanUa,
+            updatedAt: Date.now(),
+        };
+        saveWebToolsPartitionMeta(meta);
+        ensureWebToolPartitionConfigured(partition);
+        try {
+            const sess = session.fromPartition(partition);
+            if (sess && typeof sess.setUserAgent === "function") {
+                sess.setUserAgent(cleanUa);
+            }
+        } catch (_) {}
+    }
+
+    function getWebToolsPartitionUserAgent(partition) {
+        if (!partition) return "";
+        const meta = loadWebToolsPartitionMeta();
+        return String(meta?.[partition]?.userAgent || "").trim();
+    }
+
+    function generateWebToolsBridgeToken() {
+        const raw = crypto.randomBytes(12).toString("hex").toUpperCase();
+        return `${raw.slice(0, 6)}-${raw.slice(6, 12)}-${raw.slice(12, 18)}-${raw.slice(18, 24)}`;
+    }
+
+    function loadOrCreateWebToolsBridgeToken(forceRotate = false) {
+        const tokenPath = getWebToolsBridgeTokenPath();
+        if (!forceRotate && webToolsBridgeToken) return webToolsBridgeToken;
+        if (!forceRotate && fs.existsSync(tokenPath)) {
+            try {
+                const data = JSON.parse(fs.readFileSync(tokenPath, "utf8"));
+                if (data && typeof data.token === "string" && data.token.trim().length >= 12) {
+                    webToolsBridgeToken = data.token.trim();
+                    return webToolsBridgeToken;
+                }
+            } catch (_) {}
+        }
+        webToolsBridgeToken = generateWebToolsBridgeToken();
+        try {
+            fs.writeFileSync(
+                tokenPath,
+                JSON.stringify({ token: webToolsBridgeToken, updatedAt: new Date().toISOString() }, null, 2),
+                { encoding: "utf8", mode: 0o600 }
+            );
+        } catch (_) {}
+        return webToolsBridgeToken;
+    }
+
+    function ensureChromeSessionBridgeExtensionDir() {
+        const devDir = path.join(__dirname, "..", "chrome-session-bridge");
+        const resDir = path.join(process.resourcesPath || "", "chrome-session-bridge");
+        const sourceDir = (!app.isPackaged && fs.existsSync(devDir))
+            ? devDir
+            : (fs.existsSync(resDir) ? resDir : devDir);
+
+        let targetDir = sourceDir;
+        // Khi đóng gói (đặc biệt AppImage Linux mount tạm ở /tmp/.mount_*), sao chép sang userData cố định để Chrome không bị mất extension khi khởi động lại
+        if (app.isPackaged && fs.existsSync(sourceDir)) {
+            const stableDir = path.join(app.getPath("userData"), "chrome-session-bridge");
+            try {
+                fs.mkdirSync(stableDir, { recursive: true });
+                for (const fn of ["manifest.json", "background.js", "popup.html", "popup.js", "icon128.png"]) {
+                    const srcFile = path.join(sourceDir, fn);
+                    const dstFile = path.join(stableDir, fn);
+                    if (fs.existsSync(srcFile)) {
+                        fs.copyFileSync(srcFile, dstFile);
+                    }
+                }
+                targetDir = stableDir;
+            } catch (_) {}
+        }
+
+        // Tự ghi bridge-config.json (port + token) vào thư mục extension để người dùng KHÔNG phải copy/paste mã ghép đôi
+        try {
+            if (fs.existsSync(targetDir)) {
+                const token = loadOrCreateWebToolsBridgeToken();
+                fs.writeFileSync(
+                    path.join(targetDir, "bridge-config.json"),
+                    JSON.stringify({ port: webToolsBridgePort || WEBTOOLS_BRIDGE_DEFAULT_PORT, token }, null, 2),
+                    { encoding: "utf8", mode: 0o600 }
+                );
+            }
+        } catch (_) {}
+
+        return targetDir;
+    }
+
+    function encryptWebToolSessionBundle(bundle, password) {
+        const salt = crypto.randomBytes(16);
+        const iv = crypto.randomBytes(12);
+        const iterations = 200000;
+        const key = crypto.pbkdf2Sync(String(password), salt, iterations, 32, "sha256");
+        const cipher = crypto.createCipheriv("aes-256-gcm", key, iv);
+        const enc = Buffer.concat([
+            cipher.update(JSON.stringify(bundle), "utf8"),
+            cipher.final(),
+        ]);
+        const tag = cipher.getAuthTag();
+        return {
+            format: "aitype-session-v1",
+            encrypted: true,
+            kdf: "pbkdf2-sha256",
+            iterations,
+            cipher: "aes-256-gcm",
+            salt: salt.toString("base64"),
+            iv: iv.toString("base64"),
+            ciphertext: Buffer.concat([enc, tag]).toString("base64"),
+        };
+    }
+
+    function decryptWebToolSessionBundle(wrapper, password) {
+        if (!password || !String(password)) {
+            const err = new Error("File session đã được mã hóa. Vui lòng nhập mật khẩu giải mã.");
+            err.needsPassword = true;
+            throw err;
+        }
+        const salt = Buffer.from(String(wrapper.salt || ""), "base64");
+        const iv = Buffer.from(String(wrapper.iv || ""), "base64");
+        const raw = Buffer.from(String(wrapper.ciphertext || ""), "base64");
+        if (salt.length < 8 || iv.length !== 12 || raw.length <= 16) {
+            throw new Error("Cấu trúc file session mã hóa không hợp lệ.");
+        }
+        const iterations = Number(wrapper.iterations) || 200000;
+        const key = crypto.pbkdf2Sync(String(password), salt, iterations, 32, "sha256");
+        const tag = raw.subarray(raw.length - 16);
+        const enc = raw.subarray(0, raw.length - 16);
+        try {
+            const decipher = crypto.createDecipheriv("aes-256-gcm", key, iv);
+            decipher.setAuthTag(tag);
+            const plain = Buffer.concat([decipher.update(enc), decipher.final()]).toString("utf8");
+            return JSON.parse(plain);
+        } catch (_) {
+            throw new Error("Mật khẩu giải mã không đúng hoặc file session đã bị hỏng.");
+        }
+    }
+
+    function parseNetscapeCookieText(text) {
+        const cookies = [];
+        const lines = String(text || "").split(/\r?\n/);
+        for (const rawLine of lines) {
+            let line = rawLine.trim();
+            if (!line) continue;
+            let httpOnly = false;
+            if (line.startsWith("#HttpOnly_")) {
+                httpOnly = true;
+                line = line.slice("#HttpOnly_".length);
+            } else if (line.startsWith("#")) {
+                continue;
+            }
+            const cols = line.split("\t");
+            if (cols.length < 7) continue;
+            const domain = cols[0].trim();
+            const includeSub = cols[1].trim().toUpperCase() === "TRUE";
+            const cookiePath = cols[2].trim() || "/";
+            const secure = cols[3].trim().toUpperCase() === "TRUE";
+            const expNum = Number(cols[4].trim());
+            const name = cols[5];
+            const value = cols.slice(6).join("\t");
+            if (!domain || !name) continue;
+            cookies.push({
+                domain,
+                hostOnly: !includeSub && !domain.startsWith("."),
+                path: cookiePath,
+                secure,
+                httpOnly,
+                expirationDate: Number.isFinite(expNum) && expNum > 0 ? expNum : undefined,
+                name,
+                value,
+                sameSite: "unspecified",
+            });
+        }
+        return cookies;
+    }
+
+    function parseWebToolSessionInput(rawInput, password = "") {
+        let obj = null;
+        if (typeof rawInput === "string") {
+            const trimmed = rawInput.trim();
+            if (!trimmed) throw new Error("Dữ liệu cookie/session đang trống.");
+            if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
+                try {
+                    obj = JSON.parse(trimmed);
+                } catch (_) {
+                    throw new Error("Nội dung JSON không hợp lệ. Vui lòng kiểm tra lại định dạng.");
+                }
+            } else {
+                const netscapeCookies = parseNetscapeCookieText(trimmed);
+                if (netscapeCookies.length === 0) {
+                    throw new Error("Không nhận diện được định dạng JSON hoặc Netscape cookies.txt.");
+                }
+                return {
+                    url: "",
+                    origin: "",
+                    title: "",
+                    favicon: "",
+                    userAgent: "",
+                    cookies: netscapeCookies,
+                    localStorage: {},
+                    sessionStorage: {},
+                };
+            }
+        } else if (rawInput && typeof rawInput === "object") {
+            obj = rawInput;
+        } else {
+            throw new Error("Dữ liệu session không hợp lệ.");
+        }
+
+        if (obj && !Array.isArray(obj) && obj.encrypted === true && obj.ciphertext) {
+            obj = decryptWebToolSessionBundle(obj, password);
+        }
+
+        if (Array.isArray(obj)) {
+            return {
+                url: "",
+                origin: "",
+                title: "",
+                favicon: "",
+                userAgent: "",
+                cookies: obj,
+                localStorage: {},
+                sessionStorage: {},
+            };
+        }
+
+        const cookies = Array.isArray(obj?.cookies) ? obj.cookies : [];
+        const localStorageObj = obj?.localStorage && typeof obj.localStorage === "object" && !Array.isArray(obj.localStorage)
+            ? obj.localStorage
+            : {};
+        const sessionStorageObj = obj?.sessionStorage && typeof obj.sessionStorage === "object" && !Array.isArray(obj.sessionStorage)
+            ? obj.sessionStorage
+            : {};
+        const rawUrl = String(obj?.url || "").trim();
+        let origin = String(obj?.origin || "").trim();
+        if (!origin && /^https?:\/\//i.test(rawUrl)) {
+            try { origin = new URL(rawUrl).origin; } catch (_) {}
+        }
+        return {
+            url: rawUrl,
+            origin,
+            title: String(obj?.title || "").trim(),
+            favicon: String(obj?.favicon || "").trim(),
+            userAgent: String(obj?.userAgent || "").trim(),
+            cookies,
+            localStorage: localStorageObj,
+            sessionStorage: sessionStorageObj,
+        };
+    }
+
+    function normalizeWebToolSameSite(rawVal) {
+        const s = String(rawVal || "").trim().toLowerCase();
+        if (s === "none" || s === "no_restriction") return "no_restriction";
+        if (s === "strict") return "strict";
+        if (s === "lax") return "lax";
+        return "unspecified";
+    }
+
+    async function importCookiesIntoWebToolPartition(partition, cookies, fallbackUrl = "") {
+        const safePartition = typeof partition === "string" && partition.startsWith("persist:")
+            ? partition
+            : "persist:gemini-webview";
+        const sess = session.fromPartition(safePartition);
+        if (!sess || !sess.cookies) return { imported: 0, failed: 0 };
+
+        let fallbackHost = "";
+        if (fallbackUrl && /^https?:\/\//i.test(fallbackUrl)) {
+            try { fallbackHost = new URL(fallbackUrl).hostname; } catch (_) {}
+        }
+
+        const nowSec = Math.floor(Date.now() / 1000);
+        const defaultExp = nowSec + 60 * 60 * 24 * 90;
+        let imported = 0;
+        let failed = 0;
+
+        for (const c of Array.isArray(cookies) ? cookies : []) {
+            try {
+                if (!c || !c.name) continue;
+                const name = String(c.name);
+                const value = String(c.value ?? "");
+                let rawDomain = String(c.domain || fallbackHost || "").trim();
+                if (!rawDomain) continue;
+                const cleanHost = rawDomain.replace(/^\.+/, "");
+                if (!cleanHost) continue;
+
+                const isHostPrefix = name.startsWith("__Host-");
+                const isSecurePrefix = name.startsWith("__Secure-");
+                let sameSite = normalizeWebToolSameSite(c.sameSite);
+                const isSecure = Boolean(c.secure || isHostPrefix || isSecurePrefix || sameSite === "no_restriction");
+                const cookiePath = isHostPrefix ? "/" : (String(c.path || "/").trim() || "/");
+                const isHostOnly = Boolean(isHostPrefix || c.hostOnly === true || !rawDomain.startsWith("."));
+
+                // Tránh lỗi SameSite=lax trên một số cookie auth Google
+                if (
+                    sameSite === "lax" &&
+                    (cleanHost === "google.com" || cleanHost.endsWith(".google.com") || cleanHost === "youtube.com" || cleanHost.endsWith(".youtube.com"))
+                ) {
+                    sameSite = "unspecified";
+                }
+
+                const cookieUrl = `http${isSecure ? "s" : ""}://${cleanHost}${cookiePath.startsWith("/") ? cookiePath : "/" + cookiePath}`;
+                let exp = Number(c.expirationDate ?? c.expires);
+                if (!Number.isFinite(exp) || exp <= 0) {
+                    exp = defaultExp;
+                } else if (exp > 1e12) {
+                    exp = Math.floor(exp / 1000);
+                }
+                if (exp <= nowSec) continue; // bỏ qua cookie đã hết hạn
+
+                const cookieDetails = {
+                    url: cookieUrl,
+                    name,
+                    value,
+                    path: cookiePath,
+                    secure: isSecure,
+                    httpOnly: Boolean(c.httpOnly),
+                    sameSite,
+                    expirationDate: exp,
+                };
+                if (!isHostOnly) {
+                    cookieDetails.domain = rawDomain.startsWith(".") ? rawDomain : `.${cleanHost}`;
+                }
+
+                await sess.cookies.set(cookieDetails);
+                imported++;
+            } catch (_) {
+                failed++;
+            }
+        }
+
+        try { await sess.cookies.flushStore(); } catch (_) {}
+        return { imported, failed };
+    }
+
+    async function applyParsedWebToolSession({ partition, bundle, fallbackUrl = "", toolId = "" }) {
+        const safePartition = typeof partition === "string" && partition.startsWith("persist:")
+            ? partition
+            : "persist:gemini-webview";
+        ensureWebToolPartitionConfigured(safePartition);
+        const targetUrl = bundle.url || fallbackUrl || "";
+        let origin = bundle.origin || "";
+        if (!origin && /^https?:\/\//i.test(targetUrl)) {
+            try { origin = new URL(targetUrl).origin; } catch (_) {}
+        }
+
+        let targetHost = "";
+        try {
+            if (targetUrl && /^https?:\/\//i.test(targetUrl)) {
+                targetHost = new URL(targetUrl).hostname.toLowerCase();
+            }
+        } catch (_) {}
+        const hasRealAuth = hasRealAuthCookiesForHost(bundle.cookies, targetHost);
+
+        const { imported, failed } = await importCookiesIntoWebToolPartition(safePartition, bundle.cookies, targetUrl);
+        if (bundle.userAgent) {
+            setWebToolsPartitionUserAgent(safePartition, bundle.userAgent);
+        }
+
+        const lsCount = Object.keys(bundle.localStorage || {}).length;
+        const ssCount = Object.keys(bundle.sessionStorage || {}).length;
+        if (origin && (lsCount > 0 || ssCount > 0)) {
+            webToolsPendingStorage.set(`${safePartition}::${origin}`, {
+                localStorage: bundle.localStorage || {},
+                sessionStorage: bundle.sessionStorage || {},
+                userAgent: bundle.userAgent || "",
+                updatedAt: Date.now(),
+            });
+        }
+
+        return {
+            success: true,
+            partition: safePartition,
+            toolId,
+            url: targetUrl,
+            origin,
+            title: bundle.title || "",
+            favicon: bundle.favicon || "",
+            userAgent: bundle.userAgent || "",
+            importedCookies: imported,
+            failedCookies: failed,
+            hasRealAuth,
+            localStorageCount: lsCount,
+            sessionStorageCount: ssCount,
+        };
+    }
+
+    function resolveBridgeSyncTarget(bundleUrl) {
+        const now = Date.now();
+        if (webToolsActiveSyncTarget && now - webToolsActiveSyncTarget.setAt < 15 * 60 * 1000) {
+            return {
+                partition: webToolsActiveSyncTarget.partition || "persist:gemini-webview",
+                toolId: webToolsActiveSyncTarget.toolId || "",
+                toolName: webToolsActiveSyncTarget.toolName || "",
+            };
+        }
+        let incomingHost = "";
+        try {
+            if (bundleUrl && /^https?:\/\//i.test(bundleUrl)) {
+                incomingHost = new URL(bundleUrl).hostname.toLowerCase().replace(/^www\./, "");
+            }
+        } catch (_) {}
+
+        if (incomingHost && Array.isArray(webToolsRegisteredTools) && webToolsRegisteredTools.length > 0) {
+            for (const t of webToolsRegisteredTools) {
+                try {
+                    if (!t?.url) continue;
+                    const th = new URL(t.url).hostname.toLowerCase().replace(/^www\./, "");
+                    if (th === incomingHost) {
+                        return {
+                            partition: t.partition || "persist:gemini-webview",
+                            toolId: t.id || "",
+                            toolName: t.name || "",
+                        };
+                    }
+                } catch (_) {}
+            }
+        }
+        return {
+            partition: "persist:gemini-webview",
+            toolId: "",
+            toolName: "",
+        };
+    }
+
+    function startWebToolsSessionBridgeServer() {
+        // Khôi phục User-Agent + cấu hình header chuẩn Chrome cho các partition Web Tools ngay khi khởi động
+        try {
+            const savedMeta = loadWebToolsPartitionMeta();
+            for (const [part, info] of Object.entries(savedMeta)) {
+                if (part && part.startsWith("persist:")) {
+                    ensureWebToolPartitionConfigured(part);
+                    if (info && info.userAgent) {
+                        const sess = session.fromPartition(part);
+                        if (sess && typeof sess.setUserAgent === "function") {
+                            sess.setUserAgent(String(info.userAgent));
+                        }
+                    }
+                }
+            }
+        } catch (_) {}
+
+        return new Promise((resolve) => {
+            if (webToolsBridgeServer && webToolsBridgeServer.listening) {
+                return resolve({ port: webToolsBridgePort, token: loadOrCreateWebToolsBridgeToken() });
+            }
+            const token = loadOrCreateWebToolsBridgeToken();
+            const server = http.createServer((req, res) => {
+                res.setHeader("Access-Control-Allow-Origin", "*");
+                res.setHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
+                res.setHeader("Access-Control-Allow-Headers", "Content-Type, X-AIType-Token");
+
+                if (req.method === "OPTIONS") {
+                    res.writeHead(204);
+                    res.end();
+                    return;
+                }
+
+                if (req.method === "GET" && req.url === "/health") {
+                    res.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });
+                    res.end(JSON.stringify({ ok: true, app: "ai.type", port: webToolsBridgePort }));
+                    return;
+                }
+
+                if (req.method === "GET" && req.url === "/wait-sync-job") {
+                    const reqToken = String(req.headers["x-aitype-token"] || "").trim();
+                    const expectedToken = loadOrCreateWebToolsBridgeToken();
+                    if (!reqToken || reqToken !== expectedToken) {
+                        res.writeHead(401, { "Content-Type": "application/json; charset=utf-8" });
+                        res.end(JSON.stringify({ ok: false, error: "Unauthorized" }));
+                        return;
+                    }
+                    if (webToolsPendingExtensionJob && Date.now() - webToolsPendingExtensionJob.createdAt < 15000) {
+                        const job = webToolsPendingExtensionJob;
+                        webToolsPendingExtensionJob = null;
+                        res.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });
+                        res.end(JSON.stringify({ ok: true, job }));
+                        return;
+                    }
+                    const waiter = { res, timer: null };
+                    waiter.timer = setTimeout(() => {
+                        webToolsExtensionJobWaiters.delete(waiter);
+                        if (!res.writableEnded) {
+                            res.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });
+                            res.end(JSON.stringify({ ok: true, job: null }));
+                        }
+                    }, 22000);
+                    req.on("close", () => {
+                        clearTimeout(waiter.timer);
+                        webToolsExtensionJobWaiters.delete(waiter);
+                    });
+                    webToolsExtensionJobWaiters.add(waiter);
+                    return;
+                }
+
+                if (req.method === "POST" && req.url === "/sync-session") {
+                    const reqToken = String(req.headers["x-aitype-token"] || "").trim();
+                    const expectedToken = loadOrCreateWebToolsBridgeToken();
+                    if (!reqToken || reqToken !== expectedToken) {
+                        res.writeHead(401, { "Content-Type": "application/json; charset=utf-8" });
+                        res.end(JSON.stringify({ success: false, error: "Mã ghép đôi không khớp. Hãy sao chép lại mã từ mục Session trong AI.Type." }));
+                        return;
+                    }
+
+                    let bodyLen = 0;
+                    const chunks = [];
+                    let aborted = false;
+                    req.on("data", (chunk) => {
+                        bodyLen += chunk.length;
+                        if (bodyLen > 16 * 1024 * 1024) {
+                            aborted = true;
+                            res.writeHead(413, { "Content-Type": "application/json; charset=utf-8" });
+                            res.end(JSON.stringify({ success: false, error: "Dữ liệu session quá lớn (>16MB)." }));
+                            req.destroy();
+                            return;
+                        }
+                        chunks.push(chunk);
+                    });
+                    req.on("end", async () => {
+                        if (aborted) return;
+                        try {
+                            const rawBody = Buffer.concat(chunks).toString("utf8");
+                            let rawObj = null;
+                            try { rawObj = JSON.parse(rawBody); } catch (_) {}
+                            const parsed = parseWebToolSessionInput(rawBody, "");
+                            const target = resolveBridgeSyncTarget(parsed.url);
+                            const finalPartition = (rawObj && typeof rawObj.targetPartition === "string" && rawObj.targetPartition.startsWith("persist:"))
+                                ? rawObj.targetPartition
+                                : target.partition;
+                            const finalToolId = (rawObj && typeof rawObj.targetToolId === "string" && rawObj.targetToolId)
+                                ? rawObj.targetToolId
+                                : target.toolId;
+                            const incomingHost = (() => {
+                                try { return parsed.url ? new URL(parsed.url).hostname.toLowerCase() : ""; } catch (_) { return ""; }
+                            })();
+                            const incomingHasRealAuth = hasRealAuthCookiesForHost(parsed.cookies, incomingHost);
+
+                            // Nếu Extension từ 1 Chrome Profile khác (chưa đăng nhập) trả về gói rỗng trong khi đang chờ job, không ghi đè partition đã đăng nhập
+                            if (rawObj && rawObj.jobId && !incomingHasRealAuth && webToolsExtensionJobResolvers.has(rawObj.jobId)) {
+                                res.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });
+                                res.end(JSON.stringify({
+                                    success: false,
+                                    hasRealAuth: false,
+                                    ignored: true,
+                                    error: "Profile Chrome phản hồi chưa đăng nhập trang này.",
+                                }));
+                                return;
+                            }
+
+                            const result = await applyParsedWebToolSession({
+                                partition: finalPartition,
+                                bundle: parsed,
+                                fallbackUrl: parsed.url,
+                                toolId: finalToolId,
+                            });
+
+                            if (rawObj && rawObj.jobId && webToolsExtensionJobResolvers.has(rawObj.jobId)) {
+                                const resolveJob = webToolsExtensionJobResolvers.get(rawObj.jobId);
+                                webToolsExtensionJobResolvers.delete(rawObj.jobId);
+                                try { resolveJob(result); } catch (_) {}
+                            }
+
+                            if (mainWindow && !mainWindow.isDestroyed()) {
+                                mainWindow.webContents.send("webtools:session-imported", {
+                                    ...result,
+                                    source: "chrome-extension",
+                                });
+                            }
+
+                            res.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });
+                            res.end(JSON.stringify(result));
+                        } catch (err) {
+                            res.writeHead(400, { "Content-Type": "application/json; charset=utf-8" });
+                            res.end(JSON.stringify({ success: false, error: err?.message || "Lỗi xử lý dữ liệu session." }));
+                        }
+                    });
+                    return;
+                }
+
+                res.writeHead(404, { "Content-Type": "application/json; charset=utf-8" });
+                res.end(JSON.stringify({ success: false, error: "Not found" }));
+            });
+
+            const listenOnPort = (portToTry) => {
+                server.once("error", (err) => {
+                    if (err && err.code === "EADDRINUSE" && portToTry !== 0) {
+                        listenOnPort(0);
+                    } else {
+                        console.error("[WebTools-Bridge] Failed to start loopback bridge:", err?.message || err);
+                        resolve({ port: 0, token });
+                    }
+                });
+                server.listen(portToTry, "127.0.0.1", () => {
+                    const addr = server.address();
+                    webToolsBridgePort = addr && typeof addr === "object" ? addr.port : portToTry;
+                    webToolsBridgeServer = server;
+                    server.unref();
+                    ensureChromeSessionBridgeExtensionDir();
+                    resolve({ port: webToolsBridgePort, token });
+                });
+            };
+            listenOnPort(WEBTOOLS_BRIDGE_DEFAULT_PORT);
+        });
+    }
+
+    ipcMain.handle("webtools:get-bridge-info", async () => {
+        try {
+            const info = await startWebToolsSessionBridgeServer();
+            const extensionPath = ensureChromeSessionBridgeExtensionDir();
+            return {
+                success: true,
+                port: info.port,
+                token: info.token,
+                extensionPath,
+            };
+        } catch (err) {
+            return { success: false, error: err?.message || String(err) };
+        }
+    });
+
+    ipcMain.handle("webtools:rotate-bridge-token", async () => {
+        try {
+            const token = loadOrCreateWebToolsBridgeToken(true);
+            ensureChromeSessionBridgeExtensionDir();
+            return { success: true, token, port: webToolsBridgePort };
+        } catch (err) {
+            return { success: false, error: err?.message || String(err) };
+        }
+    });
+
+    ipcMain.handle("webtools:get-partition-status", async (_event, payload) => {
+        try {
+            const p = typeof payload === "string" ? { partition: payload } : (payload || {});
+            const partition = String(p.partition || "persist:gemini-webview");
+            const url = String(p.url || "");
+            let host = "";
+            try { if (url && /^https?:\/\//i.test(url)) host = new URL(url).hostname; } catch (_) {}
+            ensureWebToolPartitionConfigured(partition);
+            const meta = loadWebToolsPartitionMeta();
+            const info = meta?.[partition] || {};
+            const sess = session.fromPartition(partition);
+            const cookies = sess?.cookies ? await sess.cookies.get({}) : [];
+            const hasRealSession = hasRealAuthCookiesForHost(cookies, host);
+            return {
+                success: true,
+                partition,
+                cookieCount: cookies.length,
+                hasRealSession,
+                hasAuthProfileLogin: Boolean(info.hasAuthProfileLogin && hasRealSession),
+                extensionConnected: webToolsExtensionJobWaiters.size > 0,
+            };
+        } catch (err) {
+            return { success: false, cookieCount: 0, hasRealSession: false, hasAuthProfileLogin: false, extensionConnected: false, error: err?.message || String(err) };
+        }
+    });
+
+    ipcMain.handle("webtools:request-extension-sync", async (_event, payload) => {
+        try {
+            const p = payload && typeof payload === "object" ? payload : {};
+            const targetUrl = String(p.url || "").trim();
+            const partition = String(p.partition || "persist:gemini-webview");
+            const toolId = String(p.toolId || "");
+            if (!targetUrl || !/^https?:\/\//i.test(targetUrl)) {
+                return { success: false, error: "URL ứng dụng không hợp lệ." };
+            }
+            await startWebToolsSessionBridgeServer();
+            const jobId = `job_${Date.now()}_${crypto.randomBytes(4).toString("hex")}`;
+            const job = { jobId, url: targetUrl, partition, toolId, createdAt: Date.now() };
+
+            const waitPromise = new Promise((resolve) => {
+                const timer = setTimeout(() => {
+                    webToolsExtensionJobResolvers.delete(jobId);
+                    if (webToolsPendingExtensionJob && webToolsPendingExtensionJob.jobId === jobId) {
+                        webToolsPendingExtensionJob = null;
+                    }
+                    resolve({
+                        success: false,
+                        timeout: true,
+                        error: "Chưa nhận được phiên đã đăng nhập từ Extension AI.Type trên Chrome. Hãy chắc chắn bạn đang mở đúng Profile Chrome đã đăng nhập và đã nạp Extension AI.Type Session Bridge.",
+                    });
+                }, 16000);
+                webToolsExtensionJobResolvers.set(jobId, (res) => {
+                    clearTimeout(timer);
+                    resolve(res);
+                });
+            });
+
+            if (webToolsExtensionJobWaiters.size > 0) {
+                for (const waiter of Array.from(webToolsExtensionJobWaiters)) {
+                    clearTimeout(waiter.timer);
+                    webToolsExtensionJobWaiters.delete(waiter);
+                    if (!waiter.res.writableEnded) {
+                        waiter.res.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });
+                        waiter.res.end(JSON.stringify({ ok: true, job }));
+                    }
+                }
+            } else {
+                webToolsPendingExtensionJob = job;
+            }
+
+            return await waitPromise;
+        } catch (err) {
+            return { success: false, error: err?.message || String(err) };
+        }
+    });
+
+    ipcMain.handle("webtools:finish-auto-sync-chrome-login", async () => {
+        if (webToolsAutoSyncState) {
+            webToolsAutoSyncState.stopRequested = true;
+            return { success: true };
+        }
+        return { success: false };
+    });
+
+    ipcMain.handle("webtools:auto-sync-chrome-login", async (_event, payload) => {
+        if (webToolsAutoSyncState) {
+            return { success: false, error: "Đang có tiến trình tự động đồng bộ Chrome chạy. Hãy hoàn tất hoặc đóng cửa sổ Chrome đó trước." };
+        }
+        const p = payload && typeof payload === "object" ? payload : {};
+        const targetUrl = String(p.url || "").trim();
+        const partition = String(p.partition || "persist:gemini-webview");
+        const toolId = String(p.toolId || "");
+        const profileEmail = String(p.profileEmail || "").trim();
+        if (!targetUrl || !/^https?:\/\//i.test(targetUrl)) {
+            return { success: false, error: "Thiếu đường dẫn URL hợp lệ để đồng bộ." };
+        }
+
+        const chromePath = resolveChromiumExecutable("chrome", "") || getChromePath();
+        if (!chromePath) {
+            return { success: false, error: "Không tìm thấy Google Chrome trên máy." };
+        }
+
+        let targetHost = "";
+        let targetOrigin = "";
+        try {
+            const u = new URL(targetUrl);
+            targetHost = u.hostname.toLowerCase().replace(/^www\./, "");
+            targetOrigin = u.origin;
+        } catch (_) {
+            return { success: false, error: "Đường dẫn URL không hợp lệ." };
+        }
+
+        ensureWebToolPartitionConfigured(partition);
+
+        const slug = partition.replace(/[^a-z0-9_-]+/gi, "_") || "default";
+        const authProfileDir = path.join(app.getPath("userData"), "webtools-auth-profiles", slug);
+        try { fs.mkdirSync(authProfileDir, { recursive: true }); } catch (_) {}
+        for (const lockName of ["SingletonLock", "SingletonCookie", "SingletonSocket"]) {
+            try {
+                const lp = path.join(authProfileDir, lockName);
+                if (fs.existsSync(lp)) fs.rmSync(lp, { force: true });
+            } catch (_) {}
+        }
+
+        const savedMeta = loadWebToolsPartitionMeta();
+        let existingPartitionHasAuth = false;
+        try {
+            const existingCookies = await session.fromPartition(partition).cookies.get({});
+            existingPartitionHasAuth = hasRealAuthCookiesForHost(existingCookies, targetHost);
+        } catch (_) {}
+        const alreadyLoggedBefore = Boolean(savedMeta?.[partition]?.hasAuthProfileLogin && existingPartitionHasAuth);
+
+        // Nếu là trang Google lần đầu đăng nhập và có email của Chrome Profile -> mở thẳng Google ServiceLogin điền sẵn email rồi chuyển tiếp về app đích!
+        let launchUrl = targetUrl;
+        if (!alreadyLoggedBefore && isGoogleServiceHost(targetHost)) {
+            const emailParam = profileEmail ? `&Email=${encodeURIComponent(profileEmail)}` : "";
+            launchUrl = `https://accounts.google.com/ServiceLogin?hl=vi${emailParam}&continue=${encodeURIComponent(targetUrl)}`;
+        }
+
+        const state = { stopRequested: false, browser: null, process: null, partition };
+        webToolsAutoSyncState = state;
+
+        let latestCookies = [];
+        let latestLocalStorage = {};
+        let latestSessionStorage = {};
+        let latestUserAgent = "";
+
+        const isAuthFlowUrl = (rawU) => {
+            const u = String(rawU || "").toLowerCase();
+            if (!u || u === "about:blank") return true;
+            return (
+                u.includes("accounts.google.com") ||
+                u.includes("servicelogin") ||
+                u.includes("interactivelogin") ||
+                u.includes("/v3/signin") ||
+                u.includes("/signin") ||
+                u.includes("/login") ||
+                u.includes("/challenge/") ||
+                u.includes("checkcookie") ||
+                u.includes("/o/oauth2/") ||
+                u.includes("oauthchooseaccount") ||
+                u.includes("/checkpoint/")
+            );
+        };
+
+        const captureFromPage = async (page) => {
+            if (!page || page.isClosed()) return;
+            try {
+                const client = await page.createCDPSession();
+                const { cookies } = await client.send("Network.getAllCookies");
+                await client.detach();
+                if (Array.isArray(cookies) && cookies.length > 0) {
+                    latestCookies = cookies;
+                }
+            } catch (_) {}
+            try {
+                const pageUrl = page.url();
+                if (pageUrl && /^https?:\/\//i.test(pageUrl)) {
+                    const host = new URL(pageUrl).hostname.toLowerCase().replace(/^www\./, "");
+                    if (host === targetHost || host.endsWith("." + targetHost) || targetHost.endsWith("." + host)) {
+                        const snap = await page.evaluate(() => {
+                            const MAX_VAL = 512 * 1024;
+                            const ls = {};
+                            const ss = {};
+                            try {
+                                for (let i = 0; i < window.localStorage.length; i++) {
+                                    const k = window.localStorage.key(i);
+                                    if (k == null) continue;
+                                    const v = window.localStorage.getItem(k);
+                                    if (v != null && v.length <= MAX_VAL) ls[k] = v;
+                                }
+                            } catch (_) {}
+                            try {
+                                for (let i = 0; i < window.sessionStorage.length; i++) {
+                                    const k = window.sessionStorage.key(i);
+                                    if (k == null) continue;
+                                    const v = window.sessionStorage.getItem(k);
+                                    if (v != null && v.length <= MAX_VAL) ss[k] = v;
+                                }
+                            } catch (_) {}
+                            return { ls, ss, ua: navigator.userAgent || "" };
+                        });
+                        if (snap) {
+                            if (snap.ls && Object.keys(snap.ls).length > 0) latestLocalStorage = snap.ls;
+                            if (snap.ss && Object.keys(snap.ss).length > 0) latestSessionStorage = snap.ss;
+                            if (snap.ua) latestUserAgent = snap.ua;
+                        }
+                    }
+                }
+            } catch (_) {}
+        };
+
+        try {
+            const debugPort = await getFreeLocalPort();
+            const chromeArgs = [
+                `--remote-debugging-port=${debugPort}`,
+                `--user-data-dir=${authProfileDir}`,
+                "--no-first-run",
+                "--no-default-browser-check",
+                "--disable-sync",
+                "--disable-features=ChromeSigninInterceptEnabled,DialMediaRouteProvider",
+                "--disable-infobars",
+                "--window-size=960,780",
+                launchUrl,
+            ];
+
+            const proc = spawn(chromePath, chromeArgs, {
+                detached: false,
+                stdio: "ignore",
+                shell: false,
+                env: buildCleanChromeSpawnEnv(),
+            });
+            state.process = proc;
+            let procExited = false;
+            proc.on("exit", () => { procExited = true; });
+
+            let browser = null;
+            for (let attempt = 0; attempt < 20 && !procExited && !state.stopRequested; attempt++) {
+                await new Promise((r) => setTimeout(r, 600));
+                try {
+                    browser = await puppeteer.connect({
+                        browserURL: `http://127.0.0.1:${debugPort}`,
+                        defaultViewport: null,
+                    });
+                    break;
+                } catch (_) {}
+            }
+
+            if (!browser) {
+                throw new Error("Không kết nối được vào cửa sổ Chrome tự động đồng bộ.");
+            }
+            state.browser = browser;
+            try { latestUserAgent = await browser.userAgent(); } catch (_) {}
+
+            let sawAuthFlow = false;
+            let stableTargetTicks = 0;
+
+            for (let tick = 0; tick < 300; tick++) {
+                if (procExited || state.stopRequested) break;
+                let pages = [];
+                try {
+                    pages = await browser.pages();
+                } catch (_) {
+                    break;
+                }
+                const openPages = pages.filter((pg) => !pg.isClosed());
+                if (openPages.length === 0) break;
+
+                const activePage = openPages[openPages.length - 1];
+                await captureFromPage(activePage);
+
+                const urls = openPages.map((pg) => {
+                    try { return pg.url() || ""; } catch (_) { return ""; }
+                });
+                const onAuthNow = urls.some((u) => isAuthFlowUrl(u));
+                if (onAuthNow) {
+                    sawAuthFlow = true;
+                    stableTargetTicks = 0;
+                } else {
+                    const onTargetNow = urls.some((u) => {
+                        try {
+                            if (!/^https?:\/\//i.test(u)) return false;
+                            const h = new URL(u).hostname.toLowerCase().replace(/^www\./, "");
+                            return h === targetHost || h.endsWith("." + targetHost) || targetHost.endsWith("." + h);
+                        } catch (_) {
+                            return false;
+                        }
+                    });
+                    const hasRealAuth = hasRealAuthCookiesForHost(latestCookies, targetHost);
+                    if (onTargetNow && hasRealAuth) {
+                        stableTargetTicks++;
+                        // Chỉ tự động chốt và đóng cửa sổ khi ĐÃ CÓ COOKIE ĐĂNG NHẬP THẬT (không bao giờ chốt nhầm cookie ẩn danh NID/_ga)
+                        if ((sawAuthFlow && stableTargetTicks >= 2) || (alreadyLoggedBefore && stableTargetTicks >= 3)) {
+                            await new Promise((r) => setTimeout(r, 1500));
+                            await captureFromPage(activePage);
+                            break;
+                        }
+                    } else {
+                        stableTargetTicks = 0;
+                    }
+                }
+
+                await new Promise((r) => setTimeout(r, 1000));
+            }
+
+            // Chụp lần cuối trước khi đóng Chrome
+            try {
+                const pages = await browser.pages();
+                const lastPage = pages.find((pg) => !pg.isClosed());
+                if (lastPage) await captureFromPage(lastPage);
+            } catch (_) {}
+
+            try { await browser.close(); } catch (_) {}
+            try { if (proc && !proc.killed) proc.kill(); } catch (_) {}
+            try {
+                if (mainWindow && !mainWindow.isDestroyed()) mainWindow.focus();
+            } catch (_) {}
+
+            const loggedInConfirmed = hasRealAuthCookiesForHost(latestCookies, targetHost);
+            if (!loggedInConfirmed && Object.keys(latestLocalStorage).length === 0) {
+                return {
+                    success: false,
+                    canceled: true,
+                    error: "Chưa thấy tài khoản được đăng nhập trên cửa sổ Chrome vừa mở (mới chỉ có cookie ẩn danh). Hãy đăng nhập xong tài khoản rồi để cửa sổ tự đóng hoặc bấm Chốt ngay.",
+                };
+            }
+
+            const result = await applyParsedWebToolSession({
+                partition,
+                bundle: {
+                    url: targetUrl,
+                    origin: targetOrigin,
+                    title: String(p.toolName || ""),
+                    favicon: "",
+                    userAgent: latestUserAgent,
+                    cookies: latestCookies,
+                    localStorage: latestLocalStorage,
+                    sessionStorage: latestSessionStorage,
+                },
+                fallbackUrl: targetUrl,
+                toolId,
+            });
+
+            // Chỉ đánh dấu hasAuthProfileLogin = true khi thực sự xác nhận có cookie đăng nhập thật
+            const metaNow = loadWebToolsPartitionMeta();
+            metaNow[partition] = {
+                ...(metaNow[partition] || {}),
+                hasAuthProfileLogin: Boolean(loggedInConfirmed),
+                userAgent: latestUserAgent || metaNow?.[partition]?.userAgent || "",
+                updatedAt: Date.now(),
+            };
+            saveWebToolsPartitionMeta(metaNow);
+
+            if (mainWindow && !mainWindow.isDestroyed()) {
+                mainWindow.webContents.send("webtools:session-imported", {
+                    ...result,
+                    source: "chrome-auto-login",
+                });
+            }
+
+            return result;
+        } catch (err) {
+            try { if (state.browser) await state.browser.close(); } catch (_) {}
+            try { if (state.process && !state.process.killed) state.process.kill(); } catch (_) {}
+            return { success: false, error: err?.message || String(err) };
+        } finally {
+            webToolsAutoSyncState = null;
+        }
+    });
+
+    ipcMain.handle("webtools:open-extension-folder", async () => {
+        try {
+            const dir = ensureChromeSessionBridgeExtensionDir();
+            if (!fs.existsSync(dir)) {
+                return { success: false, error: "Không tìm thấy thư mục Chrome Extension." };
+            }
+            try { clipboard.writeText(dir); } catch (_) {}
+            await shell.openPath(dir);
+            return { success: true, path: dir };
+        } catch (err) {
+            return { success: false, error: err?.message || String(err) };
+        }
+    });
+
+    ipcMain.handle("webtools:set-sync-target", async (_event, payload) => {
+        if (!payload) {
+            webToolsActiveSyncTarget = null;
+            return { success: true };
+        }
+        webToolsActiveSyncTarget = {
+            partition: String(payload.partition || "persist:gemini-webview"),
+            toolId: String(payload.toolId || ""),
+            toolName: String(payload.toolName || ""),
+            setAt: Date.now(),
+        };
+        return { success: true };
+    });
+
+    ipcMain.handle("webtools:sync-tool-registry", async (_event, tools) => {
+        if (Array.isArray(tools)) {
+            webToolsRegisteredTools = tools
+                .filter((t) => t && t.url)
+                .map((t) => {
+                    const part = String(t.partition || "persist:gemini-webview");
+                    ensureWebToolPartitionConfigured(part);
+                    return {
+                        id: String(t.id || ""),
+                        name: String(t.name || ""),
+                        url: String(t.url || ""),
+                        partition: part,
+                    };
+                });
+        }
+        return { success: true };
+    });
+
+    ipcMain.handle("webtools:fetch-partition-media", async (_event, payload) => {
+        try {
+            const p = payload && typeof payload === "object" ? payload : {};
+            const targetUrl = String(p.url || "").trim();
+            const partition = String(p.partition || "persist:gemini-webview");
+            const saveToTemp = Boolean(p.saveToTemp);
+            const returnBase64 = Boolean(p.returnBase64);
+            const filePrefix = String(p.filePrefix || "flow_media").replace(/[^a-z0-9_-]/gi, "_");
+
+            if (!targetUrl || !/^https?:\/\//i.test(targetUrl)) {
+                return { success: false, error: "URL media không hợp lệ." };
+            }
+
+            ensureWebToolPartitionConfigured(partition);
+            const sess = session.fromPartition(partition);
+            const activeUa = getWebToolsPartitionUserAgent(partition) || trueAgent;
+            let originRef = "";
+            try { originRef = new URL(targetUrl).origin + "/"; } catch (_) {}
+
+            let res = null;
+            if (sess && typeof sess.fetch === "function") {
+                res = await sess.fetch(targetUrl, {
+                    method: "GET",
+                    headers: {
+                        ...(activeUa ? { "User-Agent": activeUa } : {}),
+                        ...(originRef ? { Referer: originRef } : {}),
+                    },
+                });
+            } else {
+                const cookies = sess?.cookies ? await sess.cookies.get({ url: targetUrl }) : [];
+                const cookieHeader = cookies.map((c) => `${c.name}=${c.value}`).join("; ");
+                res = await net.fetch(targetUrl, {
+                    method: "GET",
+                    headers: {
+                        ...(activeUa ? { "User-Agent": activeUa } : {}),
+                        ...(originRef ? { Referer: originRef } : {}),
+                        ...(cookieHeader ? { Cookie: cookieHeader } : {}),
+                    },
+                });
+            }
+
+            if (!res || !res.ok) {
+                return { success: false, status: res?.status || 0, error: `Tải media thất bại (HTTP ${res?.status || 0}).` };
+            }
+
+            const arrBuf = await res.arrayBuffer();
+            const buf = Buffer.from(arrBuf);
+            if (!buf.length) {
+                return { success: false, error: "Tệp media trả về rỗng." };
+            }
+
+            const rawCt = String(res.headers.get("content-type") || "").split(";")[0].trim().toLowerCase();
+            let mimeType = rawCt;
+            if (!mimeType || mimeType === "application/octet-stream") {
+                if (buf.length >= 12 && buf.subarray(4, 8).toString("ascii") === "ftyp") mimeType = "video/mp4";
+                else if (buf.length >= 4 && buf[0] === 0x89 && buf[1] === 0x50) mimeType = "image/png";
+                else if (buf.length >= 3 && buf[0] === 0xff && buf[1] === 0xd8) mimeType = "image/jpeg";
+                else if (buf.length >= 12 && buf.subarray(0, 4).toString("ascii") === "RIFF" && buf.subarray(8, 12).toString("ascii") === "WEBP") mimeType = "image/webp";
+                else mimeType = "application/octet-stream";
+            }
+
+            let ext = "bin";
+            if (mimeType.includes("mp4")) ext = "mp4";
+            else if (mimeType.includes("webm")) ext = "webm";
+            else if (mimeType.includes("png")) ext = "png";
+            else if (mimeType.includes("jpeg") || mimeType.includes("jpg")) ext = "jpg";
+            else if (mimeType.includes("webp")) ext = "webp";
+
+            let localPath = "";
+            if (saveToTemp) {
+                const tempDir = path.join(app.getPath("temp"), "aitype_flow_media");
+                fs.mkdirSync(tempDir, { recursive: true });
+                localPath = path.join(tempDir, `${filePrefix}_${Date.now()}_${crypto.randomBytes(3).toString("hex")}.${ext}`);
+                fs.writeFileSync(localPath, buf);
+            }
+
+            const out = {
+                success: true,
+                mimeType,
+                sizeBytes: buf.length,
+                localPath,
+            };
+            if (returnBase64 || (!saveToTemp && buf.length <= 24 * 1024 * 1024)) {
+                const b64 = buf.toString("base64");
+                out.base64 = b64;
+                out.dataUrl = `data:${mimeType};base64,${b64}`;
+            }
+            return out;
+        } catch (err) {
+            return { success: false, error: err?.message || String(err) };
+        }
+    });
+
+    ipcMain.handle("webtools:pick-session-file", async () => {
+        try {
+            const res = await dialog.showOpenDialog(mainWindow, {
+                title: "Chọn file Cookie / Session (.json hoặc .txt)",
+                filters: [
+                    { name: "Session & Cookie Files", extensions: ["json", "txt"] },
+                    { name: "All Files", extensions: ["*"] },
+                ],
+                properties: ["openFile"],
+            });
+            if (res.canceled || !res.filePaths?.length) {
+                return { success: false, canceled: true };
+            }
+            const filePath = res.filePaths[0];
+            const stat = fs.statSync(filePath);
+            if (stat.size > 16 * 1024 * 1024) {
+                return { success: false, error: "File session quá lớn (>16MB)." };
+            }
+            const content = fs.readFileSync(filePath, "utf8");
+            let encrypted = false;
+            try {
+                const parsed = JSON.parse(content);
+                encrypted = Boolean(parsed && parsed.encrypted === true && parsed.ciphertext);
+            } catch (_) {}
+            return {
+                success: true,
+                filePath,
+                fileName: path.basename(filePath),
+                content,
+                encrypted,
+            };
+        } catch (err) {
+            return { success: false, error: err?.message || String(err) };
+        }
+    });
+
+    ipcMain.handle("webtools:import-session", async (_event, payload) => {
+        try {
+            const p = payload && typeof payload === "object" ? payload : {};
+            const partition = String(p.partition || "persist:gemini-webview");
+            const fallbackUrl = String(p.url || "").trim();
+            const password = String(p.password || "");
+            const rawText = p.content !== undefined ? p.content : (p.filePath ? fs.readFileSync(p.filePath, "utf8") : "");
+            const parsed = parseWebToolSessionInput(rawText, password);
+            return await applyParsedWebToolSession({
+                partition,
+                bundle: parsed,
+                fallbackUrl,
+                toolId: String(p.toolId || ""),
+            });
+        } catch (err) {
+            return {
+                success: false,
+                needsPassword: Boolean(err?.needsPassword),
+                error: err?.message || String(err),
+            };
+        }
+    });
+
+    ipcMain.handle("webtools:consume-pending-storage", async (_event, payload) => {
+        try {
+            const p = payload && typeof payload === "object" ? payload : {};
+            const partition = String(p.partition || "persist:gemini-webview");
+            const origin = String(p.origin || "").trim();
+            const key = `${partition}::${origin}`;
+            const data = webToolsPendingStorage.get(key) || null;
+            if (data && p.consume !== false) {
+                webToolsPendingStorage.delete(key);
+            }
+            return {
+                success: true,
+                data,
+                userAgent: getWebToolsPartitionUserAgent(partition),
+            };
+        } catch (err) {
+            return { success: false, data: null, error: err?.message || String(err) };
+        }
+    });
+
+    ipcMain.handle("webtools:get-partition-ua", async (_event, payload) => {
+        const partition = typeof payload === "string" ? payload : String(payload?.partition || "");
+        return { success: true, userAgent: getWebToolsPartitionUserAgent(partition) };
+    });
+
+    ipcMain.handle("webtools:export-session", async (_event, payload) => {
+        try {
+            const p = payload && typeof payload === "object" ? payload : {};
+            const partition = String(p.partition || "persist:gemini-webview");
+            const targetUrl = String(p.url || "").trim();
+            const title = String(p.title || "").trim();
+            const password = String(p.password || "");
+            const sess = session.fromPartition(partition);
+
+            let cookies = await sess.cookies.get({});
+            let hostname = "webtool";
+            let origin = "";
+            if (targetUrl && /^https?:\/\//i.test(targetUrl)) {
+                try {
+                    const u = new URL(targetUrl);
+                    hostname = u.hostname.toLowerCase();
+                    origin = u.origin;
+                } catch (_) {}
+            }
+
+            // Nếu dùng chung partition mặc định persist:gemini-webview thì lọc theo domain liên quan để không dính site khác; còn partition riêng theo Chrome profile thì xuất trọn bộ partition đó
+            if (partition === "persist:gemini-webview" && hostname !== "webtool") {
+                const parts = hostname.split(".");
+                const root = parts.length >= 2 ? parts.slice(-2).join(".") : hostname;
+                const isGoogle = root === "google.com" || hostname.endsWith(".google.com") || root === "youtube.com";
+                cookies = cookies.filter((c) => {
+                    const d = String(c.domain || "").toLowerCase().replace(/^\./, "");
+                    if (d === hostname || hostname.endsWith("." + d) || d === root || d.endsWith("." + root)) return true;
+                    if (isGoogle && (d === "google.com" || d.endsWith(".google.com") || d === "youtube.com" || d.endsWith(".youtube.com") || d.endsWith(".gstatic.com"))) {
+                        return true;
+                    }
+                    return false;
+                });
+            }
+
+            const bundle = {
+                format: "aitype-session-v1",
+                exportedAt: new Date().toISOString(),
+                url: targetUrl,
+                origin,
+                hostname,
+                title: title || hostname,
+                userAgent: String(p.userAgent || getWebToolsPartitionUserAgent(partition) || ""),
+                cookies: cookies.map((c) => ({
+                    name: c.name,
+                    value: c.value,
+                    domain: c.domain,
+                    path: c.path || "/",
+                    secure: Boolean(c.secure),
+                    httpOnly: Boolean(c.httpOnly),
+                    sameSite: c.sameSite || "unspecified",
+                    hostOnly: Boolean(c.hostOnly),
+                    session: Boolean(c.session),
+                    expirationDate: c.expirationDate,
+                })),
+                localStorage: p.localStorage && typeof p.localStorage === "object" ? p.localStorage : {},
+                sessionStorage: p.sessionStorage && typeof p.sessionStorage === "object" ? p.sessionStorage : {},
+            };
+
+            const safeHost = hostname.replace(/[^a-z0-9.-]/gi, "_");
+            const dateStr = new Date().toISOString().slice(0, 10);
+            const saveRes = await dialog.showSaveDialog(mainWindow, {
+                title: "Lưu file Cookie & Session",
+                defaultPath: path.join(app.getPath("downloads"), `aitype-session-${safeHost}-${dateStr}.json`),
+                filters: [{ name: "AI.Type Session (.json)", extensions: ["json"] }],
+            });
+            if (saveRes.canceled || !saveRes.filePath) {
+                return { success: false, canceled: true };
+            }
+
+            const outObj = password ? encryptWebToolSessionBundle(bundle, password) : bundle;
+            fs.writeFileSync(saveRes.filePath, JSON.stringify(outObj, null, 2), { encoding: "utf8", mode: 0o600 });
+            return {
+                success: true,
+                filePath: saveRes.filePath,
+                cookieCount: bundle.cookies.length,
+                localStorageCount: Object.keys(bundle.localStorage).length,
+                encrypted: Boolean(password),
+            };
+        } catch (err) {
+            return { success: false, error: err?.message || String(err) };
+        }
+    });
+
     const launchChromeAppTool = async (payload) => {
         try {
+            if (payload && typeof payload === "object" && (payload.chromeApp || payload.appId || payload.profileDirectory)) {
+                return await launchImportedChromeApp(payload);
+            }
             const rawUrl = typeof payload === "string" ? payload : (payload && payload.url ? payload.url : "");
             const targetUrl = rawUrl && /^https?:\/\//i.test(rawUrl) ? rawUrl : "https://www.google.com";
             await shell.openExternal(targetUrl);
@@ -12188,6 +15198,7 @@ app.whenReady().then(async () => {
     startGoService();
     startSttWebSocketServer();
     startSttServer();
+    startWebToolsSessionBridgeServer();
     createMainWindow();
 
     try {
@@ -15081,10 +18092,168 @@ async function buildYtDlpCookieFile(targetUrl, customCookies, targetDir) {
     }
 }
 
+const activeSharedVideoDownloads = new Map();
+
+function normalizeSharedVideoCacheKey(rawUrl) {
+    const crypto = require('crypto');
+    const trimmed = String(rawUrl || '').trim();
+    let canonical = trimmed;
+    try {
+        const u = new URL(trimmed);
+        const host = u.hostname.toLowerCase().replace(/^www\./, '');
+        // Chuẩn hóa mọi biến thể link YouTube về cùng 1 khóa yt:<videoId>
+        let ytId = '';
+        if (host === 'youtu.be') {
+            ytId = (u.pathname.split('/').filter(Boolean)[0] || '').trim();
+        } else if (host === 'youtube.com' || host === 'm.youtube.com' || host === 'music.youtube.com') {
+            if (u.pathname === '/watch') {
+                ytId = (u.searchParams.get('v') || '').trim();
+            } else {
+                const m = u.pathname.match(/^\/(?:shorts|embed|live|v)\/([a-zA-Z0-9_-]{11})/);
+                if (m) ytId = m[1];
+            }
+        }
+        if (/^[a-zA-Z0-9_-]{11}$/.test(ytId)) {
+            canonical = `yt:${ytId}`;
+        } else {
+            u.hash = '';
+            for (const dropKey of ['fbclid', 'si', 'feature', 'mibextid', 'utm_source', 'utm_medium', 'utm_campaign', 'utm_term', 'utm_content']) {
+                u.searchParams.delete(dropKey);
+            }
+            canonical = u.toString().replace(/\/+$/, '');
+        }
+    } catch (_) {
+        canonical = trimmed.replace(/\/+$/, '');
+    }
+    const hash = crypto.createHash('sha1').update(canonical).digest('hex').slice(0, 14);
+    return { key: canonical, hash };
+}
+
+function getSharedVideoCacheIndexPath(aiTypingDir) {
+    return path.join(aiTypingDir, '.video_url_cache.json');
+}
+
+function readSharedVideoCacheIndex(aiTypingDir) {
+    const idxPath = getSharedVideoCacheIndexPath(aiTypingDir);
+    try {
+        if (fs.existsSync(idxPath)) {
+            const parsed = JSON.parse(fs.readFileSync(idxPath, 'utf8'));
+            if (parsed && typeof parsed === 'object') return parsed;
+        }
+    } catch (_) {}
+    return {};
+}
+
+function recordSharedDownloadedVideo(aiTypingDir, rawUrl, videoPath, subtitlePath = '') {
+    try {
+        const { key } = normalizeSharedVideoCacheKey(rawUrl);
+        const idx = readSharedVideoCacheIndex(aiTypingDir);
+        idx[key] = {
+            url: String(rawUrl || '').trim(),
+            videoPath,
+            subtitlePath: subtitlePath || (idx[key] && idx[key].subtitlePath) || '',
+            updatedAt: new Date().toISOString()
+        };
+        const idxPath = getSharedVideoCacheIndexPath(aiTypingDir);
+        const tmpPath = `${idxPath}.tmp`;
+        fs.writeFileSync(tmpPath, JSON.stringify(idx, null, 2), 'utf8');
+        fs.renameSync(tmpPath, idxPath);
+    } catch (_) {}
+}
+
+function normalizeLocalFilePathStr(filePath) {
+    let clean = String(filePath || '').trim();
+    if (clean.startsWith('file://')) {
+        try { clean = decodeURIComponent(clean.substring(7)); } catch (_) { clean = clean.substring(7); }
+    }
+    if (clean.match(/^\/[a-zA-Z]:[\\/]/)) clean = clean.substring(1);
+    return clean;
+}
+
+function isValidLocalVideoFile(filePath) {
+    if (!filePath || typeof filePath !== 'string') return false;
+    const clean = normalizeLocalFilePathStr(filePath);
+    try {
+        if (fs.existsSync(clean)) {
+            const st = fs.statSync(clean);
+            return st.isFile() && st.size > 1024;
+        }
+    } catch (_) {}
+    return false;
+}
+
+function findSubtitleInDir(dirPath) {
+    try {
+        if (!dirPath || !fs.existsSync(dirPath)) return '';
+        const files = fs.readdirSync(dirPath);
+        const viSub = files.find(f => f.startsWith('video.') && /\.vi(?:\.[^.]+)?\.(vtt|srt)$/i.test(f));
+        const anySub = files.find(f => f.startsWith('video.') && /\.(vtt|srt)$/i.test(f));
+        const picked = viSub || anySub;
+        return picked ? path.join(dirPath, picked) : '';
+    } catch (_) {
+        return '';
+    }
+}
+
+function findVideoInDir(dirPath) {
+    try {
+        if (!dirPath || !fs.existsSync(dirPath)) return '';
+        const files = fs.readdirSync(dirPath);
+        const found = files.find(f =>
+            f.startsWith('video.') &&
+            !f.endsWith('.json') &&
+            !f.endsWith('.vtt') &&
+            !f.endsWith('.srt') &&
+            !f.endsWith('.lrc') &&
+            !f.endsWith('.txt') &&
+            !f.endsWith('.part') &&
+            !f.endsWith('.ytdl')
+        );
+        if (!found) return '';
+        const full = path.join(dirPath, found);
+        return isValidLocalVideoFile(full) ? full : '';
+    } catch (_) {
+        return '';
+    }
+}
+
+function findSharedDownloadedVideo(aiTypingDir, rawUrl, preferredLocalPath = '') {
+    const { key, hash } = normalizeSharedVideoCacheKey(rawUrl);
+    const sharedDir = path.join(aiTypingDir, `video_${hash}`);
+
+    // 1. Kiểm tra đường dẫn ưu tiên từ renderer cache (nếu tệp còn tồn tại trên đĩa)
+    if (preferredLocalPath && isValidLocalVideoFile(preferredLocalPath)) {
+        const cleanPref = normalizeLocalFilePathStr(preferredLocalPath);
+        const subPath = findSubtitleInDir(path.dirname(cleanPref)) || findSubtitleInDir(sharedDir);
+        return { videoPath: cleanPref, subtitlePath: subPath, sharedDir, key, hash };
+    }
+
+    // 2. Kiểm tra thư mục chuẩn hóa dùng chung Downloads/AI.TYPING/video_<hash>/
+    const directVideo = findVideoInDir(sharedDir);
+    if (directVideo) {
+        const subPath = findSubtitleInDir(sharedDir);
+        return { videoPath: directVideo, subtitlePath: subPath, sharedDir, key, hash };
+    }
+
+    // 3. Kiểm tra chỉ mục .video_url_cache.json (tương thích cả đường dẫn cũ nếu người dùng đã tải trước đó)
+    const idx = readSharedVideoCacheIndex(aiTypingDir);
+    const entry = idx[key];
+    if (entry && isValidLocalVideoFile(entry.videoPath)) {
+        const cleanIdxPath = normalizeLocalFilePathStr(entry.videoPath);
+        const subPath = (entry.subtitlePath && fs.existsSync(entry.subtitlePath))
+            ? entry.subtitlePath
+            : (findSubtitleInDir(path.dirname(cleanIdxPath)) || findSubtitleInDir(sharedDir));
+        return { videoPath: cleanIdxPath, subtitlePath: subPath, sharedDir, key, hash };
+    }
+
+    return null;
+}
+
 ipcMain.handle('download-single-video-temp', async (event, payload) => {
     try {
         const url = typeof payload === 'string' ? payload : payload.url;
         let customCookies = typeof payload === 'object' ? payload.customCookies : '';
+        const cachedVideoPath = typeof payload === 'object' ? (payload.cachedVideoPath || '') : '';
         const ytdlpPath = binaries.ytdlp || "yt-dlp";
         const downloadsPath = app.getPath('downloads');
         const aiTypingDir = path.join(downloadsPath, 'AI.TYPING');
@@ -15092,8 +18261,27 @@ ipcMain.handle('download-single-video-temp', async (event, payload) => {
             fs.mkdirSync(aiTypingDir, { recursive: true });
         }
 
-        const videoFolder = path.join(aiTypingDir, `video_${Date.now()}`);
-        fs.mkdirSync(videoFolder, { recursive: true });
+        // Tái sử dụng ngay tệp video đã tải chung trên máy (từ AI phân tích hoặc lần chỉnh sửa trước)
+        const existing = findSharedDownloadedVideo(aiTypingDir, url, cachedVideoPath);
+        if (existing) {
+            recordSharedDownloadedVideo(aiTypingDir, url, existing.videoPath, existing.subtitlePath);
+            sendToRenderer('download-single-video-progress', { percent: 100 });
+            return { success: true, path: existing.videoPath, fromCache: true };
+        }
+
+        const { key, hash } = normalizeSharedVideoCacheKey(url);
+        if (activeSharedVideoDownloads.has(key)) {
+            const sharedPath = await activeSharedVideoDownloads.get(key);
+            if (sharedPath && isValidLocalVideoFile(sharedPath)) {
+                sendToRenderer('download-single-video-progress', { percent: 100 });
+                return { success: true, path: sharedPath, fromCache: true };
+            }
+        }
+
+        const videoFolder = path.join(aiTypingDir, `video_${hash}`);
+        if (!fs.existsSync(videoFolder)) {
+            fs.mkdirSync(videoFolder, { recursive: true });
+        }
 
         const outputTemplate = path.join(videoFolder, `video.%(ext)s`);
         const baseArgs = [
@@ -15111,63 +18299,73 @@ ipcMain.handle('download-single-video-temp', async (event, payload) => {
             baseArgs.push('--ffmpeg-location', binaries.ffmpeg);
         }
 
-        const tempCookiePath = await buildYtDlpCookieFile(url, customCookies, videoFolder);
+        const downloadPromise = (async () => {
+            const tempCookiePath = await buildYtDlpCookieFile(url, customCookies, videoFolder);
 
-        const runYtDlp = (useCookieFile) => new Promise((resolve, reject) => {
-            const args = [...baseArgs];
-            if (useCookieFile && tempCookiePath && fs.existsSync(tempCookiePath)) {
-                args.push('--cookies', tempCookiePath);
-            }
-            args.push(url);
-
-            const child = spawn(ytdlpPath, args);
-            let stderrOutput = "";
-            child.stdout.on('data', (data) => {
-                const text = data.toString();
-                const match = text.match(/\[download\]\s+([\d\.]+)%/);
-                if (match && match[1]) {
-                    const percent = Math.round(parseFloat(match[1]));
-                    sendToRenderer('download-single-video-progress', { percent });
+            const runYtDlp = (useCookieFile) => new Promise((resolve, reject) => {
+                const args = [...baseArgs];
+                if (useCookieFile && tempCookiePath && fs.existsSync(tempCookiePath)) {
+                    args.push('--cookies', tempCookiePath);
                 }
+                args.push(url);
+
+                const child = spawn(ytdlpPath, args);
+                let stderrOutput = "";
+                child.stdout.on('data', (data) => {
+                    const text = data.toString();
+                    const match = text.match(/\[download\]\s+([\d\.]+)%/);
+                    if (match && match[1]) {
+                        const percent = Math.round(parseFloat(match[1]));
+                        sendToRenderer('download-single-video-progress', { percent });
+                    }
+                });
+                child.stderr.on('data', (data) => {
+                    stderrOutput += data.toString();
+                });
+                child.on('close', (code) => {
+                    if (code === 0) {
+                        sendToRenderer('download-single-video-progress', { percent: 100 });
+                        resolve();
+                    } else {
+                        reject(new Error(`yt-dlp exited with code ${code}. Error: ${stderrOutput}`));
+                    }
+                });
             });
-            child.stderr.on('data', (data) => {
-                stderrOutput += data.toString();
-            });
-            child.on('close', (code) => {
-                if (code === 0) {
-                    sendToRenderer('download-single-video-progress', { percent: 100 });
-                    resolve();
+
+            try {
+                await runYtDlp(true);
+            } catch (firstErr) {
+                // Nếu có cookie mà gặp lỗi (ví dụ cookie hết hạn với video công khai), thử lại không dùng cookie
+                if (tempCookiePath) {
+                    try {
+                        await runYtDlp(false);
+                    } catch (_) {
+                        throw firstErr;
+                    }
                 } else {
-                    reject(new Error(`yt-dlp exited with code ${code}. Error: ${stderrOutput}`));
-                }
-            });
-        });
-
-        try {
-            await runYtDlp(true);
-        } catch (firstErr) {
-            // Nếu có cookie mà gặp lỗi (ví dụ cookie hết hạn với video công khai), thử lại không dùng cookie
-            if (tempCookiePath) {
-                try {
-                    await runYtDlp(false);
-                } catch (_) {
                     throw firstErr;
                 }
-            } else {
-                throw firstErr;
+            } finally {
+                if (tempCookiePath && fs.existsSync(tempCookiePath)) {
+                    try { fs.unlinkSync(tempCookiePath); } catch (_) {}
+                }
             }
-        } finally {
-            if (tempCookiePath && fs.existsSync(tempCookiePath)) {
-                try { fs.unlinkSync(tempCookiePath); } catch (_) {}
-            }
-        }
 
-        const files = fs.readdirSync(videoFolder);
-        const foundVideoFile = files.find(f => f.startsWith('video.') && !f.endsWith('.json') && !f.endsWith('.vtt') && !f.endsWith('.srt') && !f.endsWith('.txt'));
-        if (foundVideoFile) {
-            return { success: true, path: path.join(videoFolder, foundVideoFile) };
-        } else {
-            return { success: false, error: 'Download complete but file not found.' };
+            const foundPath = findVideoInDir(videoFolder);
+            if (!foundPath) {
+                throw new Error('Download complete but file not found.');
+            }
+            const subPath = findSubtitleInDir(videoFolder);
+            recordSharedDownloadedVideo(aiTypingDir, url, foundPath, subPath);
+            return foundPath;
+        })();
+
+        activeSharedVideoDownloads.set(key, downloadPromise);
+        try {
+            const finalPath = await downloadPromise;
+            return { success: true, path: finalPath, fromCache: false };
+        } finally {
+            activeSharedVideoDownloads.delete(key);
         }
     } catch (err) {
         return { success: false, error: err.message };
@@ -15749,12 +18947,13 @@ ipcMain.handle('find-latest-analyzed-video', async (event) => {
 // IPC HANDLER: TẢI VÀ PHÂN T�?CH VIDEO OFFLINE BẰNG YT-DLP VÀ FFMPEG
 // =====================================================================
 ipcMain.handle('analyze-video-local', async (event, payload) => {
+    let tempDir = '';
     try {
-        let { url, extractInterval } = payload;
+        let { url, extractInterval, cachedVideoPath } = payload || {};
         if (!url) {
             return { success: false, error: 'Kh�ng c� URL h?p l?' };
         }
-        url = url.trim();
+        url = String(url).trim();
 
         const ytdlpPath = binaries.ytdlp || "yt-dlp";
         const ffmpegPath = binaries.ffmpeg || "ffmpeg";
@@ -15765,21 +18964,20 @@ ipcMain.handle('analyze-video-local', async (event, payload) => {
             fs.mkdirSync(aiTypingDir, { recursive: true });
         }
 
-        // Tạo một thư mục tạm thời riêng cho task này
+        // Tạo thư mục tạm riêng để cắt khung ảnh & audio (sẽ tự dọn sạch sau khi xong)
         const timestamp = Date.now();
-        const tempDir = path.join(aiTypingDir, `_temp_${timestamp}`);
+        tempDir = path.join(aiTypingDir, `_temp_${timestamp}`);
         fs.mkdirSync(tempDir, { recursive: true });
 
         let isLocalFile = false;
         let videoPath = '';
         let subtitlesText = "";
-        let videoFile = "";
+        let subtitleFilePath = "";
 
         // Kiểm tra xem URL có phải là file local không
         if (fs.existsSync(url) && fs.statSync(url).isFile()) {
             isLocalFile = true;
             videoPath = url;
-            videoFile = path.basename(url);
             sendToRenderer("tools-log", `[AI Analyze] Sử dụng video từ máy tính: ${url}`);
         } else {
             // Nếu url giống một đường dẫn máy tính (bắt đầu bằng ổ đĩa C:\ hoặc D:\ hoặc /) nhưng không tồn tại file
@@ -15787,82 +18985,134 @@ ipcMain.handle('analyze-video-local', async (event, payload) => {
                 return { success: false, error: `Không tìm thấy file video trên máy tính tại: ${url}. Có thể file đã bị xóa hoặc đổi tên.` };
             }
 
-            // Tải video độ phân giải vừa đủ để tăng tốc, KÈM THEO PHỤ ĐỀ
-            const outputTemplate = path.join(tempDir, 'video.%(ext)s');
+            const { key, hash } = normalizeSharedVideoCacheKey(url);
+            const sharedDir = path.join(aiTypingDir, `video_${hash}`);
 
-            sendToRenderer("tools-log", `[AI Analyze] Đang tải video chất lượng tốt nhất bằng yt-dlp...`);
-
-            const ytdlpArgs = [
-                '-o', outputTemplate,
-                '--newline',
-                '--no-warnings',
-                '--rm-cache-dir',
-                '--force-overwrites',
-                '--ignore-errors',
-                '--js-runtimes', 'node',
-                '-S', 'res,fps',
-                '-f', 'bestvideo*+bestaudio/best',
-                '--merge-output-format', 'mp4',
-                '--write-auto-subs',
-                '--write-subs',
-                '--sub-lang', 'vi,en.*'
-            ];
-            if (binaries.ffmpeg) {
-                ytdlpArgs.push('--ffmpeg-location', binaries.ffmpeg);
-            }
-
-            // Xuất cookie trực tiếp từ phiên Electron + customCookies cho yt-dlp (bao gồm cả Facebook)
-            const tempCookiePath = await buildYtDlpCookieFile(url, payload.customCookies, tempDir);
-            if (tempCookiePath && fs.existsSync(tempCookiePath)) {
-                ytdlpArgs.push('--cookies', tempCookiePath);
-            }
-
-            ytdlpArgs.push(url);
-
-            let ytdlpStderr = "";
-            await new Promise((resolve, reject) => {
-                const child = spawn(ytdlpPath, ytdlpArgs);
-                child.stdout.on('data', (data) => {
-                    const line = data.toString().trim();
-                    if (line && line.includes('[download]')) sendToRenderer("tools-log", `[AI Analyze] ${line}`);
-                });
-                child.stderr.on('data', (data) => {
-                    const line = data.toString().trim();
-                    if (line) {
-                        sendToRenderer("tools-log", `[AI Analyze] ${line}`);
-                        ytdlpStderr += line + "\n";
-                    }
-                });
-                child.on('close', (code) => {
-                    resolve();
-                });
-                child.on('error', (err) => {
-                    ytdlpStderr += `Lỗi khi chạy yt-dlp: ${err.message}\n`;
-                    resolve();
-                });
-            });
-
-            // Tìm file video và phụ đề vừa tải về trong thư mục tạm
-            const files = fs.readdirSync(tempDir);
-            const foundVideoFile = files.find(f => f.startsWith('video.') && !f.endsWith('.vtt') && !f.endsWith('.srt') && !f.endsWith('.lrc') && !f.endsWith('.json'));
-            const subtitleFile = files.find(f => f.startsWith('video.') && (f.endsWith('.vtt') || f.endsWith('.srt')));
-
-            if (!foundVideoFile) {
-                let errorMsg = 'Không tìm thấy video tải về.';
-                if (ytdlpStderr) {
-                    errorMsg += ` Chi tiết lỗi: ${ytdlpStderr}`;
-                }
-                throw new Error(errorMsg);
-            }
-
-            videoFile = foundVideoFile;
-            videoPath = path.join(tempDir, videoFile);
-            if (subtitleFile) {
+            // Nếu đang có tiến trình Chỉnh sửa Video tải cùng URL này -> chờ tải xong để dùng chung luôn
+            if (activeSharedVideoDownloads.has(key)) {
+                sendToRenderer("tools-log", `[AI Analyze] Đang chờ tệp video tải chung hoàn tất...`);
                 try {
-                    const subPath = path.join(tempDir, subtitleFile);
-                    subtitlesText = fs.readFileSync(subPath, 'utf8');
+                    const waitedPath = await activeSharedVideoDownloads.get(key);
+                    if (waitedPath && isValidLocalVideoFile(waitedPath)) {
+                        cachedVideoPath = waitedPath;
+                    }
+                } catch (_) {}
+            }
+
+            // 1. Kiểm tra tệp video dùng chung đã có sẵn trên máy hay chưa
+            const existing = findSharedDownloadedVideo(aiTypingDir, url, cachedVideoPath);
+            if (existing) {
+                videoPath = existing.videoPath;
+                subtitleFilePath = existing.subtitlePath || '';
+                sendToRenderer("tools-log", `[AI Analyze] Tái sử dụng tệp video đã tải sẵn trên máy: ${videoPath}`);
+
+                // Nếu video đã tải từ nút Chỉnh sửa Video nên chưa có tệp phụ đề bên cạnh -> chỉ tải nhẹ phụ đề (--skip-download)
+                if (!subtitleFilePath) {
+                    const subDir = path.dirname(videoPath);
+                    const subOutputTemplate = path.join(subDir, 'video.%(ext)s');
+                    const tempSubCookie = await buildYtDlpCookieFile(url, payload.customCookies, tempDir);
+                    const subArgs = [
+                        '-o', subOutputTemplate,
+                        '--skip-download',
+                        '--no-warnings',
+                        '--ignore-errors',
+                        '--js-runtimes', 'node',
+                        '--write-auto-subs',
+                        '--write-subs',
+                        '--sub-lang', 'vi,en.*'
+                    ];
+                    if (tempSubCookie && fs.existsSync(tempSubCookie)) {
+                        subArgs.push('--cookies', tempSubCookie);
+                    }
+                    subArgs.push(url);
+                    await new Promise((resolve) => {
+                        const subChild = spawn(ytdlpPath, subArgs);
+                        const timer = setTimeout(() => { try { subChild.kill(); } catch (_) {} resolve(); }, 15000);
+                        subChild.on('close', () => { clearTimeout(timer); resolve(); });
+                        subChild.on('error', () => { clearTimeout(timer); resolve(); });
+                    });
+                    subtitleFilePath = findSubtitleInDir(subDir);
+                }
+                recordSharedDownloadedVideo(aiTypingDir, url, videoPath, subtitleFilePath);
+            } else {
+                // 2. Chưa có trên máy -> Tải 1 lần vào thư mục dùng chung Downloads/AI.TYPING/video_<hash>/
+                if (!fs.existsSync(sharedDir)) {
+                    fs.mkdirSync(sharedDir, { recursive: true });
+                }
+                const outputTemplate = path.join(sharedDir, 'video.%(ext)s');
+                sendToRenderer("tools-log", `[AI Analyze] Đang tải video chất lượng tốt nhất bằng yt-dlp (dùng chung cho Chỉnh sửa Video)...`);
+
+                const downloadTask = (async () => {
+                    const tempCookiePath = await buildYtDlpCookieFile(url, payload.customCookies, tempDir);
+                    const ytdlpArgs = [
+                        '-o', outputTemplate,
+                        '--newline',
+                        '--no-warnings',
+                        '--rm-cache-dir',
+                        '--force-overwrites',
+                        '--ignore-errors',
+                        '--js-runtimes', 'node',
+                        '-S', 'res,fps',
+                        '-f', 'bestvideo*+bestaudio/best',
+                        '--merge-output-format', 'mp4',
+                        '--write-auto-subs',
+                        '--write-subs',
+                        '--sub-lang', 'vi,en.*'
+                    ];
+                    if (binaries.ffmpeg) {
+                        ytdlpArgs.push('--ffmpeg-location', binaries.ffmpeg);
+                    }
+                    if (tempCookiePath && fs.existsSync(tempCookiePath)) {
+                        ytdlpArgs.push('--cookies', tempCookiePath);
+                    }
+                    ytdlpArgs.push(url);
+
+                    let ytdlpStderr = "";
+                    await new Promise((resolve) => {
+                        const child = spawn(ytdlpPath, ytdlpArgs);
+                        child.stdout.on('data', (data) => {
+                            const line = data.toString().trim();
+                            if (line && line.includes('[download]')) sendToRenderer("tools-log", `[AI Analyze] ${line}`);
+                        });
+                        child.stderr.on('data', (data) => {
+                            const line = data.toString().trim();
+                            if (line) {
+                                sendToRenderer("tools-log", `[AI Analyze] ${line}`);
+                                ytdlpStderr += line + "\n";
+                            }
+                        });
+                        child.on('close', () => resolve());
+                        child.on('error', (err) => {
+                            ytdlpStderr += `Lỗi khi chạy yt-dlp: ${err.message}\n`;
+                            resolve();
+                        });
+                    });
+
+                    const foundPath = findVideoInDir(sharedDir);
+                    if (!foundPath) {
+                        let errorMsg = 'Không tìm thấy video tải về.';
+                        if (ytdlpStderr) errorMsg += ` Chi tiết lỗi: ${ytdlpStderr}`;
+                        throw new Error(errorMsg);
+                    }
+                    const foundSub = findSubtitleInDir(sharedDir);
+                    recordSharedDownloadedVideo(aiTypingDir, url, foundPath, foundSub);
+                    return foundPath;
+                })();
+
+                activeSharedVideoDownloads.set(key, downloadTask);
+                try {
+                    videoPath = await downloadTask;
+                } finally {
+                    activeSharedVideoDownloads.delete(key);
+                }
+                subtitleFilePath = findSubtitleInDir(sharedDir);
+            }
+
+            if (subtitleFilePath && fs.existsSync(subtitleFilePath)) {
+                try {
+                    subtitlesText = fs.readFileSync(subtitleFilePath, 'utf8');
                     sendToRenderer("tools-log", `[AI Analyze] Đã lấy được phụ đề của video.`);
-                } catch (e) { }
+                } catch (e) {}
             }
         }
 
@@ -15942,19 +19192,10 @@ ipcMain.handle('analyze-video-local', async (event, payload) => {
             audioBase64 = `data:audio/mp3;base64,${audioData.toString('base64')}`;
         }
 
-        // Move video ra thư mục AI.TYPING chính nếu là video tải về
-        let finalVideoPath = videoPath;
-        if (!isLocalFile) {
-            finalVideoPath = path.join(aiTypingDir, `analyze_video_${timestamp}${path.extname(videoFile)}`);
-            fs.renameSync(videoPath, finalVideoPath);
-        }
+        // Giữ nguyên đường dẫn tệp video dùng chung trên đĩa (Downloads/AI.TYPING/video_<hash>/video.mp4)
+        const finalVideoPath = videoPath;
 
-        // Xóa thư mục tạm (chứa các file jpg)
-        // try {
-        //     fs.rmSync(tempDir, { recursive: true, force: true });
-        // } catch(e) {}
-
-        sendToRenderer("tools-log", `[AI Analyze] Đã hoàn tất! Video được lưu/sử dụng tại ${finalVideoPath}`);
+        sendToRenderer("tools-log", `[AI Analyze] Đã hoàn tất! Video dùng chung được lưu tại ${finalVideoPath}`);
 
         return {
             success: true,
@@ -15968,6 +19209,11 @@ ipcMain.handle('analyze-video-local', async (event, payload) => {
         console.error("Analyze Video Local Error:", err);
         sendToRenderer("tools-log", `[AI Analyze] Lỗi: ${err.message}`);
         return { success: false, error: err.message };
+    } finally {
+        // Dọn sạch thư mục tạm chứa frame_*.jpg & audio.mp3 (không đụng vào tệp video dùng chung)
+        if (tempDir && fs.existsSync(tempDir)) {
+            try { fs.rmSync(tempDir, { recursive: true, force: true }); } catch (_) {}
+        }
     }
 });
 

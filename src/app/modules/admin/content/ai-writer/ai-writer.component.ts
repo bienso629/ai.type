@@ -2879,11 +2879,18 @@ ${content}`;
                     const videoTarget = localPath || att.sourceUrl || '';
                     if (electronApi && videoTarget) {
                         try {
+                            const downloadCache = this.multiAccountService.getItem('ai_type_video_download_cache') || {};
+                            const cachedVideoPath = videoTarget.startsWith('http') ? (downloadCache[videoTarget] || '') : '';
                             const videoRes = await electronApi.invoke('analyze-video-local', {
                                 url: videoTarget,
                                 extractInterval: this.videoExtractInterval,
-                                customCookies: this.settings?.customCookies,
+                                customCookies: this.settings?.customCookies || getSettings()?.customCookies || '',
+                                cachedVideoPath,
                             });
+                            if (videoRes?.success && videoRes?.videoPath && videoTarget.startsWith('http')) {
+                                downloadCache[videoTarget] = videoRes.videoPath;
+                                this.multiAccountService.setItem('ai_type_video_download_cache', downloadCache);
+                            }
                             if (videoRes?.success && Array.isArray(videoRes.frames) && videoRes.frames.length > 0) {
                                 textContext += `\n[Người dùng đã đính kèm video: "${displayName}". Hệ thống đã trích xuất ${videoRes.frames.length} khung hình từ video để AI phân tích nội dung.]\n`;
                                 for (const frameBase64 of videoRes.frames) {
@@ -3546,11 +3553,14 @@ ${content}`;
                 }
 
                 let result: any;
+                const downloadCache = this.multiAccountService.getItem('ai_type_video_download_cache') || {};
+                const cachedVideoPath = content.startsWith('http') ? (downloadCache[content] || '') : '';
                 try {
                     result = await electronApi.invoke('analyze-video-local', { 
                         url: content, 
                         extractInterval: this.videoExtractInterval,
-                        customCookies: this.settings?.customCookies
+                        customCookies: this.settings?.customCookies || getSettings()?.customCookies || '',
+                        cachedVideoPath,
                     });
                 } finally {
                     if (unsubscribeLog) unsubscribeLog();
@@ -3558,6 +3568,12 @@ ${content}`;
 
                 if (!result.success) {
                     throw new Error(result.error || 'Lỗi khi trích xuất video');
+                }
+
+                // Lưu đường dẫn video đã tải vào cache dùng chung để nút Chỉnh sửa Video mở ngay không cần tải lại
+                if (result.videoPath && content.startsWith('http')) {
+                    downloadCache[content] = result.videoPath;
+                    this.multiAccountService.setItem('ai_type_video_download_cache', downloadCache);
                 }
 
                 if (result.frames && result.frames.length > 0) {
@@ -5378,13 +5394,17 @@ ${contentFromDone || '(Chưa có văn bản)'}
                     }
                     const payload = {
                         url: localFilePath,
-                        customCookies: customCookies
+                        customCookies: customCookies,
+                        cachedVideoPath: downloadCache[localFilePath] || ''
                     };
                     const downloadResult = await electronApi.invoke('download-single-video-temp', payload);
                     if (downloadResult && downloadResult.success) {
                         fileUrl = downloadResult.path;
                         downloadCache[localFilePath] = fileUrl;
                         this.multiAccountService.setItem('ai_type_video_download_cache', downloadCache);
+                        if (downloadResult.fromCache) {
+                            this.toastr.info('Đã dùng lại tệp video có sẵn trên máy.');
+                        }
                     } else {
                         this.toastr.error('Lỗi khi tải video: ' + (downloadResult?.error || 'Unknown error'));
                         return;

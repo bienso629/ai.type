@@ -78,6 +78,11 @@ const ALLOWED_INVOKE_CHANNELS = new Set([
     'trim-video', 'tts-ausync-generate', 'tts-generate', 'tts-type-generate', 'typevn-google-login', 'uninstall-plugin',
     'update-custom-frame-quad', 'update-local-collection', 'update-local-gologin-token',
     'update-local-link', 'update-local-shopee-offer-images', 'update-local-youtube-video', 'upload-temp-media', 'upload-to-archive-org', 'wall-photo:save',
+    'webtools:auto-sync-chrome-login', 'webtools:consume-pending-storage', 'webtools:export-session', 'webtools:fetch-partition-media',
+    'webtools:finish-auto-sync-chrome-login', 'webtools:get-bridge-info', 'webtools:get-partition-status', 'webtools:get-partition-ua',
+    'webtools:import-session', 'webtools:launch-chrome-app', 'webtools:open-extension-folder', 'webtools:pick-chrome-app-shortcut',
+    'webtools:pick-session-file', 'webtools:request-extension-sync', 'webtools:rotate-bridge-token', 'webtools:scan-chrome-apps',
+    'webtools:set-sync-target', 'webtools:sync-tool-registry',
     'wan-animate:cancel', 'wan-animate:colab-status', 'wan-animate:run-colab',
     'workspace:add-custom-root', 'workspace:clean-temp-dirs', 'workspace:create-file',
     'workspace:create-folder', 'workspace:delete-item', 'workspace:ensure-root', 'workspace:get-roots',
@@ -95,7 +100,7 @@ const ALLOWED_ON_CHANNELS = new Set([
     'livestream:closed', 'livestream:command', 'livestream:state',
     'mocap:progress', 'pdf-analysis-progress', 'secondary-data', 'send-email-progress',
     'stt-caption', 'stt-message', 'tools-log', 'tools-response', 'video-download-progress', 'wan-animate:progress', 'webview-audio-chunk',
-    'webview-download-complete', 'zalo-plugin:notify'
+    'webview-download-complete', 'webtools:session-imported', 'zalo-plugin:notify'
 ]);
 
 /** ====== API CŨ (GIỮ NGUYÊN) ====== */
@@ -447,6 +452,30 @@ if (isInternalAppOrigin) contextBridge.exposeInMainWorld('electron', {
     googleStealthLogin: (url) => ipcRenderer.invoke('google-stealth-login', url),
     typevnGoogleLogin: () => ipcRenderer.invoke('typevn-google-login'),
     launchChromeAppTool: (payload) => ipcRenderer.invoke('launch-chrome-app-tool', payload),
+    scanChromeApps: () => ipcRenderer.invoke('webtools:scan-chrome-apps'),
+    pickChromeAppShortcut: () => ipcRenderer.invoke('webtools:pick-chrome-app-shortcut'),
+    launchWebToolChromeApp: (payload) => ipcRenderer.invoke('webtools:launch-chrome-app', payload),
+    getWebToolsBridgeInfo: () => ipcRenderer.invoke('webtools:get-bridge-info'),
+    rotateWebToolsBridgeToken: () => ipcRenderer.invoke('webtools:rotate-bridge-token'),
+    openWebToolsExtensionFolder: () => ipcRenderer.invoke('webtools:open-extension-folder'),
+    setWebToolsSyncTarget: (payload) => ipcRenderer.invoke('webtools:set-sync-target', payload),
+    syncWebToolsRegistry: (tools) => ipcRenderer.invoke('webtools:sync-tool-registry', tools),
+    pickWebToolSessionFile: () => ipcRenderer.invoke('webtools:pick-session-file'),
+    importWebToolSession: (payload) => ipcRenderer.invoke('webtools:import-session', payload),
+    exportWebToolSession: (payload) => ipcRenderer.invoke('webtools:export-session', payload),
+    consumeWebToolPendingStorage: (payload) => ipcRenderer.invoke('webtools:consume-pending-storage', payload),
+    getWebToolPartitionUa: (partition) => ipcRenderer.invoke('webtools:get-partition-ua', partition),
+    getWebToolPartitionStatus: (partition) => ipcRenderer.invoke('webtools:get-partition-status', partition),
+    fetchWebToolPartitionMedia: (payload) => ipcRenderer.invoke('webtools:fetch-partition-media', payload),
+    autoSyncWebToolWithChrome: (payload) => ipcRenderer.invoke('webtools:auto-sync-chrome-login', payload),
+    finishAutoSyncWebToolWithChrome: () => ipcRenderer.invoke('webtools:finish-auto-sync-chrome-login'),
+    requestWebToolExtensionSync: (payload) => ipcRenderer.invoke('webtools:request-extension-sync', payload),
+    onWebToolSessionImported: (callback) => {
+        if (typeof callback !== 'function') return () => {};
+        const listener = (_event, data) => callback(data);
+        ipcRenderer.on('webtools:session-imported', listener);
+        return () => ipcRenderer.removeListener('webtools:session-imported', listener);
+    },
     youtubeOAuthStatus: (payload) => ipcRenderer.invoke('youtube-oauth-status', payload),
     youtubeOAuthLogin: (payload) => ipcRenderer.invoke('youtube-oauth-login', payload),
     youtubeOAuthLogout: () => ipcRenderer.invoke('youtube-oauth-logout'),
@@ -496,6 +525,30 @@ contextBridge.exposeInMainWorld('electronAPI', {
     googleStealthLogin: (url) => ipcRenderer.invoke('google-stealth-login', url),
     typevnGoogleLogin: () => ipcRenderer.invoke('typevn-google-login'),
     launchChromeAppTool: (payload) => ipcRenderer.invoke('launch-chrome-app-tool', payload),
+    scanChromeApps: () => ipcRenderer.invoke('webtools:scan-chrome-apps'),
+    pickChromeAppShortcut: () => ipcRenderer.invoke('webtools:pick-chrome-app-shortcut'),
+    launchWebToolChromeApp: (payload) => ipcRenderer.invoke('webtools:launch-chrome-app', payload),
+    getWebToolsBridgeInfo: () => ipcRenderer.invoke('webtools:get-bridge-info'),
+    rotateWebToolsBridgeToken: () => ipcRenderer.invoke('webtools:rotate-bridge-token'),
+    openWebToolsExtensionFolder: () => ipcRenderer.invoke('webtools:open-extension-folder'),
+    setWebToolsSyncTarget: (payload) => ipcRenderer.invoke('webtools:set-sync-target', payload),
+    syncWebToolsRegistry: (tools) => ipcRenderer.invoke('webtools:sync-tool-registry', tools),
+    pickWebToolSessionFile: () => ipcRenderer.invoke('webtools:pick-session-file'),
+    importWebToolSession: (payload) => ipcRenderer.invoke('webtools:import-session', payload),
+    exportWebToolSession: (payload) => ipcRenderer.invoke('webtools:export-session', payload),
+    consumeWebToolPendingStorage: (payload) => ipcRenderer.invoke('webtools:consume-pending-storage', payload),
+    getWebToolPartitionUa: (partition) => ipcRenderer.invoke('webtools:get-partition-ua', partition),
+    getWebToolPartitionStatus: (partition) => ipcRenderer.invoke('webtools:get-partition-status', partition),
+    fetchWebToolPartitionMedia: (payload) => ipcRenderer.invoke('webtools:fetch-partition-media', payload),
+    autoSyncWebToolWithChrome: (payload) => ipcRenderer.invoke('webtools:auto-sync-chrome-login', payload),
+    finishAutoSyncWebToolWithChrome: () => ipcRenderer.invoke('webtools:finish-auto-sync-chrome-login'),
+    requestWebToolExtensionSync: (payload) => ipcRenderer.invoke('webtools:request-extension-sync', payload),
+    onWebToolSessionImported: (callback) => {
+        if (typeof callback !== 'function') return () => {};
+        const listener = (_event, data) => callback(data);
+        ipcRenderer.on('webtools:session-imported', listener);
+        return () => ipcRenderer.removeListener('webtools:session-imported', listener);
+    },
     youtubeOAuthStatus: (payload) => ipcRenderer.invoke('youtube-oauth-status', payload),
     youtubeOAuthLogin: (payload) => ipcRenderer.invoke('youtube-oauth-login', payload),
     youtubeOAuthLogout: () => ipcRenderer.invoke('youtube-oauth-logout'),
