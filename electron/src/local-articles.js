@@ -1485,6 +1485,19 @@ function writeLocalAccountSettingsFile(accountId = 'admin', settingsObj = {}) {
     const plainJson = JSON.stringify(cleanSettings);
     const updatedAt = new Date().toISOString();
 
+    const salt = crypto.randomBytes(16);
+    const iv = crypto.randomBytes(12);
+    const key = deriveLocalSettingsMachineKey(safeId, salt);
+    const machineCipher = crypto.createCipheriv('aes-256-gcm', key, iv);
+    const encBuf = Buffer.concat([machineCipher.update(plainJson, 'utf8'), machineCipher.final()]);
+    const tag = machineCipher.getAuthTag();
+    const m2Envelope = {
+        salt: salt.toString('base64'),
+        iv: iv.toString('base64'),
+        tag: tag.toString('base64'),
+        cipher: encBuf.toString('base64')
+    };
+
     let record;
     if (isOsKeychainAvailable()) {
         const encryptedBuf = safeStorage.encryptString(plainJson);
@@ -1494,25 +1507,20 @@ function writeLocalAccountSettingsFile(accountId = 'admin', settingsObj = {}) {
             m: 1,
             account: resolvedAccount,
             updatedAt,
-            cipher: encryptedBuf.toString('base64')
+            cipher: encryptedBuf.toString('base64'),
+            m2: m2Envelope
         };
     } else {
-        const salt = crypto.randomBytes(16);
-        const iv = crypto.randomBytes(12);
-        const key = deriveLocalSettingsMachineKey(safeId, salt);
-        const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
-        const encBuf = Buffer.concat([cipher.update(plainJson, 'utf8'), cipher.final()]);
-        const tag = cipher.getAuthTag();
         record = {
             format: 'ai.type.account-settings.vault',
             version: 2,
             m: 2,
             account: resolvedAccount,
             updatedAt,
-            salt: salt.toString('base64'),
-            iv: iv.toString('base64'),
-            tag: tag.toString('base64'),
-            cipher: encBuf.toString('base64')
+            salt: m2Envelope.salt,
+            iv: m2Envelope.iv,
+            tag: m2Envelope.tag,
+            cipher: m2Envelope.cipher
         };
     }
 
@@ -1523,6 +1531,18 @@ function writeLocalAccountSettingsFile(accountId = 'admin', settingsObj = {}) {
     fs.renameSync(tmpPath, filePath);
     enforceOwnerOnlyFileMode(filePath);
     return { filePath, updatedAt };
+}
+
+function decryptMachineVaultEnvelope(safeId, env) {
+    if (!env || !env.salt || !env.iv || !env.tag || !env.cipher) return null;
+    const salt = Buffer.from(String(env.salt), 'base64');
+    const iv = Buffer.from(String(env.iv), 'base64');
+    const tag = Buffer.from(String(env.tag), 'base64');
+    const cipherBuf = Buffer.from(String(env.cipher), 'base64');
+    const key = deriveLocalSettingsMachineKey(safeId, salt);
+    const decipher = crypto.createDecipheriv('aes-256-gcm', key, iv);
+    decipher.setAuthTag(tag);
+    return Buffer.concat([decipher.update(cipherBuf), decipher.final()]).toString('utf8');
 }
 
 function readLocalAccountSettingsFile(accountId = 'admin') {
@@ -1543,8 +1563,36 @@ function readLocalAccountSettingsFile(accountId = 'admin') {
         // Định dạng Vault v2 đã mã hóa bảo mật trên đĩa
         if (parsed.format === 'ai.type.account-settings.vault' && parsed.version === 2) {
             let decJson = '';
+            let recoveredViaMachineKey = false;
             if (parsed.m === 1 || parsed.mode === 'os-keychain') {
-                if (!isOsKeychainAvailable()) {
+                if (isOsKeychainAvailable()) {
+                    try {
+                        decJson = safeStorage.decryptString(Buffer.from(String(parsed.cipher || ''), 'base64'));
+                    } catch (ssErr) {
+                        // Khác Keychain identity (vd: chuyển qua lại giữa bản Dev Electron và bản đóng gói) -> thử giải mã bằng khóa phần cứng cùng máy (m2)
+                        if (parsed.m2) {
+                            try {
+                                decJson = decryptMachineVaultEnvelope(safeId, parsed.m2) || '';
+                                recoveredViaMachineKey = Boolean(decJson);
+                            } catch (_) {}
+                        }
+                        if (!decJson) {
+                            console.warn(
+                                `[LocalAccountSettings] Khóa Keychain khác phiên bản build (${safeId}) — sẽ tự đồng bộ lại Vault từ phiên hiện tại.`
+                            );
+                            return {
+                                exists: false,
+                                filePath,
+                                settings: null,
+                                updatedAt: null,
+                                keychainMismatch: true
+                            };
+                        }
+                    }
+                } else if (parsed.m2) {
+                    decJson = decryptMachineVaultEnvelope(safeId, parsed.m2) || '';
+                    recoveredViaMachineKey = Boolean(decJson);
+                } else {
                     return {
                         exists: false,
                         filePath,
@@ -1553,17 +1601,13 @@ function readLocalAccountSettingsFile(accountId = 'admin') {
                         error: 'Không thể mở khóa dữ liệu cấu hình trên hệ thống này.'
                     };
                 }
-                decJson = safeStorage.decryptString(Buffer.from(String(parsed.cipher || ''), 'base64'));
             } else if (parsed.m === 2 || parsed.mode === 'machine-aes-256-gcm') {
-                const salt = Buffer.from(String(parsed.salt || ''), 'base64');
-                const iv = Buffer.from(String(parsed.iv || ''), 'base64');
-                const tag = Buffer.from(String(parsed.tag || ''), 'base64');
-                const cipherBuf = Buffer.from(String(parsed.cipher || ''), 'base64');
-                const key = deriveLocalSettingsMachineKey(safeId, salt);
-                const decipher = crypto.createDecipheriv('aes-256-gcm', key, iv);
-                decipher.setAuthTag(tag);
-                decJson = Buffer.concat([decipher.update(cipherBuf), decipher.final()]).toString('utf8');
+                decJson = decryptMachineVaultEnvelope(safeId, parsed) || '';
             } else {
+                return { exists: false, filePath, settings: null, updatedAt: null };
+            }
+
+            if (!decJson) {
                 return { exists: false, filePath, settings: null, updatedAt: null };
             }
 
@@ -1571,6 +1615,14 @@ function readLocalAccountSettingsFile(accountId = 'admin') {
             if (!settings || typeof settings !== 'object' || Array.isArray(settings)) {
                 return { exists: false, filePath, settings: null, updatedAt: null };
             }
+
+            // Nếu vừa mở khóa dự phòng bằng m2 hoặc file v2 cũ chưa có m2 -> tự động nâng cấp ghi lại Vault kèm cả m1 + m2
+            if (recoveredViaMachineKey || (parsed.m === 1 && !parsed.m2)) {
+                try {
+                    writeLocalAccountSettingsFile(resolvedAccount, settings);
+                } catch (_) {}
+            }
+
             return {
                 exists: true,
                 filePath,
