@@ -67,11 +67,48 @@ export class AuthService {
     }
 
     /**
+     * Chỉ xác thực email & mật khẩu trên diễn đàn type.vn mà chưa ghi phiên đăng nhập
+     * (dùng trước bước xác thực 2 lớp OTP qua Email để tránh lưu token khi chưa nhập OTP).
+     */
+    verifyCredentials(credentials: { username: string; password: string, server: string, rememberMe?: boolean }): Observable<any> {
+        if (this._authenticated) {
+            return throwError('User is already logged in.');
+        }
+
+        return this._forumService.loginv3(credentials).pipe(
+            map((result) => {
+                if (result && result.data && result.data.status && result.data.status.code === 'ok') {
+                    const data = result.data;
+                    const rawPic = data?.response?.picture ? String(data.response.picture).trim() : '';
+                    const avatar = rawPic
+                        ? (/^https?:\/\//i.test(rawPic)
+                            ? rawPic
+                            : `https://type.vn${rawPic.startsWith('/') ? '' : '/'}${rawPic}`)
+                        : null;
+                    return {
+                        id: data.response.uid,
+                        name: data.response.username,
+                        email: credentials.username,
+                        server: credentials.server || 'vn.s3',
+                        postcount: data.response.postcount,
+                        reputation: data.response.reputation,
+                        avatar,
+                        status: data.response.status,
+                        groups: []
+                    };
+                }
+                return null;
+            }),
+            catchError(this.handleError('server', null))
+        );
+    }
+
+    /**
      * Sign in
      *
      * @param credentials
      */
-    signIn(credentials: { username: string; password: string, server: string, rememberMe: boolean }): Observable<any> {
+    signIn(credentials: { username: string; password: string, server: string, rememberMe?: boolean }): Observable<any> {
         if (this._authenticated) {
             return throwError('User is already logged in.');
         }
