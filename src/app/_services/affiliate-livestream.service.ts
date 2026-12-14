@@ -183,6 +183,7 @@ export interface GenerateSingleSubtitleFlowVideoParams {
     anchorImageUrl: string;
     aspectRatio: AffiliateLivestreamAspect;
     style: string;
+    voice?: AffiliateLivestreamVoice;
     username: string;
     uuid: string;
     flowProjectUrl?: string;
@@ -258,7 +259,13 @@ export class AffiliateLivestreamService {
     ) {}
 
     isMitomAiEnabled(): boolean {
-        return this._genaiService.isUModelverseEnabled();
+        if (this._genaiService.isUModelverseEnabled()) {
+            return true;
+        }
+        // Khi tắt Google Flow, ưu tiên dùng Mì Tôm AI nếu tài khoản đã cấu hình Base URL Mì Tôm AI
+        // (kể cả khi công tắc Mì Tôm AI toàn cục trên thanh Header đang tắt)
+        const url = String(this._genaiService.umodelverseUrl || '').trim();
+        return !!url && !GenaiService.isAnthropicDirectUrl(url);
     }
 
     openGoogleFlowProject(projectUrl?: string, projectKey?: string, projectName?: string): void {
@@ -2718,7 +2725,10 @@ ${selfCheckRule}`;
         if (params.includeDirectSpeechRule && params.dialogueText) {
             const safeDialogue = params.dialogueText.replace(/["“”]/g, "'").replace(/\s+/g, ' ').trim().slice(0, 1200);
             lines.push(
-                `Spoken Vietnamese dialogue (speak this exact sentence verbatim word-for-word in clear, natural Vietnamese with synchronized lip movement; do not add, skip, repeat, or improvise any extra words): "${safeDialogue}"`,
+                this.buildCharacterVoiceIdentityLock(params.voice, params.style, isStylized),
+            );
+            lines.push(
+                `Spoken Vietnamese dialogue (speak this exact sentence verbatim word-for-word in clear, natural Vietnamese with synchronized lip movement using the EXACT SAME locked speaker voice above; do not add, skip, repeat, or improvise any extra words): "${safeDialogue}"`,
             );
             lines.push(
                 'Post-speech behavior: Once the exact dialogue above finishes, if any video duration remains, the presenter stops speaking completely (keeps a cheerful, natural smile with no extra words or lip movement) and performs lively, upbeat gestures showcasing the product—turning it gently toward the camera, showing its details, nodding warmly, and gesturing enthusiastically until the clip ends.',
@@ -2817,6 +2827,30 @@ ${selfCheckRule}`;
         return lines.join('\n');
     }
 
+    /**
+     * Tạo mô tả khóa nhận diện giọng nói nhân vật cố định xuyên suốt mọi phân cảnh/video
+     * để Google Flow (Veo) và Mì Tôm AI giữ nguyên 1 chất giọng, độ tuổi, vùng miền và âm học phòng thu đồng nhất.
+     */
+    buildCharacterVoiceIdentityLock(
+        voice?: AffiliateLivestreamVoice | string,
+        style?: string,
+        isStylized?: boolean,
+    ): string {
+        const styleLow = String(style || '').toLowerCase();
+        const paceNote =
+            styleLow.includes('nhanh') || styleLow.includes('chốt đơn') || styleLow.includes('sôi nổi')
+                ? 'lively, clear, upbeat natural pace (~1.05x)'
+                : styleLow.includes('kể chuyện') || styleLow.includes('tâm sự') || styleLow.includes('trầm')
+                  ? 'warm, steady, sincere conversational pace (~1.0x)'
+                  : 'clear, confident, friendly conversational pace (~1.0x)';
+        const actorRole = isStylized ? 'the animated host character shown in the Start Frame' : 'the host shown in the Start Frame';
+        const genderHint =
+            voice === 'vi-VN-NamMinhNeural'
+                ? 'consistent young Vietnamese voice naturally matching the character in the Start Frame (if male: warm clear mid-range tenor-baritone ~25yo; if female: bright warm clear mid-range voice ~25yo)'
+                : 'consistent young Vietnamese voice naturally matching the character in the Start Frame (bright warm clear mid-range voice ~25yo, or warm clear tenor-baritone if the character in the Start Frame is male)';
+        return `STRICT CHARACTER VOICE IDENTITY LOCK (MUST REMAIN 100% IDENTICAL ACROSS EVERY SCENE AND CLIP): ${actorRole} ALWAYS speaks with ONE single ${genderHint}, crisp standard Northern Vietnamese Hanoi pronunciation, identical vocal timbre and steady mid-warm pitch across every cut, at a ${paceNote}. Close-mic dry indoor podcast studio acoustics, clean foreground vocal clarity, ZERO room echo, ZERO voice actor change, ZERO accent/pitch/age shift between clips, and ZERO background music or sound effects.`;
+    }
+
     private buildGoogleFlowVideoPrompt(params: {
         isFashionMode: boolean;
         productName: string;
@@ -2824,6 +2858,7 @@ ${selfCheckRule}`;
         scriptBeatText: string;
         heldProductInstruction?: string;
         style?: string;
+        voice?: AffiliateLivestreamVoice;
         partIndex: number;
         totalParts: number;
         visualDirection: AffiliateVisualDirection;
@@ -2875,10 +2910,13 @@ ${selfCheckRule}`;
                     : 'SILENT LOOKBOOK RULE: Smooth, steady editorial movement keeping the product/garment 100% faithful and undistorted. The model stays completely silent (mouth closed or relaxed gentle smile, NO talking, NO speaking, NO lip movement, NO voiceover). No subtitles, no text overlays, no watermarks.',
             );
         } else {
+            lines.push(
+                this.buildCharacterVoiceIdentityLock(params.voice, params.style, isStylized),
+            );
             if (beat) {
                 const safeSpeech = beat.replace(/["“”]/g, "'");
                 lines.push(
-                    `SPOKEN VIETNAMESE DIALOGUE (speak verbatim in clear natural Vietnamese with synchronized lip movement, no extra words): "${safeSpeech}"`,
+                    `SPOKEN VIETNAMESE DIALOGUE (spoken verbatim by the EXACT SAME locked speaker voice above with natural synchronized lip movement, no extra words): "${safeSpeech}"`,
                 );
             }
             if (cameraCue) {
@@ -3017,6 +3055,7 @@ ${selfCheckRule}`;
             scriptBeatText: cleanText,
             heldProductInstruction: heldInstruction,
             style: params.style,
+            voice: params.voice,
             partIndex: params.subtitleIndex,
             totalParts,
             visualDirection: visualDir,
@@ -3292,6 +3331,7 @@ ${selfCheckRule}`;
                     scriptBeatText: segDialogue,
                     heldProductInstruction: segHeldInstruction,
                     style: params.style,
+                    voice: params.voice,
                     partIndex: gIdx,
                     totalParts: segmentGroups.length,
                     visualDirection: visualDir,

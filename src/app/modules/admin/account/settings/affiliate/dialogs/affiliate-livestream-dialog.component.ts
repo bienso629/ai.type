@@ -4,6 +4,7 @@ import { MAT_DIALOG_DATA, MatDialogRef } from '@angular/material/dialog';
 import { Subject, takeUntil } from 'rxjs';
 import { ToastrService } from 'ngx-toastr';
 import { MultiAccountService } from 'app/_services/multi-account.service';
+import { UserSettingsService } from 'app/_services/user-settings.service';
 import { UserClientService } from 'app/_services/user';
 import { ShopeeOfferItem, ShopeeOffersService } from 'app/_services/shopee-offers.service';
 import {
@@ -596,6 +597,7 @@ export class AffiliateLivestreamDialogComponent implements OnInit, OnDestroy {
         private _livestreamService: AffiliateLivestreamService,
         private _shopeeOffersService: ShopeeOffersService,
         private _multiAccountService: MultiAccountService,
+        private _userSettingsService: UserSettingsService,
         private _userClientService: UserClientService,
         private _clipboard: Clipboard,
         private _toastr: ToastrService,
@@ -641,6 +643,12 @@ export class AffiliateLivestreamDialogComponent implements OnInit, OnDestroy {
     }
 
     ngOnInit(): void {
+        this._userSettingsService.settings$
+            .pipe(takeUntil(this._unsubscribeAll))
+            .subscribe(() => {
+                this._cdr.markForCheck();
+            });
+
         let draft: AffiliateLivestreamDraft | null = null;
         if (!(this.isDemo && this.startBlank)) {
             try {
@@ -1605,6 +1613,7 @@ export class AffiliateLivestreamDialogComponent implements OnInit, OnDestroy {
                 anchorImageUrl: startFrameUrl,
                 aspectRatio: this.aspectRatio,
                 style: this.style,
+                voice: this.voice,
                 username: this.username,
                 uuid,
                 flowProjectUrl: this.flowProjectUrl || undefined,
@@ -1659,7 +1668,9 @@ export class AffiliateLivestreamDialogComponent implements OnInit, OnDestroy {
             return;
         }
         if (!this.isGoogleFlowEngine && !this.isMitomAiEnabled) {
-            this._toastr.warning('Vui lòng bật Mì Tôm AI trong Cài đặt hoặc chuyển nguồn tạo sang Google Flow (Web Tools) trước khi dựng video.');
+            this._toastr.warning(
+                'Chưa cấu hình Mì Tôm AI (Base URL + API Key) trong Cài đặt tài khoản. Vui lòng cấu hình Mì Tôm AI hoặc bật công tắc Google Flow trước khi dựng video.',
+            );
             return;
         }
         this._flowCancelRequested = false;
@@ -1773,6 +1784,7 @@ export class AffiliateLivestreamDialogComponent implements OnInit, OnDestroy {
                             anchorImageUrl: startFrameUrl,
                             aspectRatio: this.aspectRatio,
                             style: this.style,
+                            voice: this.voice,
                             username: this.username,
                             uuid,
                             flowProjectUrl: this.flowProjectUrl || undefined,
@@ -2434,6 +2446,9 @@ export class AffiliateLivestreamDialogComponent implements OnInit, OnDestroy {
         const styleClause = styleName && !hasStyleRef ? ` theo phong cách ${styleName}` : '';
         lines.push(
             `- Diễn xuất và góc quay: ${visualDir.isStylized || hasStyleRef ? 'Nhân vật' : 'Người dẫn'} trong ảnh "${backdropFileName}" nhìn thẳng vào ống kính, mỉm cười thân thiện${styleClause}, cử chỉ tay vững vàng khi giới thiệu sản phẩm.${actionCue ? ` ${actionCue}` : ''}`,
+        );
+        lines.push(
+            '- Khóa đồng nhất giọng nói nhân vật (giữ 100% cùng một chất giọng xuyên suốt mọi phân cảnh): Nhân vật luôn nói bằng duy nhất 1 giọng tiếng Việt tự nhiên khớp đúng nhân vật trong ảnh khung đầu, cao độ ấm rõ cố định, phát âm tiếng Việt chuẩn, thu mic phòng thu kín không nhạc nền, tuyệt đối không đổi giọng giữa các cảnh.',
         );
         lines.push(
             `- Lời thoại tiếng Việt (chỉ nói duy nhất 1 lần, chính xác nguyên văn từng chữ với nhịp nói tự nhiên trọn vẹn trong khoảng ${estSpeechSec} giây; không đọc lặp lại câu thoại lần thứ hai, không thêm bớt hay tự nói thêm câu ngoài kịch bản): "${dialogue}"`,

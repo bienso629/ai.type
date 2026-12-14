@@ -544,7 +544,7 @@
         .video-mode-card {
             width: 100%;
             min-width: 0;
-            border: 1.5px solid rgba(148, 163, 184, 0.38);
+            border: 1px solid rgba(148, 163, 184, 0.35);
             background-color: #ffffff;
             color: inherit;
 
@@ -566,7 +566,7 @@
             &.is-active {
                 border-color: var(--fuse-primary, #0d9488);
                 background-color: rgba(13, 148, 136, 0.08);
-                box-shadow: 0 0 0 1px rgba(13, 148, 136, 0.18);
+                box-shadow: none;
 
                 .video-mode-icon {
                     background-color: rgba(13, 148, 136, 0.16);
@@ -751,7 +751,7 @@
             &.is-active {
                 border-color: var(--fuse-primary, #14b8a6);
                 background-color: rgba(20, 184, 166, 0.16);
-                box-shadow: 0 0 0 1px rgba(20, 184, 166, 0.3);
+                box-shadow: none;
 
                 .video-mode-icon {
                     background-color: rgba(20, 184, 166, 0.22);

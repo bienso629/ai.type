@@ -11,6 +11,7 @@ import { MatFormFieldModule } from '@angular/material/form-field';
 import { MatInputModule } from '@angular/material/input';
 import { MatDialogModule } from '@angular/material/dialog';
 import { MatSliderModule } from '@angular/material/slider';
+import { MatSlideToggleModule } from '@angular/material/slide-toggle';
 import { TranslocoModule } from '@jsverse/transloco';
 import { SharedModule } from 'app/shared.module';
 import { VideoTimelineDialogComponent } from 'app/modules/admin/content/ai-tts/tools/video-timeline-dialog.component';
@@ -40,6 +41,7 @@ const routes: Route[] = [
         MatInputModule,
         MatDialogModule,
         MatSliderModule,
+        MatSlideToggleModule,
         VideoTimelineDialogComponent,
         TranslocoModule,
         SharedModule
