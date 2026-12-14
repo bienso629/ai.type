@@ -60,7 +60,7 @@
                         <div
                             class="flex items-center justify-center py-3 px-3 border-b cursor-pointer hover:bg-gray-50 dark:hover:bg-hover"
                             (click)="openTool(tool)"
-                            [title]="tool.name"
+                            [title]="getToolTooltip(tool)"
                             [class.zalo-running-blink]="
                                 isZaloTool(tool) && isZaloRunningBackground
                             "
@@ -107,6 +107,17 @@
                             <span class="font-medium flex-auto">{{
                                 "app.auto_current_list" | transloco
                             }}</span>
+                            <button
+                                mat-icon-button
+                                color="primary"
+                                (click)="openImportChromeAppsDialog()"
+                                matTooltip="Import ứng dụng từ Chrome vào Web Tools"
+                            >
+                                <mat-icon
+                                    class="icon-size-5"
+                                    [svgIcon]="'feather:download-cloud'"
+                                ></mat-icon>
+                            </button>
                             <button
                                 mat-icon-button
                                 color="primary"
@@ -164,7 +175,25 @@
                                         >
                                             {{ tool.url }}
                                         </div>
+                                        @if (isChromeAppTool(tool)) {
+                                            <div
+                                                class="text-xs text-primary-600 dark:text-primary-400 truncate mt-0.5"
+                                            >
+                                                {{ getChromeProfileBadge(tool) }}
+                                            </div>
+                                        }
                                     </div>
+                                    <button
+                                        mat-icon-button
+                                        color="primary"
+                                        (click)="openSessionDialog(tool)"
+                                        matTooltip="Đồng bộ / Import / Export Cookie & Session"
+                                    >
+                                        <mat-icon
+                                            class="icon-size-4"
+                                            [svgIcon]="'feather:key'"
+                                        ></mat-icon>
+                                    </button>
                                     <button
                                         mat-icon-button
                                         color="warn"

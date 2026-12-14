@@ -123,6 +123,7 @@ electron/ffmpeg-*
 electron/yt-dlp-*
 electron/edge-tts-*
 electron/bin/
+electron/chrome-session-bridge/bridge-config.json
 electron/.tmp-mock-*
 *.log
 *.whl

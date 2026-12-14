@@ -69,7 +69,7 @@
                     @if (transcript) {
                         <span class="yt-write-chip yt-write-chip--ok">
                             <mat-icon class="icon-size-3.5" [svgIcon]="'feather:file-text'"></mat-icon>
-                            Phụ đề ({{ transcript.length | number }} ký tự)
+                            Phụ đề ({{ transcriptSegments.length > 0 ? (transcriptSegments.length | number) + ' đoạn · ' : '' }}{{ transcript.length | number }} ký tự)
                         </span>
                     } @else {
                         <span class="yt-write-chip yt-write-chip--muted">
@@ -154,7 +154,11 @@
         @if (frames.length > 0) {
             <div class="yt-write-frames-strip">
                 @for (f of frames; track $index) {
-                    <div class="yt-write-frame-item">
+                    <div
+                        class="yt-write-frame-item"
+                        [matTooltip]="f.segmentText ? ('[' + (f.label || '') + '] ' + f.segmentText) : ''"
+                        matTooltipPosition="above"
+                    >
                         <img
                             [src]="'data:' + (f.mimeType || 'image/jpeg') + ';base64,' + f.base64"
                             alt="Frame"
@@ -188,13 +192,31 @@
                     {{
                         showSourceTranscript
                             ? "Ẩn nội dung phụ đề trích xuất"
-                            : "Xem nội dung phụ đề trích xuất (" + (transcript.length | number) + " ký tự)"
+                            : "Xem nội dung phụ đề trích xuất (" +
+                              (transcriptSegments.length > 0
+                                  ? (transcriptSegments.length | number) + " đoạn · "
+                                  : "") +
+                              (transcript.length | number) +
+                              " ký tự)"
                     }}
                 </button>
                 @if (showSourceTranscript) {
-                    <div class="mt-2 p-3 rounded-lg bg-white border border-slate-200 max-h-36 overflow-y-auto text-md text-slate-700 whitespace-pre-wrap">
-                        {{ transcript }}
-                    </div>
+                    @if (transcriptSegments.length > 0) {
+                        <div class="yt-write-segments-list mt-2">
+                            @for (seg of transcriptSegments; track seg.index) {
+                                <div class="yt-write-segment-row">
+                                    <span class="yt-write-segment-badge">
+                                        #{{ seg.index }}@if (seg.timeLabel) { · {{ seg.timeLabel }}@if (seg.endLabel && seg.endLabel !== seg.timeLabel) {-{{ seg.endLabel }}}}
+                                    </span>
+                                    <span class="yt-write-segment-text">{{ seg.text }}</span>
+                                </div>
+                            }
+                        </div>
+                    } @else {
+                        <div class="mt-2 p-3 rounded-lg bg-white border border-slate-200 max-h-36 overflow-y-auto text-md text-slate-700 whitespace-pre-wrap">
+                            {{ transcript }}
+                        </div>
+                    }
                 }
             </div>
         }
@@ -244,28 +266,52 @@
         ></textarea>
 
         <div class="flex flex-wrap items-center justify-between gap-3 mt-3">
-            <button
-                type="button"
-                mat-flat-button
-                color="primary"
-                (click)="generateArticle()"
-                [disabled]="isGeneratingAi || isSavingArticle"
-            >
-                <mat-icon
-                    class="icon-size-4"
-                    [class.animate-spin]="isGeneratingAi"
-                    [svgIcon]="isGeneratingAi ? 'feather:loader' : 'feather:cpu'"
-                ></mat-icon>
-                <mat-label class="ml-2">
-                    {{
-                        isGeneratingAi
-                            ? "Đang viết..."
-                            : hasGeneratedArticle
-                              ? "Viết lại"
-                              : "Viết bài"
-                    }}
-                </mat-label>
-            </button>
+            <div class="flex flex-wrap items-center gap-3">
+                <button
+                    type="button"
+                    mat-flat-button
+                    color="primary"
+                    (click)="generateArticle()"
+                    [disabled]="isGeneratingAi || isSavingArticle"
+                >
+                    <mat-icon
+                        class="icon-size-4"
+                        [class.animate-spin]="isGeneratingAi"
+                        [svgIcon]="isGeneratingAi ? 'feather:loader' : 'feather:cpu'"
+                    ></mat-icon>
+                    <mat-label class="ml-2">
+                        {{
+                            isGeneratingAi
+                                ? "Đang viết..."
+                                : hasGeneratedArticle
+                                  ? "Viết lại"
+                                  : "Viết bài"
+                        }}
+                    </mat-label>
+                </button>
+
+                <mat-form-field
+                    appearance="outline"
+                    class="yt-write-style-field fuse-mat-dense"
+                    [subscriptSizing]="'dynamic'"
+                    [matTooltip]="selectedWritingStyle?.desc || 'Chọn phong cách viết AI sẽ áp dụng'"
+                    matTooltipPosition="above"
+                >
+                    <mat-select
+                        [(ngModel)]="selectedWritingStyleName"
+                        (ngModelChange)="onWritingStyleChange()"
+                        placeholder="Chọn phong cách viết"
+                        [disabled]="isGeneratingAi || isSavingArticle"
+                    >
+                        <mat-option value="">Phong cách mặc định</mat-option>
+                        @for (st of writingStyles; track st.name) {
+                            <mat-option [value]="st.name">
+                                {{ st.name }}
+                            </mat-option>
+                        }
+                    </mat-select>
+                </mat-form-field>
+            </div>
 
             @if (isGeneratingAi && generationStatus) {
                 <span class="text-md font-medium text-teal-700">

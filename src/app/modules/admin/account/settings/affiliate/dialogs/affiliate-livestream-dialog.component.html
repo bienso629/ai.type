@@ -1118,8 +1118,23 @@
                             </span>
                         }
                     </div>
-                    @if (!backdropPreviewSrc && !backdropImageUrl) {
-                        <div class="flex flex-wrap items-center gap-2">
+                    <div class="flex flex-wrap items-center gap-3">
+                        @if (isElectronEnv) {
+                            <mat-slide-toggle
+                                [color]="'primary'"
+                                [checked]="isGoogleFlowEngine"
+                                [disabled]="isGeneratingBackdrop || isAnySceneVideoGenerating"
+                                (change)="setMediaEngine($event.checked ? 'google_flow' : 'default')"
+                                [matTooltip]="
+                                    isGoogleFlowEngine
+                                        ? 'Đang bật Google Flow trên Web Tools (mỗi sản phẩm 1 dự án riêng). Tắt để quay về API mặc định.'
+                                        : 'Bật để tạo ảnh và video qua Google Flow trên Web Tools (tắt = API mặc định).'
+                                "
+                            >
+                                <span class="text-sm font-medium">Google Flow</span>
+                            </mat-slide-toggle>
+                        }
+                        @if (!backdropPreviewSrc && !backdropImageUrl) {
                             <button
                                 type="button"
                                 mat-flat-button
@@ -1132,10 +1147,18 @@
                                     [class.animate-spin]="isGeneratingBackdrop"
                                     [svgIcon]="'feather:image'"
                                 ></mat-icon>
-                                <span class="ml-2">{{ isGeneratingBackdrop ? 'Đang tạo ảnh nền...' : 'Tạo ảnh khung nền' }}</span>
+                                <span class="ml-2">
+                                    {{
+                                        isGeneratingBackdrop
+                                            ? 'Đang tạo ảnh nền...'
+                                            : isGoogleFlowEngine
+                                              ? 'Tạo ảnh nền (Flow)'
+                                              : 'Tạo ảnh khung nền'
+                                    }}
+                                </span>
                             </button>
-                        </div>
-                    }
+                        }
+                    </div>
                 </div>
 
                 <div class="flex flex-col md:flex-row items-start gap-5">
@@ -1210,14 +1233,25 @@
                                     <mat-icon class="icon-size-7 text-primary animate-spin" [svgIcon]="'feather:refresh-cw'"></mat-icon>
                                     <div class="text-lg text-secondary leading-relaxed">
                                         {{
-                                            isStylizedVisualMode
-                                                ? 'Đang dựng ảnh ' + effectiveVisualDirection.labelVi + ' chuẩn tỉ lệ ' + aspectRatio + '...'
-                                                : isSilentFashionMode
-                                                  ? 'Đang dựng ảnh người mẫu lookbook chuẩn tỉ lệ ' + aspectRatio + '...'
-                                                  : 'Đang dựng ảnh khung nền chuẩn tỉ lệ ' + aspectRatio + ' (diễn viên + sản phẩm)...'
+                                            backdropStatusText ||
+                                                (isStylizedVisualMode
+                                                    ? 'Đang dựng ảnh ' + effectiveVisualDirection.labelVi + ' chuẩn tỉ lệ ' + aspectRatio + '...'
+                                                    : isSilentFashionMode
+                                                      ? 'Đang dựng ảnh người mẫu lookbook chuẩn tỉ lệ ' + aspectRatio + '...'
+                                                      : 'Đang dựng ảnh khung nền chuẩn tỉ lệ ' + aspectRatio + ' (diễn viên + sản phẩm)...')
                                         }}
                                     </div>
                                     <mat-progress-bar mode="indeterminate" class="w-full"></mat-progress-bar>
+                                    @if (isGoogleFlowEngine) {
+                                        <button
+                                            type="button"
+                                            mat-button
+                                            color="warn"
+                                            (click)="cancelFlowGeneration()"
+                                        >
+                                            Hủy
+                                        </button>
+                                    }
                                 </div>
                             } @else if (isShowingPlaylistPlayer && activePlaylistClip) {
                                 <!-- Trình phát danh sách video thay thế khung ảnh nền khi đã có video cảnh / câu thoại -->
@@ -1820,7 +1854,17 @@
                                                         >
                                                             {{ isSilentFashionMode ? '+ Thêm nhịp chuyển động' : '+ Thêm câu thoại' }}
                                                         </button>
-                                                        @if (isMitomAiEnabled) {
+                                                        @if (isMitomAiEnabled || isGoogleFlowEngine) {
+                                                            @if (isGoogleFlowEngine && isGeneratingVideoForScene(scene)) {
+                                                                <button
+                                                                    type="button"
+                                                                    mat-button
+                                                                    color="warn"
+                                                                    (click)="cancelFlowGeneration()"
+                                                                >
+                                                                    Hủy
+                                                                </button>
+                                                            }
                                                             <button
                                                                 type="button"
                                                                 mat-flat-button
@@ -1834,21 +1878,27 @@
                                                                     !scene.subtitles?.length
                                                                 "
                                                                 [matTooltip]="
-                                                                    isSilentFashionMode
-                                                                        ? 'Dùng Mì Tôm AI (' +
-                                                                          mitomVideoModelLabel +
-                                                                          ') dựng video người mẫu thời trang đi lại tự nhiên KHÔNG THOẠI (' +
+                                                                    isGoogleFlowEngine
+                                                                        ? 'Dùng Google Flow trên Web Tools dựng video cho ' +
                                                                           scene.subtitles.length +
-                                                                          ' nhịp chuyển động · ' +
+                                                                          ' nhịp (' +
                                                                           getSceneDurationSec(scene) +
-                                                                          's)'
-                                                                        : 'Dùng Mì Tôm AI (' +
-                                                                          mitomVideoModelLabel +
-                                                                          ') dựng video nhân vật đọc toàn bộ ' +
-                                                                          scene.subtitles.length +
-                                                                          ' lời thoại chuyển động khớp miệng (' +
-                                                                          getSceneDurationSec(scene) +
-                                                                          's)'
+                                                                          's) rồi tự ghép nối liền mạch'
+                                                                        : isSilentFashionMode
+                                                                          ? 'Dùng Mì Tôm AI (' +
+                                                                            mitomVideoModelLabel +
+                                                                            ') dựng video người mẫu thời trang đi lại tự nhiên KHÔNG THOẠI (' +
+                                                                            scene.subtitles.length +
+                                                                            ' nhịp chuyển động · ' +
+                                                                            getSceneDurationSec(scene) +
+                                                                            's)'
+                                                                          : 'Dùng Mì Tôm AI (' +
+                                                                            mitomVideoModelLabel +
+                                                                            ') dựng video nhân vật đọc toàn bộ ' +
+                                                                            scene.subtitles.length +
+                                                                            ' lời thoại chuyển động khớp miệng (' +
+                                                                            getSceneDurationSec(scene) +
+                                                                            's)'
                                                                 "
                                                             >
                                                                 <mat-icon
@@ -1857,7 +1907,13 @@
                                                                     [svgIcon]="isGeneratingVideoForScene(scene) ? 'feather:refresh-cw' : 'feather:video'"
                                                                 ></mat-icon>
                                                                 <span class="ml-2">
-                                                                    {{ isGeneratingVideoForScene(scene) ? 'Đang dựng video...' : 'Dựng video' }}
+                                                                    {{
+                                                                        isGeneratingVideoForScene(scene)
+                                                                            ? 'Đang dựng video...'
+                                                                            : isGoogleFlowEngine
+                                                                              ? 'Dựng video (Flow)'
+                                                                              : 'Dựng video'
+                                                                    }}
                                                                 </span>
                                                             </button>
                                                         }

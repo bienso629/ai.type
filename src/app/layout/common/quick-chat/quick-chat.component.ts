@@ -26,14 +26,42 @@ import { MatDialog, MatDialogRef } from '@angular/material/dialog';
 import { CdkDragDrop, moveItemInArray } from '@angular/cdk/drag-drop';
 
 import { AddToolDialog } from './add-tool-dialog.component';
+import {
+    ImportChromeAppsDialog,
+    ScannedChromeApp,
+} from './import-chrome-apps-dialog.component';
+import { WebToolSessionDialog } from './web-tool-session-dialog.component';
+import { ToastrService } from 'ngx-toastr';
 import { SHOPEE_OFFER_HOOK_SCRIPT } from 'app/_services/shopee-offers.service';
+
+export interface ChromeAppMetadata {
+    appId?: string;
+    browserId?: string;
+    browserName?: string;
+    profileDirectory: string;
+    profileName?: string;
+    profileEmail?: string;
+    userDataDir?: string;
+    executablePath?: string;
+    shortcutPath?: string;
+    hasOsIntegration?: boolean;
+}
 
 export interface ToolItem {
     id: string;
     name: string;
     url: string;
     icon?: string;
+    partition?: string;
+    launchMode?: 'webview' | 'chrome-app';
+    chromeApp?: ChromeAppMetadata;
 }
+
+export const TYPE_FORUM_TOOL: ToolItem = {
+    id: 'type-forum',
+    name: 'Diễn đàn',
+    url: 'https://type.vn',
+};
 
 export const TELEGRAM_SUPPORT_TOOL: ToolItem = {
     id: 'telegram-support',
@@ -42,6 +70,7 @@ export const TELEGRAM_SUPPORT_TOOL: ToolItem = {
 };
 
 export const DEFAULT_WEB_TOOLS: ToolItem[] = [
+    TYPE_FORUM_TOOL,
     TELEGRAM_SUPPORT_TOOL,
     {
         id: '1',
@@ -79,6 +108,9 @@ export class QuickChatComponent implements OnInit, AfterViewInit, OnDestroy {
     isZaloRunningBackground: boolean = false;
     private _intervalId: any;
     private _openWebToolListener: (e: any) => void;
+    private _unsubSessionImported: (() => void) | null = null;
+    private _partitionUaCache: Record<string, string> = {};
+    private _lastSessionReloadAt: Record<string, number> = {};
 
     private _mutationObserver: MutationObserver;
     private _scrollStrategy: ScrollStrategy =
@@ -96,6 +128,7 @@ export class QuickChatComponent implements OnInit, AfterViewInit, OnDestroy {
         private _userSettingsService: UserSettingsService,
         private _userService: UserService,
         private _matDialog: MatDialog,
+        private _toastr: ToastrService,
         private cd: ChangeDetectorRef,
     ) {}
 
@@ -122,7 +155,7 @@ export class QuickChatComponent implements OnInit, AfterViewInit, OnDestroy {
                     const cleaned = settings.tools_urls
                         .filter((t: any) => t && t.name !== 'Google Labs')
                         .map((t: any) => ({ ...t }));
-                    const ensured = this.ensureDefaultTelegramTool(cleaned);
+                    const ensured = this.ensureDefaultWebTools(cleaned);
                     this.tools = ensured.list;
                     this.multiAccountService.setItem('tools_urls', ensured.list);
                     this.cd.detectChanges();
@@ -142,6 +175,16 @@ export class QuickChatComponent implements OnInit, AfterViewInit, OnDestroy {
                 this.checkZaloStatus();
             }, 15000);
         });
+
+        this.syncToolRegistryToMain();
+        const bridge = (window as any).electron || (window as any).electronAPI;
+        if (bridge?.onWebToolSessionImported) {
+            this._unsubSessionImported = bridge.onWebToolSessionImported((evt: any) => {
+                this._ngZone.run(() => {
+                    this.handleIncomingSyncedSession(evt);
+                });
+            });
+        }
     }
 
     async checkZaloStatus() {
@@ -187,16 +230,99 @@ export class QuickChatComponent implements OnInit, AfterViewInit, OnDestroy {
     }
 
     private persistTools(): void {
-        const cloned = (this.tools || []).map((t) => ({ ...t }));
+        const cloned = (this.tools || []).map((t) => ({
+            ...t,
+            ...(t.chromeApp ? { chromeApp: { ...t.chromeApp } } : {}),
+        }));
         this.multiAccountService.setItem('tools_urls', cloned);
         saveSettingsPartial({ tools_urls: cloned }, this.getCurrentUsername());
+        this.syncToolRegistryToMain();
     }
 
-    private ensureDefaultTelegramTool(list: ToolItem[]): { list: ToolItem[]; changed: boolean } {
+    private syncToolRegistryToMain(): void {
+        const bridge = (window as any).electron || (window as any).electronAPI;
+        if (!bridge?.syncWebToolsRegistry) return;
+        const registry = (this.tools || []).map((t) => ({
+            id: t.id,
+            name: t.name,
+            url: t.url,
+            partition: this.getToolPartition(t),
+        }));
+        bridge.syncWebToolsRegistry(registry).catch(() => {});
+    }
+
+    private buildChromeProfilePartition(browserId?: string, profileDirectory?: string): string {
+        const cleanSlug = (val: string) =>
+            String(val || '')
+                .toLowerCase()
+                .replace(/[^a-z0-9]+/g, '-')
+                .replace(/^-+|-+$/g, '') || 'default';
+        return `persist:webtool-chrome-${cleanSlug(browserId || 'chrome')}-${cleanSlug(profileDirectory || 'default')}`;
+    }
+
+    getToolPartition(tool: ToolItem | null | undefined): string {
+        if (!tool) return 'persist:gemini-webview';
+        if (tool.partition && tool.partition.startsWith('persist:')) {
+            return tool.partition;
+        }
+        if (tool.chromeApp?.profileDirectory) {
+            return this.buildChromeProfilePartition(
+                tool.chromeApp.browserId,
+                tool.chromeApp.profileDirectory,
+            );
+        }
+        return 'persist:gemini-webview';
+    }
+
+    getPartitionLabel(tool: ToolItem): string {
+        if (tool?.chromeApp) {
+            return this.getChromeProfileBadge(tool);
+        }
+        return 'Web Tools mặc định (dùng chung)';
+    }
+
+    private normalizeWebToolTargetUrl(rawUrl: string): string {
+        const str = String(rawUrl || '').trim();
+        if (!str) return '';
+        try {
+            const u = new URL(str);
+            const host = u.hostname.toLowerCase();
+            if (host === 'flow.google.com' && (u.pathname === '/about' || u.pathname.startsWith('/about/'))) {
+                return 'https://flow.google.com/';
+            }
+        } catch (_) {}
+        return str;
+    }
+
+    private isAuthOrLandingUrl(rawUrl: string): boolean {
+        const u = String(rawUrl || '').trim().toLowerCase();
+        if (!u || u === 'about:blank') return true;
+        return (
+            u.includes('accounts.google.com') ||
+            u.includes('servicelogin') ||
+            u.includes('/v3/signin') ||
+            u.includes('/signin') ||
+            u.includes('/login') ||
+            u.includes('/oauth') ||
+            u.includes('/challenge/') ||
+            /^https?:\/\/flow\.google\.com\/about([/?#]|$)/i.test(u)
+        );
+    }
+
+    private ensureDefaultWebTools(list: ToolItem[]): { list: ToolItem[]; changed: boolean } {
         const cloned = (list || []).map((t) => ({ ...t }));
         let changed = false;
 
-        const existingIdx = cloned.findIndex((t) => {
+        for (const t of cloned) {
+            if (!t?.url) continue;
+            const norm = this.normalizeWebToolTargetUrl(t.url);
+            if (norm && norm !== t.url) {
+                t.url = norm;
+                changed = true;
+            }
+        }
+
+        const existingTelegramIdx = cloned.findIndex((t) => {
             const name = String(t?.name || '').trim().toLowerCase();
             const url = String(t?.url || '').trim().toLowerCase();
             return (
@@ -206,11 +332,28 @@ export class QuickChatComponent implements OnInit, AfterViewInit, OnDestroy {
             );
         });
 
-        if (existingIdx === -1) {
+        if (existingTelegramIdx === -1) {
             cloned.unshift({ ...TELEGRAM_SUPPORT_TOOL });
             changed = true;
-        } else if (/^https?:\/\/t\.me\/aitypesupport_bot\/?$/i.test(String(cloned[existingIdx].url || '').trim())) {
-            cloned[existingIdx].url = TELEGRAM_SUPPORT_TOOL.url;
+        } else if (/^https?:\/\/t\.me\/aitypesupport_bot\/?$/i.test(String(cloned[existingTelegramIdx].url || '').trim())) {
+            cloned[existingTelegramIdx].url = TELEGRAM_SUPPORT_TOOL.url;
+            changed = true;
+        }
+
+        const existingForumIdx = cloned.findIndex((t) => {
+            if (t?.id === TYPE_FORUM_TOOL.id) return true;
+            const rawUrl = String(t?.url || '').trim();
+            if (!rawUrl) return false;
+            try {
+                const host = new URL(rawUrl).hostname.toLowerCase();
+                return host === 'type.vn' || host === 'www.type.vn';
+            } catch (_) {
+                return /^https?:\/\/(www\.)?type\.vn(\/|$)/i.test(rawUrl);
+            }
+        });
+
+        if (existingForumIdx === -1) {
+            cloned.unshift({ ...TYPE_FORUM_TOOL });
             changed = true;
         }
 
@@ -240,13 +383,14 @@ export class QuickChatComponent implements OnInit, AfterViewInit, OnDestroy {
             savedTools = DEFAULT_WEB_TOOLS.map((t) => ({ ...t }));
             this.multiAccountService.setItem('tools_urls', savedTools);
         } else {
-            const ensured = this.ensureDefaultTelegramTool(savedTools);
+            const ensured = this.ensureDefaultWebTools(savedTools);
             savedTools = ensured.list;
             if (ensured.changed) {
                 this.multiAccountService.setItem('tools_urls', savedTools);
             }
         }
         this.tools = savedTools.map((t: any) => ({ ...t }));
+        this.syncToolRegistryToMain();
     }
 
     onNewIconSelected(event: any): void {
@@ -318,6 +462,342 @@ export class QuickChatComponent implements OnInit, AfterViewInit, OnDestroy {
         });
     }
 
+    openImportChromeAppsDialog(): void {
+        const dialogRef = this._matDialog.open(ImportChromeAppsDialog, {
+            width: '620px',
+            maxWidth: '94vw',
+            disableClose: false,
+            data: { existingTools: this.tools },
+        });
+
+        dialogRef.afterClosed().subscribe((chosen: ScannedChromeApp[] | undefined) => {
+            if (!Array.isArray(chosen) || chosen.length === 0) return;
+
+            let addedCount = 0;
+            let firstAdded: ToolItem | null = null;
+            const now = Date.now();
+            for (let i = 0; i < chosen.length; i++) {
+                const app = chosen[i];
+                const dup = this.tools.some(
+                    (t) =>
+                        t?.chromeApp &&
+                        (t.chromeApp.browserId || 'chrome') === (app.browserId || 'chrome') &&
+                        (t.chromeApp.profileDirectory || 'Default') === (app.profileDirectory || 'Default') &&
+                        ((app.appId && t.chromeApp.appId === app.appId) ||
+                            (!app.appId && app.url && t.url === app.url)),
+                );
+                if (dup) continue;
+
+                const partition = this.buildChromeProfilePartition(
+                    app.browserId || 'chrome',
+                    app.profileDirectory || 'Default',
+                );
+                const newTool: ToolItem = {
+                    id: `chrome-app-${now}-${i}`,
+                    name: app.name || app.url || app.appId || 'Chrome App',
+                    url: this.normalizeWebToolTargetUrl(app.url || ''),
+                    icon: app.icon || '',
+                    partition,
+                    launchMode: 'webview',
+                    chromeApp: {
+                        appId: app.appId || '',
+                        browserId: app.browserId || 'chrome',
+                        browserName: app.browserName || 'Google Chrome',
+                        profileDirectory: app.profileDirectory || 'Default',
+                        profileName: app.profileName || app.profileDirectory || 'Default',
+                        profileEmail: app.profileEmail || '',
+                        userDataDir: app.userDataDir || '',
+                        executablePath: app.executablePath || '',
+                        shortcutPath: app.shortcutPath || '',
+                        hasOsIntegration: !!app.hasOsIntegration,
+                    },
+                };
+                this.tools.push(newTool);
+                if (!firstAdded) firstAdded = newTool;
+                addedCount++;
+            }
+
+            if (addedCount > 0) {
+                this.persistTools();
+                this.cd.detectChanges();
+                this._toastr.success(
+                    `Đã import ${addedCount} ứng dụng Chrome vào Web Tools. Bấm biểu tượng chìa khóa để đồng bộ cookie và session từ Chrome.`,
+                );
+                if (addedCount === 1 && firstAdded) {
+                    this.openSessionDialog(firstAdded);
+                }
+            }
+        });
+    }
+
+    isChromeAppTool(tool: ToolItem | null | undefined): boolean {
+        return !!(tool && tool.chromeApp);
+    }
+
+    getChromeProfileBadge(tool: ToolItem): string {
+        if (!this.isChromeAppTool(tool)) return '';
+        const browser = tool.chromeApp?.browserName || 'Chrome';
+        const profile = tool.chromeApp?.profileName || tool.chromeApp?.profileDirectory || 'Default';
+        const email = tool.chromeApp?.profileEmail ? ` · ${tool.chromeApp.profileEmail}` : '';
+        return `${browser} · ${profile}${email}`;
+    }
+
+    getToolTooltip(tool: ToolItem): string {
+        if (!tool) return '';
+        if (this.isChromeAppTool(tool)) {
+            const profile = tool.chromeApp?.profileName || tool.chromeApp?.profileDirectory || 'Default';
+            return `${tool.name} (${tool.chromeApp?.browserName || 'Chrome'} · ${profile})`;
+        }
+        return tool.name || '';
+    }
+
+    openSessionDialog(tool: ToolItem): void {
+        if (!tool) return;
+        const partition = this.getToolPartition(tool);
+        const dialogRef = this._matDialog.open(WebToolSessionDialog, {
+            width: '620px',
+            maxWidth: '94vw',
+            disableClose: false,
+            data: {
+                tool,
+                partition,
+                partitionLabel: this.getPartitionLabel(tool),
+                readLiveStorage: () => this.readLiveStorageFromWebview(tool.id),
+            },
+        });
+
+        dialogRef.afterClosed().subscribe((res: any) => {
+            if (res?.synced && res?.openNow) {
+                this.reloadToolWebviewAfterSessionSync(tool, res?.result?.userAgent);
+            }
+        });
+    }
+
+    private async readLiveStorageFromWebview(toolId: string): Promise<{
+        localStorage: Record<string, string>;
+        sessionStorage: Record<string, string>;
+        userAgent?: string;
+    }> {
+        const empty = { localStorage: {}, sessionStorage: {}, userAgent: '' };
+        try {
+            const container = document.getElementById('webview-container-div');
+            if (!container) return empty;
+            const webview = container.querySelector(`webview[data-tool-id="${toolId}"]`) as any;
+            if (!webview || typeof webview.executeJavaScript !== 'function') return empty;
+            const snap = await webview.executeJavaScript(`(() => {
+                const MAX_VAL = 512 * 1024;
+                const ls = {};
+                const ss = {};
+                try {
+                    for (let i = 0; i < window.localStorage.length; i++) {
+                        const k = window.localStorage.key(i);
+                        if (k == null) continue;
+                        const v = window.localStorage.getItem(k);
+                        if (v != null && v.length <= MAX_VAL) ls[k] = v;
+                    }
+                } catch (_) {}
+                try {
+                    for (let i = 0; i < window.sessionStorage.length; i++) {
+                        const k = window.sessionStorage.key(i);
+                        if (k == null) continue;
+                        const v = window.sessionStorage.getItem(k);
+                        if (v != null && v.length <= MAX_VAL) ss[k] = v;
+                    }
+                } catch (_) {}
+                return { localStorage: ls, sessionStorage: ss, userAgent: navigator.userAgent || '' };
+            })()`);
+            return snap || empty;
+        } catch (_) {
+            return empty;
+        }
+    }
+
+    private async applyPendingStorageToWebview(webview: any, partition: string, fallbackUrl: string): Promise<boolean> {
+        const bridge = (window as any).electron || (window as any).electronAPI;
+        if (!bridge?.consumeWebToolPendingStorage || !webview) return false;
+        let currentUrl = fallbackUrl || '';
+        try {
+            if (typeof webview.getURL === 'function') {
+                const liveUrl = webview.getURL();
+                if (liveUrl && /^https?:\/\//i.test(liveUrl)) currentUrl = liveUrl;
+            }
+        } catch (_) {}
+        if (!currentUrl || !/^https?:\/\//i.test(currentUrl)) return false;
+
+        let origin = '';
+        try {
+            origin = new URL(currentUrl).origin;
+        } catch (_) {
+            return false;
+        }
+
+        try {
+            const res = await bridge.consumeWebToolPendingStorage({ partition, origin, consume: true });
+            if (res?.userAgent) {
+                this._partitionUaCache[partition] = res.userAgent;
+                try {
+                    if (typeof webview.setUserAgent === 'function') {
+                        webview.setUserAgent(res.userAgent);
+                    }
+                } catch (_) {}
+            }
+            const payload = res?.data;
+            if (!payload) return false;
+            const ls = payload.localStorage || {};
+            const ss = payload.sessionStorage || {};
+            const hasLs = Object.keys(ls).length > 0;
+            const hasSs = Object.keys(ss).length > 0;
+            if (!hasLs && !hasSs) return false;
+
+            const injectScript = `(() => {
+                const ls = ${JSON.stringify(ls)};
+                const ss = ${JSON.stringify(ss)};
+                try {
+                    for (const [k, v] of Object.entries(ls)) {
+                        window.localStorage.setItem(k, String(v));
+                    }
+                } catch (_) {}
+                try {
+                    for (const [k, v] of Object.entries(ss)) {
+                        window.sessionStorage.setItem(k, String(v));
+                    }
+                } catch (_) {}
+                return true;
+            })()`;
+            await webview.executeJavaScript(injectScript);
+            return true;
+        } catch (_) {
+            return false;
+        }
+    }
+
+    private async reloadToolWebviewAfterSessionSync(tool: ToolItem, userAgent?: string): Promise<void> {
+        if (!tool) return;
+        const now = Date.now();
+        const prevReload = this._lastSessionReloadAt[tool.id] || 0;
+        if (now - prevReload < 900) {
+            this.openTool(tool);
+            return;
+        }
+        this._lastSessionReloadAt[tool.id] = now;
+
+        const targetUrl = this.normalizeWebToolTargetUrl(tool.url);
+        if (targetUrl && targetUrl !== tool.url) {
+            tool.url = targetUrl;
+            this.persistTools();
+        }
+
+        const partition = this.getToolPartition(tool);
+        if (userAgent) {
+            this._partitionUaCache[partition] = userAgent;
+        }
+        const container = document.getElementById('webview-container-div');
+        const existing = container?.querySelector(`webview[data-tool-id="${tool.id}"]`) as any;
+        if (existing) {
+            try {
+                if (userAgent && typeof existing.setUserAgent === 'function') {
+                    existing.setUserAgent(userAgent);
+                }
+                let liveUrl = '';
+                try {
+                    liveUrl = typeof existing.getURL === 'function' ? String(existing.getURL() || '') : '';
+                } catch (_) {}
+
+                let differentHost = false;
+                try {
+                    if (liveUrl && targetUrl) {
+                        const h1 = new URL(liveUrl).hostname.toLowerCase().replace(/^www\./, '');
+                        const h2 = new URL(targetUrl).hostname.toLowerCase().replace(/^www\./, '');
+                        differentHost = h1 !== h2;
+                    }
+                } catch (_) {}
+
+                const shouldNavigateToTarget =
+                    Boolean(targetUrl) &&
+                    (!liveUrl || differentHost || this.isAuthOrLandingUrl(liveUrl));
+
+                if (shouldNavigateToTarget) {
+                    existing.setAttribute('src', targetUrl);
+                    if (typeof existing.loadURL === 'function') {
+                        await existing.loadURL(targetUrl).catch(() => {});
+                    }
+                } else {
+                    await this.applyPendingStorageToWebview(existing, partition, targetUrl);
+                    if (typeof existing.reloadIgnoringCache === 'function') {
+                        existing.reloadIgnoringCache();
+                    } else if (typeof existing.reload === 'function') {
+                        existing.reload();
+                    }
+                }
+            } catch (_) {}
+            this.openTool(tool);
+        } else {
+            this.openTool(tool);
+        }
+    }
+
+    private handleIncomingSyncedSession(evt: any): void {
+        if (!evt?.success) return;
+        if (evt.partition && evt.userAgent) {
+            this._partitionUaCache[evt.partition] = evt.userAgent;
+        }
+
+        let targetTool: ToolItem | undefined;
+        if (evt.toolId) {
+            targetTool = this.tools.find((t) => t.id === evt.toolId);
+        }
+        if (!targetTool && evt.url) {
+            try {
+                const incomingHost = new URL(evt.url).hostname.toLowerCase().replace(/^www\./, '');
+                targetTool = this.tools.find((t) => {
+                    try {
+                        const th = new URL(t.url).hostname.toLowerCase().replace(/^www\./, '');
+                        return th === incomingHost && (!evt.partition || this.getToolPartition(t) === evt.partition);
+                    } catch (_) {
+                        return false;
+                    }
+                }) || this.tools.find((t) => {
+                    try {
+                        return new URL(t.url).hostname.toLowerCase().replace(/^www\./, '') === incomingHost;
+                    } catch (_) {
+                        return false;
+                    }
+                });
+            } catch (_) {}
+        }
+
+        if (!targetTool && evt.url) {
+            let fallbackName = 'Chrome Web Tool';
+            try {
+                fallbackName = evt.title || new URL(evt.url).hostname;
+            } catch (_) {}
+            targetTool = {
+                id: `chrome-sync-${Date.now()}`,
+                name: fallbackName,
+                url: evt.url,
+                icon: evt.favicon || '',
+                partition: evt.partition || 'persist:gemini-webview',
+                launchMode: 'webview',
+            };
+            this.tools.push(targetTool);
+            this.persistTools();
+            this.cd.detectChanges();
+        }
+
+        if (targetTool) {
+            if (evt.hasRealAuth === false) {
+                this._toastr.warning(
+                    `Extension trên Chrome chỉ gửi ${evt.importedCookies || 0} cookie không chứa phiên đăng nhập cho "${targetTool.name}". Hãy kiểm tra lại Profile Chrome đang mở.`,
+                );
+                return;
+            }
+            this._toastr.success(
+                `Đã đồng bộ ${evt.importedCookies || 0} cookie từ Chrome vào "${targetTool.name}".`,
+            );
+            this.reloadToolWebviewAfterSessionSync(targetTool, evt.userAgent);
+        }
+    }
+
     removeTool(id: string): void {
         this.tools = this.tools.filter((t) => t.id !== id);
         this.persistTools();
@@ -342,8 +822,9 @@ export class QuickChatComponent implements OnInit, AfterViewInit, OnDestroy {
         this.persistTools();
     }
 
-    openTool(tool: ToolItem): void {
+    openTool(tool: ToolItem, options?: { silent?: boolean }): void {
         this.selectedTool = tool;
+        const partition = this.getToolPartition(tool);
         const container = document.getElementById('webview-container-div');
         if (container) {
             // Find all webviews
@@ -357,16 +838,32 @@ export class QuickChatComponent implements OnInit, AfterViewInit, OnDestroy {
             let webview = container.querySelector(
                 `webview[data-tool-id="${tool.id}"]`,
             ) as any;
+            const normalizedUrl = this.normalizeWebToolTargetUrl(tool.url);
+            if (normalizedUrl && normalizedUrl !== tool.url) {
+                tool.url = normalizedUrl;
+            }
             if (webview) {
                 // Show it
                 webview.style.display = 'flex';
+                try {
+                    const liveUrl = typeof webview.getURL === 'function' ? String(webview.getURL() || '') : '';
+                    if (/^https?:\/\/flow\.google\.com\/about([/?#]|$)/i.test(liveUrl) && normalizedUrl) {
+                        webview.setAttribute('src', normalizedUrl);
+                        if (typeof webview.loadURL === 'function') {
+                            webview.loadURL(normalizedUrl).catch(() => {});
+                        }
+                    }
+                } catch (_) {}
             } else {
                 // Create it
                 webview = document.createElement('webview');
                 webview.setAttribute('data-tool-id', tool.id);
-                // Share the same persist partition so logins carry over if applicable
-                webview.setAttribute('partition', 'persist:gemini-webview');
-                webview.setAttribute('src', tool.url);
+                // Dùng partition riêng theo từng Chrome Profile (hoặc persist:gemini-webview mặc định)
+                webview.setAttribute('partition', partition);
+                if (this._partitionUaCache[partition]) {
+                    webview.setAttribute('useragent', this._partitionUaCache[partition]);
+                }
+                webview.setAttribute('src', normalizedUrl || tool.url);
                 webview.setAttribute('allowpopups', 'true');
                 webview.setAttribute('plugins', 'true');
                 webview.setAttribute(
@@ -406,6 +903,21 @@ export class QuickChatComponent implements OnInit, AfterViewInit, OnDestroy {
                         webview.style.opacity = '1';
                     }, 50);
 
+                    // Tiêm localStorage/sessionStorage đang chờ (nếu vừa đồng bộ từ Chrome) rồi tải lại 1 lần
+                    this.applyPendingStorageToWebview(webview, partition, tool.url)
+                        .then((injected) => {
+                            if (injected) {
+                                try {
+                                    if (typeof webview.reloadIgnoringCache === 'function') {
+                                        webview.reloadIgnoringCache();
+                                    } else if (typeof webview.reload === 'function') {
+                                        webview.reload();
+                                    }
+                                } catch (_) {}
+                            }
+                        })
+                        .catch(() => {});
+
                     // Cài đặt hook ghi nhận sản phẩm offer khi truy cập Shopee Affiliate
                     try {
                         const curUrl = typeof webview.getURL === 'function' ? webview.getURL() : (tool.url || '');
@@ -440,18 +952,20 @@ export class QuickChatComponent implements OnInit, AfterViewInit, OnDestroy {
             }
         }
 
-        // Cập nhật isWebviewVisible (phát sự kiện toggle)
-        window.dispatchEvent(
-            new CustomEvent('toggle-gemini', {
-                detail: {
-                    forceOpen: true,
-                    title: tool.name,
-                    url: tool.url,
-                },
-            }),
-        );
-        // Đóng panel sau khi chọn
-        this.close();
+        // Cập nhật isWebviewVisible (phát sự kiện toggle) trừ khi yêu cầu chạy ngầm
+        if (!options?.silent) {
+            window.dispatchEvent(
+                new CustomEvent('toggle-gemini', {
+                    detail: {
+                        forceOpen: true,
+                        title: tool.name,
+                        url: tool.url,
+                    },
+                }),
+            );
+            // Đóng panel sau khi chọn
+            this.close();
+        }
     }
 
     // Xoá toàn bộ cookie và làm mới webview
@@ -555,13 +1069,24 @@ export class QuickChatComponent implements OnInit, AfterViewInit, OnDestroy {
         const detail = event.detail || {};
         const url = detail.url;
         const toolId = detail.id;
+        const keepCurrentUrl = Boolean(detail.keepCurrentUrl);
+        const silent = Boolean(detail.silent);
         let tool: ToolItem = null;
 
-        if (url) {
+        if (toolId && keepCurrentUrl) {
+            tool = this.tools.find(
+                (t) =>
+                    t &&
+                    (t.id === toolId ||
+                        (t.url && t.url.toLowerCase().includes(String(toolId).toLowerCase()))),
+            );
+        }
+
+        if (!tool && url) {
             const toolName = detail.name || 'Figma Make';
             const cleanUrl = url.trim();
 
-            // Tìm tool theo tên dự án chuẩn
+            // Tìm tool theo tên dự án chuẩn hoặc cùng domain nếu keepCurrentUrl
             tool = this.tools.find((t) => {
                 if (!t) return false;
                 if (
@@ -571,6 +1096,13 @@ export class QuickChatComponent implements OnInit, AfterViewInit, OnDestroy {
                 )
                     return true;
                 if (t.url && t.url.trim() === cleanUrl) return true;
+                if (keepCurrentUrl && t.url) {
+                    try {
+                        const a = new URL(t.url).hostname.toLowerCase();
+                        const b = new URL(cleanUrl).hostname.toLowerCase();
+                        if (a === b) return true;
+                    } catch (_) {}
+                }
                 return false;
             });
 
@@ -581,7 +1113,7 @@ export class QuickChatComponent implements OnInit, AfterViewInit, OnDestroy {
                     url: cleanUrl,
                 };
                 this.tools.unshift(tool);
-            } else {
+            } else if (!keepCurrentUrl) {
                 tool.url = cleanUrl;
                 tool.name = toolName;
 
@@ -609,7 +1141,7 @@ export class QuickChatComponent implements OnInit, AfterViewInit, OnDestroy {
                     }
                 }
             }
-        } else if (toolId) {
+        } else if (!tool && toolId) {
             tool = this.tools.find(
                 (t) => t.id === toolId || t.url.includes(toolId),
             );
@@ -617,8 +1149,10 @@ export class QuickChatComponent implements OnInit, AfterViewInit, OnDestroy {
 
         if (tool) {
             this.persistTools();
-            this.open();
-            this.openTool(tool);
+            if (!silent) {
+                this.open();
+            }
+            this.openTool(tool, { silent });
         }
     }
 
@@ -663,6 +1197,12 @@ export class QuickChatComponent implements OnInit, AfterViewInit, OnDestroy {
                 'open-web-tool',
                 this._openWebToolListener,
             );
+        }
+        if (this._unsubSessionImported) {
+            try {
+                this._unsubSessionImported();
+            } catch (_) {}
+            this._unsubSessionImported = null;
         }
         this._mutationObserver.disconnect();
         this._unsubscribeAll.next(null);

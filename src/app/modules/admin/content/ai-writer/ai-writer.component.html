@@ -1531,7 +1531,7 @@
                                                                             [alt]="
                                                                                 file.name
                                                                             "
-                                                                            class="w-5 h-5 rounded-sm object-cover shrink-0 border border-blue-200/60"
+                                                                            class="w-5 h-5 rounded-sm object-cover shrink-0 border-0"
                                                                         />
                                                                     } @else if (
                                                                         file.kind ===
@@ -7920,7 +7920,7 @@
                     <div class="relative inline-block ml-1">
                         <img
                             [src]="referenceImageBase64"
-                            class="w-10 h-10 rounded object-cover shadow border"
+                            class="w-10 h-10 rounded object-cover border-0"
                         />
                         @if (!isGeneratingImage) {
                             <button
@@ -8038,7 +8038,7 @@
                     <div class="relative inline-block ml-1">
                         <img
                             [src]="referenceOutlineImageBase64"
-                            class="w-10 h-10 rounded object-cover shadow border"
+                            class="w-10 h-10 rounded object-cover border-0"
                         />
                         @if (!isRefreshingOutline) {
                             <button
@@ -8156,7 +8156,7 @@
                     <div class="relative inline-block ml-1">
                         <img
                             [src]="referenceNextChapterImageBase64"
-                            class="w-10 h-10 rounded object-cover shadow border"
+                            class="w-10 h-10 rounded object-cover border-0"
                         />
                         @if (!isGeneratingNextChapter) {
                             <button
@@ -8438,7 +8438,7 @@
                                         <img
                                             [src]="att.previewUrl"
                                             [alt]="att.name"
-                                            class="w-10 h-10 rounded object-cover border border-gray-200 dark:border-gray-600 shrink-0"
+                                            class="w-10 h-10 rounded object-cover border-0 shrink-0"
                                         />
                                     } @else {
                                         <div

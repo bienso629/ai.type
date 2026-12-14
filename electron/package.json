@@ -66,6 +66,10 @@
       {
         "from": "bin",
         "to": "bin"
+      },
+      {
+        "from": "chrome-session-bridge",
+        "to": "chrome-session-bridge"
       }
     ],
     "win": {

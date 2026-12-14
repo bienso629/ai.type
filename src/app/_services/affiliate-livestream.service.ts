@@ -3,7 +3,12 @@ import { GenaiService } from 'app/genai.service';
 import { getMaxVideoClipDurationSec, supportsMultimodalAudioVideo } from 'app/modelverse.config';
 import { MultiAccountService } from 'app/_services/multi-account.service';
 import { ShopeeOfferItem } from 'app/_services/shopee-offers.service';
+import {
+    FlowReferenceImageInput,
+    GoogleFlowWebToolsService,
+} from 'app/_services/google-flow-webtools.service';
 
+export type AffiliateMediaEngine = 'default' | 'google_flow';
 export type AffiliateLivestreamStyle = string;
 export type AffiliateLivestreamVoice = 'vi-VN-HoaiMyNeural' | 'vi-VN-NamMinhNeural' | 'none';
 export type AffiliateLivestreamAspect = '9:16' | '16:9';
@@ -93,6 +98,8 @@ export interface AffiliateLivestreamDraft {
     backdropImageUrl?: string;
     backdropLocalPath?: string;
     backdropAspectRatio?: AffiliateLivestreamAspect;
+    flowProjectUrl?: string;
+    flowProjectName?: string;
     generatedBy: 'ai' | 'template';
     updatedAt: string;
 }
@@ -113,12 +120,18 @@ export interface GenerateBackdropImageParams {
     username: string;
     uuid: string;
     scriptTitle?: string;
+    mediaEngine?: AffiliateMediaEngine;
+    flowProjectUrl?: string;
+    onStatus?: (message: string) => void;
+    isCancelled?: () => boolean;
 }
 
 export interface GenerateBackdropImageResult {
     imageUrl: string;
     localPath?: string;
     dataUrl?: string;
+    flowProjectUrl?: string;
+    flowProjectName?: string;
 }
 
 export interface GenerateSceneLipSyncVideoParams {
@@ -140,7 +153,10 @@ export interface GenerateSceneLipSyncVideoParams {
     voice: AffiliateLivestreamVoice;
     username: string;
     uuid: string;
+    mediaEngine?: AffiliateMediaEngine;
+    flowProjectUrl?: string;
     onStatus?: (message: string) => void;
+    isCancelled?: () => boolean;
 }
 
 export interface GenerateSceneLipSyncVideoResult {
@@ -149,6 +165,8 @@ export interface GenerateSceneLipSyncVideoResult {
     fileName: string;
     durationSec: number;
     modelUsed: string;
+    flowProjectUrl?: string;
+    flowProjectName?: string;
 }
 
 export interface GenerateAffiliateScriptParams {
@@ -205,6 +223,7 @@ export class AffiliateLivestreamService {
     constructor(
         private _genaiService: GenaiService,
         private _multiAccountService: MultiAccountService,
+        private _googleFlowService: GoogleFlowWebToolsService,
     ) {}
 
     isMitomAiEnabled(): boolean {
@@ -1967,7 +1986,7 @@ QUY TẮC BẮT BUỘC:
         const bgRefLabel = formatRefList(bgRefIndices, 'the attached background reference');
         const logoRefLabel = formatRefList(logoRefIndices, 'the attached logo reference');
         const activeStylePhrase = hasStyleRef
-            ? `the EXACT artistic/animation style of ${styleRefLabel} (${visualDir.labelVi})`
+            ? `the EXACT visual art style, rendering medium, texture/brushwork, character aesthetic, shading, color palette, and lighting mood of ${styleRefLabel}`
             : visualDir.shortEnglishLabel;
 
         if (productRefIndex) {
@@ -2049,10 +2068,13 @@ QUY TẮC BẮT BUỘC:
         }
 
         const isVertical = params.aspectRatio === '9:16';
+        const styleAspectDescriptor = hasStyleRef
+            ? `stylized visual artwork strictly matching ${styleRefLabel}`
+            : visualDir.shortEnglishLabel;
         const aspectText = isStylized
             ? isVertical
-                ? `strict vertical 9:16 portrait MAXIMUM 4K UHD ${visualDir.shortEnglishLabel} showcase frame (2160x3840 native 4K master keyframe for crisp AI video production)`
-                : `strict horizontal 16:9 widescreen MAXIMUM 4K UHD ${visualDir.shortEnglishLabel} showcase frame (3840x2160 native 4K master keyframe for crisp AI video production)`
+                ? `strict vertical 9:16 portrait MAXIMUM 4K UHD ${styleAspectDescriptor} showcase frame (2160x3840 native 4K master keyframe for crisp AI video production)`
+                : `strict horizontal 16:9 widescreen MAXIMUM 4K UHD ${styleAspectDescriptor} showcase frame (3840x2160 native 4K master keyframe for crisp AI video production)`
             : isFashionMode
               ? isVertical
                   ? 'strict vertical 9:16 portrait MAXIMUM 4K UHD editorial fashion lookbook composition (2160x3840 native 4K master keyframe for crisp AI video production)'
@@ -2268,14 +2290,17 @@ QUY TẮC BẮT BUỘC:
         }
         const selfCheckRule = `- CRITICAL SELF-CHECK: After generating the image, inspect it carefully against ${productRefLabel}${hasStyleRef ? `, ${styleRefLabel}` : ''}${hasActorRef ? `, ${actorRefLabel}` : ''}${hasBgRef ? `, ${bgRefLabel}` : ''}${hasLogoRef ? `, ${logoRefLabel}` : ''}${hasCustomGraphics ? ', and the User Custom Prompt' : ''}. Verify that ${selfCheckChecks.map((c, i) => `(${String.fromCharCode(97 + i)}) ${c}`).join('; AND ')}; if anything noticeably differs, refine and regenerate once before returning the final file path.`;
 
+        const openingStyleLabel = hasStyleRef
+            ? `stylized artwork STRICTLY IMITATING the exact art style, character aesthetic, medium, color palette, and lighting of ${styleRefLabel} 1:1`
+            : `${visualDir.shortEnglishLabel} animated`;
         const openingLine = isStylized
             ? isFashionMode
                 ? hasBgRef
-                    ? `Create ONE ultra-clean, high-definition ${params.aspectRatio} ${visualDir.shortEnglishLabel} animated showcase keyframe image${hasStyleRef ? ` STRICTLY IMITATING the exact art style of ${styleRefLabel} 1:1` : ''} that preserves the scene layout, camera framing, body visibility, and open floor space of ${bgRefLabel} (rendered cohesively in ${activeStylePhrase}) while featuring ONE animated character showcasing/wearing the exact item from ${productRefLabel}, ready for silent animated AI video production. STRICTLY NO photorealistic real-life human photography.`
-                    : `Create ONE ultra-clean, high-definition ${params.aspectRatio} ${visualDir.shortEnglishLabel} animated showcase master keyframe image${hasStyleRef ? ` STRICTLY IMITATING the exact art style of ${styleRefLabel} 1:1` : ''} featuring ONE appealing animated character ready for silent animated AI video production (STRICTLY NOT a live-action real-human photograph and NOT a livestream broadcast).`
+                    ? `Create ONE ultra-clean, high-definition ${params.aspectRatio} ${openingStyleLabel} showcase keyframe image that preserves the scene layout, camera framing, body visibility, and open floor space of ${bgRefLabel} (rendered cohesively in ${activeStylePhrase}) while featuring ONE character showcasing/wearing the exact item from ${productRefLabel}, ready for silent AI video production. STRICTLY NO photorealistic real-life human photography.`
+                    : `Create ONE ultra-clean, high-definition ${params.aspectRatio} ${openingStyleLabel} showcase master keyframe image featuring ONE appealing character ready for silent AI video production (STRICTLY NOT a live-action real-human photograph and NOT a livestream broadcast).`
                 : hasBgRef
-                  ? `Create ONE ultra-clean, high-definition ${params.aspectRatio} ${visualDir.shortEnglishLabel} animated showcase keyframe image${hasStyleRef ? ` STRICTLY IMITATING the exact art style of ${styleRefLabel} 1:1` : ''} that preserves the scene layout, camera framing, body visibility, and environment of ${bgRefLabel} (rendered cohesively in ${activeStylePhrase}) while featuring ONE animated host showcasing the Shopee product from ${productRefLabel}, ready for animated AI video production. STRICTLY NO photorealistic live-action human photography.`
-                  : `Create ONE ultra-clean, high-definition ${params.aspectRatio} ${visualDir.shortEnglishLabel} animated e-commerce studio master keyframe image${hasStyleRef ? ` STRICTLY IMITATING the exact art style of ${styleRefLabel} 1:1` : ''} ready for animated AI video production. STRICTLY NO photorealistic live-action human photography.`
+                  ? `Create ONE ultra-clean, high-definition ${params.aspectRatio} ${openingStyleLabel} showcase keyframe image that preserves the scene layout, camera framing, body visibility, and environment of ${bgRefLabel} (rendered cohesively in ${activeStylePhrase}) while featuring ONE host showcasing the Shopee product from ${productRefLabel}, ready for AI video production. STRICTLY NO photorealistic live-action human photography.`
+                  : `Create ONE ultra-clean, high-definition ${params.aspectRatio} ${openingStyleLabel} e-commerce showcase master keyframe image ready for AI video production. STRICTLY NO photorealistic live-action human photography.`
             : isFashionMode
               ? hasBgRef
                   ? `Create ONE ultra-clean, photorealistic ${params.aspectRatio} editorial fashion lookbook keyframe image that STRICTLY REPLICATES the exact scene, camera framing, body visibility, open floor space, and environment of ${bgRefLabel} while featuring the fashion model naturally wearing/styling the exact item from ${productRefLabel}, ready for silent walking & posing AI video production.`
@@ -2285,20 +2310,21 @@ QUY TẮC BẮT BUỘC:
                 : 'Create ONE ultra-clean, photorealistic commercial e-commerce livestream studio master keyframe image ready for AI video production.';
 
         const visualStyleBlock = isStylized
-            ? `\nMANDATORY VISUAL ART DIRECTION & ANIMATION STYLE (HIGHEST ARTISTIC PRIORITY — OVERRIDES ALL PHOTOREALISM):
-- Target Direction: ${visualDir.labelVi} (${visualDir.shortEnglishLabel}).
+            ? `\nMANDATORY VISUAL ART DIRECTION & STYLE LOCK (HIGHEST ARTISTIC PRIORITY — OVERRIDES ALL PHOTOREALISM):
 ${
     hasStyleRef
-        ? `- PRIMARY STYLE AUTHORITY (${styleRefLabel}): STRICTLY IMITATE the EXACT artistic medium, linework/outline style, shading/cel-shading or 3D rendering technique, color palette, character proportions, facial/eye stylization, and background art aesthetic of ${styleRefLabel} 1:1. Whenever any generic description differs from ${styleRefLabel}, ALWAYS match ${styleRefLabel} verbatim!
-- Complementary Style Guidance: ${visualDir.imageStyleDirective}`
-        : `- Style Execution Directive: ${visualDir.imageStyleDirective}`
+        ? `- SOLE STYLE AUTHORITY (${styleRefLabel}): STRICTLY IMITATE the EXACT artistic medium, brushwork/linework/rendering technique, shading, texture, color palette, character design aesthetic, facial/body proportions, costume vibe, and atmospheric lighting of ${styleRefLabel} 1:1. DO NOT override or dilute ${styleRefLabel} with generic cute Pixar/Disney cartoon clichés — match ${styleRefLabel} verbatim!`
+        : `- Target Direction: ${visualDir.labelVi} (${visualDir.shortEnglishLabel}).
+- Style Execution Directive: ${visualDir.imageStyleDirective}`
 }
-- ABSOLUTE ANTI-PHOTOREALISM LOCK: Render the ENTIRE frame — character face, skin/shading, hair, outfit, background environment, lighting, and product integration — strictly in this unified animated/stylized art medium. STRICTLY FORBIDDEN to generate real-life human skin pores, real human photography, or DSLR live-action footage.
+- ABSOLUTE ANTI-PHOTOREALISM LOCK: Render the ENTIRE frame — character face, skin/shading, hair, outfit, background environment, lighting, and product integration — strictly in this unified stylized art medium. STRICTLY FORBIDDEN to generate real-life human skin pores, real human photography, or DSLR live-action footage.
 - SINGLE-SCENE EXTRACTION RULE: If any attached actor or style reference image is a multi-pose character turnaround sheet or collage with labels, output ONLY ONE unified scene containing ONE single naturally posed character — NEVER copy turnaround grids, duplicate characters, or sheet name captions.\n`
             : '';
 
         const qualityLine = isStylized
-            ? `- MAXIMUM 4K UHD MASTER KEYFRAME QUALITY: ${visualDir.imageQualityDirective}${hasStyleRef ? `, strictly imitating ${styleRefLabel} 1:1` : ''}${hasBgRef ? `, while maintaining the composition and lighting mood of ${bgRefLabel}` : ''}. Ultra-crisp fine linework, razor-sharp product edges/corners/angles and 100% legible printed product details ready for high-definition AI video generation.`
+            ? hasStyleRef
+                ? `- MAXIMUM 4K UHD MASTER KEYFRAME QUALITY: Ultra-crisp artwork strictly imitating ${styleRefLabel} 1:1${hasBgRef ? `, while maintaining the composition and lighting mood of ${bgRefLabel}` : ''}, with razor-sharp product edges/corners/angles and 100% legible product details ready for high-definition AI video generation.`
+                : `- MAXIMUM 4K UHD MASTER KEYFRAME QUALITY: ${visualDir.imageQualityDirective}${hasBgRef ? `, while maintaining the composition and lighting mood of ${bgRefLabel}` : ''}. Ultra-crisp fine linework, razor-sharp product edges/corners/angles and 100% legible printed product details ready for high-definition AI video generation.`
             : `- MAXIMUM 4K UHD MASTER KEYFRAME QUALITY: ${isFashionMode ? `Ultra-sharp 4K UHD editorial fashion photography look, natural skin tones, realistic fabric weave/drape and tack-sharp micro-detail on every product edge, seam, corner, and printed label, ${hasBgRef ? `lighting and color tone faithfully matching ${bgRefLabel}` : 'soft natural daylight editorial lighting'}` : `Ultra-sharp 4K UHD DSLR broadcast master keyframe look, natural skin tones, authentic hands, tack-sharp micro-detail on every product edge, angle, surface texture, and printed label, ${hasBgRef ? `lighting and color tone faithfully matching ${bgRefLabel}` : 'balanced studio key + fill lighting'}`}.`;
 
         const promptText = `${openingLine}
@@ -2322,63 +2348,193 @@ ${qualityLine}
 ${textOverlayRule}
 ${selfCheckRule}`;
 
-        requestParts.unshift({ text: promptText });
-
-        const response: any = await this._genaiService.generateContent({
-            model: 'gemini-3.1-flash-image-preview',
-            contents: [{ role: 'user', parts: requestParts }],
-            config: {
-                aspectRatio: params.aspectRatio,
-                responseModalities: ['TEXT', 'IMAGE'],
-                skipTTS: true,
-                resolution: '4k',
-                quality: '4K',
-                imageConfig: {
-                    aspectRatio: params.aspectRatio,
-                    imageSize: '4K',
-                },
-            } as any,
-        });
-
         let base64Data = '';
         let mimeType = 'image/png';
-        const parts = response?.candidates?.[0]?.content?.parts || [];
-        for (const p of parts) {
-            if (p?.inlineData?.data) {
-                base64Data = p.inlineData.data;
-                mimeType = p.inlineData.mimeType || 'image/png';
-                break;
+        let flowProjectUrl = params.flowProjectUrl || '';
+        let flowProjectName = '';
+
+        if (params.mediaEngine === 'google_flow') {
+            // Ưu tiên đẩy ảnh Phong cách / Diễn viên / Bối cảnh / Logo lên đầu (Image #1, #2...) và giữ 1-2 ảnh sản phẩm tiêu biểu để không làm loãng phong cách người dùng đính kèm
+            const flowRefs: FlowReferenceImageInput[] = [];
+            const flowRoleLines: string[] = [];
+            const pushPartAsFlowRef = (origRefIdx: number, tag: string): number | null => {
+                const part = requestParts[origRefIdx - 1];
+                if (!part?.inlineData?.data || flowRefs.length >= 5) return null;
+                flowRefs.push({
+                    base64: String(part.inlineData.data),
+                    mimeType: String(part.inlineData.mimeType || 'image/jpeg'),
+                    fileName: `${tag}_${flowRefs.length + 1}.jpg`,
+                });
+                return flowRefs.length;
+            };
+
+            const flowStyleNums: number[] = [];
+            for (const sIdx of styleRefIndices) {
+                const n = pushPartAsFlowRef(sIdx, 'style');
+                if (n) flowStyleNums.push(n);
             }
-            if ((p as any)?.image?.data) {
-                base64Data = (p as any).image.data;
-                mimeType = (p as any).image.mimeType || 'image/png';
-                break;
+            const flowActorNums: number[] = [];
+            for (const aIdx of actorRefIndices) {
+                const n = pushPartAsFlowRef(aIdx, 'actor');
+                if (n) flowActorNums.push(n);
             }
-            if (typeof (p as any)?.imageUrl === 'string' && (p as any).imageUrl.startsWith('data:image/')) {
-                const m = (p as any).imageUrl.match(/^data:(image\/[^;]+);base64,(.+)$/);
-                if (m) {
-                    mimeType = m[1];
-                    base64Data = m[2];
+            const flowBgNums: number[] = [];
+            for (const bIdx of bgRefIndices) {
+                const n = pushPartAsFlowRef(bIdx, 'bg');
+                if (n) flowBgNums.push(n);
+            }
+            const flowLogoNums: number[] = [];
+            for (const lIdx of logoRefIndices) {
+                const n = pushPartAsFlowRef(lIdx, 'logo');
+                if (n) flowLogoNums.push(n);
+            }
+            const flowProdNums: number[] = [];
+            if (productRefIndex) {
+                const n = pushPartAsFlowRef(productRefIndex, 'prod');
+                if (n) flowProdNums.push(n);
+            }
+            const maxExtraProd = resolvedUserRefs.length > 0 ? 1 : 2;
+            for (const epIdx of extraProductRefIndices.slice(0, maxExtraProd)) {
+                const n = pushPartAsFlowRef(epIdx, 'prod');
+                if (n) flowProdNums.push(n);
+            }
+
+            const fmtFlowList = (nums: number[]) =>
+                nums.length === 1 ? `Image #${nums[0]}` : `Images #${nums.join(', #')}`;
+
+            if (flowStyleNums.length > 0) {
+                flowRoleLines.push(
+                    `- ${fmtFlowList(flowStyleNums)} (MASTER STYLE BLUEPRINT — HIGHEST PRIORITY): Replicate this EXACT visual art style 1:1 across the entire output — exact art medium, brushwork/linework/rendering technique, texture, character proportions & vibe, costume aesthetic, color palette, dramatic lighting, and world atmosphere.${flowActorNums.length === 0 ? ` Adopt a single main character matching the exact character aesthetic and art style of ${fmtFlowList(flowStyleNums)} (extract only ONE unified scene & character — never output a multi-panel sheet or grid).` : ''}`,
+                );
+            }
+            if (flowActorNums.length > 0) {
+                flowRoleLines.push(
+                    `- ${fmtFlowList(flowActorNums)} (MAIN CHARACTER / MODEL): Use this exact person/character identity as the single subject${flowStyleNums.length > 0 ? `, rendered strictly in the exact art style of ${fmtFlowList(flowStyleNums)}` : isStylized ? `, rendered strictly in ${visualDir.shortEnglishLabel}` : ''}.`,
+                );
+            }
+            if (flowBgNums.length > 0) {
+                flowRoleLines.push(
+                    `- ${fmtFlowList(flowBgNums)} (BACKGROUND & FRAMING LOCK): Match the exact room/setting layout, camera distance, full/three-quarter body framing, and open floor space of ${fmtFlowList(flowBgNums)}${flowStyleNums.length > 0 ? ` rendered in the art style of ${fmtFlowList(flowStyleNums)}` : ''}.`,
+                );
+            }
+            if (flowProdNums.length > 0) {
+                flowRoleLines.push(
+                    `- ${fmtFlowList(flowProdNums)} (FEATURED PRODUCT — "${params.product?.product_name || 'Product'}" — ABSOLUTE 1:1 PRODUCT FIDELITY): Replicate the EXACT physical product from ${fmtFlowList(flowProdNums)} with 100% geometric accuracy — identical silhouette, exact proportions & realistic scale relative to the character's hands/body, exact colorway & trim, every structural component/lens/edge/button/label intact and razor-sharp, ONE single product unit only (ZERO redesign, ZERO warping, ZERO missing or extra parts, ZERO color change)${isWearable ? ' — worn naturally by the character' : ' — held or showcased clearly by the character'}, harmonized cleanly into the target art style while stripping only Shopee banners, price stickers, and promotional text.`,
+                );
+            }
+            if (flowLogoNums.length > 0) {
+                flowRoleLines.push(
+                    `- ${fmtFlowList(flowLogoNums)} (BRAND LOGO): Integrate this exact logo cleanly in a subtle corner if requested.`,
+                );
+            }
+
+            // Dựng prompt cô đọng (~1200-2000 ký tự, tuyệt đối không bị cắt ngắn ở giới hạn 3400 ký tự) đặt Ảnh Phong cách lên ưu tiên số 1
+            const flowPromptLines: string[] = [
+                flowStyleNums.length > 0
+                    ? `Create ONE crisp ${params.aspectRatio} master keyframe image STRICTLY IN THE EXACT ART STYLE OF ${fmtFlowList(flowStyleNums)} 1:1 (DO NOT substitute generic cute Pixar/Disney cartoons or real-life photography — match ${fmtFlowList(flowStyleNums)} verbatim!).`
+                    : isStylized
+                      ? `Create ONE crisp ${params.aspectRatio} ${visualDir.shortEnglishLabel} master keyframe image (${visualDir.imageStyleDirective}). Strictly NO photorealistic real-human photography.`
+                      : `Create ONE ultra-clean, photorealistic ${params.aspectRatio} ${isFashionMode ? 'editorial fashion lookbook' : 'commercial livestream studio'} master keyframe image.`,
+                `ATTACHED IMAGES:\n${flowRoleLines.join('\n')}`,
+                isFashionMode
+                    ? `COMPOSITION: Clean full-body or three-quarter standing showcase shot with open floor/background space so the single character can walk, turn, and move in silent video. Mouth closed or calm confident expression (NOT speaking). NO livestream desk or clutter.`
+                    : `COMPOSITION: Medium-close shot of one charismatic host presenting "${params.product?.product_name || 'the product'}" clearly toward the camera with balanced headroom.`,
+            ];
+            if (customBackdropPrompt) {
+                flowPromptLines.push(`USER CUSTOM PROMPT (EXECUTE FAITHFULLY): ${customBackdropPrompt}`);
+            }
+            if (briefSummary) {
+                flowPromptLines.push(`CONTEXT: ${briefSummary}`);
+            }
+            if (styleSummary && flowStyleNums.length === 0) {
+                flowPromptLines.push(`MOOD: ${styleSummary}`);
+            }
+            flowPromptLines.push(
+                hasCustomGraphics
+                    ? 'RULES: Single character only (no split-screen, no collages). Render only the explicitly requested clean Vietnamese text/graphics with accurate diacritics; do NOT copy Shopee badges, corner stickers, or watermarks from product photos.'
+                    : 'RULES: Single character only. Strictly NO overlaid text, NO subtitles, NO Shopee price tags, NO corner logos, NO watermarks, NO borders, NO split-screen collages.',
+            );
+
+            const flowPromptText = flowPromptLines.join('\n\n');
+            const productProjectKey =
+                String(params.product?.offer_id || '').trim() ||
+                String(params.uuid || '').trim() ||
+                String(params.product?.product_name || '').trim();
+            const productProjectName =
+                String(params.product?.product_name || '').trim() ||
+                String(params.scriptTitle || '').trim() ||
+                'AI.Type Product';
+            const flowRes = await this._googleFlowService.generateImage({
+                prompt: flowPromptText,
+                aspectRatio: params.aspectRatio,
+                referenceImages: flowRefs,
+                projectKey: productProjectKey,
+                projectName: productProjectName,
+                savedProjectUrl: flowProjectUrl || undefined,
+                onStatus: params.onStatus,
+                isCancelled: params.isCancelled,
+            });
+            base64Data = flowRes.base64;
+            mimeType = flowRes.mimeType || 'image/png';
+            if (flowRes.projectUrl) flowProjectUrl = flowRes.projectUrl;
+            if (flowRes.projectName) flowProjectName = flowRes.projectName;
+        } else {
+            requestParts.unshift({ text: promptText });
+
+            const response: any = await this._genaiService.generateContent({
+                model: 'gemini-3.1-flash-image-preview',
+                contents: [{ role: 'user', parts: requestParts }],
+                config: {
+                    aspectRatio: params.aspectRatio,
+                    responseModalities: ['TEXT', 'IMAGE'],
+                    skipTTS: true,
+                    resolution: '4k',
+                    quality: '4K',
+                    imageConfig: {
+                        aspectRatio: params.aspectRatio,
+                        imageSize: '4K',
+                    },
+                } as any,
+            });
+
+            const parts = response?.candidates?.[0]?.content?.parts || [];
+            for (const p of parts) {
+                if (p?.inlineData?.data) {
+                    base64Data = p.inlineData.data;
+                    mimeType = p.inlineData.mimeType || 'image/png';
                     break;
                 }
+                if ((p as any)?.image?.data) {
+                    base64Data = (p as any).image.data;
+                    mimeType = (p as any).image.mimeType || 'image/png';
+                    break;
+                }
+                if (typeof (p as any)?.imageUrl === 'string' && (p as any).imageUrl.startsWith('data:image/')) {
+                    const m = (p as any).imageUrl.match(/^data:(image\/[^;]+);base64,(.+)$/);
+                    if (m) {
+                        mimeType = m[1];
+                        base64Data = m[2];
+                        break;
+                    }
+                }
             }
-        }
-        if (!base64Data && response?.generatedImages?.[0]?.image?.imageBytes) {
-            base64Data = response.generatedImages[0].image.imageBytes;
-            mimeType = response.generatedImages[0].image.mimeType || 'image/png';
-        }
-        // Dự phòng: trích xuất đường dẫn ảnh cục bộ nếu AI Agent trả link file trong phần text
-        if (!base64Data) {
-            const combinedText = [
-                response?.text || '',
-                ...parts.filter((p: any) => typeof p?.text === 'string').map((p: any) => p.text),
-            ].join('\n');
-            const pathMatch = combinedText.match(/(?:file:\/\/\/?|\/|[a-zA-Z]:[\\/])[^\s"'`<>()\[\]]+\.(?:png|jpe?g|webp)/i);
-            if (pathMatch && pathMatch[0]) {
-                const resolved = await this.resolveImageUrlToBase64(pathMatch[0]);
-                if (resolved?.base64) {
-                    base64Data = resolved.base64;
-                    mimeType = resolved.mimeType || 'image/jpeg';
+            if (!base64Data && response?.generatedImages?.[0]?.image?.imageBytes) {
+                base64Data = response.generatedImages[0].image.imageBytes;
+                mimeType = response.generatedImages[0].image.mimeType || 'image/png';
+            }
+            // Dự phòng: trích xuất đường dẫn ảnh cục bộ nếu AI Agent trả link file trong phần text
+            if (!base64Data) {
+                const combinedText = [
+                    response?.text || '',
+                    ...parts.filter((p: any) => typeof p?.text === 'string').map((p: any) => p.text),
+                ].join('\n');
+                const pathMatch = combinedText.match(/(?:file:\/\/\/?|\/|[a-zA-Z]:[\\/])[^\s"'`<>()\[\]]+\.(?:png|jpe?g|webp)/i);
+                if (pathMatch && pathMatch[0]) {
+                    const resolved = await this.resolveImageUrlToBase64(pathMatch[0]);
+                    if (resolved?.base64) {
+                        base64Data = resolved.base64;
+                        mimeType = resolved.mimeType || 'image/jpeg';
+                    }
                 }
             }
         }
@@ -2404,6 +2560,7 @@ ${selfCheckRule}`;
                         imageUrl: this.toElectronMediaUrl(saveRes.path),
                         localPath: saveRes.path,
                         dataUrl,
+                        ...(flowProjectUrl ? { flowProjectUrl, flowProjectName } : {}),
                     };
                 }
             } catch (saveErr) {
@@ -2414,11 +2571,19 @@ ${selfCheckRule}`;
         try {
             const cdnUrl = await this._genaiService.uploadBase64ToCdn(dataUrl, fileName, 'scenes');
             if (cdnUrl) {
-                return { imageUrl: cdnUrl, dataUrl };
+                return {
+                    imageUrl: cdnUrl,
+                    dataUrl,
+                    ...(flowProjectUrl ? { flowProjectUrl, flowProjectName } : {}),
+                };
             }
         } catch (_) {}
 
-        return { imageUrl: dataUrl, dataUrl };
+        return {
+            imageUrl: dataUrl,
+            dataUrl,
+            ...(flowProjectUrl ? { flowProjectUrl, flowProjectName } : {}),
+        };
     }
 
     private getMaxSingleClipSecForModel(modelName: string): number {
@@ -2463,10 +2628,14 @@ ${selfCheckRule}`;
         styleRefNames?: string[];
     }): string {
         const isStylized = !!params.visualDirection?.isStylized;
-        const styleRefHint =
-            params.styleRefNames && params.styleRefNames.length > 0
-                ? ` and faithfully imitating the attached style reference (${params.styleRefNames.join(', ')})`
-                : '';
+        const hasStyleRef = !!(params.styleRefNames && params.styleRefNames.length > 0);
+        const activeVideoStyleLock = hasStyleRef
+            ? `the EXACT visual art style, linework, shading, texture, color palette, and rendering medium established in ${params.anchorFileName ? `"${params.anchorFileName}"` : 'the Start Frame'} (matching ${params.styleRefNames!.join(', ')} 1:1 — NEVER morph into a different cartoon style or live-action footage)`
+            : params.visualDirection!.videoStyleDirective;
+        const isWearable = this.isWearableApparelProduct(params.productName || '');
+        const productRigidityLock = isWearable
+            ? `ABSOLUTE GARMENT ACCURACY LOCK (HIGHEST PRIORITY): Strictly preserve 1:1 the exact garment "${params.productName || 'featured garment'}" from the anchor frame across every single frame — identical colorway, silhouette, cut, neckline/collar, sleeve length, pattern/print, fabric texture, and details. ZERO color shifting, ZERO pattern warping, ZERO silhouette distortion, ZERO adding or removing buttons/logos/parts.`
+            : `ABSOLUTE PRODUCT ACCURACY & RIGID-BODY LOCK (HIGHEST PRIORITY): Treat "${params.productName || 'the featured product'}" from the anchor frame as a 100% rigid, solid, immutable hero object across EVERY SINGLE FRAME. Preserve 1:1 its exact shape, geometric silhouette, proportions, scale relative to hands, colorway, surface finish, and every structural detail (edges, buttons, lenses, arms, caps, labels). STRICTLY ONE single product unit only — NEVER duplicate/clone a second copy, NEVER warp, bend, melt, shrink, recolor, add/remove parts, or morph into a generic lookalike. Keep product movement smooth, steady, and clearly visible in sharp focus.`;
         const voicePersona = isStylized
             ? params.voice === 'vi-VN-NamMinhNeural'
                 ? `a charismatic young Vietnamese male animated host character (${params.visualDirection!.shortEnglishLabel})`
@@ -2487,14 +2656,16 @@ ${selfCheckRule}`;
 
         const lines: string[] = isStylized
             ? [
-                  `Continuous single-take ${params.visualDirection!.shortEnglishLabel} animated product showcase video${partLabel} continuing directly from ${anchorRefLabel}.`,
-                  `MANDATORY ANIMATION STYLE LOCK: Strictly maintain ${params.visualDirection!.videoStyleDirective}${styleRefHint} across every single frame, preserving the exact animated character design, outlines/linework, shading, color palette, backdrop, lighting, and existing graphics from ${anchorRefLabel} with no camera cuts — STRICTLY FORBIDDEN to drift or morph into photorealistic live-action human footage.`,
-                  `The animated presenter (${voicePersona}) looks naturally into the camera, speaking Vietnamese clearly with expressive animated mouth synchronization, warm lively expressions, and fluid animated hand gestures showcasing "${params.productName || 'the featured product'}".`,
+                  `Continuous single-take stylized product showcase video${partLabel} continuing directly from ${anchorRefLabel}.`,
+                  `MANDATORY ART STYLE LOCK: Strictly maintain ${activeVideoStyleLock} across every single frame, preserving the exact character design, linework, shading, color palette, backdrop, lighting, and existing graphics from ${anchorRefLabel} with no camera cuts — STRICTLY FORBIDDEN to drift into a different art style or photorealistic live-action human footage.`,
+                  productRigidityLock,
+                  `The presenter (${voicePersona}) looks naturally into the camera, speaking Vietnamese clearly with expressive mouth synchronization, warm lively expressions, and steady, controlled hand gestures showcasing "${params.productName || 'the featured product'}".`,
               ]
             : [
                   `Continuous single-take studio product showcase video${partLabel} continuing directly from ${anchorRefLabel}.`,
                   `Keep the studio backdrop, framing, all four frame corners, lighting, and existing graphics from ${anchorRefLabel} completely steady and unchanged with no camera cuts. Do not add any new corner badges, white boxes, stickers, extra text, or extra background elements onto the frame; only the featured product item held in hand is showcased.`,
-                  `The presenter (${voicePersona}) looks naturally into the camera, speaking Vietnamese clearly with smooth, natural mouth movement, warm smile, and natural hand gestures showcasing "${params.productName || 'the featured product'}".`,
+                  productRigidityLock,
+                  `The presenter (${voicePersona}) looks naturally into the camera, speaking Vietnamese clearly with smooth, natural mouth movement, warm smile, and steady, controlled hand gestures showcasing "${params.productName || 'the featured product'}".`,
               ];
         if (heldInstruction) {
             lines.push(heldInstruction);
@@ -2520,8 +2691,8 @@ ${selfCheckRule}`;
         }
         lines.push(
             isStylized
-                ? `${params.visualDirection!.videoStyleDirective}. Keep all existing graphics in ${anchorRefLabel} crisp and static, ignore any corner logos or white boxes from product reference images, and do not add new subtitles, watermarks, or split screens.`
-                : `Clean 4K studio broadcast look with natural hands holding the product. Keep all existing graphics in ${anchorRefLabel} crisp and static, ignore any corner logos or white boxes from product reference images, and do not add new subtitles, watermarks, or split screens.`,
+                ? `${activeVideoStyleLock}. Keep the product 100% rigid and undistorted and keep all existing graphics in ${anchorRefLabel} crisp and static, ignore any corner logos or white boxes from product reference images, and do not add new subtitles, watermarks, or split screens.`
+                : `Clean 4K studio broadcast look with natural hands holding the product firmly without deforming it. Keep all existing graphics in ${anchorRefLabel} crisp and static, ignore any corner logos or white boxes from product reference images, and do not add new subtitles, watermarks, or split screens.`,
         );
         return lines.join('\n');
     }
@@ -2540,10 +2711,14 @@ ${selfCheckRule}`;
         styleRefNames?: string[];
     }): string {
         const isStylized = !!params.visualDirection?.isStylized;
-        const styleRefHint =
-            params.styleRefNames && params.styleRefNames.length > 0
-                ? ` and faithfully imitating the attached style reference (${params.styleRefNames.join(', ')})`
-                : '';
+        const hasStyleRef = !!(params.styleRefNames && params.styleRefNames.length > 0);
+        const activeVideoStyleLock = hasStyleRef
+            ? `the EXACT visual art style, linework, shading, texture, color palette, and rendering medium established in ${params.anchorFileName ? `"${params.anchorFileName}"` : 'the Start Frame'} (matching ${params.styleRefNames!.join(', ')} 1:1 — NEVER drift into a different cartoon/3D style or live-action humans)`
+            : params.visualDirection!.videoStyleDirective;
+        const isWearable = this.isWearableApparelProduct(params.productName || '');
+        const productRigidityLock = isWearable
+            ? `ABSOLUTE GARMENT ACCURACY LOCK (HIGHEST PRIORITY): Strictly preserve 1:1 the exact garment "${params.productName || 'featured garment'}" from the anchor frame across every single frame — identical colorway, silhouette, cut, neckline/collar, sleeve length, pattern/print, fabric texture, and details. ZERO color shifting, ZERO pattern warping, ZERO silhouette distortion, ZERO adding or removing parts.`
+            : `ABSOLUTE PRODUCT ACCURACY & RIGID-BODY LOCK (HIGHEST PRIORITY): Treat "${params.productName || 'the featured product'}" from the anchor frame as a 100% rigid, solid, immutable hero object across EVERY SINGLE FRAME. Preserve 1:1 its exact shape, geometric silhouette, proportions, scale relative to hands, colorway, surface finish, and every structural component (arms, lenses, sensors, buttons, edges, caps, labels). STRICTLY ONE single product unit only — NEVER duplicate/clone a second copy, NEVER warp, bend, melt, shrink, recolor, add/remove parts, or morph into a generic lookalike. Keep all product movement smooth, controlled, and crystal sharp.`;
         const modelPersona = isStylized
             ? params.voice === 'vi-VN-NamMinhNeural'
                 ? `a poised, appealing young Vietnamese male animated character (${params.visualDirection!.shortEnglishLabel})`
@@ -2567,14 +2742,16 @@ ${selfCheckRule}`;
 
         const lines: string[] = isStylized
             ? [
-                  `Continuous single-take SILENT ${params.visualDirection!.shortEnglishLabel} animated product showcase video${partLabel} continuing smoothly from ${anchorRefLabel}.`,
-                  `MANDATORY ANIMATION STYLE LOCK: Strictly preserve ${params.visualDirection!.videoStyleDirective}${styleRefHint} across every single frame — keeping the exact animated character design, face, hairstyle, outlines/linework, shading, color palette, outfit/product appearance, and animated background from ${anchorRefLabel} with zero sudden cuts and ZERO morphing into photorealistic live-action humans.`,
-                  `The animated character (${modelPersona}) walks, turns, interacts, and poses smoothly and expressively showcasing "${params.productName || 'the featured product'}" with fluid animated motion, appealing secondary movement on hair/clothing, and cinematic animation timing.`,
+                  `Continuous single-take SILENT stylized product showcase video${partLabel} continuing smoothly from ${anchorRefLabel}.`,
+                  `MANDATORY ART STYLE LOCK: Strictly preserve ${activeVideoStyleLock} across every single frame — keeping the exact character design, face, hairstyle, linework, shading, color palette, outfit, product appearance, and background from ${anchorRefLabel} with zero sudden cuts and ZERO morphing into a different style or live-action humans.`,
+                  productRigidityLock,
+                  `The character (${modelPersona}) moves and poses smoothly at a controlled, steady pace showcasing "${params.productName || 'the featured product'}" while keeping the product clearly visible, solid, and accurately proportioned.`,
               ]
             : [
                   `Continuous single-take SILENT editorial fashion lookbook video${partLabel} continuing smoothly from ${anchorRefLabel}.`,
                   `Preserve the exact model identity, facial features, hairstyle, outfit/garment silhouette, fabric color and texture, environment, lighting, and natural proportions from ${anchorRefLabel} with zero sudden cuts or distortion.`,
-                  `The fashion model (${modelPersona}) walks, turns, and poses effortlessly and naturally like a real fashion lookbook shoot showcasing "${params.productName || 'the featured fashion outfit'}", allowing realistic fabric drape, natural body weight shifts, relaxed hand movement, and smooth cinematic motion.`,
+                  productRigidityLock,
+                  `The fashion model (${modelPersona}) walks, turns, and poses effortlessly at a smooth, controlled pace showcasing "${params.productName || 'the featured fashion outfit'}", keeping the item crisp, faithful, and completely undistorted.`,
               ];
         if (motionText) {
             lines.push(`${isStylized ? 'Character animation & posing beat' : 'Model movement & posing beat'}: ${motionText}`);
@@ -2595,9 +2772,94 @@ ${selfCheckRule}`;
         );
         lines.push(
             isStylized
-                ? `${params.visualDirection!.videoStyleDirective} with smooth animated camera tracking or steady framing. Keep existing backdrop elements consistent with ${anchorRefLabel}, and do not add any subtitles, text overlays, promotional badges, stickers, watermarks, or split screens.`
-                : `Clean 4K editorial fashion film look with smooth natural camera tracking or steady lookbook framing. Keep existing backdrop elements consistent with ${anchorRefLabel}, and do not add any subtitles, text overlays, promotional badges, stickers, watermarks, or split screens.`,
+                ? `${activeVideoStyleLock} with smooth camera tracking or steady framing. Keep the product 100% faithful and undistorted, keep existing backdrop elements consistent with ${anchorRefLabel}, and do not add any subtitles, text overlays, promotional badges, stickers, watermarks, or split screens.`
+                : `Clean 4K editorial fashion film look with smooth natural camera tracking or steady lookbook framing. Keep the product 100% faithful and undistorted, keep existing backdrop elements consistent with ${anchorRefLabel}, and do not add any subtitles, text overlays, promotional badges, stickers, watermarks, or split screens.`,
         );
+        return lines.join('\n');
+    }
+
+    private buildGoogleFlowVideoPrompt(params: {
+        isFashionMode: boolean;
+        productName: string;
+        actionCue?: string;
+        scriptBeatText: string;
+        heldProductInstruction?: string;
+        style?: string;
+        partIndex: number;
+        totalParts: number;
+        visualDirection: AffiliateVisualDirection;
+        hasStyleRef?: boolean;
+    }): string {
+        const isStylized = !!params.visualDirection?.isStylized || !!params.hasStyleRef;
+        const isWearable = this.isWearableApparelProduct(params.productName || '');
+        const beat = String(params.scriptBeatText || '').replace(/\s+/g, ' ').trim().slice(0, 900);
+        const cameraCue = String(params.actionCue || '').replace(/\s+/g, ' ').trim().slice(0, 400);
+        const heldText = String(params.heldProductInstruction || '').trim();
+        const moodText = String(params.style || '').trim().slice(0, 120);
+        const partTag = params.totalParts > 1 ? ` (Part ${params.partIndex + 1}/${params.totalParts})` : '';
+        const productLabel = String(params.productName || 'the featured product').trim();
+
+        // Khi người dùng đính ảnh Phong cách riêng, TUYỆT ĐỐI không ép nhãn preset (như Pixar/3D) làm chảy nét vẽ của ảnh Start Frame!
+        const artStyleLock = params.hasStyleRef
+            ? 'the EXACT visual art medium, ink linework/brushstrokes, shading, texture, and color palette already visible in the Start Frame (NEVER soften, smooth, or morph into 3D Pixar CGI or live-action photography)'
+            : isStylized
+              ? params.visualDirection.videoStyleDirective
+              : 'the exact natural photorealistic lighting, camera tone, and color grading of the Start Frame';
+
+        const productFidelityLock = isWearable
+            ? `ABSOLUTE PRODUCT ACCURACY LOCK (HIGHEST PRIORITY — COMMERCIAL PRODUCT SHOWCASE): Strictly preserve 1:1 the EXACT garment "${productLabel}" already worn in the Start Frame across EVERY SINGLE FRAME — identical colorway, silhouette, cut, collar/neckline, sleeve length, pattern/print, stitching, and fabric texture. ZERO recoloring, ZERO silhouette warping, ZERO pattern melting, ZERO adding or removing buttons/logos/parts.`
+            : `ABSOLUTE PRODUCT ACCURACY & RIGID-BODY LOCK (HIGHEST PRIORITY — COMMERCIAL PRODUCT SHOWCASE): Treat "${productLabel}" shown in the Start Frame as a 100% SOLID, RIGID, IMMUTABLE PHYSICAL HERO PRODUCT across EVERY SINGLE FRAME from start to finish. Strictly preserve 1:1 its EXACT shape, proportions, physical scale relative to hands/body, EXACT original colorway & accents, surface material, and EVERY structural component (arms/propellers/lenses/sensors/buttons/edges/caps/controller/markings). SINGLE PRODUCT INSTANCE ONLY: NEVER duplicate, clone, or spawn a second copy of the product (never hold one copy while another copy floats or flies!). ZERO DEFORMATION: STRICTLY FORBIDDEN to warp, bend, melt, shrink, inflate, recolor, add/remove parts, or morph it into a different generic product.`;
+
+        const lines: string[] = [
+            `START FRAME CONTINUITY & ART STYLE LOCK${partTag}: Animate smoothly in ONE continuous shot directly from the attached Start Frame. Preserve 100% verbatim the EXACT character (face, hair, outfit, accessories), environment, lighting, and ${artStyleLock} — ZERO character swap, ZERO outfit change, ZERO style drift, ZERO sudden cuts.`,
+            productFidelityLock,
+        ];
+
+        if (params.isFashionMode) {
+            if (beat) {
+                lines.push(
+                    `SCRIPTED ACTION TO PERFORM (EXECUTE SMOOTHLY AT CONTROLLED PRODUCT-SAFE PACE so the product stays rigid, sharp, and undistorted — avoid chaotic wild tossing, abrupt rapid spins, or hand-occlusion swaps that break geometry): ${beat}`,
+                );
+            }
+            if (cameraCue) {
+                lines.push(`CAMERA & SETTING DIRECTION: ${cameraCue}`);
+            }
+            if (heldText) {
+                lines.push(heldText);
+            }
+            if (moodText && !params.hasStyleRef) {
+                lines.push(`VISUAL MOOD: ${moodText}`);
+            }
+            lines.push(
+                isStylized
+                    ? `STYLE & SILENT RULE: Lock ${artStyleLock} on every frame. The character stays completely silent (mouth closed or smiling gently, NO talking, NO speaking, NO lip movement, NO voiceover). Keep the product crystal-sharp and undistorted throughout. No subtitles, no text overlays, no watermarks.`
+                    : 'SILENT LOOKBOOK RULE: Smooth, steady editorial movement keeping the product/garment 100% faithful and undistorted. The model stays completely silent (mouth closed or relaxed gentle smile, NO talking, NO speaking, NO lip movement, NO voiceover). No subtitles, no text overlays, no watermarks.',
+            );
+        } else {
+            if (beat) {
+                const safeSpeech = beat.replace(/["“”]/g, "'");
+                lines.push(
+                    `SPOKEN VIETNAMESE DIALOGUE (speak verbatim in clear natural Vietnamese with synchronized lip movement, no extra words): "${safeSpeech}"`,
+                );
+            }
+            if (cameraCue) {
+                lines.push(
+                    `ACTION, PRODUCT SHOWCASE & CAMERA (handle the product smoothly and steadily so its exact shape, colorway, and details remain 100% rigid and undistorted): ${cameraCue}`,
+                );
+            }
+            if (heldText) {
+                lines.push(heldText);
+            }
+            if (moodText && !params.hasStyleRef) {
+                lines.push(`PRESENTATION MOOD: ${moodText}`);
+            }
+            lines.push(
+                isStylized
+                    ? `STYLE & FINISH: Lock ${artStyleLock} on every frame. Keep the product 100% faithful and undistorted. After finishing the exact dialogue above, stop speaking with a warm smile and continue steady product gestures until the clip ends. No added subtitles or watermarks.`
+                    : 'FINISH: Keep the studio framing, lighting, and exact product geometry/colorway 100% consistent with the Start Frame. After finishing the exact dialogue above, stop speaking with a warm smile and continue steady product showcase gestures until the clip ends. No added subtitles or watermarks.',
+            );
+        }
+
         return lines.join('\n');
     }
 
@@ -2659,7 +2921,8 @@ ${selfCheckRule}`;
     async generateSceneLipSyncVideo(
         params: GenerateSceneLipSyncVideoParams,
     ): Promise<GenerateSceneLipSyncVideoResult> {
-        if (!this.isMitomAiEnabled()) {
+        const useGoogleFlow = params.mediaEngine === 'google_flow';
+        if (!useGoogleFlow && !this.isMitomAiEnabled()) {
             throw new Error('Vui lòng bật Mì Tôm AI và cấu hình URL + API Key trong mục Cài đặt trước khi dựng video.');
         }
 
@@ -2754,6 +3017,185 @@ ${selfCheckRule}`;
         };
 
         const sceneHeldItems = collectHeldItemsForSubs(activeSubs);
+
+        // Đường dẫn Google Flow (Web Tools): dựng lần lượt từng đoạn <= 10s, tự nối khung hình cuối rồi ghép FFmpeg
+        if (useGoogleFlow) {
+            const maxClipSec = 10;
+            const segmentGroups: Array<{ subs: AffiliateLivestreamSubtitle[]; plannedSec: number }> = [];
+            let curSubs: AffiliateLivestreamSubtitle[] = [];
+            let curSec = 0;
+            for (const sub of activeSubs) {
+                const d = Math.max(2, Math.min(maxClipSec, Number(sub.duration) || 6));
+                if (curSubs.length > 0 && curSec + d > maxClipSec) {
+                    segmentGroups.push({ subs: curSubs, plannedSec: curSec });
+                    curSubs = [sub];
+                    curSec = d;
+                } else {
+                    curSubs.push(sub);
+                    curSec += d;
+                }
+            }
+            if (curSubs.length > 0) {
+                segmentGroups.push({ subs: curSubs, plannedSec: curSec });
+            }
+
+            const totalPlannedSec = segmentGroups.reduce((sum, g) => sum + g.plannedSec, 0);
+            const collectedSegments: Array<{ videoSource: string; trimDuration: number }> = [];
+            let currentFrameBase64 = resolvedAnchor.base64;
+            let currentFrameMime = resolvedAnchor.mimeType || 'image/png';
+            const productProjectKey =
+                String(params.product?.offer_id || '').trim() ||
+                String(params.uuid || '').trim() ||
+                String(params.product?.product_name || '').trim();
+            const productProjectName =
+                String(params.product?.product_name || '').trim() || 'AI.Type Product';
+            let activeFlowProjectUrl = params.flowProjectUrl || '';
+            let activeFlowProjectName = productProjectName;
+
+            for (let gIdx = 0; gIdx < segmentGroups.length; gIdx++) {
+                if (params.isCancelled?.()) {
+                    throw new Error('Đã hủy tiến trình dựng video bằng Google Flow.');
+                }
+                const grp = segmentGroups[gIdx];
+                const segDialogue = grp.subs
+                    .map((s) => String(s.text || '').trim())
+                    .filter(Boolean)
+                    .join(' ');
+                const segHeldItems = collectHeldItemsForSubs(grp.subs);
+                const grpHeldLabels = grp.subs
+                    .map((s) => String(s?.heldProductLabel || '').trim())
+                    .filter(Boolean);
+                const uniqueGrpHeldLabels = Array.from(new Set(grpHeldLabels));
+                const segHeldInstruction =
+                    uniqueGrpHeldLabels.length > 0
+                        ? isFashionMode
+                            ? `Featured item styling focus: Naturally showcase the specific item (${uniqueGrpHeldLabels.join(', ')}) as the ${visualDir.isStylized ? 'animated character' : 'model'} moves, turns, and poses smoothly without talking.`
+                            : `Product showcase in hand: The ${visualDir.isStylized ? 'animated host' : 'host'} naturally holds up and showcases the specific product variant (${uniqueGrpHeldLabels.join(', ')}) clearly toward the camera while speaking.`
+                        : '';
+
+                const segPrompt = this.buildGoogleFlowVideoPrompt({
+                    isFashionMode,
+                    productName: params.product?.product_name || '',
+                    actionCue: params.scene.actionCue,
+                    scriptBeatText: segDialogue,
+                    heldProductInstruction: segHeldInstruction,
+                    style: params.style,
+                    partIndex: gIdx,
+                    totalParts: segmentGroups.length,
+                    visualDirection: visualDir,
+                    hasStyleRef: styleRefItems.length > 0,
+                });
+
+                // Chế độ Frames (Khung hình): khóa chặt ảnh Bắt đầu = fashion_backdrop (đoạn 1) hoặc khung hình cuối đoạn trước (đoạn 2, 3...)
+                const flowRefs: FlowReferenceImageInput[] = [
+                    {
+                        base64: currentFrameBase64,
+                        mimeType: currentFrameMime,
+                        fileName: `s${params.sceneIndex + 1}_p${gIdx + 1}_start.png`,
+                    },
+                ];
+
+                const prefix =
+                    segmentGroups.length > 1
+                        ? `[Google Flow · Đoạn ${gIdx + 1}/${segmentGroups.length}] `
+                        : '[Google Flow] ';
+                report(`${prefix}Đang khóa khung hình bắt đầu và dựng video (${grp.plannedSec}s)...`);
+
+                const flowVid = await this._googleFlowService.generateVideo({
+                    prompt: segPrompt,
+                    aspectRatio: params.aspectRatio,
+                    referenceImages: flowRefs,
+                    videoSubMode: 'frames',
+                    projectKey: productProjectKey,
+                    projectName: productProjectName,
+                    savedProjectUrl: activeFlowProjectUrl || undefined,
+                    onStatus: (msg) => report(`${prefix}${msg}`),
+                    isCancelled: params.isCancelled,
+                });
+                if (flowVid.projectUrl) activeFlowProjectUrl = flowVid.projectUrl;
+                if (flowVid.projectName) activeFlowProjectName = flowVid.projectName;
+
+                collectedSegments.push({
+                    videoSource: flowVid.localPath,
+                    trimDuration: grp.plannedSec,
+                });
+
+                // Trích khung hình cuối của đoạn vừa tạo để nối liền mạch sang đoạn kế tiếp
+                if (gIdx < segmentGroups.length - 1 && flowVid.localPath && electronApi?.probeAndExtractFrame) {
+                    try {
+                        const frameRes = await electronApi.probeAndExtractFrame({
+                            videoSource: flowVid.localPath,
+                        });
+                        if (frameRes?.success && frameRes.frameDataUri) {
+                            const commaIdx = frameRes.frameDataUri.indexOf(',');
+                            if (commaIdx > 0) {
+                                currentFrameBase64 = frameRes.frameDataUri.slice(commaIdx + 1);
+                                currentFrameMime = 'image/png';
+                            }
+                        }
+                    } catch (_) {}
+                }
+            }
+
+            let finalVideoBase64 = '';
+            let finalDurationSec = totalPlannedSec;
+
+            if (collectedSegments.length > 1 && electronApi?.composeAvatarVideo) {
+                report(`Đang ghép liền mạch ${collectedSegments.length} đoạn video từ Google Flow...`);
+                const composed = await electronApi.composeAvatarVideo({
+                    segments: collectedSegments,
+                    audioSources: [],
+                    targetDurationSec: totalPlannedSec,
+                });
+                if (composed?.success && composed.base64) {
+                    finalVideoBase64 = composed.base64;
+                    if (Number(composed.duration) > 0) finalDurationSec = Number(composed.duration);
+                }
+            }
+
+            if (!finalVideoBase64 && collectedSegments[0]?.videoSource) {
+                const singlePath = collectedSegments[0].videoSource;
+                const readRes = await (electronApi?.readFileBase64
+                    ? electronApi.readFileBase64(singlePath)
+                    : electronApi?.invoke?.('read-file-base64', { filePath: singlePath }));
+                if (typeof readRes === 'string') {
+                    finalVideoBase64 = readRes;
+                } else if (readRes?.base64) {
+                    finalVideoBase64 = readRes.base64;
+                } else if (readRes?.data) {
+                    finalVideoBase64 = readRes.data;
+                }
+            }
+
+            report('Đang lưu tệp video từ Google Flow...');
+            const saved = await this.saveGeneratedVideoOutput(
+                finalVideoBase64,
+                null,
+                params.username,
+                params.uuid,
+                params.sceneIndex,
+                isFashionMode ? 'fashion' : 'lipsync',
+            );
+
+            if (saved.localPath && electronApi?.getMediaDuration) {
+                try {
+                    const probe = await electronApi.getMediaDuration(saved.localPath);
+                    const d = typeof probe === 'number' ? probe : Number(probe?.duration || 0);
+                    if (d > 0.3 && isFinite(d)) finalDurationSec = d;
+                } catch (_) {}
+            }
+
+            return {
+                videoUrl: saved.videoUrl,
+                localPath: saved.localPath,
+                fileName: saved.fileName,
+                durationSec: Math.max(1, Math.round(finalDurationSec)),
+                modelUsed: 'Google Flow (Web Tools)',
+                ...(activeFlowProjectUrl
+                    ? { flowProjectUrl: activeFlowProjectUrl, flowProjectName: activeFlowProjectName }
+                    : {}),
+            };
+        }
 
         // 2. Đường dẫn Ưu tiên A: Bật TTS -> Tạo audio từng câu thoại -> Seedance AI Avatar Lip-Sync khớp 100% khẩu hình + độ dài toàn bộ lời thoại
         if (shouldUseTtsAudio) {
