@@ -1966,7 +1966,7 @@
                                             <div class="space-y-2">
                                                 <div class="flex flex-wrap items-center justify-between gap-2">
                                                     <span class="text-lg text-secondary">
-                                                        @if (generatingSceneVideoStatus[scene.id]) {
+                                                        @if (generatingSceneVideoStatus[scene.id] && !isGoogleFlowEngine) {
                                                             <span class="text-primary font-medium">
                                                                 {{ generatingSceneVideoStatus[scene.id] }}
                                                             </span>
@@ -2053,7 +2053,7 @@
                                                         }
                                                     </div>
                                                 </div>
-                                                @if (isGeneratingVideoForScene(scene)) {
+                                                @if (isGeneratingVideoForScene(scene) && !isGoogleFlowEngine) {
                                                     <mat-progress-bar mode="indeterminate" class="w-full"></mat-progress-bar>
                                                 }
                                             </div>

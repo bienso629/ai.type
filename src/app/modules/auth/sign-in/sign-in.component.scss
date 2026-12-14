@@ -102,3 +102,28 @@
 .captcha-actions input[type=text] { outline: none; }
 .captcha-actions input[type=button] { outline: none; border: none; }
 .captcha-actions a { cursor: pointer; font-weight: 700; text-decoration: none; }
+
+.policy-consent-checkbox {
+    display: block;
+
+    .mdc-form-field {
+        align-items: flex-start !important;
+    }
+
+    .mdc-checkbox {
+        margin-top: -4px;
+    }
+
+    .mdc-label {
+        white-space: normal !important;
+        padding-top: 2px;
+    }
+}
+
+.otp-code-input {
+    text-align: center !important;
+    font-family: 'Courier New', Courier, monospace !important;
+    font-size: 22px !important;
+    font-weight: 700 !important;
+    letter-spacing: 0.45em !important;
+}

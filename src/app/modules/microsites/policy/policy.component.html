@@ -2,9 +2,9 @@
     [badgeIcon]="'feather:lock'"
     [badgeText]="'Quy định lưu trữ cục bộ & Miễn trừ trách nhiệm'"
     [title]="'CHÍNH SÁCH BẢO MẬT'"
-    [description]="'Chính sách này quy định rõ nguyên tắc lưu trữ dữ liệu cục bộ trên máy tính cá nhân của người dùng, phạm vi cung cấp công cụ của phần mềm AI Type và giới hạn miễn trừ trách nhiệm của nhà sản xuất phần mềm.'"
-    [lastUpdated]="'05 tháng 12, 2026'"
-    [version]="'1.3.18'"
+    [description]="'Chính sách này quy định rõ nguyên tắc lưu trữ cục bộ dữ liệu và cấu hình tài khoản trên thiết bị cá nhân, nghĩa vụ tự bảo vệ thông tin cá nhân, tài liệu, cấu hình và mã API Key của khách hàng, cùng giới hạn miễn trừ trách nhiệm của phần mềm AI Type.'"
+    [lastUpdated]="'14 tháng 12, 2026'"
+    [version]="'1.3.36'"
     [scope]="'Desktop App AI Type (Win/Mac/Linux)'"
     [sidebarBadgeIcon]="'feather:hard-drive'"
     [sidebarBadgeText]="'Dữ liệu lưu cục bộ trên máy cá nhân'"
@@ -35,7 +35,7 @@
             <ul class="space-y-2.5 pl-2">
                 <li>- <strong>Thông tin tài khoản:</strong> Tên hiển thị, địa chỉ email, mật khẩu đã mã hóa và trạng thái License Key/gói dịch vụ đang hoạt động.</li>
                 <li>- <strong>Thông tin giao dịch:</strong> Mã đơn hàng, thời gian thanh toán, gói bản quyền đã mua (AI Type không lưu trữ thông tin thẻ tín dụng hay mật khẩu ngân hàng của quý khách).</li>
-                <li>- <strong>Cấu hình tài khoản:</strong> Các thiết lập cấu hình tài khoản (ngôn ngữ, tùy chọn ứng dụng, cài đặt kết nối và khóa API cá nhân do người dùng tự khai báo) được đồng bộ theo tài khoản trên máy chủ hệ thống để duy trì thiết lập khi đăng nhập.</li>
+                <li>- <strong>Cấu hình tài khoản &amp; mã API Key (lưu trữ cục bộ):</strong> Toàn bộ thiết lập cấu hình tài khoản (ngôn ngữ, tùy chọn ứng dụng, thông tin kết nối, cấu hình tên miền/website và các mã API Key cá nhân do khách hàng tự khai báo để sử dụng trong ứng dụng) được <strong>lưu trữ trực tiếp dưới máy tính cá nhân của người dùng</strong>, không lưu trữ trên máy chủ hệ thống. Khách hàng có thể chủ động xuất (export) hoặc nhập (import) tệp cấu hình để chuyển sang thiết bị khác và tự chịu hoàn toàn trách nhiệm bảo mật tệp cấu hình đó.</li>
                 <li>- <strong>Dữ liệu làm việc mặc định lưu cục bộ:</strong> Ở chế độ mặc định (bật <strong>Lưu cục bộ</strong>), toàn bộ bài viết, bộ sưu tập, danh sách tên miền, lịch đăng bài, lịch sử chat AI, hình ảnh, âm thanh, video và tệp dự án được <strong>lưu trực tiếp dưới máy tính cá nhân của người dùng</strong>, không lưu lên máy chủ hệ thống.</li>
             </ul>
         </div>
@@ -49,10 +49,13 @@
         <div class="space-y-3 text-[16px] leading-[1.75] text-gray-600 dark:text-gray-300">
             <div class="p-4 sm:p-5 rounded-xl bg-amber-50/80 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800/40 text-amber-950 dark:text-amber-100 space-y-3">
                 <p>
-                    <strong>Chế độ Lưu cục bộ (mặc định) và Đồng bộ máy chủ khi tắt Lưu cục bộ:</strong> Mặc định toàn bộ dữ liệu làm việc của người dùng (bài viết, kịch bản, bộ sưu tập, danh sách tên miền, lịch đăng bài, lịch sử chat AI, hình ảnh, giọng nói, video và tệp dự án) được <strong>lưu hoàn toàn dưới máy tính cá nhân của người dùng</strong>. Trường hợp <strong>người dùng chủ động tắt/bỏ chế độ Lưu cục bộ</strong> trong Cài đặt tài khoản, các dữ liệu làm việc dạng bản ghi (bài viết, bộ sưu tập, tên miền, lịch đăng bài, lịch sử chat, dữ liệu thu thập...) sẽ chuyển sang lưu trữ và đồng bộ trên <strong>máy chủ hệ thống AI Type</strong> thay vì cơ sở dữ liệu cục bộ (các tệp media xuất về máy vẫn nằm trên thiết bị cá nhân; việc bật/tắt không tự động di chuyển dữ liệu cũ giữa hai chế độ).
+                    <strong>Chế độ Lưu cục bộ (mặc định) và Đồng bộ máy chủ khi tắt Lưu cục bộ:</strong> Mặc định toàn bộ tài liệu, dữ liệu làm việc (bài viết, kịch bản, bộ sưu tập, danh sách tên miền, lịch đăng bài, lịch sử chat AI, hình ảnh, giọng nói, video, tệp dự án) cùng toàn bộ <strong>thông tin cấu hình tài khoản và các mã API Key</strong> được <strong>lưu hoàn toàn dưới máy tính cá nhân của người dùng</strong>. Trường hợp <strong>người dùng chủ động tắt/bỏ chế độ Lưu cục bộ</strong> trong Cài đặt tài khoản, các dữ liệu làm việc dạng bản ghi (bài viết, bộ sưu tập, tên miền, lịch đăng bài, lịch sử chat, dữ liệu thu thập...) sẽ chuyển sang lưu trữ và đồng bộ trên <strong>máy chủ hệ thống AI Type</strong> thay vì cơ sở dữ liệu cục bộ (các tệp media xuất về máy và cấu hình cục bộ vẫn nằm trên thiết bị cá nhân; việc bật/tắt không tự động di chuyển dữ liệu cũ giữa hai chế độ).
                 </p>
                 <p>
-                    <strong>Miễn trừ trách nhiệm khi mất mát hoặc lộ dữ liệu:</strong> Dù ở chế độ Lưu cục bộ trên máy tính cá nhân hay khi người dùng tắt Lưu cục bộ để lưu trên máy chủ hệ thống, nhà sản xuất phần mềm <strong>không chịu trách nhiệm</strong> dưới bất kỳ hình thức nào khi dữ liệu của người dùng bị mất mát, hư hỏng, xóa nhầm (do lỗi ổ cứng, cài đặt lại hệ điều hành, hỏng thiết bị, sự cố đường truyền/máy chủ, chuyển đổi chế độ lưu hoặc thao tác của người dùng) hoặc <strong>bị lộ dữ liệu cá nhân</strong>, bị đánh cắp, truy cập trái phép (do virus, mã độc, lỗ hổng bảo mật trên máy cá nhân, lộ mật khẩu tài khoản/khóa API, chia sẻ thiết bị hoặc bất kỳ sự cố nào từ phía người dùng và bên thứ ba).
+                    <strong>Nghĩa vụ tự bảo vệ của khách hàng mua và sử dụng:</strong> Khách hàng mua và sử dụng phần mềm có trách nhiệm <strong>tự bảo vệ thông tin cá nhân, thiết bị, tài liệu làm việc, thông tin cấu hình tài khoản</strong>, tệp xuất cấu hình (export) và đặc biệt là <strong>toàn bộ các mã API Key</strong> được khai báo, lưu trữ hoặc sử dụng trong ứng dụng. Quý khách không chia sẻ thiết bị, mật khẩu, tệp cấu hình hay mã API Key cho bên thứ ba không đáng tin cậy và chủ động kiểm soát hạn mức sử dụng trên từng nhà cung cấp API.
+                </p>
+                <p>
+                    <strong>Miễn trừ hoàn toàn trách nhiệm khi bị lộ hoặc thất thoát dữ liệu và mã API Key:</strong> Dù ở chế độ Lưu cục bộ trên máy tính cá nhân hay khi người dùng tắt Lưu cục bộ để đồng bộ dữ liệu trên máy chủ hệ thống, phần mềm AI Type và nhà sản xuất phần mềm <strong>không chịu bất kỳ trách nhiệm nào</strong> (bao gồm trách nhiệm pháp lý, bồi thường thiệt hại hoặc chi phí phát sinh) đối với mọi trường hợp <strong>tài liệu, thông tin cá nhân và thông tin cấu hình tài khoản của quý khách bị lộ hoặc thất thoát — nhất là các mã API Key được sử dụng trong ứng dụng</strong> — dưới bất kỳ nguyên nhân nào (virus, mã độc, lỗ hổng bảo mật trên máy cá nhân, lộ mật khẩu tài khoản/khóa API, làm lộ tệp cấu hình xuất ra máy, chia sẻ thiết bị, lỗi ổ cứng, cài lại hệ điều hành, hỏng thiết bị, xóa nhầm, sự cố đường truyền/máy chủ hoặc bất kỳ sự cố nào từ phía người dùng và bên thứ ba).
                 </p>
             </div>
             <p>
@@ -81,7 +84,7 @@
         </h2>
         <div class="space-y-3 text-[16px] leading-[1.75] text-gray-600 dark:text-gray-300">
             <p>
-                Vì dữ liệu làm việc mặc định được lưu trực tiếp trên máy tính cá nhân (hoặc đồng bộ lên máy chủ hệ thống nếu người dùng chủ động tắt chế độ Lưu cục bộ), người dùng có toàn quyền và trách nhiệm chủ động quản lý, sao lưu định kỳ (backup), bảo vệ thiết bị/tài khoản và tự xóa dữ liệu bất kỳ lúc nào.
+                Vì tài liệu làm việc và thông tin cấu hình tài khoản (bao gồm toàn bộ các mã API Key) được lưu trực tiếp trên máy tính cá nhân (hoặc đồng bộ bản ghi công việc lên máy chủ hệ thống nếu người dùng chủ động tắt chế độ Lưu cục bộ), khách hàng mua và sử dụng có toàn quyền và nghĩa vụ chủ động quản lý, sao lưu định kỳ (backup), tự bảo vệ thông tin cá nhân, thiết bị, tệp xuất cấu hình (export), tài khoản, các mã API Key và tự xóa dữ liệu bất kỳ lúc nào.
             </p>
             <p>
                 Đối với thông tin định danh tài khoản đăng ký tại <a href="https://type.vn" target="_blank" class="font-semibold text-blue-600 dark:text-blue-400 underline">type.vn</a>, người dùng có thể tự cập nhật tại mục Cài đặt tài khoản hoặc gửi yêu cầu chỉnh sửa/xóa tài khoản về email: <a [href]="'mailto:typevn@gmail.com'" class="font-semibold text-blue-600 dark:text-blue-400 underline">typevn&#64;gmail.com</a>.
@@ -96,7 +99,7 @@
         </h2>
         <div class="space-y-3 text-[16px] leading-[1.75] text-gray-600 dark:text-gray-300">
             <p>
-                Nhà sản xuất phần mềm AI Type cam kết không mua bán, trao đổi thông tin định danh tài khoản cơ bản của khách hàng vì mục đích thương mại trái phép. Tuy nhiên, nhà sản xuất phần mềm được miễn trừ hoàn toàn trách nhiệm đối với dữ liệu người dùng (mất mát, hư hỏng hoặc lộ dữ liệu cá nhân ở cả chế độ lưu cục bộ lẫn đồng bộ máy chủ) và mọi nội dung, hành vi sử dụng của người mua và người sử dụng.
+                Nhà sản xuất phần mềm AI Type cam kết không mua bán, trao đổi thông tin định danh tài khoản cơ bản của khách hàng vì mục đích thương mại trái phép. Tuy nhiên, phần mềm và nhà sản xuất phần mềm <strong>không chịu bất kỳ trách nhiệm nào</strong> đối với việc tài liệu, thông tin cá nhân và thông tin cấu hình tài khoản của quý khách bị lộ, bị truy cập trái phép, hư hỏng hoặc thất thoát (<strong>nhất là các mã API Key được sử dụng trong ứng dụng</strong>), cũng như mọi nội dung và hành vi sử dụng của khách hàng mua và sử dụng phần mềm.
             </p>
             <p>
                 Mọi yêu cầu hỗ trợ kỹ thuật liên quan đến tài khoản bản quyền hoặc thanh toán, quý khách vui lòng liên hệ:

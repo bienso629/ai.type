@@ -42,14 +42,15 @@
                 </fuse-alert>
             }
 
-            <!-- Sign in form -->
-            <form
-                class="mt-8"
-                (submit)="signIn()"
-                [formGroup]="signInForm"
-                #signInNgForm="ngForm"
-                autocomplete="off"
-            >
+            <!-- Sign in form (Step 1) -->
+            @if (!otpStepActive) {
+                <form
+                    class="mt-8"
+                    (submit)="signIn()"
+                    [formGroup]="signInForm"
+                    #signInNgForm="ngForm"
+                    autocomplete="off"
+                >
                 <!-- Email field -->
                 <mat-form-field
                     class="w-full fuse-mat-dense fuse-mat-emphasized-affix"
@@ -134,14 +135,7 @@
                 </mat-form-field>
 
                 <!-- Actions -->
-                <div class="inline-flex items-center justify-between w-full">
-                    <mat-checkbox
-                        class="-ml-2"
-                        [color]="'primary'"
-                        [formControlName]="'rememberMe'"
-                    >
-                        {{ "app.auto_remember_account" | transloco }}
-                    </mat-checkbox>
+                <div class="flex items-center justify-end w-full mb-3">
                     <a
                         class="text-md font-medium text-primary-500 hover:underline"
                         href="https://type.vn/reset"
@@ -198,12 +192,38 @@
                     </div>
                 </div>
 
+                <!-- Policy agreement checkbox -->
+                <div class="w-full mb-4">
+                    <mat-checkbox
+                        class="-ml-2 policy-consent-checkbox"
+                        [color]="'primary'"
+                        [formControlName]="'acceptPolicies'"
+                    >
+                        <span class="text-sm leading-snug text-gray-700 dark:text-gray-300">
+                            Tôi đã đọc và đồng ý với mọi
+                            <a
+                                class="text-primary-500 font-medium hover:underline"
+                                [routerLink]="['/policy']"
+                                (click)="$event.stopPropagation()"
+                                >Chính sách bảo mật</a
+                            >,
+                            <a
+                                class="text-primary-500 font-medium hover:underline"
+                                [routerLink]="['/dieu-khoan-su-dung']"
+                                (click)="$event.stopPropagation()"
+                                >Điều khoản sử dụng</a
+                            >
+                            và các chính sách khác của phần mềm AI Type.
+                        </span>
+                    </mat-checkbox>
+                </div>
+
                 <!-- Submit button -->
                 <button
-                    class="w-full mt-6"
+                    class="w-full mt-2"
                     mat-flat-button
                     [color]="'primary'"
-                    [disabled]="signInForm.disabled || isGoogleSigningIn"
+                    [disabled]="signInForm.disabled || isGoogleSigningIn || isSendingOtp || !isPolicyAccepted"
                 >
                     @if (!signInForm.disabled || isGoogleSigningIn) {
                         <span>
@@ -211,11 +231,14 @@
                         </span>
                     }
                     @if (signInForm.disabled && !isGoogleSigningIn) {
-                        <mat-progress-spinner
-                            [diameter]="24"
-                            [mode]="'indeterminate'"
-                            [strokeWidth]="4"
-                        ></mat-progress-spinner>
+                        <span class="inline-flex items-center justify-center gap-2">
+                            <mat-progress-spinner
+                                [diameter]="20"
+                                [mode]="'indeterminate'"
+                                [strokeWidth]="3"
+                            ></mat-progress-spinner>
+                            <span>{{ isSendingOtp ? 'Đang gửi mã OTP...' : 'Đang xác thực...' }}</span>
+                        </span>
                     }
                 </button>
 
@@ -238,9 +261,9 @@
                 <!-- Quick Google Sign-in button -->
                 <button
                     type="button"
-                    class="w-full mt-4 !bg-[#4285F4] hover:!bg-[#3367D6] !text-white"
+                    class="w-full mt-4 !bg-[#4285F4] hover:!bg-[#3367D6] !text-white disabled:!opacity-50"
                     mat-flat-button
-                    [disabled]="signInForm.disabled || isGoogleSigningIn"
+                    [disabled]="signInForm.disabled || isGoogleSigningIn || isSendingOtp || !isPolicyAccepted"
                     (click)="signInWithGoogle()"
                 >
                     @if (!isGoogleSigningIn) {
@@ -307,7 +330,98 @@
       <mat-icon class="icon-size-4" [svgIcon]="'feather:github'"></mat-icon>
     </button>
   </div> -->
-            </form>
+                </form>
+            }
+
+            <!-- Email OTP 2FA Verification (Step 2) -->
+            @if (otpStepActive) {
+                <form
+                    class="mt-6"
+                    (submit)="$event.preventDefault(); verifyOtpAndCompleteLogin()"
+                    autocomplete="off"
+                >
+                    <div class="mb-4">
+                        <div class="text-xl font-bold text-gray-900">
+                            Xác thực 2 lớp qua Email (OTP)
+                        </div>
+                        <p class="mt-1.5 text-sm text-gray-600 leading-relaxed">
+                            Nhập mã xác thực 6 chữ số đã gửi đến
+                            <strong class="text-gray-900">{{ otpMaskedEmail }}</strong>.
+                            @if (otpExpiresInSec > 0) {
+                                <span>Mã có hiệu lực trong <strong>{{ formatOtpTimer(otpExpiresInSec) }}</strong>.</span>
+                            } @else {
+                                <span class="text-red-600 font-medium">Mã OTP đã hết hạn, vui lòng bấm gửi lại mã mới.</span>
+                            }
+                        </p>
+                    </div>
+
+                    <mat-form-field class="w-full fuse-mat-dense fuse-mat-emphasized-affix">
+                        <mat-label>Mã xác thực OTP (6 chữ số)</mat-label>
+                        <input
+                            id="loginOtpCode"
+                            name="loginOtpCode"
+                            matInput
+                            type="text"
+                            inputmode="numeric"
+                            maxlength="6"
+                            autocomplete="one-time-code"
+                            placeholder="000000"
+                            class="otp-code-input"
+                            [ngModel]="otpCode"
+                            (ngModelChange)="onOtpInputChange($event)"
+                            [disabled]="isVerifyingOtp || isSendingOtp"
+                            autofocus
+                        />
+                    </mat-form-field>
+
+                    <button
+                        type="submit"
+                        class="w-full mt-4"
+                        mat-flat-button
+                        [color]="'primary'"
+                        [disabled]="!isOtpInputValid || isVerifyingOtp || isSendingOtp"
+                    >
+                        @if (!isVerifyingOtp) {
+                            <span>Xác nhận OTP và Đăng nhập</span>
+                        }
+                        @if (isVerifyingOtp) {
+                            <span class="inline-flex items-center justify-center gap-2">
+                                <mat-progress-spinner
+                                    [diameter]="18"
+                                    [mode]="'indeterminate'"
+                                    [strokeWidth]="3"
+                                ></mat-progress-spinner>
+                                <span>Đang xác thực mã OTP...</span>
+                            </span>
+                        }
+                    </button>
+
+                    <div class="flex items-center justify-between mt-4 text-sm">
+                        <button
+                            type="button"
+                            class="text-primary-500 font-medium hover:underline bg-transparent border-0 p-0 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                            [disabled]="otpResendCooldown > 0 || isSendingOtp || isVerifyingOtp"
+                            (click)="resendOtpCode()"
+                        >
+                            @if (isSendingOtp) {
+                                Đang gửi lại mã...
+                            } @else if (otpResendCooldown > 0) {
+                                Gửi lại mã OTP ({{ otpResendCooldown }}s)
+                            } @else {
+                                Gửi lại mã OTP
+                            }
+                        </button>
+                        <button
+                            type="button"
+                            class="text-gray-600 font-medium hover:text-gray-900 hover:underline bg-transparent border-0 p-0 cursor-pointer disabled:opacity-50"
+                            [disabled]="isVerifyingOtp"
+                            (click)="cancelOtpStep()"
+                        >
+                            Quay lại đăng nhập
+                        </button>
+                    </div>
+                </form>
+            }
         </div>
 
         <!-- Footer -->

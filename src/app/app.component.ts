@@ -19,7 +19,7 @@ import { DeviceUUID } from 'device-uuid';
 import { UserService } from './core/user/user.service';
 import { AuthService } from './core/auth/auth.service';
 import { ForumService } from './_services/forum';
-import { Subject, takeUntil, take, filter, timeout } from 'rxjs';
+import { Subject, takeUntil, take, filter, timeout, firstValueFrom } from 'rxjs';
 import { User } from './core/user/user.types';
 import { MatDialog } from '@angular/material/dialog';
 import { MultiAccountService } from './_services/multi-account.service';
@@ -41,6 +41,14 @@ import {
     AppUpdateService,
     AppUpdateState,
 } from './_services/app-update.service';
+import {
+    POLICY_CONSENT_VERSION,
+    getConsentDeviceLabel,
+    hasAcceptedPolicies,
+    isAuthRoute,
+    isPolicyRoute,
+    recordPolicyAcceptance,
+} from './core/auth/policy-consent.util';
 
 @Component({
     selector: 'app-root',
@@ -125,6 +133,10 @@ export class AppComponent implements OnInit, OnDestroy, AfterViewInit {
     };
     appUpdateState: AppUpdateState | null = null;
     isUpdateModalVisible = false;
+    isPolicyConsentModalVisible = false;
+    policyConsentChecked = false;
+    isSavingPolicyConsent = false;
+    policyConsentError = '';
     private readonly _onWebviewUrlChanged = (e: any) => {
         const nextUrl = e?.detail?.url;
         if (typeof nextUrl === 'string' && nextUrl) {
@@ -134,6 +146,113 @@ export class AppComponent implements OnInit, OnDestroy, AfterViewInit {
             });
         }
     };
+
+    private _syncPolicyConsentGate(url?: string): void {
+        const currentUrl = String(url ?? this.router.url ?? '');
+        const hasActiveUser = !!(this.user && (this.user.email || this.user.id || this.user.name));
+        if (!hasActiveUser || isAuthRoute(currentUrl) || isPolicyRoute(currentUrl)) {
+            if (this.isPolicyConsentModalVisible) {
+                this.isPolicyConsentModalVisible = false;
+                this.cdr.detectChanges();
+            }
+            return;
+        }
+
+        let accepted = hasAcceptedPolicies(this.user);
+        if (!accepted) {
+            try {
+                const stored = this.multiAccountService.getItem('policy_consent');
+                if (stored?.accepted === true && stored?.version === POLICY_CONSENT_VERSION) {
+                    recordPolicyAcceptance(this.user);
+                    accepted = true;
+                }
+            } catch (_) {}
+        }
+
+        const shouldShow = !accepted;
+        if (this.isPolicyConsentModalVisible !== shouldShow) {
+            this.isPolicyConsentModalVisible = shouldShow;
+            if (shouldShow) {
+                this.policyConsentChecked = false;
+            }
+            this.cdr.detectChanges();
+        }
+    }
+
+    onPolicyConsentCheckboxChange(event: Event): void {
+        const input = event?.target as HTMLInputElement | null;
+        this.policyConsentChecked = !!input?.checked;
+        this.policyConsentError = '';
+        this.cdr.detectChanges();
+    }
+
+    async confirmPolicyConsent(): Promise<void> {
+        if (!this.policyConsentChecked || this.isSavingPolicyConsent) return;
+        this.isSavingPolicyConsent = true;
+        this.policyConsentError = '';
+        this.cdr.detectChanges();
+
+        try {
+            const appVersion =
+                this.appUpdateState?.currentVersion ||
+                this.appUpdateService?.currentState?.currentVersion ||
+                '';
+            const res = await firstValueFrom(
+                this._forumService
+                    .recordPolicyConsent({
+                        uid: this.user?.id,
+                        username: this.user?.name,
+                        email: this.user?.email,
+                        policyVersion: POLICY_CONSENT_VERSION,
+                        appVersion,
+                        source: 'active_session_modal',
+                        deviceUuid: this.uuid,
+                        deviceLabel: getConsentDeviceLabel(),
+                        server: 'vn.s3',
+                    })
+                    .pipe(take(1), timeout(15000)),
+            );
+
+            if (!res?.success || !res?.data?.recordedOnServer) {
+                this.policyConsentError =
+                    res?.message ||
+                    'Không thể lưu xác nhận đồng ý chính sách lên máy chủ. Vui lòng kiểm tra kết nối mạng và thử lại.';
+                return;
+            }
+
+            const entry = recordPolicyAcceptance(this.user, {
+                consentLogId: res.data.consentLogId,
+                recordedOnServer: true,
+                acceptedAt: res.data.acceptedAt,
+            });
+            try {
+                this.multiAccountService.setItem('policy_consent', entry);
+            } catch (_) {}
+            this.isPolicyConsentModalVisible = false;
+            this.policyConsentChecked = false;
+            this.policyConsentError = '';
+        } catch (err: any) {
+            this.policyConsentError =
+                err?.message ||
+                'Không thể kết nối máy chủ để lưu xác nhận chính sách. Vui lòng thử lại.';
+        } finally {
+            this.isSavingPolicyConsent = false;
+            this.cdr.detectChanges();
+        }
+    }
+
+    openPolicyFromConsentModal(path: string): void {
+        this.isPolicyConsentModalVisible = false;
+        this.cdr.detectChanges();
+        this.router.navigate([path]);
+    }
+
+    declinePolicyConsent(): void {
+        this.isPolicyConsentModalVisible = false;
+        this.policyConsentChecked = false;
+        this.cdr.detectChanges();
+        this.router.navigate(['/sign-out']);
+    }
 
     // Toggle webview: ẩn/hiện nhanh (mở cho cả tài khoản Miễn phí và Pro)
     toggleWebview() {
@@ -866,6 +985,7 @@ export class AppComponent implements OnInit, OnDestroy, AfterViewInit {
                     this._verifyPurchasedGroupMembership(false, 5000);
                     this._enforceLicenseAccess(false, targetUrl);
                 }
+                this._syncPolicyConsentGate(targetUrl);
             });
 
         // Khởi tạo font hệ thống
@@ -921,6 +1041,7 @@ export class AppComponent implements OnInit, OnDestroy, AfterViewInit {
                 } else {
                     this._lastGroupCheckedUserKey = '';
                 }
+                this._syncPolicyConsentGate(this.router.url || '');
             });
 
         // Định kỳ 20 giây, khi chuyển tab/lấy lại focus hoặc có mạng trở lại: kiểm tra tài khoản còn trong "nhóm-đã-mua-ai-type" hay không

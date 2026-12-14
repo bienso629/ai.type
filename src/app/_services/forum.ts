@@ -182,6 +182,173 @@ export class ForumService {
         );
     }
 
+    public sendLoginOtp(payload: {
+        uid?: any;
+        username?: string;
+        email?: string;
+        loginMethod?: string;
+        deviceLabel?: string;
+        server?: string;
+    }): Observable<{
+        success: boolean;
+        data?: {
+            challengeId: string;
+            maskedEmail: string;
+            expiresInSec: number;
+            resendCooldownSec: number;
+        };
+        message?: string;
+        status?: number;
+    }> {
+        const serverKey = payload?.server || 'vn.s3';
+        const baseUrl =
+            this.config?.settings?.api?.[serverKey] ||
+            this.config?.settings?.api?.['vn.s3'] ||
+            'https://apiv3.type.vn/v1';
+        const genKey =
+            this.config?.settings?.gen ||
+            '31d0a5e6e04fc470418db218464e8ac165816e8309afdd801725e3c2f42c43b8';
+        const url = `${baseUrl}/forum/otp/send`;
+        const data = {
+            params: this._h.encrypt(payload || {}, genKey),
+        };
+
+        return this.http.post<any>(url, data, options).pipe(
+            map((res) => ({
+                success: Boolean(res?.success && res?.data?.challengeId),
+                data: res?.data,
+                message: res?.message,
+            })),
+            catchError((err) => {
+                const msg =
+                    err?.error?.message ||
+                    err?.message ||
+                    'Không thể gửi mã xác thực OTP qua email. Vui lòng thử lại.';
+                return of({
+                    success: false,
+                    message: msg,
+                    status: err?.status || 0,
+                });
+            }),
+        );
+    }
+
+    public verifyLoginOtp(payload: {
+        challengeId: string;
+        otp: string;
+        uid?: any;
+        email?: string;
+        policyAccepted?: boolean;
+        policyVersion?: string;
+        appVersion?: string;
+        source?: string;
+        deviceUuid?: string;
+        deviceLabel?: string;
+        server?: string;
+    }): Observable<{
+        success: boolean;
+        data?: {
+            verified: boolean;
+            uid?: string;
+            email?: string;
+            username?: string;
+            verifiedAt?: string;
+            consentLogId?: number;
+            consentRecordedAt?: string;
+        };
+        message?: string;
+        status?: number;
+    }> {
+        const serverKey = payload?.server || 'vn.s3';
+        const baseUrl =
+            this.config?.settings?.api?.[serverKey] ||
+            this.config?.settings?.api?.['vn.s3'] ||
+            'https://apiv3.type.vn/v1';
+        const genKey =
+            this.config?.settings?.gen ||
+            '31d0a5e6e04fc470418db218464e8ac165816e8309afdd801725e3c2f42c43b8';
+        const url = `${baseUrl}/forum/otp/verify`;
+        const data = {
+            params: this._h.encrypt(payload || {}, genKey),
+        };
+
+        return this.http.post<any>(url, data, options).pipe(
+            map((res) => ({
+                success: Boolean(res?.success && res?.data?.verified),
+                data: res?.data,
+                message: res?.message,
+            })),
+            catchError((err) => {
+                const msg =
+                    err?.error?.message ||
+                    err?.message ||
+                    'Không thể xác thực mã OTP. Vui lòng thử lại.';
+                return of({
+                    success: false,
+                    message: msg,
+                    status: err?.status || 0,
+                });
+            }),
+        );
+    }
+
+    public recordPolicyConsent(payload: {
+        uid?: any;
+        username?: string;
+        email?: string;
+        policyVersion: string;
+        appVersion?: string;
+        source: string;
+        deviceUuid?: string;
+        deviceLabel?: string;
+        server?: string;
+    }): Observable<{
+        success: boolean;
+        data?: {
+            consentLogId: number;
+            uid?: string;
+            username?: string;
+            email?: string;
+            policyVersion: string;
+            acceptedAt: string;
+            recordedOnServer: boolean;
+        };
+        message?: string;
+        status?: number;
+    }> {
+        const serverKey = payload?.server || 'vn.s3';
+        const baseUrl =
+            this.config?.settings?.api?.[serverKey] ||
+            this.config?.settings?.api?.['vn.s3'] ||
+            'https://apiv3.type.vn/v1';
+        const genKey =
+            this.config?.settings?.gen ||
+            '31d0a5e6e04fc470418db218464e8ac165816e8309afdd801725e3c2f42c43b8';
+        const url = `${baseUrl}/forum/policy-consent`;
+        const data = {
+            params: this._h.encrypt(payload || {}, genKey),
+        };
+
+        return this.http.post<any>(url, data, options).pipe(
+            map((res) => ({
+                success: Boolean(res?.success && res?.data?.recordedOnServer),
+                data: res?.data,
+                message: res?.message,
+            })),
+            catchError((err) => {
+                const msg =
+                    err?.error?.message ||
+                    err?.message ||
+                    'Không thể kết nối máy chủ để ghi nhận xác nhận chính sách. Vui lòng kiểm tra kết nối mạng và thử lại.';
+                return of({
+                    success: false,
+                    message: msg,
+                    status: err?.status || 0,
+                });
+            }),
+        );
+    }
+
     public group(dataForm: any): Observable<any> {
         const url = `${this.config.settings.api[dataForm.server]}/forum/group`;
 

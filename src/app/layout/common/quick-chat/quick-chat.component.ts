@@ -69,6 +69,12 @@ export const TELEGRAM_SUPPORT_TOOL: ToolItem = {
     url: 'https://web.telegram.org/k/#@AITypeSupport_bot',
 };
 
+export const GOOGLE_FLOW_TOOL: ToolItem = {
+    id: 'flow.google.com',
+    name: 'Google Flow',
+    url: 'https://flow.google.com/',
+};
+
 export const DEFAULT_WEB_TOOLS: ToolItem[] = [
     TYPE_FORUM_TOOL,
     TELEGRAM_SUPPORT_TOOL,
@@ -77,6 +83,7 @@ export const DEFAULT_WEB_TOOLS: ToolItem[] = [
         name: 'Gemini',
         url: 'https://gemini.google.com/app?hl=vi',
     },
+    GOOGLE_FLOW_TOOL,
     { id: '3', name: 'Facebook', url: 'https://facebook.com' },
     { id: '4', name: 'Tiktok', url: 'https://www.tiktok.com' },
     { id: '5', name: 'Instagram', url: 'https://instagram.com' },
@@ -357,6 +364,28 @@ export class QuickChatComponent implements OnInit, AfterViewInit, OnDestroy {
             changed = true;
         }
 
+        const existingFlowIdx = cloned.findIndex((t) => {
+            if (t?.id === GOOGLE_FLOW_TOOL.id) return true;
+            const rawUrl = String(t?.url || '').trim();
+            if (!rawUrl) return false;
+            try {
+                const host = new URL(rawUrl).hostname.toLowerCase();
+                return host === 'flow.google.com';
+            } catch (_) {
+                return /flow\.google\.com/i.test(rawUrl);
+            }
+        });
+
+        if (existingFlowIdx === -1) {
+            const geminiIdx = cloned.findIndex((t) => /gemini\.google\.com/i.test(String(t?.url || '')));
+            if (geminiIdx >= 0) {
+                cloned.splice(geminiIdx + 1, 0, { ...GOOGLE_FLOW_TOOL });
+            } else {
+                cloned.push({ ...GOOGLE_FLOW_TOOL });
+            }
+            changed = true;
+        }
+
         return { list: cloned, changed };
     }
 
@@ -492,10 +521,11 @@ export class QuickChatComponent implements OnInit, AfterViewInit, OnDestroy {
                     app.browserId || 'chrome',
                     app.profileDirectory || 'Default',
                 );
+                const normalizedAppUrl = this.normalizeWebToolTargetUrl(app.url || '');
                 const newTool: ToolItem = {
                     id: `chrome-app-${now}-${i}`,
                     name: app.name || app.url || app.appId || 'Chrome App',
-                    url: this.normalizeWebToolTargetUrl(app.url || ''),
+                    url: normalizedAppUrl,
                     icon: app.icon || '',
                     partition,
                     launchMode: 'webview',
@@ -512,7 +542,14 @@ export class QuickChatComponent implements OnInit, AfterViewInit, OnDestroy {
                         hasOsIntegration: !!app.hasOsIntegration,
                     },
                 };
-                this.tools.push(newTool);
+                const defaultFlowIdx = /flow\.google\.com/i.test(normalizedAppUrl)
+                    ? this.tools.findIndex((t) => t?.id === GOOGLE_FLOW_TOOL.id && !t.chromeApp)
+                    : -1;
+                if (defaultFlowIdx >= 0) {
+                    this.tools[defaultFlowIdx] = newTool;
+                } else {
+                    this.tools.push(newTool);
+                }
                 if (!firstAdded) firstAdded = newTool;
                 addedCount++;
             }

@@ -1234,4 +1234,245 @@
             </div>
         </div>
     }
+
+    <!-- Bắt buộc xác nhận đồng ý Chính sách phần mềm cho tài khoản đang mở sẵn phiên -->
+    @if (isPolicyConsentModalVisible) {
+        <div
+            style="
+                position: fixed;
+                inset: 0;
+                z-index: 100020;
+                background: rgba(15, 23, 42, 0.72);
+                backdrop-filter: blur(4px);
+                display: flex;
+                align-items: center;
+                justify-content: center;
+                padding: 16px;
+            "
+        >
+            <div
+                style="
+                    width: 100%;
+                    max-width: 560px;
+                    background: #ffffff;
+                    color: #0f172a;
+                    border-radius: 14px;
+                    box-shadow: 0 24px 60px rgba(15, 23, 42, 0.35);
+                    border: 1px solid #e2e8f0;
+                    overflow: hidden;
+                    font-family: inherit;
+                "
+            >
+                <div
+                    style="
+                        padding: 18px 22px;
+                        border-bottom: 1px solid #e2e8f0;
+                        display: flex;
+                        align-items: center;
+                        gap: 10px;
+                    "
+                >
+                    <div
+                        style="
+                            font-size: 17px;
+                            font-weight: 700;
+                            color: #0f172a;
+                        "
+                    >
+                        Xác nhận đồng ý Chính sách phần mềm AI Type
+                    </div>
+                </div>
+
+                <div style="padding: 18px 22px; font-size: 14px; line-height: 1.65; color: #334155">
+                    <p style="margin: 0 0 12px 0">
+                        Để tiếp tục sử dụng phần mềm <strong>AI Type</strong>, quý khách vui lòng đọc và xác nhận đồng ý với toàn bộ chính sách hiện hành của phần mềm, bao gồm quy định về lưu trữ dữ liệu cục bộ, nghĩa vụ khách hàng tự bảo vệ thông tin cá nhân, tài liệu, cấu hình tài khoản (nhất là các mã API Key) và điều khoản miễn trừ trách nhiệm của phần mềm.
+                    </p>
+
+                    <div
+                        style="
+                            display: flex;
+                            flex-wrap: wrap;
+                            gap: 8px;
+                            margin-bottom: 16px;
+                        "
+                    >
+                        <button
+                            type="button"
+                            (click)="openPolicyFromConsentModal('/policy')"
+                            style="
+                                padding: 5px 10px;
+                                border-radius: 6px;
+                                border: 1px solid #cbd5e1;
+                                background: #f8fafc;
+                                color: #0f766e;
+                                font-size: 13px;
+                                font-weight: 600;
+                                cursor: pointer;
+                            "
+                        >
+                            Chính sách bảo mật
+                        </button>
+                        <button
+                            type="button"
+                            (click)="openPolicyFromConsentModal('/dieu-khoan-su-dung')"
+                            style="
+                                padding: 5px 10px;
+                                border-radius: 6px;
+                                border: 1px solid #cbd5e1;
+                                background: #f8fafc;
+                                color: #0f766e;
+                                font-size: 13px;
+                                font-weight: 600;
+                                cursor: pointer;
+                            "
+                        >
+                            Điều khoản sử dụng
+                        </button>
+                        <button
+                            type="button"
+                            (click)="openPolicyFromConsentModal('/chinh-sach-mua-hang')"
+                            style="
+                                padding: 5px 10px;
+                                border-radius: 6px;
+                                border: 1px solid #cbd5e1;
+                                background: #f8fafc;
+                                color: #0f766e;
+                                font-size: 13px;
+                                font-weight: 600;
+                                cursor: pointer;
+                            "
+                        >
+                            Chính sách thanh toán
+                        </button>
+                        <button
+                            type="button"
+                            (click)="openPolicyFromConsentModal('/chinh-sach-giao-nhan')"
+                            style="
+                                padding: 5px 10px;
+                                border-radius: 6px;
+                                border: 1px solid #cbd5e1;
+                                background: #f8fafc;
+                                color: #0f766e;
+                                font-size: 13px;
+                                font-weight: 600;
+                                cursor: pointer;
+                            "
+                        >
+                            Chính sách giao nhận
+                        </button>
+                        <button
+                            type="button"
+                            (click)="openPolicyFromConsentModal('/chinh-sach-bao-hanh')"
+                            style="
+                                padding: 5px 10px;
+                                border-radius: 6px;
+                                border: 1px solid #cbd5e1;
+                                background: #f8fafc;
+                                color: #0f766e;
+                                font-size: 13px;
+                                font-weight: 600;
+                                cursor: pointer;
+                            "
+                        >
+                            Chính sách bảo hành
+                        </button>
+                    </div>
+
+                    <label
+                        style="
+                            display: flex;
+                            align-items: flex-start;
+                            gap: 10px;
+                            padding: 12px 14px;
+                            border-radius: 10px;
+                            border: 1px solid #cbd5e1;
+                            background: #f8fafc;
+                            cursor: pointer;
+                            user-select: none;
+                        "
+                    >
+                        <input
+                            type="checkbox"
+                            [checked]="policyConsentChecked"
+                            (change)="onPolicyConsentCheckboxChange($event)"
+                            style="
+                                width: 18px;
+                                height: 18px;
+                                margin-top: 2px;
+                                accent-color: #0d9488;
+                                cursor: pointer;
+                                flex-shrink: 0;
+                            "
+                        />
+                        <span style="font-size: 14px; font-weight: 500; color: #0f172a">
+                            Tôi đã đọc, hiểu rõ và đồng ý với mọi chính sách, điều khoản sử dụng và quy định miễn trừ trách nhiệm của phần mềm AI Type.
+                        </span>
+                    </label>
+                    @if (policyConsentError) {
+                        <div
+                            style="
+                                margin-top: 10px;
+                                padding: 8px 12px;
+                                border-radius: 8px;
+                                background: #fef2f2;
+                                border: 1px solid #fecaca;
+                                color: #b91c1c;
+                                font-size: 13px;
+                            "
+                        >
+                            {{ policyConsentError }}
+                        </div>
+                    }
+                </div>
+
+                <div
+                    style="
+                        padding: 14px 22px;
+                        border-top: 1px solid #e2e8f0;
+                        background: #f8fafc;
+                        display: flex;
+                        align-items: center;
+                        justify-content: flex-end;
+                        gap: 10px;
+                    "
+                >
+                    <button
+                        type="button"
+                        [disabled]="isSavingPolicyConsent"
+                        (click)="declinePolicyConsent()"
+                        style="
+                            padding: 8px 16px;
+                            border-radius: 8px;
+                            border: 1px solid #cbd5e1;
+                            background: #ffffff;
+                            color: #334155;
+                            font-size: 13px;
+                            font-weight: 600;
+                            cursor: pointer;
+                        "
+                    >
+                        Đăng xuất
+                    </button>
+                    <button
+                        type="button"
+                        [disabled]="!policyConsentChecked || isSavingPolicyConsent"
+                        (click)="confirmPolicyConsent()"
+                        [style.opacity]="policyConsentChecked && !isSavingPolicyConsent ? '1' : '0.45'"
+                        [style.cursor]="policyConsentChecked && !isSavingPolicyConsent ? 'pointer' : 'not-allowed'"
+                        style="
+                            padding: 8px 18px;
+                            border-radius: 8px;
+                            border: none;
+                            background: #0d9488;
+                            color: #ffffff;
+                            font-size: 13px;
+                            font-weight: 600;
+                        "
+                    >
+                        {{ isSavingPolicyConsent ? 'Đang ghi nhận...' : 'Đồng ý và tiếp tục sử dụng' }}
+                    </button>
+                </div>
+            </div>
+        </div>
+    }
 </div>
