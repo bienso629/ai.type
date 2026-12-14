@@ -11,6 +11,10 @@ import { MultiAccountService } from 'app/_services/multi-account.service';
 import { ProjectStoreService } from 'app/_services/project-store.service';
 import { PdfTextService } from 'app/_services/pdf-text.service';
 import { GenaiService } from 'app/genai.service';
+import {
+    FlowReferenceImageInput,
+    GoogleFlowWebToolsService
+} from 'app/_services/google-flow-webtools.service';
 import { getSettings } from 'app/_services/user-settings.service';
 import { HelperService } from 'app/helper.service';
 import { VideoTimelineDialogComponent } from 'app/modules/admin/content/ai-tts/tools/video-timeline-dialog.component';
@@ -109,6 +113,7 @@ export interface FolderPromptResult {
     previewImageName?: string;
     previewImagePath?: string;
     previewImageStatus?: 'idle' | 'generating' | 'done' | 'error';
+    previewImageStatusText?: string;
     previewImageError?: string;
     previewImageIsGenerated?: boolean;
     videoStatus?: 'idle' | 'pending' | 'generating' | 'done' | 'error';
@@ -117,6 +122,7 @@ export interface FolderPromptResult {
     videoFileName?: string;
     videoPreviewSafeUrl?: SafeUrl;
     videoError?: string;
+    flowProjectUrl?: string;
     customInstruction?: string;
     manualPrompt?: string;
     skipAutoSketch?: boolean;
@@ -176,6 +182,7 @@ export class WorkspaceFoldersComponent implements OnInit {
     isGeneratingQuickVideos = false;
     private _promptGenAborted = false;
     private _videoGenAborted = false;
+    private _flowTaskQueue: Promise<any> = Promise.resolve();
     promptResults: FolderPromptResult[] = [];
     private _promptDialogRef: MatDialogRef<any> | null = null;
     private _promptCustomizeDialogRef: MatDialogRef<any> | null = null;
@@ -183,6 +190,8 @@ export class WorkspaceFoldersComponent implements OnInit {
     // Cấu hình dialog tùy chỉnh lần đầu khi thư mục chưa có prompt_video.txt
     private readonly _promptInstructionStorageKey = 'ws_folder_prompt_custom_instruction';
     private readonly _promptAutoSketchStorageKey = 'ws_folder_prompt_auto_sketch';
+    private readonly _quickVideoEngineStorageKey = 'ws_folder_quick_video_engine';
+    quickVideoEngine: 'default' | 'google_flow' = 'default';
     promptCustomizeMode: 'ai' | 'manual' = 'ai';
     promptCustomizeEditOnly = false;
     promptCustomInstruction = '';
@@ -290,11 +299,86 @@ export class WorkspaceFoldersComponent implements OnInit {
         private _dialog: MatDialog,
         private _projectStore: ProjectStoreService,
         private _genaiService: GenaiService,
+        private _googleFlowService: GoogleFlowWebToolsService,
         private _pdfTextService: PdfTextService
     ) {}
 
     private get _electron(): any {
         return typeof window !== 'undefined' ? (window as any).electron : null;
+    }
+
+    get isElectronEnv(): boolean {
+        return !!this._electron?.invoke;
+    }
+
+    get isGoogleFlowQuickVideo(): boolean {
+        return this.isElectronEnv && this.quickVideoEngine === 'google_flow';
+    }
+
+    get isAnySketchGenerating(): boolean {
+        return this.promptResults.some(r => r.previewImageStatus === 'generating');
+    }
+
+    setQuickVideoEngine(engine: 'default' | 'google_flow'): void {
+        this.quickVideoEngine = engine === 'google_flow' ? 'google_flow' : 'default';
+        try {
+            localStorage.setItem(this._quickVideoEngineStorageKey, this.quickVideoEngine);
+        } catch (_) {}
+        this._cdr.markForCheck();
+    }
+
+    private _getFlowProjectMeta(job: FolderPromptResult): { projectKey: string; projectName: string } {
+        const cleanPath = String(job?.path || '').replace(/[/\\]+$/, '');
+        const folderName = String(job?.name || '').trim() || 'AI.Type Folder';
+        const segments = cleanPath.split(/[/\\]+/).filter(Boolean);
+        const parentName = segments.length >= 2 ? segments[segments.length - 2].trim() : '';
+        const genericRoots = new Set([
+            'ai.type',
+            'affiliate',
+            'data',
+            'documents',
+            'desktop',
+            'downloads',
+            'home',
+            'users',
+            'projects',
+            'agent-workspace',
+            'local_articles'
+        ]);
+        const projectName =
+            parentName &&
+            parentName.toLowerCase() !== folderName.toLowerCase() &&
+            !genericRoots.has(parentName.toLowerCase())
+                ? `${parentName} - ${folderName}`
+                : folderName;
+        return {
+            projectKey: `ws_folder:${cleanPath || job?.id || folderName}`,
+            projectName
+        };
+    }
+
+    private _enqueueFlowTask<T>(task: () => Promise<T>): Promise<T> {
+        const run = this._flowTaskQueue.then(task, task);
+        this._flowTaskQueue = run.then(
+            () => undefined,
+            () => undefined
+        );
+        return run;
+    }
+
+    openFlowProjectForJob(job: FolderPromptResult): void {
+        const { projectKey, projectName } = this._getFlowProjectMeta(job);
+        const saved = this._googleFlowService.getSavedProjectInfo(projectKey, projectName);
+        const url = String(job?.flowProjectUrl || saved?.url || '').trim();
+        this._googleFlowService.openProductFlowProject(url || undefined);
+    }
+
+    private _isMitomAiReadyForQuickVideo(): boolean {
+        if (this._genaiService.isUModelverseEnabled()) {
+            return true;
+        }
+        const url = String(this._genaiService.umodelverseUrl || '').trim();
+        return !!url && !GenaiService.isAnthropicDirectUrl(url);
     }
 
     ngOnInit(): void {
@@ -1175,6 +1259,10 @@ export class WorkspaceFoldersComponent implements OnInit {
             } else if (savedAutoSketch === 'true') {
                 this.promptAutoGenerateSketch = true;
             }
+            const savedEngine = localStorage.getItem(this._quickVideoEngineStorageKey);
+            if (savedEngine === 'google_flow' || savedEngine === 'default') {
+                this.quickVideoEngine = savedEngine;
+            }
         } catch (_) {}
     }
 
@@ -1771,6 +1859,7 @@ export class WorkspaceFoldersComponent implements OnInit {
         maxProductImages = 3
     ): Promise<{
         parts: Array<{ inlineData: { mimeType: string; data: string } }>;
+        flowRefs: FlowReferenceImageInput[];
         guideLines: string[];
         backdropText: string;
         modelText: string;
@@ -1778,7 +1867,7 @@ export class WorkspaceFoldersComponent implements OnInit {
         hasNamedProductImage: boolean;
     }> {
         if (!this._electron?.invoke) {
-            return { parts: [], guideLines: [], backdropText: '', modelText: '', productText: '', hasNamedProductImage: false };
+            return { parts: [], flowRefs: [], guideLines: [], backdropText: '', modelText: '', productText: '', hasNamedProductImage: false };
         }
 
         // Quét lại thư mục để luôn nhận đủ san_pham.*, nguoi_mau.*, boi_canh.* và ảnh sản phẩm mới nhất trước khi vẽ
@@ -1844,6 +1933,7 @@ export class WorkspaceFoldersComponent implements OnInit {
 
         const hasExplicitProductCandidate = orderedCandidates.some(c => c.role === 'named_product');
         const parts: Array<{ inlineData: { mimeType: string; data: string } }> = [];
+        const flowRefs: FlowReferenceImageInput[] = [];
         const guideLines: string[] = [];
         let hasNamedProductImage = false;
 
@@ -1867,6 +1957,11 @@ export class WorkspaceFoldersComponent implements OnInit {
                             mimeType: finalMatch[1],
                             data: finalMatch[2]
                         }
+                    });
+                    flowRefs.push({
+                        base64: finalMatch[2],
+                        mimeType: finalMatch[1],
+                        fileName: cand.name || `ref_${idx}.jpg`
                     });
                     if (cand.role === 'named_product') {
                         hasNamedProductImage = true;
@@ -1900,7 +1995,7 @@ export class WorkspaceFoldersComponent implements OnInit {
             this._readSmallTextAsset(job.productTextPath)
         ]);
 
-        return { parts, guideLines, backdropText, modelText, productText, hasNamedProductImage };
+        return { parts, flowRefs, guideLines, backdropText, modelText, productText, hasNamedProductImage };
     }
 
     private async _extractGeneratedImageFromResponse(response: any): Promise<{ base64: string; mimeType: string } | null> {
@@ -2019,13 +2114,24 @@ export class WorkspaceFoldersComponent implements OnInit {
 
     private async _generatePreviewSketchForJob(job: FolderPromptResult, notifyOnResult = false): Promise<void> {
         if (!job?.prompt?.trim()) return;
+        const useGoogleFlow = this.isGoogleFlowQuickVideo;
         job.previewImageStatus = 'generating';
+        job.previewImageStatusText = useGoogleFlow
+            ? '[Google Flow] Đang chuẩn bị tạo ảnh phác họa...'
+            : 'Đang tạo ảnh phác họa theo prompt...';
         job.previewImageError = undefined;
         this._cdr.markForCheck();
 
+        const refreshSketchUi = () => {
+            this._cdr.markForCheck();
+            try {
+                this._cdr.detectChanges();
+            } catch { /* ignore if view detached */ }
+        };
+
         try {
             const aspectRatio = this._detectAspectRatioFromPrompt(job.prompt);
-            const { parts: refParts, guideLines, backdropText, modelText, productText, hasNamedProductImage } = await this._prepareSketchReferenceContext(job, 3);
+            const { parts: refParts, flowRefs, guideLines, backdropText, modelText, productText, hasNamedProductImage } = await this._prepareSketchReferenceContext(job, 3);
             if (this._promptGenAborted) return;
 
             const refGuideBlock = guideLines.length > 0
@@ -2076,29 +2182,85 @@ ${job.prompt.trim()}${refGuideBlock}${extraNotesBlock}
 QUY TẮC BẮT BUỘC:
 ${roleRules.join('\n')}`;
 
-            const imgRes = await this._genaiService.generateContent({
-                model: 'gemini-3.1-flash-image-preview',
-                contents: [
-                    {
-                        role: 'user',
-                        parts: [{ text: sketchInstruction }, ...refParts]
+            let extracted: { base64: string; mimeType: string } | null = null;
+
+            if (useGoogleFlow) {
+                const { projectKey, projectName } = this._getFlowProjectMeta(job);
+                const savedProj = this._googleFlowService.getSavedProjectInfo(projectKey, projectName);
+                const flowAspect = this._resolveFlowAspectRatio(aspectRatio);
+                const flowPrompt = sketchInstruction.length > 3300
+                    ? sketchInstruction.slice(0, 3300)
+                    : sketchInstruction;
+
+                job.previewImageStatusText = `[Google Flow] Đang chờ tạo dự án "${projectName}" và vẽ ảnh phác họa...`;
+                refreshSketchUi();
+
+                const flowRes = await this._enqueueFlowTask(async () => {
+                    if (this._promptGenAborted) {
+                        throw new Error('Đã hủy tiến trình tạo ảnh phác họa.');
                     }
-                ],
-                config: {
-                    aspectRatio,
-                    responseModalities: ['IMAGE'],
-                    imageConfig: {
+                    return await this._googleFlowService.generateImage({
+                        prompt: flowPrompt,
+                        aspectRatio: flowAspect,
+                        referenceImages: flowRefs.slice(0, 6),
+                        projectKey,
+                        projectName,
+                        savedProjectUrl: job.flowProjectUrl || savedProj?.url || undefined,
+                        onStatus: (msg: string) => {
+                            if (this._promptGenAborted) return;
+                            job.previewImageStatusText = `[Google Flow] ${msg}`;
+                            refreshSketchUi();
+                        },
+                        isCancelled: () => this._promptGenAborted
+                    });
+                });
+
+                if (flowRes?.projectUrl) {
+                    job.flowProjectUrl = flowRes.projectUrl;
+                }
+                if (this._promptGenAborted) return;
+
+                let base64 = String(flowRes?.base64 || '').trim();
+                let mimeType = String(flowRes?.mimeType || 'image/png').trim();
+                if (!base64 && flowRes?.dataUrl) {
+                    const m = String(flowRes.dataUrl).match(/^data:(image\/[^;]+);base64,(.+)$/i);
+                    if (m?.[2]) {
+                        mimeType = m[1];
+                        base64 = m[2];
+                    }
+                }
+                if (base64) {
+                    extracted = { base64, mimeType };
+                }
+            } else {
+                const imgRes = await this._genaiService.generateContent({
+                    model: 'gemini-3.1-flash-image-preview',
+                    contents: [
+                        {
+                            role: 'user',
+                            parts: [{ text: sketchInstruction }, ...refParts]
+                        }
+                    ],
+                    config: {
                         aspectRatio,
-                        imageSize: '1K'
-                    }
-                } as any
-            });
+                        responseModalities: ['IMAGE'],
+                        imageConfig: {
+                            aspectRatio,
+                            imageSize: '1K'
+                        }
+                    } as any
+                });
 
-            if (this._promptGenAborted) return;
+                if (this._promptGenAborted) return;
+                extracted = await this._extractGeneratedImageFromResponse(imgRes);
+            }
 
-            const extracted = await this._extractGeneratedImageFromResponse(imgRes);
             if (!extracted || !extracted.base64) {
-                throw new Error('AI không trả về dữ liệu ảnh phác họa hợp lệ.');
+                throw new Error(
+                    useGoogleFlow
+                        ? 'Google Flow không trả về dữ liệu ảnh phác họa hợp lệ.'
+                        : 'AI không trả về dữ liệu ảnh phác họa hợp lệ.'
+                );
             }
 
             const ext = extracted.mimeType.includes('jpeg') || extracted.mimeType.includes('jpg')
@@ -2137,17 +2299,23 @@ ${roleRules.join('\n')}`;
             job.previewImagePath = savedPath;
             job.previewImageIsGenerated = true;
             job.previewImageStatus = 'done';
+            job.previewImageStatusText = undefined;
             job.previewImageError = undefined;
-            this._cdr.markForCheck();
+            refreshSketchUi();
 
             if (notifyOnResult) {
-                this._toastr.success(`Đã tạo lại ảnh phác họa khớp theo prompt cho "${job.name}".`);
+                this._toastr.success(
+                    useGoogleFlow
+                        ? `Đã tạo lại ảnh phác họa bằng Google Flow cho "${job.name}".`
+                        : `Đã tạo lại ảnh phác họa khớp theo prompt cho "${job.name}".`
+                );
             }
         } catch (err: any) {
             if (this._promptGenAborted) return;
             job.previewImageStatus = 'error';
+            job.previewImageStatusText = undefined;
             job.previewImageError = err?.message || String(err || 'Không thể tạo ảnh phác họa theo prompt.');
-            this._cdr.markForCheck();
+            refreshSketchUi();
             if (notifyOnResult) {
                 this._toastr.error(`Lỗi tạo ảnh phác họa "${job.name}": ${job.previewImageError}`);
             }
@@ -2821,80 +2989,230 @@ Trả về duy nhất 1 đối tượng JSON hợp lệ (không bọc markdown c
         return highResRefs.length > 0 ? highResRefs : fallbackRefs;
     }
 
+    private _resolveFlowAspectRatio(detectedRatio: string): '9:16' | '16:9' {
+        const r = String(detectedRatio || '').trim();
+        if (r === '16:9' || r === '4:3') return '16:9';
+        return '9:16';
+    }
+
+    private async _buildFlowVideoInputsForJob(job: FolderPromptResult): Promise<{
+        referenceImages: FlowReferenceImageInput[];
+        videoSubMode: 'frames' | 'ingredients';
+        prompt: string;
+    }> {
+        const rawPrompt = job.prompt.trim();
+
+        // Ưu tiên 1: Nếu đã có ảnh phác họa (anh_phac_hoa.*) -> dùng làm Start Frame chuẩn xác nhất cho Google Flow (Frames to Video)
+        let sketchDataUrl =
+            job.previewImageIsGenerated && job.previewImageDataUrl && job.previewImageDataUrl.startsWith('data:image/')
+                ? job.previewImageDataUrl
+                : '';
+        if (!sketchDataUrl && job.previewImagePath && this._electron?.invoke) {
+            try {
+                const prevRes = await this._electron.invoke('workspace:preview-item', { itemPath: job.previewImagePath });
+                if (prevRes?.success && prevRes.dataUrl && String(prevRes.dataUrl).startsWith('data:image/')) {
+                    sketchDataUrl = String(prevRes.dataUrl);
+                }
+            } catch (_) {}
+        }
+
+        if (sketchDataUrl) {
+            const mimeMatch = sketchDataUrl.match(/^data:(image\/[^;]+);base64,(.+)$/i);
+            if (mimeMatch?.[2]) {
+                const rawMime = mimeMatch[1] || 'image/jpeg';
+                const normalized = await this._inspectAndNormalizeRefImage(sketchDataUrl, rawMime);
+                const finalUrl = normalized?.dataUrl || sketchDataUrl;
+                const finalMatch = finalUrl.match(/^data:(image\/[^;]+);base64,(.+)$/i);
+                if (finalMatch?.[2]) {
+                    const startFramePrompt = `Start seamlessly from the exact attached Start Frame image (preserve 100% identical subject, outfit, product geometry/colors/details, and background environment without morphing).\n${rawPrompt}`;
+                    return {
+                        referenceImages: [
+                            {
+                                base64: finalMatch[2],
+                                mimeType: finalMatch[1] || 'image/jpeg',
+                                fileName: job.previewImageName || 'anh_phac_hoa.jpg'
+                            }
+                        ],
+                        videoSubMode: 'frames',
+                        prompt: startFramePrompt
+                    };
+                }
+            }
+        }
+
+        // Ưu tiên 2: Nếu chưa có ảnh phác họa -> dùng các ảnh tư liệu trong thư mục (san_pham.*, nguoi_mau.*, boi_canh.*) qua chế độ Ingredients
+        const refs = await this._buildReferenceImagesForJob(job);
+        const flowRefs: FlowReferenceImageInput[] = [];
+        for (const ref of refs.slice(0, 3)) {
+            const dataUrl = String(ref?.image?.imageBytes || '');
+            const m = dataUrl.match(/^data:(image\/[^;]+);base64,(.+)$/i);
+            if (m?.[2]) {
+                flowRefs.push({
+                    base64: m[2],
+                    mimeType: m[1] || 'image/jpeg',
+                    fileName: ref?.characterName || `ref_${flowRefs.length + 1}.jpg`
+                });
+            }
+        }
+        if (flowRefs.length > 0) {
+            return {
+                referenceImages: flowRefs,
+                videoSubMode: 'ingredients',
+                prompt: rawPrompt
+            };
+        }
+
+        return {
+            referenceImages: [],
+            videoSubMode: 'frames',
+            prompt: rawPrompt
+        };
+    }
+
     private async _runSingleQuickVideoJob(job: FolderPromptResult, videoModel: string): Promise<void> {
         if (!job?.prompt?.trim()) return;
+        const useGoogleFlow = this.isGoogleFlowQuickVideo;
         job.videoStatus = 'generating';
         job.videoError = undefined;
-        job.videoStatusText = `Đang tạo video (${videoModel})...`;
+        job.videoStatusText = useGoogleFlow
+            ? '[Google Flow] Đang chuẩn bị dựng video trên Web Tools...'
+            : `Đang tạo video (${videoModel})...`;
         this._cdr.markForCheck();
 
+        const refreshUiNow = () => {
+            this._cdr.markForCheck();
+            try {
+                this._cdr.detectChanges();
+            } catch { /* ignore if view detached */ }
+        };
+
         try {
-            const referenceImages = await this._buildReferenceImagesForJob(job);
             const aspectRatio = this._detectAspectRatioFromPrompt(job.prompt);
-            const durationSec = Math.max(
-                this.promptDurationSliderMin,
-                Math.min(
-                    this.promptDurationSliderMax,
-                    Math.round(job.recommendedDurationSec || this.promptDurationMax || 10)
-                )
-            );
-
-            let finalPrompt = job.prompt.trim();
-            if (referenceImages.length > 0 && !/@Image\s*1\b/i.test(finalPrompt)) {
-                const refTags = referenceImages.map((_, idx) => `@Image ${idx + 1}`).join(', ');
-                finalPrompt = `Sử dụng chính xác sản phẩm/chủ thể từ ảnh tham chiếu (${refTags}) làm trung tâm video.\n${finalPrompt}`;
-            }
-
-            const refreshUiNow = () => {
-                this._cdr.markForCheck();
-                try {
-                    this._cdr.detectChanges();
-                } catch { /* ignore if view detached */ }
-            };
-
-            const outMeta: {
-                url?: string | null;
-                duration?: number;
-                onStatus?: (message: string, phase?: 'submitting' | 'polling' | 'downloading') => void;
-            } = {
-                onStatus: (message: string) => {
-                    if (this._videoGenAborted) return;
-                    job.videoStatusText = message;
-                    refreshUiNow();
-                }
-            };
-            const rawResult = await this._genaiService.generateVideoUModelverse(
-                finalPrompt,
-                aspectRatio,
-                referenceImages,
-                durationSec,
-                undefined,
-                videoModel,
-                '720p',
-                outMeta
-            );
-
-            if (this._videoGenAborted) return;
-
             let pureBase64 = '';
-            if (typeof rawResult === 'string' && rawResult.trim()) {
-                if (rawResult.startsWith('data:')) {
-                    pureBase64 = rawResult.split(',')[1] || '';
-                } else if (/^https?:\/\//i.test(rawResult.trim())) {
+
+            if (useGoogleFlow) {
+                const flowInputs = await this._buildFlowVideoInputsForJob(job);
+                if (this._videoGenAborted) {
+                    job.videoStatus = 'idle';
+                    job.videoStatusText = '';
+                    refreshUiNow();
+                    return;
+                }
+
+                const flowAspect = this._resolveFlowAspectRatio(aspectRatio);
+                const { projectKey, projectName } = this._getFlowProjectMeta(job);
+                const savedProj = this._googleFlowService.getSavedProjectInfo(projectKey, projectName);
+
+                const flowRes = await this._enqueueFlowTask(async () => {
+                    if (this._videoGenAborted) {
+                        throw new Error('Đã hủy tiến trình tạo video.');
+                    }
+                    return await this._googleFlowService.generateVideo({
+                        prompt: flowInputs.prompt,
+                        aspectRatio: flowAspect,
+                        referenceImages: flowInputs.referenceImages,
+                        videoSubMode: flowInputs.videoSubMode,
+                        projectKey,
+                        projectName,
+                        savedProjectUrl: job.flowProjectUrl || savedProj?.url || undefined,
+                        onStatus: (message: string) => {
+                            if (this._videoGenAborted) return;
+                            job.videoStatusText = `[Google Flow] ${message}`;
+                            refreshUiNow();
+                        },
+                        isCancelled: () => this._videoGenAborted
+                    });
+                });
+
+                if (flowRes?.projectUrl) {
+                    job.flowProjectUrl = flowRes.projectUrl;
+                }
+                if (this._videoGenAborted) {
+                    job.videoStatus = 'idle';
+                    job.videoStatusText = '';
+                    refreshUiNow();
+                    return;
+                }
+
+                if (flowRes?.localPath && this._electron?.invoke) {
+                    job.videoStatusText = '[Google Flow] Đang đọc tệp video đã tải...';
+                    refreshUiNow();
+                    const readRes = await this._electron.invoke('read-file-base64', { filePath: flowRes.localPath });
+                    if (typeof readRes === 'string') {
+                        pureBase64 = readRes;
+                    } else if (readRes?.base64) {
+                        pureBase64 = readRes.base64;
+                    } else if (readRes?.data) {
+                        pureBase64 = readRes.data;
+                    }
+                } else if (flowRes?.videoUrl && /^https?:\/\//i.test(flowRes.videoUrl)) {
+                    job.videoStatusText = '[Google Flow] Đang tải tệp video về máy...';
+                    refreshUiNow();
+                    pureBase64 = await this._genaiService.downloadVideoAsBase64(flowRes.videoUrl);
+                }
+
+                if (!pureBase64) {
+                    throw new Error('Google Flow không trả về dữ liệu video hợp lệ.');
+                }
+            } else {
+                const referenceImages = await this._buildReferenceImagesForJob(job);
+                const durationSec = Math.max(
+                    this.promptDurationSliderMin,
+                    Math.min(
+                        this.promptDurationSliderMax,
+                        Math.round(job.recommendedDurationSec || this.promptDurationMax || 10)
+                    )
+                );
+
+                let finalPrompt = job.prompt.trim();
+                if (referenceImages.length > 0 && !/@Image\s*1\b/i.test(finalPrompt)) {
+                    const refTags = referenceImages.map((_, idx) => `@Image ${idx + 1}`).join(', ');
+                    finalPrompt = `Sử dụng chính xác sản phẩm/chủ thể từ ảnh tham chiếu (${refTags}) làm trung tâm video.\n${finalPrompt}`;
+                }
+
+                const outMeta: {
+                    url?: string | null;
+                    duration?: number;
+                    onStatus?: (message: string, phase?: 'submitting' | 'polling' | 'downloading') => void;
+                } = {
+                    onStatus: (message: string) => {
+                        if (this._videoGenAborted) return;
+                        job.videoStatusText = message;
+                        refreshUiNow();
+                    }
+                };
+                const rawResult = await this._genaiService.generateVideoUModelverse(
+                    finalPrompt,
+                    aspectRatio,
+                    referenceImages,
+                    durationSec,
+                    undefined,
+                    videoModel,
+                    '720p',
+                    outMeta
+                );
+
+                if (this._videoGenAborted) return;
+
+                if (typeof rawResult === 'string' && rawResult.trim()) {
+                    if (rawResult.startsWith('data:')) {
+                        pureBase64 = rawResult.split(',')[1] || '';
+                    } else if (/^https?:\/\//i.test(rawResult.trim())) {
+                        job.videoStatusText = 'AI đã tạo xong! Đang tải tệp video về máy...';
+                        refreshUiNow();
+                        pureBase64 = await this._genaiService.downloadVideoAsBase64(rawResult.trim());
+                    } else {
+                        pureBase64 = rawResult.trim();
+                    }
+                } else if (outMeta.url && /^https?:\/\//i.test(outMeta.url)) {
                     job.videoStatusText = 'AI đã tạo xong! Đang tải tệp video về máy...';
                     refreshUiNow();
-                    pureBase64 = await this._genaiService.downloadVideoAsBase64(rawResult.trim());
-                } else {
-                    pureBase64 = rawResult.trim();
+                    pureBase64 = await this._genaiService.downloadVideoAsBase64(outMeta.url);
                 }
-            } else if (outMeta.url && /^https?:\/\//i.test(outMeta.url)) {
-                job.videoStatusText = 'AI đã tạo xong! Đang tải tệp video về máy...';
-                refreshUiNow();
-                pureBase64 = await this._genaiService.downloadVideoAsBase64(outMeta.url);
-            }
 
-            if (!pureBase64) {
-                throw new Error('Mì Tôm AI không trả về dữ liệu video hợp lệ.');
+                if (!pureBase64) {
+                    throw new Error('Mì Tôm AI không trả về dữ liệu video hợp lệ.');
+                }
             }
 
             // Lưu video .mp4 vào cùng thư mục
@@ -2934,6 +3252,13 @@ Trả về duy nhất 1 đối tượng JSON hợp lệ (không bọc markdown c
             }
             refreshUiNow();
         } catch (err: any) {
+            if (this._videoGenAborted) {
+                job.videoStatus = 'idle';
+                job.videoStatusText = '';
+                job.videoError = undefined;
+                refreshUiNow();
+                return;
+            }
             job.videoStatus = 'error';
             job.videoError = err?.message || String(err || 'Lỗi tạo video');
             job.videoStatusText = 'Tạo video thất bại';
@@ -2946,8 +3271,9 @@ Trả về duy nhất 1 đối tượng JSON hợp lệ (không bọc markdown c
         if (!job || job.status !== 'done' || !job.prompt?.trim() || this.isGeneratingQuickVideos || this.isGeneratingPrompts) {
             return;
         }
-        if (!this._genaiService.isUModelverseEnabled()) {
-            this._toastr.warning('Vui lòng bật Mì Tôm AI trong Cài đặt trước khi tạo video nhanh.');
+        const useGoogleFlow = this.isGoogleFlowQuickVideo;
+        if (!useGoogleFlow && !this._isMitomAiReadyForQuickVideo()) {
+            this._toastr.warning('Vui lòng cấu hình Mì Tôm AI trong Cài đặt tài khoản hoặc bật công tắc Google Flow trước khi tạo video nhanh.');
             return;
         }
         const videoModel = this._genaiService.umodelverseVideoModel || 'doubao-seedance-2-5-260628-global';
@@ -2963,7 +3289,7 @@ Trả về duy nhất 1 đối tượng JSON hợp lệ (không bọc markdown c
                 if (readyPromptJobs.length > 0 && readyPromptJobs.every(j => j.videoStatus === 'done')) {
                     shouldAutoClose = true;
                 }
-            } else if (job.videoError) {
+            } else if (!this._videoGenAborted && job.videoError) {
                 this._toastr.error(`Lỗi tạo video "${job.name}": ${job.videoError}`);
             }
         } finally {
@@ -2982,8 +3308,9 @@ Trả về duy nhất 1 đối tượng JSON hợp lệ (không bọc markdown c
             this._toastr.info('Tất cả các mục đã tạo video xong hoặc chưa có prompt sẵn sàng.');
             return;
         }
-        if (!this._genaiService.isUModelverseEnabled()) {
-            this._toastr.warning('Vui lòng bật Mì Tôm AI trong Cài đặt để sử dụng model tạo video đã cấu hình.');
+        const useGoogleFlow = this.isGoogleFlowQuickVideo;
+        if (!useGoogleFlow && !this._isMitomAiReadyForQuickVideo()) {
+            this._toastr.warning('Vui lòng cấu hình Mì Tôm AI trong Cài đặt tài khoản hoặc bật công tắc Google Flow để tạo video nhanh.');
             return;
         }
 
@@ -2993,7 +3320,9 @@ Trả về duy nhất 1 đối tượng JSON hợp lệ (không bọc markdown c
         for (const job of readyJobs) {
             job.videoStatus = 'pending';
             job.videoError = undefined;
-            job.videoStatusText = 'Đang chờ trong hàng đợi tạo video...';
+            job.videoStatusText = useGoogleFlow
+                ? '[Google Flow] Đang chờ tới lượt dựng video...'
+                : 'Đang chờ trong hàng đợi tạo video...';
         }
         this._cdr.markForCheck();
 
@@ -3001,7 +3330,8 @@ Trả về duy nhất 1 đối tượng JSON hợp lệ (không bọc markdown c
         let failCount = 0;
         let shouldAutoClose = false;
         try {
-            const maxVideoWorkers = Math.min(3, readyJobs.length);
+            // Google Flow dùng chung 1 WebView nên chạy tuần tự từng mục; Mì Tôm AI chạy song song tối đa 3 mục
+            const maxVideoWorkers = useGoogleFlow ? 1 : Math.min(3, readyJobs.length);
             let cursor = 0;
             const runWorker = async (): Promise<void> => {
                 while (cursor < readyJobs.length) {
@@ -3021,7 +3351,11 @@ Trả về duy nhất 1 đối tượng JSON hợp lệ (không bọc markdown c
                 } else if (okCount > 0) {
                     this._toastr.warning(`Hoàn tất ${okCount} video, lỗi ${failCount} mục.`);
                 } else if (failCount > 0) {
-                    this._toastr.error('Không thể tạo video. Vui lòng kiểm tra lại cấu hình Mì Tôm AI.');
+                    this._toastr.error(
+                        useGoogleFlow
+                            ? 'Không thể tạo video bằng Google Flow. Vui lòng kiểm tra phiên đăng nhập Google Flow trên Web Tools.'
+                            : 'Không thể tạo video. Vui lòng kiểm tra lại cấu hình Mì Tôm AI.'
+                    );
                 }
             }
         } finally {

@@ -1042,22 +1042,47 @@
                         @if (isGeneratingPrompts) {
                             Đang kiểm tra từng thư mục và tệp nội dung bên trong ({{ completedPromptCount }}/{{ promptResults.length }})...
                         } @else if (isGeneratingQuickVideos) {
-                            Đang tạo video nhanh bằng Mì Tôm AI ({{ activeVideoModelLabel }}) — {{ completedQuickVideoCount }}/{{ completedPromptCount }}...
+                            @if (isGoogleFlowQuickVideo) {
+                                Đang tạo video nhanh bằng Google Flow (Web Tools) — {{ completedQuickVideoCount }}/{{ completedPromptCount }}...
+                            } @else {
+                                Đang tạo video nhanh bằng Mì Tôm AI ({{ activeVideoModelLabel }}) — {{ completedQuickVideoCount }}/{{ completedPromptCount }}...
+                            }
                         } @else {
-                            Hoàn tất {{ completedPromptCount }}/{{ promptResults.length }} mục · Model video: {{ activeVideoModelLabel }}
+                            @if (isGoogleFlowQuickVideo) {
+                                Hoàn tất {{ completedPromptCount }}/{{ promptResults.length }} mục · Nguồn ảnh phác họa &amp; video: Google Flow (Web Tools)
+                            } @else {
+                                Hoàn tất {{ completedPromptCount }}/{{ promptResults.length }} mục · Model video: {{ activeVideoModelLabel }}
+                            }
                         }
                     </div>
                 </div>
             </div>
 
-            <button
-                type="button"
-                mat-icon-button
-                (click)="closePromptDialog()"
-                matTooltip="Đóng"
-            >
-                <mat-icon [svgIcon]="'feather:x'"></mat-icon>
-            </button>
+            <div class="ws-prompt-dialog__header-actions">
+                @if (isElectronEnv) {
+                    <mat-slide-toggle
+                        [color]="'primary'"
+                        [checked]="isGoogleFlowQuickVideo"
+                        [disabled]="isGeneratingPrompts || isGeneratingQuickVideos || isAnySketchGenerating"
+                        (change)="setQuickVideoEngine($event.checked ? 'google_flow' : 'default')"
+                        [matTooltip]="
+                            isGoogleFlowQuickVideo
+                                ? 'Đang bật Google Flow trên Web Tools cho cả Ảnh phác họa và Tạo video nhanh (mỗi thư mục 1 dự án riêng có tên trên Flow). Tắt để quay về API mặc định / Mì Tôm AI.'
+                                : 'Bật để dùng Google Flow trên Web Tools tạo Ảnh phác họa và Tạo video nhanh (tắt = API mặc định / Mì Tôm AI).'
+                        "
+                    >
+                        <span class="text-sm font-medium whitespace-nowrap">Google Flow</span>
+                    </mat-slide-toggle>
+                }
+                <button
+                    type="button"
+                    mat-icon-button
+                    (click)="closePromptDialog()"
+                    matTooltip="Đóng"
+                >
+                    <mat-icon [svgIcon]="'feather:x'"></mat-icon>
+                </button>
+            </div>
         </div>
 
         <div class="ws-prompt-dialog__body">
@@ -1118,11 +1143,11 @@
                                     >
                                         <span class="ws-prompt-card__spinner"></span>
                                         <span class="ws-prompt-card__placeholder-text">
-                                            Đang tạo ảnh phác họa theo prompt...
+                                            {{ job.previewImageStatusText || 'Đang tạo ảnh phác họa theo prompt...' }}
                                         </span>
                                     </div>
                                     <div class="ws-prompt-card__media-caption">
-                                        Ảnh phác họa · Đang vẽ...
+                                        {{ isGoogleFlowQuickVideo ? 'Ảnh phác họa (Flow) · Đang vẽ...' : 'Ảnh phác họa · Đang vẽ...' }}
                                     </div>
                                 </div>
                             } @else if (job.previewImageStatus === 'error') {
@@ -1144,7 +1169,7 @@
                                             type="button"
                                             mat-icon-button
                                             class="ws-prompt-card__media-regen-btn"
-                                            matTooltip="Tạo lại ảnh phác họa"
+                                            [matTooltip]="isGoogleFlowQuickVideo ? 'Tạo lại ảnh phác họa bằng Google Flow' : 'Tạo lại ảnh phác họa'"
                                             [disabled]="isGeneratingPrompts || isGeneratingQuickVideos || !job.prompt?.trim()"
                                             (click)="regeneratePreviewImageForJob(job)"
                                         >
@@ -1168,7 +1193,7 @@
                                             type="button"
                                             mat-icon-button
                                             class="ws-prompt-card__media-regen-btn"
-                                            matTooltip="Tạo lại ảnh phác họa"
+                                            [matTooltip]="isGoogleFlowQuickVideo ? 'Tạo lại ảnh phác họa bằng Google Flow' : 'Tạo lại ảnh phác họa'"
                                             [disabled]="isGeneratingPrompts || isGeneratingQuickVideos || job.previewImageStatus === 'generating' || !job.prompt?.trim()"
                                             (click)="regeneratePreviewImageForJob(job)"
                                         >
@@ -1194,17 +1219,30 @@
                                         <div class="ws-prompt-video-box__head">
                                             <span class="ws-prompt-video-box__status">{{ job.videoStatusText }}</span>
                                             @if (job.videoStatus === 'error') {
-                                                <button
-                                                    type="button"
-                                                    mat-flat-button
-                                                    [color]="'warn'"
-                                                    class="ws-prompt-video-box__retry-btn"
-                                                    [disabled]="isGeneratingQuickVideos || isGeneratingPrompts"
-                                                    (click)="generateQuickVideoForSingleJob(job)"
-                                                >
-                                                    <mat-icon class="icon-size-4 !text-white" [svgIcon]="'feather:refresh-cw'"></mat-icon>
-                                                    <mat-label class="ml-2">Thử lại</mat-label>
-                                                </button>
+                                                <div class="ws-prompt-video-box__actions">
+                                                    @if (isGoogleFlowQuickVideo) {
+                                                        <button
+                                                            type="button"
+                                                            mat-stroked-button
+                                                            class="ws-prompt-video-box__retry-btn"
+                                                            (click)="openFlowProjectForJob(job)"
+                                                        >
+                                                            <mat-icon class="icon-size-4" [svgIcon]="'feather:external-link'"></mat-icon>
+                                                            <mat-label class="ml-1.5">Mở Flow</mat-label>
+                                                        </button>
+                                                    }
+                                                    <button
+                                                        type="button"
+                                                        mat-flat-button
+                                                        [color]="'warn'"
+                                                        class="ws-prompt-video-box__retry-btn"
+                                                        [disabled]="isGeneratingQuickVideos || isGeneratingPrompts"
+                                                        (click)="generateQuickVideoForSingleJob(job)"
+                                                    >
+                                                        <mat-icon class="icon-size-4 !text-white" [svgIcon]="'feather:refresh-cw'"></mat-icon>
+                                                        <mat-label class="ml-2">Thử lại</mat-label>
+                                                    </button>
+                                                </div>
                                             }
                                         </div>
                                         @if (job.videoError) {
@@ -1234,7 +1272,11 @@
                                 <button
                                     type="button"
                                     mat-icon-button
-                                    [matTooltip]="job.videoStatus === 'done' ? 'Tạo lại video' : 'Tạo video'"
+                                    [matTooltip]="
+                                        job.videoStatus === 'done'
+                                            ? (isGoogleFlowQuickVideo ? 'Tạo lại video bằng Google Flow' : 'Tạo lại video')
+                                            : (isGoogleFlowQuickVideo ? 'Tạo video bằng Google Flow' : 'Tạo video')
+                                    "
                                     [disabled]="isGeneratingPrompts || isGeneratingQuickVideos || job.previewImageStatus === 'generating' || !job.prompt?.trim()"
                                     (click)="generateQuickVideoForSingleJob(job)"
                                 >
@@ -1298,11 +1340,17 @@
                         type="button"
                         mat-flat-button
                         [color]="'primary'"
-                        [disabled]="isGeneratingPrompts || isGeneratingQuickVideos"
+                        [disabled]="isGeneratingPrompts || isGeneratingQuickVideos || isAnySketchGenerating"
                         (click)="generateQuickVideosForAllPrompts()"
                     >
                         <mat-icon class="icon-size-4" [svgIcon]="'feather:film'"></mat-icon>
-                        <mat-label class="ml-2">{{ isGeneratingQuickVideos ? 'Đang tạo video...' : 'Tạo video nhanh' }}</mat-label>
+                        <mat-label class="ml-2">
+                            {{
+                                isGeneratingQuickVideos
+                                    ? (isGoogleFlowQuickVideo ? 'Đang tạo video (Flow)...' : 'Đang tạo video...')
+                                    : (isGoogleFlowQuickVideo ? 'Tạo video nhanh (Flow)' : 'Tạo video nhanh')
+                            }}
+                        </mat-label>
                     </button>
                 }
             </div>

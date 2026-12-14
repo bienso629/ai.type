@@ -1039,7 +1039,7 @@
                             [checked]="useTts"
                             (change)="onUseTtsChange($event.checked)"
                             [disabled]="!isElectronEnv || isGeneratingScript || isGeneratingBackdrop || isPreparingPreview"
-                            matTooltip="Bật để dùng TTS chuyển đổi lời thoại thành giọng đọc khi kiểm thử; tắt để chỉ chạy phụ đề hoặc giữ nguyên âm thanh video đã import"
+                            matTooltip="Bật để dùng TTS chuyển đổi lời thoại thành giọng đọc khi kiểm thử hoặc dựng video bằng Mì Tôm AI; tắt để giữ nguyên giọng gốc AI"
                         >
                             <span class="text-lg font-medium select-none whitespace-nowrap">Giọng đọc TTS</span>
                         </mat-slide-toggle>
@@ -1911,7 +1911,7 @@
                                                                         "
                                                                     ></mat-icon>
                                                                 </button>
-                                                                @if (isElectronEnv) {
+                                                                @if (isGoogleFlowEngine) {
                                                                     <button
                                                                         type="button"
                                                                         mat-icon-button
@@ -1990,67 +1990,67 @@
                                                         >
                                                             {{ isSilentFashionMode ? '+ Thêm nhịp chuyển động' : '+ Thêm câu thoại' }}
                                                         </button>
-                                                        @if (isMitomAiEnabled || isGoogleFlowEngine) {
-                                                            @if (isGoogleFlowEngine && isGeneratingVideoForScene(scene)) {
-                                                                <button
-                                                                    type="button"
-                                                                    mat-button
-                                                                    color="warn"
-                                                                    (click)="cancelFlowGeneration()"
-                                                                >
-                                                                    Hủy
-                                                                </button>
-                                                            }
+                                                        @if (isGoogleFlowEngine && isGeneratingVideoForScene(scene)) {
                                                             <button
                                                                 type="button"
-                                                                mat-flat-button
-                                                                [color]="'primary'"
-                                                                (click)="generateVideoForScene(scene, si)"
-                                                                [disabled]="
-                                                                    isGeneratingScript ||
-                                                                    isGeneratingBackdrop ||
-                                                                    isPreparingPreview ||
-                                                                    (isGoogleFlowEngine ? isAnySceneVideoGenerating : isGeneratingVideoForScene(scene)) ||
-                                                                    !scene.subtitles?.length
-                                                                "
-                                                                [matTooltip]="
-                                                                    isGoogleFlowEngine
-                                                                        ? 'Dùng Google Flow trên Web Tools dựng lần lượt từng câu/nhịp trong cảnh (' +
-                                                                          scene.subtitles.length +
-                                                                          ' phần) và gắn ngay vào chương trình khi từng video xong (tự bỏ qua phần đã có video, cảnh báo riêng nếu phần nào lỗi)'
-                                                                        : isSilentFashionMode
-                                                                          ? 'Dùng Mì Tôm AI (' +
-                                                                            mitomVideoModelLabel +
-                                                                            ') dựng video người mẫu thời trang đi lại tự nhiên KHÔNG THOẠI (' +
-                                                                            scene.subtitles.length +
-                                                                            ' nhịp chuyển động · ' +
-                                                                            getSceneDurationSec(scene) +
-                                                                            's)'
-                                                                          : 'Dùng Mì Tôm AI (' +
-                                                                            mitomVideoModelLabel +
-                                                                            ') dựng video nhân vật đọc toàn bộ ' +
-                                                                            scene.subtitles.length +
-                                                                            ' lời thoại chuyển động khớp miệng (' +
-                                                                            getSceneDurationSec(scene) +
-                                                                            's)'
-                                                                "
+                                                                mat-button
+                                                                color="warn"
+                                                                (click)="cancelFlowGeneration()"
                                                             >
-                                                                <mat-icon
-                                                                    class="icon-size-4"
-                                                                    [class.animate-spin]="isGeneratingVideoForScene(scene)"
-                                                                    [svgIcon]="isGeneratingVideoForScene(scene) ? 'feather:refresh-cw' : 'feather:video'"
-                                                                ></mat-icon>
-                                                                <span class="ml-2">
-                                                                    {{
-                                                                        isGeneratingVideoForScene(scene)
-                                                                            ? 'Đang dựng video...'
-                                                                            : isGoogleFlowEngine
-                                                                              ? 'Dựng video (Flow)'
-                                                                              : 'Dựng video'
-                                                                    }}
-                                                                </span>
+                                                                Hủy
                                                             </button>
                                                         }
+                                                        <button
+                                                            type="button"
+                                                            mat-flat-button
+                                                            [color]="'primary'"
+                                                            (click)="generateVideoForScene(scene, si)"
+                                                            [disabled]="
+                                                                isGeneratingScript ||
+                                                                isGeneratingBackdrop ||
+                                                                isPreparingPreview ||
+                                                                (isGoogleFlowEngine ? isAnySceneVideoGenerating : isGeneratingVideoForScene(scene)) ||
+                                                                !scene.subtitles?.length
+                                                            "
+                                                            [matTooltip]="
+                                                                isGoogleFlowEngine
+                                                                    ? 'Dùng Google Flow trên Web Tools dựng lần lượt từng câu/nhịp trong cảnh (' +
+                                                                      scene.subtitles.length +
+                                                                      ' phần) và gắn ngay vào chương trình khi từng video xong (tự bỏ qua phần đã có video, cảnh báo riêng nếu phần nào lỗi)'
+                                                                    : !isMitomAiEnabled
+                                                                      ? 'Chưa cấu hình Mì Tôm AI (Base URL + API Key) trong Cài đặt tài khoản — bấm để xem hướng dẫn hoặc bật công tắc Google Flow'
+                                                                      : isSilentFashionMode
+                                                                        ? 'Dùng Mì Tôm AI (' +
+                                                                          mitomVideoModelLabel +
+                                                                          ') dựng video người mẫu thời trang đi lại tự nhiên KHÔNG THOẠI (' +
+                                                                          scene.subtitles.length +
+                                                                          ' nhịp chuyển động · ' +
+                                                                          getSceneDurationSec(scene) +
+                                                                          's)'
+                                                                        : 'Dùng Mì Tôm AI (' +
+                                                                          mitomVideoModelLabel +
+                                                                          ') dựng video nhân vật đọc toàn bộ ' +
+                                                                          scene.subtitles.length +
+                                                                          ' lời thoại chuyển động khớp miệng (' +
+                                                                          getSceneDurationSec(scene) +
+                                                                          's)'
+                                                            "
+                                                        >
+                                                            <mat-icon
+                                                                class="icon-size-4"
+                                                                [class.animate-spin]="isGeneratingVideoForScene(scene)"
+                                                                [svgIcon]="isGeneratingVideoForScene(scene) ? 'feather:refresh-cw' : 'feather:video'"
+                                                            ></mat-icon>
+                                                            <span class="ml-2">
+                                                                {{
+                                                                    isGeneratingVideoForScene(scene)
+                                                                        ? 'Đang dựng video...'
+                                                                        : isGoogleFlowEngine
+                                                                          ? 'Dựng video (Flow)'
+                                                                          : 'Dựng video'
+                                                                }}
+                                                            </span>
+                                                        </button>
                                                     </div>
                                                 </div>
                                                 @if (isGeneratingVideoForScene(scene) && !isGoogleFlowEngine) {

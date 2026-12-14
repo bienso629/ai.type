@@ -768,6 +768,13 @@
         min-width: 0;
     }
 
+    &__header-actions {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        flex-shrink: 0;
+    }
+
     &__icon {
         width: 24px !important;
         height: 24px !important;
@@ -826,6 +833,13 @@
     display: flex;
     flex-direction: column;
     gap: 8px;
+
+    &__actions {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        flex-shrink: 0;
+    }
 
     &--done {
         border-color: #99f6e4;
