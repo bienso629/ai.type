@@ -1101,16 +1101,49 @@ export class GoogleFlowWebToolsService {
         return uploadedNames;
     }
 
-    private async captureBaselineTiles(webview: any): Promise<Set<string>> {
-        const list: string[] = await webview.executeJavaScript(`(() => {
+    openProductFlowProject(projectUrl?: string): void {
+        const cleanUrl = this.extractProjectBaseUrl(projectUrl);
+        this.revealFlowWebTools();
+        if (cleanUrl) {
+            setTimeout(() => {
+                const wv = this.findFlowWebviewInDom();
+                if (!wv) return;
+                try {
+                    const liveUrl = typeof wv.getURL === 'function' ? String(wv.getURL() || '') : '';
+                    if (!liveUrl.toLowerCase().includes(cleanUrl.toLowerCase())) {
+                        if (typeof wv.loadURL === 'function') {
+                            wv.loadURL(cleanUrl).catch(() => {});
+                        } else {
+                            wv.setAttribute('src', cleanUrl);
+                        }
+                    }
+                } catch (_) {}
+            }, 350);
+        }
+    }
+
+    private async captureBaselineTiles(webview: any): Promise<{ urls: Set<string>; failedCount: number }> {
+        const res = await webview.executeJavaScript(`(() => {
             const norm = (u) => String(u || '').replace(/=s\\d+[^/?#]*$/, '');
             const out = [];
-            document.querySelectorAll('flow-grid-tile-container img').forEach(img => {
-                if (img.src && img.src.includes('/asb/')) out.push(norm(img.src));
+            let failedCount = 0;
+            document.querySelectorAll('flow-grid-tile-container').forEach(tile => {
+                const img = tile.querySelector('img[src*="/asb/"]');
+                if (img && img.src) {
+                    out.push(norm(img.src));
+                } else {
+                    const low = (tile.textContent || '').toLowerCase();
+                    if (/không thành công|không thể tạo|chính sách|policy|failed|unsuccessful|violat|lỗi|vi phạm/i.test(low)) {
+                        failedCount++;
+                    }
+                }
             });
-            return out;
+            return { urls: out, failedCount };
         })()`);
-        return new Set(Array.isArray(list) ? list : []);
+        return {
+            urls: new Set(Array.isArray(res?.urls) ? res.urls : []),
+            failedCount: Number(res?.failedCount) || 0,
+        };
     }
 
     private async sendTrustedClickAt(webview: any, x: number, y: number): Promise<void> {
@@ -1288,6 +1321,7 @@ export class GoogleFlowWebToolsService {
         options: {
             mode: 'image' | 'video';
             baselineUrls: Set<string>;
+            baselineFailedCount?: number;
             uploadedFileNames: string[];
             partition: string;
             filePrefix: string;
@@ -1343,11 +1377,11 @@ export class GoogleFlowWebToolsService {
                 const tiles = Array.from(document.querySelectorAll('flow-grid-tile-container'));
                 let inProgressCount = 0;
                 let progressLabel = '';
-                let failedTileMsg = '';
+                const failedMsgs = [];
 
                 for (let idx = 0; idx < tiles.length; idx++) {
                     const tile = tiles[idx];
-                    const tileText = (tile.textContent || '').trim();
+                    const tileText = (tile.textContent || '').replace(/\\s+/g, ' ').trim();
                     const tileLow = tileText.toLowerCase();
                     const hasSpinner = !!tile.querySelector('mat-spinner, mat-progress-bar, .mdc-circular-progress, [role="progressbar"]');
                     const pctMatch = tileText.match(/\\b(\\d{1,2})%\\b/);
@@ -1358,8 +1392,9 @@ export class GoogleFlowWebToolsService {
                     }
                     const img = tile.querySelector('img[src*="/asb/"]');
                     if (!img) {
-                        if (/không thể tạo|chính sách|policy|failed|lỗi|vi phạm/i.test(tileLow) && !failedTileMsg) {
-                            failedTileMsg = tileText.slice(0, 140);
+                        if (/không thành công|không thể tạo|chính sách|policy|failed|unsuccessful|violat|lỗi|vi phạm/i.test(tileLow)) {
+                            const cleanedFail = tileText.replace(/\\b(warning|refresh|undo|delete|redo|more_vert)\\b/gi, '').replace(/\\s+/g, ' ').trim();
+                            failedMsgs.push(cleanedFail.slice(0, 180) || 'Không thành công (có thể vi phạm chính sách nội dung)');
                         }
                         continue;
                     }
@@ -1383,8 +1418,11 @@ export class GoogleFlowWebToolsService {
                     };
                 }
 
-                return { found: false, inProgressCount, progressLabel, captchaVisible, errorToast: errorToast || failedTileMsg };
-            })(${JSON.stringify({ baseline: baselineArr, uploaded: uploadedLow, mode: options.mode })})`);
+                // Chỉ báo lỗi nếu xuất hiện thẻ lỗi MỚI so với trước khi bấm Tạo (tránh nhận nhầm thẻ lỗi cũ khi thử lại)
+                const newFailedTileMsg = failedMsgs.length > (cfg.baselineFailedCount || 0) ? failedMsgs[0] : '';
+
+                return { found: false, inProgressCount, progressLabel, captchaVisible, errorToast: errorToast || newFailedTileMsg };
+            })(${JSON.stringify({ baseline: baselineArr, baselineFailedCount: options.baselineFailedCount || 0, uploaded: uploadedLow, mode: options.mode })})`);
 
             if (poll?.captchaVisible) {
                 if (!captchaRevealed) {
@@ -1569,12 +1607,13 @@ export class GoogleFlowWebToolsService {
                     params.onStatus,
                     params.isCancelled,
                 );
-                const baselineUrls = await this.captureBaselineTiles(webview);
+                const baseline = await this.captureBaselineTiles(webview);
                 params.onStatus?.('Đang gửi câu lệnh tạo ảnh sang Google Flow...');
                 await this.fillPromptAndClickGenerate(webview, params.prompt);
                 const output = await this.waitForNewFlowOutput(webview, {
                     mode: 'image',
-                    baselineUrls,
+                    baselineUrls: baseline.urls,
+                    baselineFailedCount: baseline.failedCount,
                     uploadedFileNames: uploadedNames,
                     partition,
                     filePrefix: 'flow_img',
@@ -1631,12 +1670,13 @@ export class GoogleFlowWebToolsService {
                     params.onStatus,
                     params.isCancelled,
                 );
-                const baselineUrls = await this.captureBaselineTiles(webview);
+                const baseline = await this.captureBaselineTiles(webview);
                 params.onStatus?.('Đang gửi câu lệnh dựng video sang Google Flow...');
                 await this.fillPromptAndClickGenerate(webview, params.prompt);
                 const output = await this.waitForNewFlowOutput(webview, {
                     mode: 'video',
-                    baselineUrls,
+                    baselineUrls: baseline.urls,
+                    baselineFailedCount: baseline.failedCount,
                     uploadedFileNames: uploadedNames,
                     partition,
                     filePrefix: 'flow_vid',

@@ -1726,6 +1726,96 @@
                                                                     </button>
                                                                 </div>
                                                             }
+                                                            @if (generatingSubtitleVideoStatus[getSubtitleKey(scene, sub, si, li)]) {
+                                                                <div class="mt-1.5 px-3 py-2 rounded border border-primary/30 bg-primary/5 dark:bg-primary/10 space-y-1.5">
+                                                                    <div class="flex items-center justify-between gap-2 text-base">
+                                                                        <div class="flex items-center gap-1.5 min-w-0 text-primary font-medium">
+                                                                            <mat-icon
+                                                                                class="icon-size-4 animate-spin shrink-0"
+                                                                                [svgIcon]="'feather:refresh-cw'"
+                                                                            ></mat-icon>
+                                                                            <span class="truncate">
+                                                                                {{ generatingSubtitleVideoStatus[getSubtitleKey(scene, sub, si, li)] }}
+                                                                            </span>
+                                                                        </div>
+                                                                        <button
+                                                                            type="button"
+                                                                            class="text-base font-medium text-red-600 dark:text-red-400 hover:underline bg-transparent border-0 cursor-pointer shrink-0 px-1"
+                                                                            (click)="cancelFlowGeneration()"
+                                                                        >
+                                                                            Hủy
+                                                                        </button>
+                                                                    </div>
+                                                                    <mat-progress-bar mode="indeterminate" class="w-full"></mat-progress-bar>
+                                                                </div>
+                                                            }
+                                                            @if (subtitleFlowErrors[getSubtitleKey(scene, sub, si, li)]) {
+                                                                <div class="mt-1.5 px-3 py-2 rounded border border-red-300 dark:border-red-800 bg-red-50/90 dark:bg-red-950/40 text-red-800 dark:text-red-200 space-y-1.5">
+                                                                    <div class="flex items-start justify-between gap-2">
+                                                                        <div class="flex items-start gap-1.5 min-w-0">
+                                                                            <mat-icon
+                                                                                class="icon-size-4 text-red-600 dark:text-red-400 shrink-0 mt-0.5"
+                                                                                [svgIcon]="'feather:alert-triangle'"
+                                                                            ></mat-icon>
+                                                                            <div class="text-base leading-snug min-w-0">
+                                                                                <div class="font-semibold">
+                                                                                    Google Flow tạo video tự động bị lỗi — vui lòng thử lại hoặc tạo thủ công:
+                                                                                </div>
+                                                                                <div class="text-red-700 dark:text-red-300 break-words mt-0.5">
+                                                                                    {{ subtitleFlowErrors[getSubtitleKey(scene, sub, si, li)] }}
+                                                                                </div>
+                                                                            </div>
+                                                                        </div>
+                                                                        <button
+                                                                            type="button"
+                                                                            class="clip-mini-remove shrink-0"
+                                                                            (click)="clearSubtitleFlowError(getSubtitleKey(scene, sub, si, li))"
+                                                                            matTooltip="Ẩn cảnh báo này"
+                                                                        >
+                                                                            <mat-icon class="icon-size-4" [svgIcon]="'feather:x'"></mat-icon>
+                                                                        </button>
+                                                                    </div>
+                                                                    <div class="flex flex-wrap items-center gap-2 pt-0.5">
+                                                                        <button
+                                                                            type="button"
+                                                                            class="sub-flow-action-btn primary"
+                                                                            (click)="generateVideoForSubtitle(scene, sub, si, li)"
+                                                                            [disabled]="
+                                                                                isGeneratingScript ||
+                                                                                isGeneratingBackdrop ||
+                                                                                isPreparingPreview ||
+                                                                                isAnySceneVideoGenerating ||
+                                                                                !!scene.videoUrl
+                                                                            "
+                                                                        >
+                                                                            Thử lại (Flow)
+                                                                        </button>
+                                                                        <button
+                                                                            type="button"
+                                                                            class="sub-flow-action-btn"
+                                                                            (click)="openFlowProjectInWebTools()"
+                                                                        >
+                                                                            Mở Google Flow
+                                                                        </button>
+                                                                        <button
+                                                                            type="button"
+                                                                            class="sub-flow-action-btn"
+                                                                            (click)="importVideoForSubtitle(scene, sub)"
+                                                                            [disabled]="isPreparingPreview || !!scene.videoUrl"
+                                                                        >
+                                                                            Import thủ công
+                                                                        </button>
+                                                                        <button
+                                                                            type="button"
+                                                                            class="sub-flow-action-btn"
+                                                                            (click)="copySubtitleVideoPrompt(scene, sub, si, li)"
+                                                                            [disabled]="!sub.text?.trim()"
+                                                                        >
+                                                                            Copy prompt
+                                                                        </button>
+                                                                    </div>
+                                                                </div>
+                                                            }
                                                         </div>
                                                         <div class="flex flex-col items-start gap-1.5 shrink-0">
                                                             <div class="flex items-start gap-1">
@@ -1774,7 +1864,7 @@
                                                                     Đọc ~{{ getEstimatedSubtitleDurationSec(sub) }}s · Khớp
                                                                 </button>
                                                             }
-                                                            <div class="w-24 flex items-center justify-start gap-1">
+                                                            <div class="w-auto min-w-24 flex items-center justify-start gap-1">
                                                                 <button
                                                                     type="button"
                                                                     mat-icon-button
@@ -1821,6 +1911,52 @@
                                                                         "
                                                                     ></mat-icon>
                                                                 </button>
+                                                                @if (isElectronEnv) {
+                                                                    <button
+                                                                        type="button"
+                                                                        mat-icon-button
+                                                                        class="btn-flow-video-sub"
+                                                                        [class.is-generating]="isGeneratingVideoForSubtitle(scene, sub, si, li)"
+                                                                        [class.has-error]="!!subtitleFlowErrors[getSubtitleKey(scene, sub, si, li)]"
+                                                                        [class.opacity-40]="!!scene.videoUrl"
+                                                                        (click)="generateVideoForSubtitle(scene, sub, si, li)"
+                                                                        [disabled]="
+                                                                            isGeneratingScript ||
+                                                                            isGeneratingBackdrop ||
+                                                                            isPreparingPreview ||
+                                                                            isAnySceneVideoGenerating ||
+                                                                            !sub.text?.trim() ||
+                                                                            !!scene.videoUrl
+                                                                        "
+                                                                        [matTooltip]="
+                                                                            scene.videoUrl
+                                                                                ? 'Cảnh này đang dùng video tổng (gỡ video tổng ở đầu cảnh để tạo video lẻ từng câu bằng Google Flow)'
+                                                                                : isGeneratingVideoForSubtitle(scene, sub, si, li)
+                                                                                  ? 'Đang dựng video câu này bằng Google Flow...'
+                                                                                  : sub.videoUrl
+                                                                                    ? 'Tạo lại video câu này bằng Google Flow (Web Tools)'
+                                                                                    : 'Tạo video câu này bằng Google Flow (Web Tools)'
+                                                                        "
+                                                                        aria-label="Tạo video câu thoại bằng Google Flow"
+                                                                    >
+                                                                        <mat-icon
+                                                                            class="icon-size-4"
+                                                                            [class.animate-spin]="isGeneratingVideoForSubtitle(scene, sub, si, li)"
+                                                                            [ngClass]="
+                                                                                subtitleFlowErrors[getSubtitleKey(scene, sub, si, li)]
+                                                                                    ? 'text-red-500'
+                                                                                    : isGeneratingVideoForSubtitle(scene, sub, si, li) || (sub.videoUrl && !scene.videoUrl)
+                                                                                      ? 'text-primary'
+                                                                                      : 'text-secondary'
+                                                                            "
+                                                                            [svgIcon]="
+                                                                                isGeneratingVideoForSubtitle(scene, sub, si, li)
+                                                                                    ? 'feather:refresh-cw'
+                                                                                    : 'feather:video'
+                                                                            "
+                                                                        ></mat-icon>
+                                                                    </button>
+                                                                }
                                                             </div>
                                                         </div>
                                                     </div>
@@ -1874,16 +2010,14 @@
                                                                     isGeneratingScript ||
                                                                     isGeneratingBackdrop ||
                                                                     isPreparingPreview ||
-                                                                    isGeneratingVideoForScene(scene) ||
+                                                                    (isGoogleFlowEngine ? isAnySceneVideoGenerating : isGeneratingVideoForScene(scene)) ||
                                                                     !scene.subtitles?.length
                                                                 "
                                                                 [matTooltip]="
                                                                     isGoogleFlowEngine
-                                                                        ? 'Dùng Google Flow trên Web Tools dựng video cho ' +
+                                                                        ? 'Dùng Google Flow trên Web Tools dựng lần lượt từng câu/nhịp trong cảnh (' +
                                                                           scene.subtitles.length +
-                                                                          ' nhịp (' +
-                                                                          getSceneDurationSec(scene) +
-                                                                          's) rồi tự ghép nối liền mạch'
+                                                                          ' phần) và gắn ngay vào chương trình khi từng video xong (tự bỏ qua phần đã có video, cảnh báo riêng nếu phần nào lỗi)'
                                                                         : isSilentFashionMode
                                                                           ? 'Dùng Mì Tôm AI (' +
                                                                             mitomVideoModelLabel +
