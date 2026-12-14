@@ -169,6 +169,37 @@ export interface GenerateSceneLipSyncVideoResult {
     flowProjectName?: string;
 }
 
+export interface GenerateSingleSubtitleFlowVideoParams {
+    scene: AffiliateLivestreamScene;
+    sceneIndex: number;
+    subtitle: AffiliateLivestreamSubtitle;
+    subtitleIndex: number;
+    totalSubtitlesInScene?: number;
+    product: ShopeeOfferItem;
+    videoMode?: AffiliateVideoMode;
+    visualStyle?: AffiliateVisualStyle;
+    backdropCustomPrompt?: string;
+    referenceImages?: AffiliateReferenceImage[];
+    anchorImageUrl: string;
+    aspectRatio: AffiliateLivestreamAspect;
+    style: string;
+    username: string;
+    uuid: string;
+    flowProjectUrl?: string;
+    onStatus?: (message: string) => void;
+    isCancelled?: () => boolean;
+}
+
+export interface GenerateSingleSubtitleFlowVideoResult {
+    videoUrl: string;
+    localPath: string;
+    fileName: string;
+    durationSec: number;
+    modelUsed: string;
+    flowProjectUrl?: string;
+    flowProjectName?: string;
+}
+
 export interface GenerateAffiliateScriptParams {
     product: ShopeeOfferItem;
     videoMode?: AffiliateVideoMode;
@@ -228,6 +259,14 @@ export class AffiliateLivestreamService {
 
     isMitomAiEnabled(): boolean {
         return this._genaiService.isUModelverseEnabled();
+    }
+
+    openGoogleFlowProject(projectUrl?: string, projectKey?: string, projectName?: string): void {
+        const resolvedUrl =
+            String(projectUrl || '').trim() ||
+            this._googleFlowService.getSavedProjectInfo(projectKey, projectName)?.url ||
+            '';
+        this._googleFlowService.openProductFlowProject(resolvedUrl || undefined);
     }
 
     /**
@@ -2870,8 +2909,11 @@ ${selfCheckRule}`;
         uuid: string,
         sceneIndex: number,
         tag: 'lipsync' | 'fashion' = 'lipsync',
+        customFileName?: string,
     ): Promise<{ videoUrl: string; localPath: string; fileName: string }> {
-        const fileName = `scene_${String(sceneIndex + 1).padStart(2, '0')}_${tag}_${Date.now()}.mp4`;
+        const fileName =
+            String(customFileName || '').trim() ||
+            `scene_${String(sceneIndex + 1).padStart(2, '0')}_${tag}_${Date.now()}.mp4`;
         let rawB64 = String(base64Video || '').trim();
         if (rawB64.startsWith('data:')) {
             rawB64 = rawB64.split(',')[1] || '';
@@ -2910,6 +2952,176 @@ ${selfCheckRule}`;
         }
 
         throw new Error('Không thể lưu tệp video đầu ra sau khi Mì Tôm AI hoàn tất.');
+    }
+
+    /**
+     * Dựng video bằng Google Flow (Web Tools) cho duy nhất 1 câu thoại / 1 nhịp chuyển động.
+     * Lưu tệp MP4 vĩnh viễn vào thư mục dự án ngay khi Flow hoàn tất để gắn trực tiếp vào câu thoại,
+     * giúp các câu thoại đã thành công không bao giờ bị mất nếu câu tiếp theo gặp lỗi giữa chừng.
+     */
+    async generateSingleSubtitleFlowVideo(
+        params: GenerateSingleSubtitleFlowVideoParams,
+    ): Promise<GenerateSingleSubtitleFlowVideoResult> {
+        const isFashionMode = params.videoMode === 'fashion_model';
+        const cleanText = String(params.subtitle?.text || '').trim();
+        if (!cleanText) {
+            throw new Error(
+                isFashionMode
+                    ? 'Nhịp chuyển động này chưa có mô tả để dựng video.'
+                    : 'Câu thoại này chưa có nội dung để dựng video.',
+            );
+        }
+
+        const report = (msg: string) => {
+            try {
+                params.onStatus?.(msg);
+            } catch (_) {}
+        };
+
+        if (params.isCancelled?.()) {
+            throw new Error('Đã hủy tiến trình dựng video bằng Google Flow.');
+        }
+
+        const visualDir = this.resolveVisualDirection(
+            params.visualStyle,
+            params.backdropCustomPrompt,
+            params.scene?.actionCue,
+            params.referenceImages,
+        );
+        const styleRefItems = (Array.isArray(params.referenceImages) ? params.referenceImages : []).filter(
+            (r) => r?.role === 'style' && r?.dataUrl,
+        );
+
+        report('Đang chuẩn bị ảnh khung hình bắt đầu cho Google Flow...');
+        const resolvedAnchor = await this.resolveImageUrlToBase64(params.anchorImageUrl);
+        if (!resolvedAnchor?.base64) {
+            throw new Error(
+                isFashionMode
+                    ? 'Chưa có ảnh khung nền hoặc khung hình nối tiếp hợp lệ để dựng video người mẫu.'
+                    : 'Chưa có ảnh khung nền hoặc khung hình nối tiếp hợp lệ để dựng video nhân vật.',
+            );
+        }
+
+        const heldLabel = String(params.subtitle?.heldProductLabel || '').trim();
+        const heldInstruction = heldLabel
+            ? isFashionMode
+                ? `Featured item styling focus: Naturally showcase the specific item (${heldLabel}) as the ${visualDir.isStylized ? 'animated character' : 'model'} moves, turns, and poses smoothly without talking.`
+                : `Product showcase in hand: The ${visualDir.isStylized ? 'animated host' : 'host'} naturally holds up and showcases the specific product variant (${heldLabel}) clearly toward the camera while speaking.`
+            : '';
+
+        const totalParts = Math.max(1, Number(params.totalSubtitlesInScene) || (params.scene?.subtitles?.length || 1));
+        const prompt = this.buildGoogleFlowVideoPrompt({
+            isFashionMode,
+            productName: params.product?.product_name || '',
+            actionCue: params.scene?.actionCue,
+            scriptBeatText: cleanText,
+            heldProductInstruction: heldInstruction,
+            style: params.style,
+            partIndex: params.subtitleIndex,
+            totalParts,
+            visualDirection: visualDir,
+            hasStyleRef: styleRefItems.length > 0,
+        });
+
+        const flowRefs: FlowReferenceImageInput[] = [
+            {
+                base64: resolvedAnchor.base64,
+                mimeType: resolvedAnchor.mimeType || 'image/png',
+                fileName: `s${params.sceneIndex + 1}_c${params.subtitleIndex + 1}_start.png`,
+            },
+        ];
+
+        const productProjectKey =
+            String(params.product?.offer_id || '').trim() ||
+            String(params.uuid || '').trim() ||
+            String(params.product?.product_name || '').trim();
+        const productProjectName =
+            String(params.product?.product_name || '').trim() || 'AI.Type Product';
+
+        const plannedSec = Math.max(2, Math.min(10, Number(params.subtitle?.duration) || 6));
+        report(`Đang gửi câu ${params.subtitleIndex + 1} (${plannedSec}s) sang Google Flow...`);
+
+        const flowVid = await this._googleFlowService.generateVideo({
+            prompt,
+            aspectRatio: params.aspectRatio,
+            referenceImages: flowRefs,
+            videoSubMode: 'frames',
+            projectKey: productProjectKey,
+            projectName: productProjectName,
+            savedProjectUrl: params.flowProjectUrl || undefined,
+            onStatus: (msg) => report(msg),
+            isCancelled: params.isCancelled,
+        });
+
+        const electronApi = (window as any).electron;
+        let finalVideoBase64 = '';
+        if (flowVid.localPath) {
+            try {
+                const readRes = await (electronApi?.readFileBase64
+                    ? electronApi.readFileBase64(flowVid.localPath)
+                    : electronApi?.invoke?.('read-file-base64', { filePath: flowVid.localPath }));
+                if (typeof readRes === 'string') {
+                    finalVideoBase64 = readRes;
+                } else if (readRes?.base64) {
+                    finalVideoBase64 = readRes.base64;
+                } else if (readRes?.data) {
+                    finalVideoBase64 = readRes.data;
+                }
+            } catch (_) {}
+        }
+
+        const customFileName = `scene_${String(params.sceneIndex + 1).padStart(2, '0')}_sub_${String(params.subtitleIndex + 1).padStart(2, '0')}_flow_${Date.now()}.mp4`;
+        report('Đang lưu tệp video từ Google Flow vào câu thoại...');
+
+        let saved: { videoUrl: string; localPath: string; fileName: string };
+        if (finalVideoBase64) {
+            saved = await this.saveGeneratedVideoOutput(
+                finalVideoBase64,
+                flowVid.videoUrl || null,
+                params.username,
+                params.uuid,
+                params.sceneIndex,
+                isFashionMode ? 'fashion' : 'lipsync',
+                customFileName,
+            );
+        } else if (flowVid.localPath) {
+            saved = {
+                videoUrl: this.toElectronMediaUrl(flowVid.localPath),
+                localPath: flowVid.localPath,
+                fileName: customFileName,
+            };
+        } else if (flowVid.videoUrl) {
+            saved = {
+                videoUrl: flowVid.videoUrl,
+                localPath: '',
+                fileName: customFileName,
+            };
+        } else {
+            throw new Error('Google Flow đã tạo xong nhưng không lấy được đường dẫn tệp video.');
+        }
+
+        let finalDurationSec = Number(flowVid.durationSec) || plannedSec;
+        if (saved.localPath && electronApi?.getMediaDuration) {
+            try {
+                const probe = await electronApi.getMediaDuration(saved.localPath);
+                const d = typeof probe === 'number' ? probe : Number(probe?.duration || 0);
+                if (d > 0.3 && isFinite(d)) finalDurationSec = d;
+            } catch (_) {}
+        }
+
+        return {
+            videoUrl: saved.videoUrl,
+            localPath: saved.localPath,
+            fileName: saved.fileName,
+            durationSec: Math.max(1, Math.round(finalDurationSec)),
+            modelUsed: 'Google Flow (Web Tools)',
+            ...(flowVid.projectUrl
+                ? {
+                      flowProjectUrl: flowVid.projectUrl,
+                      flowProjectName: flowVid.projectName || productProjectName,
+                  }
+                : {}),
+        };
     }
 
     /**

@@ -19,6 +19,7 @@ import {
     AffiliateVideoMode,
     AffiliateVisualDirection,
     AffiliateVisualStyle,
+    GenerateSingleSubtitleFlowVideoResult,
 } from 'app/_services/affiliate-livestream.service';
 
 export interface AppWritingStyle {
@@ -194,6 +195,9 @@ export class AffiliateLivestreamDialogComponent implements OnInit, OnDestroy {
     isGeneratingAffiliateLink = false;
     generatingVideoSceneIds: Record<string, boolean> = {};
     generatingSceneVideoStatus: Record<string, string> = {};
+    generatingVideoSubtitleKeys: Record<string, boolean> = {};
+    generatingSubtitleVideoStatus: Record<string, string> = {};
+    subtitleFlowErrors: Record<string, string> = {};
     copiedSubtitlePromptId = '';
     private _copiedPromptTimer: any = null;
     copiedProductDetails = false;
@@ -412,11 +416,51 @@ export class AffiliateLivestreamDialogComponent implements OnInit, OnDestroy {
     }
 
     get isAnySceneVideoGenerating(): boolean {
-        return Object.values(this.generatingVideoSceneIds).some(Boolean);
+        return (
+            Object.values(this.generatingVideoSceneIds).some(Boolean) ||
+            Object.values(this.generatingVideoSubtitleKeys).some(Boolean)
+        );
     }
 
     isGeneratingVideoForScene(scene: AffiliateLivestreamScene | null | undefined): boolean {
         return !!(scene?.id && this.generatingVideoSceneIds[scene.id]);
+    }
+
+    getSubtitleKey(
+        scene: AffiliateLivestreamScene | null | undefined,
+        sub: any,
+        sceneIndex: number,
+        subIndex: number,
+    ): string {
+        return String(sub?.id || `${scene?.id || sceneIndex}_${subIndex}`);
+    }
+
+    isGeneratingVideoForSubtitle(
+        scene: AffiliateLivestreamScene | null | undefined,
+        sub: any,
+        sceneIndex: number,
+        subIndex: number,
+    ): boolean {
+        const key = this.getSubtitleKey(scene, sub, sceneIndex, subIndex);
+        return !!this.generatingVideoSubtitleKeys[key];
+    }
+
+    clearSubtitleFlowError(subKey: string): void {
+        if (!subKey || !this.subtitleFlowErrors[subKey]) return;
+        const next = { ...this.subtitleFlowErrors };
+        delete next[subKey];
+        this.subtitleFlowErrors = next;
+        this._cdr.markForCheck();
+    }
+
+    openFlowProjectInWebTools(): void {
+        const uuid = this._livestreamService.getLivestreamUuid(this.product);
+        const projectKey =
+            String(this.product?.offer_id || '').trim() ||
+            String(uuid || '').trim() ||
+            String(this.product?.product_name || '').trim();
+        const projectName = String(this.product?.product_name || '').trim() || 'AI.Type Product';
+        this._livestreamService.openGoogleFlowProject(this.flowProjectUrl, projectKey, projectName);
     }
 
     get estimatedSceneCount(): number {
@@ -1355,13 +1399,262 @@ export class AffiliateLivestreamDialogComponent implements OnInit, OnDestroy {
         } catch (_) {}
     }
 
+    private async ensureBackdropAnchorUrl(
+        scene: AffiliateLivestreamScene,
+        onStatus: (msg: string) => void,
+        engineOverride?: AffiliateMediaEngine,
+    ): Promise<string> {
+        let anchorUrl = this.backdropPreviewSrc || this.backdropImageUrl || '';
+        if (anchorUrl) return anchorUrl;
+
+        const visualDir = this.effectiveVisualDirection;
+        onStatus(
+            visualDir.isStylized
+                ? `Đang tạo ảnh khung nền ${visualDir.labelVi} (${this.aspectRatio}) trước khi dựng video...`
+                : this.isSilentFashionMode
+                  ? `Đang tạo ảnh người mẫu lookbook (${this.aspectRatio}) trước khi dựng video...`
+                  : `Đang tạo ảnh khung nền livestream (${this.aspectRatio}) trước khi dựng video...`,
+        );
+
+        try {
+            const uuid = this._livestreamService.getLivestreamUuid(this.product);
+            const bgRes = await this._livestreamService.generateLivestreamBackdropImage({
+                product: this.product,
+                selectedProductImageUrl: this.selectedProductImageUrl || this.product.image_url,
+                productImages: this.productImages,
+                videoMode: this.videoMode,
+                visualStyle: this.visualStyle,
+                brief: this.brief,
+                backdropCustomPrompt: this.backdropCustomPrompt,
+                style: this.style,
+                styleDescription: this.getSelectedStyleDescription(),
+                voice: this.voice,
+                aspectRatio: this.aspectRatio,
+                referenceImages: this.referenceImages,
+                username: this.username,
+                uuid,
+                scriptTitle: this.scriptTitle,
+                mediaEngine: engineOverride || this.mediaEngine,
+                flowProjectUrl: this.flowProjectUrl || undefined,
+                onStatus,
+                isCancelled: () => this._flowCancelRequested,
+            });
+            this.backdropImageUrl = bgRes.imageUrl;
+            this.backdropPreviewSrc = bgRes.dataUrl || bgRes.imageUrl;
+            this.backdropLocalPath = bgRes.localPath || '';
+            this.backdropAspectRatio = this.aspectRatio;
+            if (bgRes.flowProjectUrl) this.flowProjectUrl = bgRes.flowProjectUrl;
+            if (bgRes.flowProjectName) this.flowProjectName = bgRes.flowProjectName;
+            for (const sc of this.scenes) {
+                sc.imageUrl = bgRes.imageUrl;
+            }
+            await this._livestreamService.saveDraft(this.buildDraftObject());
+            anchorUrl = this.backdropPreviewSrc || this.backdropImageUrl;
+        } catch (bgErr: any) {
+            if (this._flowCancelRequested) {
+                throw bgErr;
+            }
+            console.warn('[AffiliateLivestream] Không thể tự tạo ảnh khung nền trước khi dựng video:', bgErr);
+            anchorUrl = scene.imageUrl || this.selectedProductImageUrl || this.product.image_url || '';
+        }
+        return anchorUrl;
+    }
+
+    private async resolveStartFrameForSubtitle(
+        scene: AffiliateLivestreamScene,
+        subIndex: number,
+        fallbackAnchorUrl: string,
+    ): Promise<string> {
+        const electronApi = (window as any).electron;
+        if (subIndex > 0 && electronApi?.probeAndExtractFrame) {
+            const subs = scene?.subtitles || [];
+            for (let i = subIndex - 1; i >= 0; i--) {
+                const prevSub = subs[i];
+                const prevSource = String(prevSub?.videoLocalPath || prevSub?.videoUrl || '').trim();
+                if (!prevSource) continue;
+                try {
+                    const frameRes = await electronApi.probeAndExtractFrame({
+                        videoSource: prevSource,
+                    });
+                    if (frameRes?.success && frameRes.frameDataUri) {
+                        return frameRes.frameDataUri;
+                    }
+                } catch (_) {}
+                break;
+            }
+        }
+        return fallbackAnchorUrl;
+    }
+
+    private async attachGeneratedSubtitleVideo(
+        scene: AffiliateLivestreamScene,
+        sub: any,
+        sceneIndex: number,
+        subIndex: number,
+        result: GenerateSingleSubtitleFlowVideoResult,
+    ): Promise<void> {
+        if (sub.videoUrl && String(sub.videoUrl).startsWith('blob:')) {
+            try {
+                URL.revokeObjectURL(sub.videoUrl);
+            } catch (_) {}
+        }
+        sub.videoUrl = result.videoUrl;
+        sub.videoLocalPath = result.localPath || '';
+        sub.videoName = result.fileName || `scene_${sceneIndex + 1}_sub_${subIndex + 1}_flow.mp4`;
+        if (result.flowProjectUrl) this.flowProjectUrl = result.flowProjectUrl;
+        if (result.flowProjectName) this.flowProjectName = result.flowProjectName;
+
+        const subKey = this.getSubtitleKey(scene, sub, sceneIndex, subIndex);
+        if (this.subtitleFlowErrors[subKey]) {
+            const nextErrs = { ...this.subtitleFlowErrors };
+            delete nextErrs[subKey];
+            this.subtitleFlowErrors = nextErrs;
+        }
+
+        this.showBackdropInLeftPanel = false;
+        this.activePlaylistKey = `sub_${sub.id || `${sceneIndex}_${subIndex}`}`;
+        await this._livestreamService.saveDraft(this.buildDraftObject());
+        this._cdr.markForCheck();
+        try {
+            this._cdr.detectChanges();
+        } catch (_) {}
+    }
+
+    async generateVideoForSubtitle(
+        scene: AffiliateLivestreamScene,
+        sub: any,
+        sceneIndex: number,
+        subIndex: number,
+    ): Promise<void> {
+        if (!scene?.id || !sub) return;
+        if (
+            this.isGeneratingScript ||
+            this.isGeneratingBackdrop ||
+            this.isPreparingPreview ||
+            this.isAnySceneVideoGenerating
+        ) {
+            return;
+        }
+        if (!this.isElectronEnv) {
+            this._toastr.warning('Tính năng dựng video bằng Google Flow chỉ hoạt động trên ứng dụng máy tính AI.Type.');
+            return;
+        }
+        if (scene.videoUrl) {
+            this._toastr.info(
+                'Cảnh này đang dùng video tổng nên video tổng được ưu tiên thay thế video từng câu thoại. Hãy gỡ video tổng ở đầu cảnh trước khi dựng video lẻ từng câu.',
+                'Đang dùng video tổng của cảnh',
+            );
+            return;
+        }
+
+        const unitLabel = this.isSilentFashionMode ? 'Nhịp' : 'Câu';
+        const cleanText = String(sub.text || '').trim();
+        if (!cleanText) {
+            this._toastr.warning(
+                this.isSilentFashionMode
+                    ? `Cảnh ${sceneIndex + 1} · Nhịp ${subIndex + 1} chưa có mô tả chuyển động để dựng video.`
+                    : `Cảnh ${sceneIndex + 1} · Câu ${subIndex + 1} chưa có nội dung lời thoại để dựng video.`,
+            );
+            return;
+        }
+
+        const subKey = this.getSubtitleKey(scene, sub, sceneIndex, subIndex);
+        this._flowCancelRequested = false;
+
+        const nextErrs = { ...this.subtitleFlowErrors };
+        delete nextErrs[subKey];
+        this.subtitleFlowErrors = nextErrs;
+
+        this.generatingVideoSubtitleKeys = { ...this.generatingVideoSubtitleKeys, [subKey]: true };
+        this.generatingSubtitleVideoStatus = {
+            ...this.generatingSubtitleVideoStatus,
+            [subKey]: `[Google Flow] Đang chuẩn bị dựng video cho ${unitLabel} ${subIndex + 1}...`,
+        };
+        this._cdr.markForCheck();
+        try {
+            this._cdr.detectChanges();
+        } catch (_) {}
+
+        const updateSubStatus = (msg: string) => {
+            this.generatingSubtitleVideoStatus = {
+                ...this.generatingSubtitleVideoStatus,
+                [subKey]: msg,
+            };
+            this._cdr.markForCheck();
+            try {
+                this._cdr.detectChanges();
+            } catch (_) {}
+        };
+
+        try {
+            const anchorUrl = await this.ensureBackdropAnchorUrl(scene, updateSubStatus, 'google_flow');
+            const startFrameUrl = await this.resolveStartFrameForSubtitle(scene, subIndex, anchorUrl);
+            const uuid = this._livestreamService.getLivestreamUuid(this.product);
+
+            const result = await this._livestreamService.generateSingleSubtitleFlowVideo({
+                scene,
+                sceneIndex,
+                subtitle: sub,
+                subtitleIndex: subIndex,
+                totalSubtitlesInScene: (scene.subtitles || []).length,
+                product: this.product,
+                videoMode: this.videoMode,
+                visualStyle: this.visualStyle,
+                backdropCustomPrompt: this.backdropCustomPrompt,
+                referenceImages: this.referenceImages,
+                anchorImageUrl: startFrameUrl,
+                aspectRatio: this.aspectRatio,
+                style: this.style,
+                username: this.username,
+                uuid,
+                flowProjectUrl: this.flowProjectUrl || undefined,
+                onStatus: (msg) => updateSubStatus(`[Google Flow · ${unitLabel} ${subIndex + 1}] ${msg}`),
+                isCancelled: () => this._flowCancelRequested,
+            });
+
+            await this.attachGeneratedSubtitleVideo(scene, sub, sceneIndex, subIndex, result);
+            this._toastr.success(
+                `Đã dựng và gắn ngay video Google Flow cho Cảnh ${sceneIndex + 1} · ${unitLabel} ${subIndex + 1} (${result.durationSec}s).`,
+                'Google Flow hoàn tất',
+                { timeOut: 5000 },
+            );
+        } catch (err: any) {
+            const errMsg = err?.message || 'Lỗi không xác định từ Google Flow';
+            console.error(`[AffiliateLivestream] Lỗi dựng video câu ${subIndex + 1}:`, err);
+            if (this._flowCancelRequested) {
+                this._toastr.warning('Đã hủy tiến trình dựng video bằng Google Flow.', 'Google Flow (Web Tools)');
+            } else {
+                this.subtitleFlowErrors = { ...this.subtitleFlowErrors, [subKey]: errMsg };
+                this._toastr.error(
+                    `Cảnh ${sceneIndex + 1} · ${unitLabel} ${subIndex + 1} tạo lỗi: ${errMsg}. Bạn có thể bấm Thử lại hoặc mở Google Flow tạo thủ công rồi Import vào câu này.`,
+                    'Google Flow báo lỗi',
+                    { timeOut: 10000 },
+                );
+            }
+        } finally {
+            const nextKeys = { ...this.generatingVideoSubtitleKeys };
+            delete nextKeys[subKey];
+            this.generatingVideoSubtitleKeys = nextKeys;
+
+            const nextSt = { ...this.generatingSubtitleVideoStatus };
+            delete nextSt[subKey];
+            this.generatingSubtitleVideoStatus = nextSt;
+
+            this._cdr.markForCheck();
+            try {
+                this._cdr.detectChanges();
+            } catch (_) {}
+        }
+    }
+
     async generateVideoForScene(scene: AffiliateLivestreamScene, sceneIndex: number): Promise<void> {
         if (!scene?.id) return;
         if (
             this.isGeneratingScript ||
             this.isGeneratingBackdrop ||
             this.isPreparingPreview ||
-            this.generatingVideoSceneIds[scene.id]
+            this.generatingVideoSceneIds[scene.id] ||
+            (this.isGoogleFlowEngine && this.isAnySceneVideoGenerating)
         ) {
             return;
         }
@@ -1371,8 +1664,10 @@ export class AffiliateLivestreamDialogComponent implements OnInit, OnDestroy {
         }
         this._flowCancelRequested = false;
 
-        const activeSubs = (scene.subtitles || []).filter((s) => String(s?.text || '').trim().length > 0);
-        if (activeSubs.length === 0) {
+        const subEntries = (scene.subtitles || [])
+            .map((sub, li) => ({ sub, li }))
+            .filter((e) => String(e.sub?.text || '').trim().length > 0);
+        if (subEntries.length === 0) {
             this._toastr.warning(
                 this.isSilentFashionMode
                     ? `Cảnh ${sceneIndex + 1} chưa có mô tả chuyển động người mẫu để dựng video.`
@@ -1383,77 +1678,179 @@ export class AffiliateLivestreamDialogComponent implements OnInit, OnDestroy {
 
         this.generatingVideoSceneIds = { ...this.generatingVideoSceneIds, [scene.id]: true };
         const visualDir = this.effectiveVisualDirection;
-        this.generatingSceneVideoStatus = {
-            ...this.generatingSceneVideoStatus,
-            [scene.id]: this.isSilentFashionMode
+        const updateSceneStatus = (msg: string) => {
+            this.generatingSceneVideoStatus = {
+                ...this.generatingSceneVideoStatus,
+                [scene.id]: msg,
+            };
+            this._cdr.markForCheck();
+            try {
+                this._cdr.detectChanges();
+            } catch (_) {}
+        };
+
+        updateSceneStatus(
+            this.isSilentFashionMode
                 ? visualDir.isStylized
                     ? `Đang chuẩn bị dựng video ${visualDir.labelVi} không thoại...`
                     : 'Đang chuẩn bị dựng video người mẫu thời trang không thoại...'
                 : visualDir.isStylized
                   ? `Đang chuẩn bị dựng video ${visualDir.labelVi} khớp miệng...`
                   : 'Đang chuẩn bị dựng video khớp miệng...',
-        };
-        this._cdr.markForCheck();
+        );
 
         try {
-            // Nếu chưa có ảnh khung nền (người mẫu / nhân vật + sản phẩm) -> tự động tạo trước để khung hình liền mạch
-            let anchorUrl = this.backdropPreviewSrc || this.backdropImageUrl || '';
-            if (!anchorUrl) {
-                this.generatingSceneVideoStatus = {
-                    ...this.generatingSceneVideoStatus,
-                    [scene.id]: visualDir.isStylized
-                        ? `Đang tạo ảnh khung nền ${visualDir.labelVi} (${this.aspectRatio}) trước khi dựng video...`
-                        : this.isSilentFashionMode
-                          ? `Đang tạo ảnh người mẫu lookbook (${this.aspectRatio}) trước khi dựng video...`
-                          : `Đang tạo ảnh khung nền livestream (${this.aspectRatio}) trước khi dựng video...`,
-                };
-                this._cdr.markForCheck();
-                try {
-                    const uuid = this._livestreamService.getLivestreamUuid(this.product);
-                    const bgRes = await this._livestreamService.generateLivestreamBackdropImage({
-                        product: this.product,
-                        selectedProductImageUrl: this.selectedProductImageUrl || this.product.image_url,
-                        productImages: this.productImages,
-                        videoMode: this.videoMode,
-                        visualStyle: this.visualStyle,
-                        brief: this.brief,
-                        backdropCustomPrompt: this.backdropCustomPrompt,
-                        style: this.style,
-                        styleDescription: this.getSelectedStyleDescription(),
-                        voice: this.voice,
-                        aspectRatio: this.aspectRatio,
-                        referenceImages: this.referenceImages,
-                        username: this.username,
-                        uuid,
-                        scriptTitle: this.scriptTitle,
-                        mediaEngine: this.mediaEngine,
-                        flowProjectUrl: this.flowProjectUrl || undefined,
-                        onStatus: (msg: string) => {
-                            this.generatingSceneVideoStatus = {
-                                ...this.generatingSceneVideoStatus,
-                                [scene.id]: msg,
-                            };
-                            this._cdr.markForCheck();
-                            try { this._cdr.detectChanges(); } catch (_) {}
-                        },
-                        isCancelled: () => this._flowCancelRequested,
-                    });
-                    this.backdropImageUrl = bgRes.imageUrl;
-                    this.backdropPreviewSrc = bgRes.dataUrl || bgRes.imageUrl;
-                    this.backdropLocalPath = bgRes.localPath || '';
-                    this.backdropAspectRatio = this.aspectRatio;
-                    if (bgRes.flowProjectUrl) this.flowProjectUrl = bgRes.flowProjectUrl;
-                    if (bgRes.flowProjectName) this.flowProjectName = bgRes.flowProjectName;
-                    for (const sc of this.scenes) {
-                        sc.imageUrl = bgRes.imageUrl;
+            // Đường dẫn Google Flow: dựng từng câu thoại một, câu nào OK gắn ngay & lưu nháp tức thì, câu lỗi cảnh báo rõ để làm tay / thử lại
+            if (this.isGoogleFlowEngine) {
+                const unitLabel = this.isSilentFashionMode ? 'Nhịp' : 'Câu';
+                const unitLabelLower = this.isSilentFashionMode ? 'nhịp' : 'câu';
+
+                // Gỡ video tổng cảnh (nếu có) để video từng câu thoại phát tuần tự trực tiếp trong chương trình
+                if (scene.videoUrl) {
+                    if (String(scene.videoUrl).startsWith('blob:')) {
+                        try {
+                            URL.revokeObjectURL(scene.videoUrl);
+                        } catch (_) {}
                     }
-                    anchorUrl = this.backdropPreviewSrc || this.backdropImageUrl;
-                } catch (bgErr: any) {
-                    console.warn('[AffiliateLivestream] Không thể tự tạo ảnh khung nền trước khi dựng video:', bgErr);
-                    anchorUrl = scene.imageUrl || this.selectedProductImageUrl || this.product.image_url || '';
+                    scene.videoUrl = '';
+                    scene.videoLocalPath = '';
+                    scene.videoName = '';
+                    scene.videoDurationSec = undefined;
                 }
+
+                // Chế độ tiếp tục thông minh: bỏ qua các câu đã có video hợp lệ; nếu tất cả đã có video thì dựng mới lại toàn bộ
+                const missingEntries = subEntries.filter((e) => !String(e.sub?.videoUrl || '').trim());
+                const targetEntries = missingEntries.length > 0 ? missingEntries : subEntries;
+                const skippedCount = subEntries.length - targetEntries.length;
+
+                if (skippedCount > 0) {
+                    updateSceneStatus(
+                        `[Google Flow] Giữ nguyên ${skippedCount} ${unitLabelLower} đã có video, tiếp tục dựng ${targetEntries.length} ${unitLabelLower} còn lại...`,
+                    );
+                }
+
+                const anchorUrl = await this.ensureBackdropAnchorUrl(scene, updateSceneStatus, 'google_flow');
+                const uuid = this._livestreamService.getLivestreamUuid(this.product);
+
+                const succeededNums: number[] = [];
+                const failedItems: Array<{ num: number; reason: string }> = [];
+
+                for (let idx = 0; idx < targetEntries.length; idx++) {
+                    if (this._flowCancelRequested) break;
+                    const { sub, li } = targetEntries[idx];
+                    const subKey = this.getSubtitleKey(scene, sub, sceneIndex, li);
+
+                    const clearedErrs = { ...this.subtitleFlowErrors };
+                    delete clearedErrs[subKey];
+                    this.subtitleFlowErrors = clearedErrs;
+
+                    this.generatingVideoSubtitleKeys = { ...this.generatingVideoSubtitleKeys, [subKey]: true };
+                    const stepPrefix = `[Google Flow · ${unitLabel} ${li + 1}/${subEntries.length}] `;
+                    const updateBothStatus = (msg: string) => {
+                        const fullMsg = `${stepPrefix}${msg}`;
+                        this.generatingSubtitleVideoStatus = {
+                            ...this.generatingSubtitleVideoStatus,
+                            [subKey]: fullMsg,
+                        };
+                        updateSceneStatus(fullMsg);
+                    };
+
+                    try {
+                        updateBothStatus('Đang lấy khung hình bắt đầu nối tiếp...');
+                        const startFrameUrl = await this.resolveStartFrameForSubtitle(scene, li, anchorUrl);
+
+                        const subRes = await this._livestreamService.generateSingleSubtitleFlowVideo({
+                            scene,
+                            sceneIndex,
+                            subtitle: sub,
+                            subtitleIndex: li,
+                            totalSubtitlesInScene: (scene.subtitles || []).length,
+                            product: this.product,
+                            videoMode: this.videoMode,
+                            visualStyle: this.visualStyle,
+                            backdropCustomPrompt: this.backdropCustomPrompt,
+                            referenceImages: this.referenceImages,
+                            anchorImageUrl: startFrameUrl,
+                            aspectRatio: this.aspectRatio,
+                            style: this.style,
+                            username: this.username,
+                            uuid,
+                            flowProjectUrl: this.flowProjectUrl || undefined,
+                            onStatus: (msg) => updateBothStatus(msg),
+                            isCancelled: () => this._flowCancelRequested,
+                        });
+
+                        // Gắn ngay video vừa tạo thành công vào chương trình và lưu nháp lập tức
+                        await this.attachGeneratedSubtitleVideo(scene, sub, sceneIndex, li, subRes);
+                        succeededNums.push(li + 1);
+                        updateBothStatus(`Đã gắn xong video (${subRes.durationSec}s).`);
+                    } catch (subErr: any) {
+                        const errMsg = subErr?.message || 'Lỗi không xác định từ Google Flow';
+                        console.error(
+                            `[AffiliateLivestream] Lỗi dựng Google Flow tại Cảnh ${sceneIndex + 1} · ${unitLabel} ${li + 1}:`,
+                            subErr,
+                        );
+                        if (!this._flowCancelRequested) {
+                            this.subtitleFlowErrors = { ...this.subtitleFlowErrors, [subKey]: errMsg };
+                            failedItems.push({ num: li + 1, reason: errMsg });
+                        }
+                        if (
+                            this._flowCancelRequested ||
+                            /đã hủy|chưa đăng nhập|hết tín dụng|credit/i.test(errMsg)
+                        ) {
+                            break;
+                        }
+                    } finally {
+                        const nextSubKeys = { ...this.generatingVideoSubtitleKeys };
+                        delete nextSubKeys[subKey];
+                        this.generatingVideoSubtitleKeys = nextSubKeys;
+
+                        const nextSubSt = { ...this.generatingSubtitleVideoStatus };
+                        delete nextSubSt[subKey];
+                        this.generatingSubtitleVideoStatus = nextSubSt;
+
+                        this._cdr.markForCheck();
+                        try {
+                            this._cdr.detectChanges();
+                        } catch (_) {}
+                    }
+                }
+
+                const attachedTotal = subEntries.filter((e) => !!String(e.sub?.videoUrl || '').trim()).length;
+
+                if (this._flowCancelRequested) {
+                    this._toastr.warning(
+                        succeededNums.length > 0
+                            ? `Đã dừng Google Flow. Đã kịp lưu và gắn ${succeededNums.length} video thành công (${unitLabel} ${succeededNums.join(', ')}).`
+                            : 'Đã hủy tiến trình dựng video bằng Google Flow.',
+                        'Google Flow (Web Tools)',
+                        { timeOut: 7000 },
+                    );
+                } else if (failedItems.length === 0 && succeededNums.length > 0) {
+                    this._toastr.success(
+                        `Đã dựng và gắn đủ ${attachedTotal}/${subEntries.length} video Google Flow cho Cảnh ${sceneIndex + 1}.`,
+                        'Google Flow hoàn tất',
+                        { timeOut: 6000 },
+                    );
+                } else if (failedItems.length > 0 && attachedTotal > 0) {
+                    const failList = failedItems.map((f) => `${unitLabel} ${f.num}`).join(', ');
+                    this._toastr.warning(
+                        `Cảnh ${sceneIndex + 1}: Đã gắn ngay ${attachedTotal}/${subEntries.length} video OK! Bị lỗi ở ${failList} — xem khung cảnh báo tại ${unitLabelLower} lỗi để bấm Thử lại hoặc mở Google Flow làm thủ công rồi Import.`,
+                        'Google Flow hoàn tất một phần',
+                        { timeOut: 12000 },
+                    );
+                } else if (failedItems.length > 0) {
+                    this._toastr.error(
+                        `Cảnh ${sceneIndex + 1} chưa tạo được video từ Google Flow (${failedItems[0].reason}). Hãy xem khung cảnh báo tại từng ${unitLabelLower} để thử lại hoặc làm thủ công trên Google Flow.`,
+                        'Google Flow báo lỗi',
+                        { timeOut: 10000 },
+                    );
+                }
+                return;
             }
 
+            // Đường dẫn Mì Tôm AI: giữ nguyên quy trình dựng video tổng cảnh
+            const anchorUrl = await this.ensureBackdropAnchorUrl(scene, updateSceneStatus, this.mediaEngine);
             const uuid = this._livestreamService.getLivestreamUuid(this.product);
             const result = await this._livestreamService.generateSceneLipSyncVideo({
                 scene,
@@ -1477,16 +1874,7 @@ export class AffiliateLivestreamDialogComponent implements OnInit, OnDestroy {
                 mediaEngine: this.mediaEngine,
                 flowProjectUrl: this.flowProjectUrl || undefined,
                 isCancelled: () => this._flowCancelRequested,
-                onStatus: (msg: string) => {
-                    this.generatingSceneVideoStatus = {
-                        ...this.generatingSceneVideoStatus,
-                        [scene.id]: msg,
-                    };
-                    this._cdr.markForCheck();
-                    try {
-                        this._cdr.detectChanges();
-                    } catch (_) {}
-                },
+                onStatus: (msg: string) => updateSceneStatus(msg),
             });
 
             if (result.flowProjectUrl) this.flowProjectUrl = result.flowProjectUrl;
@@ -2191,6 +2579,7 @@ export class AffiliateLivestreamDialogComponent implements OnInit, OnDestroy {
                 this.showBackdropInLeftPanel = false;
                 const scIdx = this.scenes.indexOf(scene);
                 const subIdx = (scene.subtitles || []).indexOf(sub);
+                this.clearSubtitleFlowError(this.getSubtitleKey(scene, sub, scIdx, subIdx));
                 this.activePlaylistKey = `sub_${sub.id || `${scIdx}_${subIdx}`}`;
                 this._toastr.success(
                     `Đã thêm "${sub.videoName}" (${sub.duration}s) vào chuỗi video livestream.`,
@@ -2244,6 +2633,9 @@ export class AffiliateLivestreamDialogComponent implements OnInit, OnDestroy {
                 }
             }
             await this._livestreamService.saveDraft(this.buildDraftObject());
+            const scIdxWeb = this.scenes.indexOf(scene);
+            const subIdxWeb = (scene.subtitles || []).indexOf(sub);
+            this.clearSubtitleFlowError(this.getSubtitleKey(scene, sub, scIdxWeb, subIdxWeb));
             this._toastr.success(`Đã thêm "${sub.videoName}" vào chuỗi video livestream.`);
             this._cdr.markForCheck();
         };
