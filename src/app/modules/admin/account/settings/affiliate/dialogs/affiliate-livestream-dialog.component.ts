@@ -633,6 +633,7 @@ export class AffiliateLivestreamDialogComponent implements OnInit, OnDestroy {
             } catch (_) {}
         }
         if (this.isElectronEnv) {
+            this.mediaEngine = 'google_flow';
             try {
                 const savedEngine = localStorage.getItem(this.MEDIA_ENGINE_STORAGE_KEY);
                 if (savedEngine === 'google_flow' || savedEngine === 'default') {
