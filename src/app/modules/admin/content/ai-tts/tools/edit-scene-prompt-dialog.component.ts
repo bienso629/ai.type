@@ -25,6 +25,10 @@ import { ToastrService } from 'ngx-toastr';
 import { DirectorModeComponent } from './director-mode.component';
 import { GoogleGenAI } from '@google/genai';
 import { GenaiService } from 'app/genai.service';
+import {
+    FlowReferenceImageInput,
+    GoogleFlowWebToolsService,
+} from 'app/_services/google-flow-webtools.service';
 import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
 import { MatTooltipModule } from '@angular/material/tooltip';
 
@@ -488,6 +492,7 @@ export class EditScenePromptDialogComponent {
         private toastr: ToastrService,
         private cd: ChangeDetectorRef,
         private _genaiService: GenaiService,
+        private _googleFlowService: GoogleFlowWebToolsService,
         private sanitizer: DomSanitizer,
     ) {
         this.editingSceneIndex = data.index;
@@ -1102,21 +1107,87 @@ Instructions:
                 }
             }
 
-            const response = await this._genaiService.generateContent({
-                model: 'gemini-3.8-flash', // Thay thế bằng model phù hợp của Gemini
-                contents: [{ role: 'user', parts: requestParts }],
-                config: {
-                    aspectRatio: this.selectedAspectRatio,
-                    responseModalities: ['IMAGE'],
-                } as any,
-            });
+            let base64Data: string | null = null;
+            const useGoogleFlowImg =
+                Boolean((window as any).electron?.invoke) &&
+                !this._genaiService.isUModelverseEnabled();
 
-            let base64Data = null;
-            if (response.candidates && response.candidates.length > 0) {
-                for (const part of response.candidates[0].content.parts) {
-                    if (part.inlineData) {
-                        base64Data = part.inlineData.data;
-                        break;
+            if (useGoogleFlowImg) {
+                this.toastr.info(
+                    'Chưa bật Mì Tôm AI — đang tạo hình ảnh phân cảnh bằng Google Flow (Web Tools)...',
+                );
+                const flowRefs: FlowReferenceImageInput[] = requestParts
+                    .filter((p: any) => p?.inlineData?.data)
+                    .slice(0, 6)
+                    .map((p: any, idx: number) => {
+                        const raw = String(p.inlineData.data || '').trim();
+                        const comma = raw.indexOf(',');
+                        return {
+                            base64:
+                                raw.startsWith('data:') && comma >= 0
+                                    ? raw.slice(comma + 1)
+                                    : raw,
+                            mimeType: p.inlineData.mimeType || 'image/png',
+                            fileName: `scene_ref_${idx + 1}.png`,
+                        };
+                    })
+                    .filter((r) => !!r.base64);
+                const rawAr = String(this.selectedAspectRatio || '16:9').trim();
+                const flowAr: '9:16' | '16:9' | '1:1' | '4:3' | '3:4' =
+                    rawAr === '9:16' ||
+                    rawAr === '16:9' ||
+                    rawAr === '1:1' ||
+                    rawAr === '4:3' ||
+                    rawAr === '3:4'
+                        ? rawAr
+                        : '16:9';
+                const projKey = String(
+                    this.data?.uuid || this.data?.projectUuid || '',
+                ).trim();
+                const projName = String(
+                    this.data?.projectTitle ||
+                        this.data?.projectName ||
+                        'AI.Type Video',
+                ).trim();
+                const flowKey = projKey
+                    ? `ai_video:${projKey}`
+                    : `ai_video:${projName}`;
+                const savedProj = this._googleFlowService.getSavedProjectInfo(
+                    flowKey,
+                    projName,
+                );
+                const flowRes = await this._googleFlowService.generateImage({
+                    prompt: String(requestParts[0]?.text || '').trim(),
+                    aspectRatio: flowAr,
+                    referenceImages: flowRefs,
+                    projectKey: flowKey,
+                    projectName: projName,
+                    savedProjectUrl: savedProj?.url || undefined,
+                });
+                const rawB64 = String(
+                    flowRes?.base64 || flowRes?.dataUrl || '',
+                ).trim();
+                const comma = rawB64.indexOf(',');
+                base64Data =
+                    rawB64.startsWith('data:') && comma >= 0
+                        ? rawB64.slice(comma + 1)
+                        : rawB64 || null;
+            } else {
+                const response = await this._genaiService.generateContent({
+                    model: 'gemini-3.8-flash', // Thay thế bằng model phù hợp của Gemini
+                    contents: [{ role: 'user', parts: requestParts }],
+                    config: {
+                        aspectRatio: this.selectedAspectRatio,
+                        responseModalities: ['IMAGE'],
+                    } as any,
+                });
+
+                if (response.candidates && response.candidates.length > 0) {
+                    for (const part of response.candidates[0].content.parts) {
+                        if (part.inlineData) {
+                            base64Data = part.inlineData.data;
+                            break;
+                        }
                     }
                 }
             }
@@ -1407,6 +1478,109 @@ Instructions:
                     modelName, // Truyền thẳng modelName đã ghi đè vào service
                     this.selectedResolution,
                 );
+            } else if (electron?.invoke) {
+                // Mì Tôm AI chưa bật trên Desktop -> ưu tiên tạo video bằng Google Flow (Web Tools)
+                this.toastr.info(
+                    'Chưa bật Mì Tôm AI — đang dựng video phân cảnh bằng Google Flow (Web Tools)...',
+                    'Google Flow',
+                    { timeOut: 5000 },
+                );
+                const startFrames = referenceImages.filter(
+                    (r: any) =>
+                        r?.referenceType === 'START_FRAME' &&
+                        r?.image?.imageBytes,
+                );
+                const otherImgRefs = referenceImages.filter(
+                    (r: any) =>
+                        r?.referenceType !== 'START_FRAME' &&
+                        r?.referenceType !== 'REFERENCE_VIDEO' &&
+                        r?.image?.imageBytes &&
+                        String(r.image.mimeType || 'image/png').startsWith(
+                            'image/',
+                        ),
+                );
+                const stripDataUri = (s: string) => {
+                    const str = String(s || '').trim();
+                    const c = str.indexOf(',');
+                    return str.startsWith('data:') && c >= 0
+                        ? str.slice(c + 1)
+                        : str;
+                };
+                let videoSubMode: 'frames' | 'ingredients' = 'frames';
+                let flowVidRefs: FlowReferenceImageInput[] = [];
+                if (startFrames.length > 0) {
+                    videoSubMode = 'frames';
+                    const b64 = stripDataUri(startFrames[0].image.imageBytes);
+                    if (b64) {
+                        flowVidRefs = [
+                            {
+                                base64: b64,
+                                mimeType:
+                                    startFrames[0].image.mimeType || 'image/png',
+                                fileName: 'start_frame.png',
+                            },
+                        ];
+                    }
+                } else if (otherImgRefs.length > 0) {
+                    videoSubMode = 'ingredients';
+                    flowVidRefs = otherImgRefs
+                        .slice(0, 3)
+                        .map((r: any, idx: number) => ({
+                            base64: stripDataUri(r.image.imageBytes),
+                            mimeType: r.image.mimeType || 'image/png',
+                            fileName: r.characterName || `char_${idx + 1}.png`,
+                        }))
+                        .filter((x) => !!x.base64);
+                }
+                const flowAspect: '9:16' | '16:9' =
+                    this.selectedAspectRatio === '9:16' ||
+                    this.selectedAspectRatio === '3:4'
+                        ? '9:16'
+                        : '16:9';
+                const projKey = String(
+                    this.data?.uuid || this.data?.projectUuid || '',
+                ).trim();
+                const projName = String(
+                    this.data?.projectTitle ||
+                        this.data?.projectName ||
+                        'AI.Type Video',
+                ).trim();
+                const flowKey = projKey
+                    ? `ai_video:${projKey}`
+                    : `ai_video:${projName}`;
+                const savedProj = this._googleFlowService.getSavedProjectInfo(
+                    flowKey,
+                    projName,
+                );
+                const flowVid = await this._googleFlowService.generateVideo({
+                    prompt: finalPrompt,
+                    aspectRatio: flowAspect,
+                    referenceImages: flowVidRefs,
+                    videoSubMode,
+                    projectKey: flowKey,
+                    projectName: projName,
+                    savedProjectUrl: savedProj?.url || undefined,
+                });
+                if (flowVid?.localPath) {
+                    const readRes = await electron.invoke('read-file-base64', {
+                        filePath: flowVid.localPath,
+                    });
+                    if (typeof readRes === 'string') base64 = readRes;
+                    else if (readRes?.base64) base64 = readRes.base64;
+                    else if (readRes?.data) base64 = readRes.data;
+                } else if (
+                    flowVid?.videoUrl &&
+                    /^https?:\/\//i.test(flowVid.videoUrl)
+                ) {
+                    base64 = await this._genaiService.downloadVideoAsBase64(
+                        flowVid.videoUrl,
+                    );
+                }
+                if (!base64) {
+                    throw new Error(
+                        'Google Flow không trả về dữ liệu video hợp lệ.',
+                    );
+                }
             } else {
                 // Chạy trực tiếp qua máy chủ Google bằng SDK chính thức
                 const apiKey = this.getGeminiKey();

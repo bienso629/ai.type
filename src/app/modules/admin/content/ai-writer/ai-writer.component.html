@@ -8224,15 +8224,32 @@
                     </p>
                 </div>
             </div>
-            <button
-                type="button"
-                mat-icon-button
-                mat-dialog-close
-                class="text-gray-400 hover:text-gray-700 dark:hover:text-gray-200 shrink-0"
-                [matTooltip]="bulkVideoInProgress ? 'Thu nhỏ (tiếp tục chạy nền)' : 'Đóng'"
-            >
-                <mat-icon class="icon-size-4" [svgIcon]="'feather:x'"></mat-icon>
-            </button>
+            <div class="flex items-center gap-3 shrink-0">
+                @if (isElectronEnv) {
+                    <mat-slide-toggle
+                        [color]="'primary'"
+                        [checked]="isBulkVideoGoogleFlow"
+                        [disabled]="bulkVideoInProgress"
+                        (change)="setBulkVideoEngine($event.checked ? 'google_flow' : 'default')"
+                        [matTooltip]="
+                            isBulkVideoGoogleFlow
+                                ? 'Đang bật Google Flow trên Web Tools (mỗi bài viết 1 dự án riêng có tên trên Flow). Tắt để quay về Mì Tôm AI / Google Gemini Veo 3.1.'
+                                : 'Bật để dùng Google Flow trên Web Tools tạo video hàng loạt (tắt = Mì Tôm AI / Google Gemini Veo 3.1).'
+                        "
+                    >
+                        <span class="text-[13px] font-semibold whitespace-nowrap">Google Flow</span>
+                    </mat-slide-toggle>
+                }
+                <button
+                    type="button"
+                    mat-icon-button
+                    mat-dialog-close
+                    class="text-gray-400 hover:text-gray-700 dark:hover:text-gray-200 shrink-0"
+                    [matTooltip]="bulkVideoInProgress ? 'Thu nhỏ (tiếp tục chạy nền)' : 'Đóng'"
+                >
+                    <mat-icon class="icon-size-4" [svgIcon]="'feather:x'"></mat-icon>
+                </button>
+            </div>
         </div>
 
         <!-- Body -->
@@ -8300,12 +8317,16 @@
                             @for (cOpt of bulkVideoConcurrencyOptions; track cOpt.value) {
                                 <button
                                     type="button"
+                                    [disabled]="isBulkVideoGoogleFlow && cOpt.value > 1"
                                     (click)="bulkVideoConcurrency = cOpt.value; persistBulkVideoPreferences()"
-                                    class="py-2 px-1 rounded-md text-[13px] text-center transition-colors cursor-pointer select-none border truncate"
+                                    [matTooltip]="isBulkVideoGoogleFlow && cOpt.value > 1 ? 'Google Flow chạy tuần tự 1 video mỗi lượt trên Web Tools' : ''"
+                                    class="py-2 px-1 rounded-md text-[13px] text-center transition-colors select-none border truncate"
                                     [ngClass]="
-                                        bulkVideoConcurrency === cOpt.value
-                                            ? 'bg-white dark:bg-gray-700 text-emerald-700 dark:text-emerald-300 border-emerald-400 dark:border-emerald-500 font-semibold'
-                                            : 'bg-transparent border-transparent text-gray-500 dark:text-gray-400 hover:text-gray-800 dark:hover:text-gray-200 font-medium'
+                                        (isBulkVideoGoogleFlow ? cOpt.value === 1 : bulkVideoConcurrency === cOpt.value)
+                                            ? 'bg-white dark:bg-gray-700 text-emerald-700 dark:text-emerald-300 border-emerald-400 dark:border-emerald-500 font-semibold cursor-pointer'
+                                            : isBulkVideoGoogleFlow && cOpt.value > 1
+                                                ? 'bg-transparent border-transparent text-gray-400 dark:text-gray-500 opacity-50 cursor-not-allowed font-medium'
+                                                : 'bg-transparent border-transparent text-gray-500 dark:text-gray-400 hover:text-gray-800 dark:hover:text-gray-200 font-medium cursor-pointer'
                                     "
                                 >
                                     {{ cOpt.label }}
@@ -8599,7 +8620,7 @@
                         (click)="startBulkVideoGeneration()"
                     >
                         <mat-icon class="icon-size-4" [svgIcon]="'heroicons_outline:video-camera'"></mat-icon>
-                        <span class="ml-2">Tạo {{ bulkVideoTargets.length }} video</span>
+                        <span class="ml-2">Tạo {{ bulkVideoTargets.length }} video{{ isBulkVideoGoogleFlow ? ' (Flow)' : '' }}</span>
                     </button>
                 } @else if (bulkVideoInProgress) {
                     <button type="button" mat-button mat-dialog-close>
