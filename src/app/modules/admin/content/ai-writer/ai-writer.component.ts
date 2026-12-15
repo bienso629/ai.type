@@ -90,6 +90,10 @@ import { LogService } from 'app/_services/link';
 import { HelperService } from 'app/helper.service';
 import { MultiAccountService } from 'app/_services/multi-account.service';
 import { ProjectStoreService } from 'app/_services/project-store.service';
+import {
+    GoogleFlowWebToolsService,
+    FlowReferenceImageInput,
+} from 'app/_services/google-flow-webtools.service';
 
 declare var require: any;
 declare var LeaderLine: any;
@@ -269,6 +273,9 @@ export class AIWriterComponent implements OnInit, OnDestroy, AfterViewInit {
     bulkVideoDuration: number = 10;
     bulkVideoPrompt: string = '';
     bulkVideoConcurrency: number = 2;
+    bulkVideoEngine: 'google_flow' | 'default' = 'google_flow';
+    private _bulkVideoFlowProjectKey: string = '';
+    private _bulkVideoFlowProjectUrl: string = '';
     bulkVideoFiles: Array<{
         id: string;
         file: File;
@@ -8775,7 +8782,31 @@ Chỉ trả về JSON thuần túy, bắt đầu từ '{' và kết thúc bằng
         return targets;
     }
 
+    get isElectronEnv(): boolean {
+        return Boolean((window as any)?.electron?.invoke);
+    }
+
+    get isBulkVideoGoogleFlow(): boolean {
+        return this.isElectronEnv && this.bulkVideoEngine === 'google_flow';
+    }
+
+    setBulkVideoEngine(engine: 'google_flow' | 'default'): void {
+        if (this.bulkVideoInProgress) return;
+        this.bulkVideoEngine = engine === 'google_flow' ? 'google_flow' : 'default';
+        if (this.bulkVideoEngine === 'google_flow') {
+            this.bulkVideoConcurrency = 1;
+        }
+        this.persistBulkVideoPreferences();
+        this.cd.markForCheck();
+    }
+
     private loadBulkVideoPreferences(): void {
+        try {
+            const savedEngine = localStorage.getItem('ai_writer_bulk_video_engine');
+            this.bulkVideoEngine = savedEngine === 'default' ? 'default' : 'google_flow';
+        } catch (_) {
+            this.bulkVideoEngine = 'google_flow';
+        }
         try {
             const raw = localStorage.getItem('archives_bulk_video_prefs');
             if (!raw) return;
@@ -8797,6 +8828,7 @@ Chỉ trả về JSON thuần túy, bắt đầu từ '{' và kết thúc bằng
 
     persistBulkVideoPreferences(): void {
         try {
+            localStorage.setItem('ai_writer_bulk_video_engine', this.bulkVideoEngine);
             localStorage.setItem(
                 'archives_bulk_video_prefs',
                 JSON.stringify({
@@ -8810,6 +8842,9 @@ Chỉ trả về JSON thuần túy, bắt đầu từ '{' và kết thúc bằng
     }
 
     getBulkVideoEngineLabel(): string {
+        if (this.isBulkVideoGoogleFlow) {
+            return 'Động cơ: Google Flow (Web Tools)';
+        }
         if (this._genaiService.isUModelverseEnabled()) {
             const model = this._genaiService.umodelverseVideoModel || 'doubao-seedance-2-5-260628-global';
             return `Động cơ: Mì Tôm AI (${model})`;
@@ -9082,7 +9117,9 @@ Chỉ trả về JSON thuần túy, bắt đầu từ '{' và kết thúc bằng
 
     private async runBulkVideoQueue(itemsToRun: any[]): Promise<void> {
         const username = this.user?.name || this.name || 'admin';
-        const maxWorkers = Math.max(1, Math.min(3, Number(this.bulkVideoConcurrency) || 2));
+        const maxWorkers = this.isBulkVideoGoogleFlow
+            ? 1
+            : Math.max(1, Math.min(3, Number(this.bulkVideoConcurrency) || 2));
         let cursor = 0;
 
         const worker = async (): Promise<void> => {
@@ -9228,24 +9265,30 @@ Chỉ trả về JSON thuần túy, bắt đầu từ '{' và kết thúc bằng
             rawCombined = articleTitle || 'Cinematic commercial video';
         }
 
+        const useFlowPromptStyle = this.isBulkVideoGoogleFlow;
         const shouldUseLlmDirector = rawCombined.length > 1400 || imageAtts.length > 0 || media.hasRefVideo;
         if (shouldUseLlmDirector) {
             try {
                 const imgDirectives =
                     imageAtts.length > 0
-                        ? `\nQUY TẮC BẮT BUỘC VỀ ẢNH THAM CHIẾU NHÂN VẬT/CHỦ THỂ (${imageAtts.map((im) => `@Image ${im.index}`).join(', ')}):
+                        ? useFlowPromptStyle
+                            ? `\nQUY TẮC BẮT BUỘC VỀ ẢNH THAM CHIẾU NHÂN VẬT/CHỦ THỂ (${imageAtts.length} ảnh đính kèm):
+- Tuyệt đối KHÔNG viết thẻ @Image 1 / @Image 2 trong prompt.
+- Các ảnh tham chiếu đính kèm định nghĩa chính xác nhân vật chính / sản phẩm / bối cảnh bắt buộc phải xuất hiện xuyên suốt video.
+- TUYỆT ĐỐI KHÔNG tự bịa mô tả khuôn mặt, giới tính, độ tuổi, kiểu tóc hay hình dáng sản phẩm khác với ảnh tham chiếu đính kèm; giữ nguyên 100% nhận diện và phong cách từ các ảnh tham chiếu.`
+                            : `\nQUY TẮC BẮT BUỘC VỀ ẢNH THAM CHIẾU NHÂN VẬT/CHỦ THỂ (${imageAtts.map((im) => `@Image ${im.index}`).join(', ')}):
 - Ảnh đính kèm đầu tiên (@Image 1) là NHÂN VẬT CHÍNH / CHỦ THỂ BẮT BUỘC phải xuất hiện xuyên suốt video.
 - BẮT BUỘC ghi trực tiếp thẻ "@Image 1" ngay ở câu mở đầu và lặp lại "@Image 1" khi mô tả hành động của nhân vật chính (VD: "Nhân vật chính @Image 1...").
 - TUYỆT ĐỐI KHÔNG tự bịa mô tả khuôn mặt, giới tính, độ tuổi hay kiểu tóc khác với ảnh @Image 1; hãy THAY THẾ mọi cụm mô tả nhân vật chung chung trong đoạn văn bằng chính nhân vật @Image 1, giữ nguyên 100% diện mạo, khuôn mặt, kiểu tóc và phong cách của @Image 1.${
-                              imageAtts.length > 1
-                                  ? `\n- Nếu có thêm ảnh ${imageAtts
-                                        .slice(1)
-                                        .map((im) => `@Image ${im.index} (${im.name})`)
-                                        .join(', ')}, hãy trích dẫn chính xác bằng thẻ @Image tương ứng cho đúng nhân vật/sản phẩm/bối cảnh đó.`
-                                  : ''
-                          }`
+                                  imageAtts.length > 1
+                                      ? `\n- Nếu có thêm ảnh ${imageAtts
+                                            .slice(1)
+                                            .map((im) => `@Image ${im.index} (${im.name})`)
+                                            .join(', ')}, hãy trích dẫn chính xác bằng thẻ @Image tương ứng cho đúng nhân vật/sản phẩm/bối cảnh đó.`
+                                      : ''
+                              }`
                         : '';
-                const videoDirective = media.hasRefVideo
+                const videoDirective = !useFlowPromptStyle && media.hasRefVideo
                     ? `\n- Có video tham chiếu @Video 1 đính kèm: hãy bám theo chuyển động / bố cục từ @Video 1 và ghi rõ "@Video 1" trong prompt.`
                     : '';
 
@@ -9254,7 +9297,7 @@ Chỉ trả về JSON thuần túy, bắt đầu từ '{' và kết thúc bằng
                         ? `thời lượng ${this.bulkVideoDuration} giây`
                         : 'thời lượng tự động phù hợp nội dung';
                 const condensePrompt = `Bạn là đạo diễn hình ảnh chuyên viết prompt cho mô hình tạo video AI (Seedance 2.0/2.5, Veo, Kling).
-Hãy chuyển nội dung dưới đây thành MỘT prompt tạo video duy nhất, trực quan, giàu chi tiết điện ảnh (bối cảnh, hành động liên tục, góc quay, ánh sáng, nhịp chuyển động) phù hợp với ${durHint} và tỷ lệ khung hình ${this.bulkVideoAspectRatio}.${imgDirectives}${videoDirective}
+Hãy chuyển nội dung dưới đây thành MỘT prompt tạo video duy nhất, trực quan, giàu chi tiết điện ảnh (bối cảnh, hành động liên tục, góc quay, ánh sáng, nhịp chuyển động) phù hợp với ${durHint} và tỷ lệ khung hình ${this.bulkVideoAspectRatio}.${useFlowPromptStyle ? '\n- TUYỆT ĐỐI KHÔNG ghi bất kỳ độ phân giải nào (1080p/1080P/720p/4K) vào prompt — Google Flow tự chọn độ phân giải theo model.' : ''}${imgDirectives}${videoDirective}
 - Giữ trọn nội dung, thông điệp, sản phẩm và bối cảnh từ đoạn văn gốc kết hợp với yêu cầu bổ sung của người dùng (nếu có).
 - Không giải thích, không markdown, không đánh số thừa, tối đa 1700 ký tự.
 
@@ -9295,25 +9338,37 @@ ${rawCombined.slice(0, 6000)}`;
         }
 
         if (imageAtts.length > 0) {
-            const missingTags = imageAtts
-                .map((im) => `@Image ${im.index}`)
-                .filter((tag) => !new RegExp(tag.replace(/\s+/g, '\\s*') + '\\b', 'i').test(rawCombined));
-            if (missingTags.length > 0) {
-                const imgLock =
-                    imageAtts.length === 1
-                        ? `STRICT CHARACTER IDENTITY LOCK: The main protagonist appearing throughout the entire video MUST be the exact character from @Image 1 — strictly preserve 100% of @Image 1's face, facial features, hairstyle, gender, body proportions, and visual style; replace any generic character description in the script with @Image 1.`
-                        : `STRICT SUBJECT & CHARACTER LOCK: Strictly use the exact character/subjects from ${imageAtts.map((im) => `@Image ${im.index}`).join(', ')} (preserve 100% of @Image 1's exact face, hairstyle, and identity as the main character, and incorporate ${imageAtts.slice(1).map((im) => `@Image ${im.index}`).join(', ')} faithfully).`;
-                rawCombined = `${imgLock}\n${rawCombined}`;
-            } else if (!/^STRICT CHARACTER/i.test(rawCombined)) {
-                rawCombined = `STRICT CHARACTER IDENTITY LOCK: Keep the exact face, hairstyle, proportions, and identity of @Image 1 consistent in every frame.\n${rawCombined}`;
+            if (useFlowPromptStyle) {
+                rawCombined = rawCombined.replace(/@Image\s*\d+\b/gi, 'the attached reference subject').trim();
+                if (!/^STRICT CHARACTER/i.test(rawCombined)) {
+                    rawCombined = `STRICT CHARACTER & SUBJECT IDENTITY LOCK: Strictly preserve 100% of the exact face, facial features, hairstyle, clothing, proportions, product details, and visual style from the attached reference image(s) in every frame.\n${rawCombined}`;
+                }
+            } else {
+                const missingTags = imageAtts
+                    .map((im) => `@Image ${im.index}`)
+                    .filter((tag) => !new RegExp(tag.replace(/\s+/g, '\\s*') + '\\b', 'i').test(rawCombined));
+                if (missingTags.length > 0) {
+                    const imgLock =
+                        imageAtts.length === 1
+                            ? `STRICT CHARACTER IDENTITY LOCK: The main protagonist appearing throughout the entire video MUST be the exact character from @Image 1 — strictly preserve 100% of @Image 1's face, facial features, hairstyle, gender, body proportions, and visual style; replace any generic character description in the script with @Image 1.`
+                            : `STRICT SUBJECT & CHARACTER LOCK: Strictly use the exact character/subjects from ${imageAtts.map((im) => `@Image ${im.index}`).join(', ')} (preserve 100% of @Image 1's exact face, hairstyle, and identity as the main character, and incorporate ${imageAtts.slice(1).map((im) => `@Image ${im.index}`).join(', ')} faithfully).`;
+                    rawCombined = `${imgLock}\n${rawCombined}`;
+                } else if (!/^STRICT CHARACTER/i.test(rawCombined)) {
+                    rawCombined = `STRICT CHARACTER IDENTITY LOCK: Keep the exact face, hairstyle, proportions, and identity of @Image 1 consistent in every frame.\n${rawCombined}`;
+                }
             }
         }
-        if (media.hasRefVideo && !/@Video\s*1\b/i.test(rawCombined)) {
+        if (!useFlowPromptStyle && media.hasRefVideo && !/@Video\s*1\b/i.test(rawCombined)) {
             rawCombined = `Follow the camera framing and motion pacing of @Video 1.\n${rawCombined}`;
         }
 
         const durText = this.bulkVideoDuration > 0 ? `Duration: ${this.bulkVideoDuration}s. ` : '';
-        const specLine = `Aspect ratio: ${this.bulkVideoAspectRatio}. ${durText}Resolution: ${this.bulkVideoResolution}.`;
+        // Google Flow tự chọn độ phân giải theo model (tối đa 720p) — tuyệt đối KHÔNG ghi Resolution 1080P
+        // vì Creative Agent sẽ dừng lại hỏi ngược "Would you like to proceed with 720p?" thay vì dựng video.
+        const flowSpecLine = `Aspect ratio: ${this.bulkVideoAspectRatio}.${this.bulkVideoDuration > 0 ? ` Duration: ${this.bulkVideoDuration}s.` : ''}`;
+        const specLine = this.isBulkVideoGoogleFlow
+            ? flowSpecLine
+            : `Aspect ratio: ${this.bulkVideoAspectRatio}. ${durText}Resolution: ${this.bulkVideoResolution}.`;
         let finalPrompt = `${rawCombined}\n${specLine}`;
         if (finalPrompt.length > 2400) {
             finalPrompt = `${rawCombined.slice(0, 2400 - specLine.length - 4)}...\n${specLine}`;
@@ -9323,8 +9378,107 @@ ${rawCombined.slice(0, 6000)}`;
 
     private async generateSingleBatchVideo(
         finalPrompt: string,
-        media: { referenceImages: any[]; veoReferenceImages: any[]; hasRefVideo: boolean; hasRefAudio: boolean },
-    ): Promise<{ base64: string; remoteUrl: string | null; duration: number }> {
+        media: {
+            referenceImages: any[];
+            veoReferenceImages: any[];
+            imageAttachments?: Array<{ index: number; name: string; mimeType: string; rawBase64: string }>;
+            hasRefVideo: boolean;
+            hasRefAudio: boolean;
+        },
+        context?: {
+            item?: any;
+            articleUuid?: string;
+            articleTitle?: string;
+        },
+    ): Promise<{ base64: string; remoteUrl: string | null; duration: number; localPath?: string }> {
+        if (this.isBulkVideoGoogleFlow) {
+            const ratioStr = String(this.bulkVideoAspectRatio || '9:16').trim();
+            const flowAspectRatio: '9:16' | '16:9' =
+                ratioStr === '9:16' || ratioStr === '3:4' ? '9:16' : '16:9';
+
+            const flowRefs: FlowReferenceImageInput[] = (media.imageAttachments || [])
+                .slice(0, 3)
+                .filter((im) => !!im.rawBase64)
+                .map((im) => ({
+                    base64: im.rawBase64,
+                    mimeType: im.mimeType || 'image/png',
+                    fileName: im.name || `ref_${im.index}.png`,
+                }));
+
+            const rawProjectName =
+                (context?.articleTitle || '').trim() ||
+                (this.detectForm?.get('step1')?.get('title')?.value || '').trim() ||
+                (this.details?.title || '').trim() ||
+                (context?.item?.title || '').trim() ||
+                'AI.Type Article';
+            const projectKey = `ai_writer:${context?.articleUuid || this.details?.uuid || this.uuid || rawProjectName}`;
+            const savedProj = this._googleFlowService.getSavedProjectInfo(projectKey, rawProjectName);
+            const cachedProjectUrl =
+                this._bulkVideoFlowProjectKey === projectKey && this._bulkVideoFlowProjectUrl
+                    ? this._bulkVideoFlowProjectUrl
+                    : savedProj?.url || undefined;
+
+            const flowRes = await this._googleFlowService.generateVideo({
+                prompt: finalPrompt,
+                aspectRatio: flowAspectRatio,
+                referenceImages: flowRefs.length > 0 ? flowRefs : undefined,
+                videoSubMode: flowRefs.length > 0 ? 'ingredients' : 'frames',
+                projectKey,
+                projectName: rawProjectName,
+                savedProjectUrl: cachedProjectUrl,
+                onStatus: (msg: string) => {
+                    if (context?.item && !this.bulkVideoCancelRequested) {
+                        context.item.statusText = `[Google Flow] ${msg}`;
+                        this.cd.markForCheck();
+                    }
+                },
+                isCancelled: () => this.bulkVideoCancelRequested,
+            });
+
+            if (flowRes?.projectUrl) {
+                this._bulkVideoFlowProjectKey = projectKey;
+                this._bulkVideoFlowProjectUrl = flowRes.projectUrl;
+            }
+
+            let pureBase64 = '';
+            const electron = (window as any).electron;
+            if (flowRes?.localPath && electron?.invoke) {
+                try {
+                    if (context?.item) {
+                        context.item.statusText = '[Google Flow] Đang đọc tệp video đã tải...';
+                        this.cd.markForCheck();
+                    }
+                    const readRes = await electron.invoke('read-file-base64', { filePath: flowRes.localPath });
+                    if (typeof readRes === 'string') {
+                        pureBase64 = readRes;
+                    } else if (readRes?.base64) {
+                        pureBase64 = readRes.base64;
+                    } else if (readRes?.data) {
+                        pureBase64 = readRes.data;
+                    }
+                } catch (readErr) {
+                    console.warn('[QuickBulkVideo][Google Flow] Không đọc được base64 từ tệp local:', readErr);
+                }
+            } else if (flowRes?.videoUrl && /^https?:\/\//i.test(flowRes.videoUrl)) {
+                try {
+                    if (context?.item) {
+                        context.item.statusText = '[Google Flow] Đang tải tệp video về máy...';
+                        this.cd.markForCheck();
+                    }
+                    pureBase64 = await this._genaiService.downloadVideoAsBase64(flowRes.videoUrl);
+                } catch (dlErr) {
+                    console.warn('[QuickBulkVideo][Google Flow] Không tải được base64 từ URL:', dlErr);
+                }
+            }
+
+            return {
+                base64: pureBase64,
+                remoteUrl: flowRes?.videoUrl || null,
+                duration: Number(flowRes?.durationSec) || this.bulkVideoDuration || 8,
+                localPath: flowRes?.localPath || '',
+            };
+        }
+
         const isProxy = this._genaiService.isUModelverseEnabled();
         const outMeta: { url?: string | null; duration?: number } = {};
 
@@ -9460,11 +9614,17 @@ ${rawCombined.slice(0, 6000)}`;
                 return;
             }
 
-            item.statusText = `Đang tạo video AI (${this.bulkVideoAspectRatio} · ${this.bulkVideoDuration > 0 ? this.bulkVideoDuration + 's' : 'tự động'})...`;
+            item.statusText = this.isBulkVideoGoogleFlow
+                ? `[Google Flow] Đang gửi yêu cầu tạo video (${this.bulkVideoAspectRatio})...`
+                : `Đang tạo video AI (${this.bulkVideoAspectRatio} · ${this.bulkVideoDuration > 0 ? this.bulkVideoDuration + 's' : 'tự động'})...`;
             this.cd.markForCheck();
 
-            const genRes = await this.generateSingleBatchVideo(finalPrompt, media);
-            if (!genRes.base64 && !genRes.remoteUrl) {
+            const genRes = await this.generateSingleBatchVideo(finalPrompt, media, {
+                item,
+                articleUuid,
+                articleTitle,
+            });
+            if (!genRes.base64 && !genRes.remoteUrl && !genRes.localPath) {
                 throw new Error('API không trả về dữ liệu video.');
             }
 
@@ -9492,6 +9652,14 @@ ${rawCombined.slice(0, 6000)}`;
                         ? `file://${normalizedPath}`
                         : `file:///${normalizedPath}`;
                 }
+            }
+
+            if (!savedLocalPath && genRes.localPath) {
+                savedLocalPath = genRes.localPath;
+                const normalizedPath = genRes.localPath.replace(/\\/g, '/');
+                finalVideoUrl = normalizedPath.startsWith('/')
+                    ? `file://${normalizedPath}`
+                    : `file:///${normalizedPath}`;
             }
 
             if (!finalVideoUrl && genRes.remoteUrl) {
@@ -9664,7 +9832,8 @@ ${rawCombined.slice(0, 6000)}`;
         public _wordpressService: WordpressService,
         public globalAgentService: GlobalAgentService,
         private _fuseLoadingService: FuseLoadingService,
-        private _licenseStateService: LicenseStateService
+        private _licenseStateService: LicenseStateService,
+        private _googleFlowService: GoogleFlowWebToolsService
     ) {
         this.route.params.subscribe((params: Params) => {
             if (params['uuid']) {

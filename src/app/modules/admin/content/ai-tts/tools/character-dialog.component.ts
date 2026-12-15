@@ -20,6 +20,10 @@ import { MatIconModule } from '@angular/material/icon';
 import { MatSelectModule } from '@angular/material/select';
 import { ToastrService } from 'ngx-toastr';
 import { GenaiService } from 'app/genai.service';
+import {
+    FlowReferenceImageInput,
+    GoogleFlowWebToolsService,
+} from 'app/_services/google-flow-webtools.service';
 import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
 import { MatMenuModule } from '@angular/material/menu';
 import { MatTooltipModule } from '@angular/material/tooltip';
@@ -63,6 +67,7 @@ export class CharacterDialogComponent {
         private toastr: ToastrService,
         private cd: ChangeDetectorRef,
         private _genaiService: GenaiService,
+        private _googleFlowService: GoogleFlowWebToolsService,
         private sanitizer: DomSanitizer,
     ) {
         this.isEditMode = data.index >= 0;
@@ -380,20 +385,79 @@ export class CharacterDialogComponent {
                 }
             }
 
-            const response = await this._genaiService.generateContent({
-                model: 'gemini-3.8-flash',
-                contents: [{ role: 'user', parts: requestParts }],
-                config: {
-                    responseModalities: ['IMAGE'],
-                } as any,
-            });
+            let base64Data: string | null = null;
+            const useGoogleFlow =
+                Boolean((window as any).electron?.invoke) &&
+                !this._genaiService.isUModelverseEnabled();
 
-            let base64Data = null;
-            if (response.candidates && response.candidates.length > 0) {
-                for (const part of response.candidates[0].content.parts) {
-                    if (part.inlineData) {
-                        base64Data = part.inlineData.data;
-                        break;
+            if (useGoogleFlow) {
+                this.toastr.info(
+                    'Chưa bật Mì Tôm AI — đang tạo hình ảnh nhân vật bằng Google Flow (Web Tools)...',
+                );
+                const flowRefs: FlowReferenceImageInput[] = requestParts
+                    .filter((p: any) => p?.inlineData?.data)
+                    .slice(0, 6)
+                    .map((p: any, idx: number) => {
+                        const raw = String(p.inlineData.data || '').trim();
+                        const comma = raw.indexOf(',');
+                        return {
+                            base64:
+                                raw.startsWith('data:') && comma >= 0
+                                    ? raw.slice(comma + 1)
+                                    : raw,
+                            mimeType: p.inlineData.mimeType || 'image/png',
+                            fileName: `char_ref_${idx + 1}.png`,
+                        };
+                    })
+                    .filter((r) => !!r.base64);
+                const projUuid = String(
+                    this.data?.uuid || this.data?.projectUuid || '',
+                ).trim();
+                const projName =
+                    String(
+                        this.data?.projectTitle ||
+                            this.data?.projectName ||
+                            this.editingChar?.name ||
+                            'AI.Type Character',
+                    ).trim();
+                const projectKey = projUuid
+                    ? `ai_video:${projUuid}`
+                    : `ai_char:${projName}`;
+                const savedProj = this._googleFlowService.getSavedProjectInfo(
+                    projectKey,
+                    projName,
+                );
+                const flowRes = await this._googleFlowService.generateImage({
+                    prompt: finalPrompt,
+                    aspectRatio: '1:1',
+                    referenceImages: flowRefs,
+                    projectKey,
+                    projectName: projName,
+                    savedProjectUrl: savedProj?.url || undefined,
+                });
+                const rawB64 = String(
+                    flowRes?.base64 || flowRes?.dataUrl || '',
+                ).trim();
+                const comma = rawB64.indexOf(',');
+                base64Data =
+                    rawB64.startsWith('data:') && comma >= 0
+                        ? rawB64.slice(comma + 1)
+                        : rawB64 || null;
+            } else {
+                const response = await this._genaiService.generateContent({
+                    model: 'gemini-3.8-flash',
+                    contents: [{ role: 'user', parts: requestParts }],
+                    config: {
+                        responseModalities: ['IMAGE'],
+                    } as any,
+                });
+
+                if (response.candidates && response.candidates.length > 0) {
+                    for (const part of response.candidates[0].content.parts) {
+                        if (part.inlineData) {
+                            base64Data = part.inlineData.data;
+                            break;
+                        }
                     }
                 }
             }

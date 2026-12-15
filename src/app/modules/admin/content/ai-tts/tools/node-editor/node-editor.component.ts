@@ -32,10 +32,15 @@ import { MagicPromptDialogComponent } from './magic-prompt-dialog.component';
 import { DomSanitizer, SafeUrl, SafeResourceUrl } from '@angular/platform-browser';
 import { MatAutocompleteModule } from '@angular/material/autocomplete';
 import { GenaiService } from 'app/genai.service';
+import {
+    FlowReferenceImageInput,
+    GoogleFlowWebToolsService,
+} from 'app/_services/google-flow-webtools.service';
 import { ToastrService } from 'ngx-toastr';
 import { FuseConfirmationService } from '@fuse/services/confirmation';
 import { MODEL_HINTS } from './model-hints.constant';
 import { UserClientService } from 'app/_services/user';
+import { Subject, takeUntil } from 'rxjs';
 
 interface NodeItem {
     id: string;
@@ -61,7 +66,7 @@ interface NodeConnection {
     color?: string;
 }
 
-import { getSettings } from 'app/_services/user-settings.service';
+import { getSettings, UserSettingsService } from 'app/_services/user-settings.service';
 
 @Component({
     selector: 'app-node-editor',
@@ -144,12 +149,15 @@ export class NodeEditorComponent
     nodeHeights: { [id: string]: number } = {};
 
     availableModels: string[] = ['3.1 Pro'];
+    readonly GOOGLE_FLOW_MODEL = 'Google Flow';
     imageModels: string[] = [];
     videoModels: string[] = [];
     filteredModels: string[] = [];
     filteredModelGroups: { name: string; models: string[] }[] = [];
     selectedModel: string = '3.1 Pro';
     selectedVideoModel: string = '';
+    private destroy$ = new Subject<void>();
+    private _lastMitomEnabled: boolean | null = null;
     globalActiveModality: 'IMAGE' | 'VIDEO' = 'IMAGE';
     isModelInputFocused: boolean = false;
     modelSearchValue: string = '';
@@ -182,12 +190,87 @@ export class NodeEditorComponent
         private dialog: MatDialog,
         private cdr: ChangeDetectorRef,
         private genaiService: GenaiService,
+        private googleFlowService: GoogleFlowWebToolsService,
+        private userSettingsService: UserSettingsService,
         private ngZone: NgZone,
         private _fuseConfirmationService: FuseConfirmationService,
         private sanitizer: DomSanitizer,
         private toastr: ToastrService,
         private _userClientService: UserClientService,
     ) {}
+
+    get isElectronEnv(): boolean {
+        return !!(window as any).electron?.invoke;
+    }
+
+    get isMitomAiEnabled(): boolean {
+        return this.genaiService.isUModelverseEnabled();
+    }
+
+    isGoogleFlowModel(model?: string): boolean {
+        return String(model || '').trim().toLowerCase() === 'google flow';
+    }
+
+    private resolveFlowImageAspectRatio(
+        raw?: string,
+    ): '9:16' | '16:9' | '1:1' | '4:3' | '3:4' {
+        const r = String(raw || '').trim();
+        if (r === '9:16' || r === '16:9' || r === '1:1' || r === '4:3' || r === '3:4') {
+            return r;
+        }
+        return '16:9';
+    }
+
+    private resolveFlowVideoAspectRatio(raw?: string): '9:16' | '16:9' {
+        const r = String(raw || '').trim();
+        if (r === '9:16' || r === '3:4') return '9:16';
+        return '16:9';
+    }
+
+    private getFlowProjectMeta(): { projectKey: string; projectName: string } {
+        const rawTitle = String(
+            this.projectData?.title ||
+                this.projectData?.name ||
+                this.name ||
+                'AI.Type Video',
+        ).trim();
+        const projectName = rawTitle || 'AI.Type Video';
+        const keyBase = String(
+            this.uuid || this.projectData?.uuid || projectName,
+        ).trim();
+        return {
+            projectKey: `ai_video:${keyBase}`,
+            projectName,
+        };
+    }
+
+    private async readFlowVideoBase64(
+        localPath?: string,
+        fallbackUrl?: string,
+    ): Promise<string> {
+        const electron = (window as any).electron;
+        if (localPath && electron?.invoke) {
+            const readRes = await electron.invoke('read-file-base64', {
+                filePath: localPath,
+            });
+            if (typeof readRes === 'string' && readRes.trim()) {
+                return readRes.trim();
+            }
+            if (readRes?.base64) return String(readRes.base64).trim();
+            if (readRes?.data) return String(readRes.data).trim();
+        }
+        if (fallbackUrl && /^https?:\/\//i.test(fallbackUrl)) {
+            return await this.genaiService.downloadVideoAsBase64(fallbackUrl);
+        }
+        return '';
+    }
+
+    private extractCleanBase64(raw?: string): string {
+        const s = String(raw || '').trim();
+        if (!s) return '';
+        const comma = s.indexOf(',');
+        return s.startsWith('data:') && comma >= 0 ? s.slice(comma + 1) : s;
+    }
 
     openVideoEditorDialog() {
         const username = this.projectData?.username || 'anonymous';
@@ -336,9 +419,41 @@ export class NodeEditorComponent
         }
 
         this.loadModels();
+
+        this.userSettingsService.settings$
+            .pipe(takeUntil(this.destroy$))
+            .subscribe(() => {
+                const mitomOn = this.isMitomAiEnabled;
+                if (this._lastMitomEnabled === null) {
+                    this._lastMitomEnabled = mitomOn;
+                    if (this.isElectronEnv && !mitomOn) {
+                        if (this.selectedModel !== 'Local ComfyUI') {
+                            this.selectedModel = this.GOOGLE_FLOW_MODEL;
+                        }
+                        this.selectedVideoModel = this.GOOGLE_FLOW_MODEL;
+                        this.cdr.detectChanges();
+                    }
+                    return;
+                }
+                if (mitomOn !== this._lastMitomEnabled) {
+                    this._lastMitomEnabled = mitomOn;
+                    if (this.isElectronEnv && !mitomOn) {
+                        if (this.selectedModel !== 'Local ComfyUI') {
+                            this.selectedModel = this.GOOGLE_FLOW_MODEL;
+                        }
+                        this.selectedVideoModel = this.GOOGLE_FLOW_MODEL;
+                        this.filterModels(this.modelSearchValue || '');
+                        this.cdr.detectChanges();
+                    } else {
+                        this.loadModels();
+                    }
+                }
+            });
     }
 
     ngOnDestroy(): void {
+        this.destroy$.next();
+        this.destroy$.complete();
         if (this.currentAudioInstance) {
             this.currentAudioInstance.pause();
             this.currentAudioInstance = null;
@@ -358,6 +473,12 @@ export class NodeEditorComponent
                 : this.selectedModel;
         if (!activeModel) return '';
         const m = activeModel.toLowerCase();
+
+        if (m === 'google flow') {
+            return this.globalActiveModality === 'VIDEO'
+                ? 'Google Flow (Web Tools): mặc định khi chưa bật Mì Tôm AI — tự tạo/mở dự án theo tên video, dùng Start Frame hoặc tối đa 3 ảnh nhân vật để dựng video.'
+                : 'Google Flow (Web Tools): mặc định khi chưa bật Mì Tôm AI — tự tạo/mở dự án theo tên video, hỗ trợ tạo hình nhân vật & ảnh phân cảnh kèm tối đa 6 ảnh tham chiếu.';
+        }
 
         let info = MODEL_HINTS[activeModel];
         if (!info) {
@@ -567,10 +688,21 @@ export class NodeEditorComponent
                 videoList.unshift(configVideoModel);
             }
 
-            this.imageModels = Array.from(new Set(imageList));
-            this.videoModels = Array.from(new Set(videoList));
+            this.imageModels = Array.from(
+                new Set([
+                    ...(this.isElectronEnv ? [this.GOOGLE_FLOW_MODEL] : []),
+                    ...imageList,
+                ]),
+            );
+            this.videoModels = Array.from(
+                new Set([
+                    ...(this.isElectronEnv ? [this.GOOGLE_FLOW_MODEL] : []),
+                    ...videoList,
+                ]),
+            );
             this.availableModels = Array.from(
                 new Set([
+                    ...(this.isElectronEnv ? [this.GOOGLE_FLOW_MODEL] : []),
                     'Local ComfyUI',
                     ...(configImageModel ? [configImageModel] : []),
                     ...(configVideoModel ? [configVideoModel] : []),
@@ -580,61 +712,74 @@ export class NodeEditorComponent
                 ]),
             );
 
-            // Ưu tiên cao nhất model cấu hình từ Mì Tôm AI (Tầng 1 theo docs/thu_tu_su_dung_ai_agent_2026.md)
-            if (configImageModel) {
-                this.selectedModel = configImageModel;
-            } else {
-                const savedModel =
-                    settings.ai_type_selected_model ||
-                    localStorage.getItem('ai_type_selected_model');
-                if (
-                    savedModel &&
-                    (this.imageModels.includes(savedModel) ||
-                        this.availableModels.includes(savedModel) ||
-                        Object.keys(MODEL_HINTS).some(
-                            (k) => k.toLowerCase() === savedModel.toLowerCase(),
-                        ))
-                ) {
-                    this.selectedModel = savedModel;
-                } else if (this.imageModels.length > 0) {
-                    this.selectedModel =
-                        this.imageModels.find((m) => m !== 'Local ComfyUI') ||
-                        this.imageModels[0];
-                } else {
-                    this.selectedModel =
-                        this.availableModels[0] || 'Local ComfyUI';
-                }
-            }
+            const preferGoogleFlowDefault =
+                this.isElectronEnv && !this.isMitomAiEnabled;
+            this._lastMitomEnabled = this.isMitomAiEnabled;
 
-            if (configVideoModel) {
-                this.selectedVideoModel = configVideoModel;
+            // Nếu chưa bật Mì Tôm AI trên Desktop -> ưu tiên mặc định Google Flow cho cả ảnh nhân vật/cảnh và video
+            if (preferGoogleFlowDefault) {
+                this.selectedModel = this.GOOGLE_FLOW_MODEL;
+                this.selectedVideoModel = this.GOOGLE_FLOW_MODEL;
             } else {
-                const savedVideoModel =
-                    settings.ai_type_selected_video_model ||
-                    localStorage.getItem('ai_type_selected_video_model');
-                if (
-                    savedVideoModel &&
-                    (this.videoModels.includes(savedVideoModel) ||
-                        this.availableModels.includes(savedVideoModel) ||
-                        Object.keys(MODEL_HINTS).some(
-                            (k) =>
-                                k.toLowerCase() ===
-                                savedVideoModel.toLowerCase(),
-                        ))
-                ) {
-                    this.selectedVideoModel = savedVideoModel;
-                } else if (this.videoModels.length > 0) {
-                    const defaultVideoModel = this.videoModels.find(
-                        (m) =>
-                            m.toLowerCase().includes('wan') ||
-                            m.toLowerCase().includes('kling') ||
-                            m.toLowerCase().includes('seedance') ||
-                            m.toLowerCase().includes('vidu'),
-                    );
-                    this.selectedVideoModel =
-                        defaultVideoModel || this.videoModels[0];
+                // Ưu tiên cao nhất model cấu hình từ Mì Tôm AI (Tầng 1 theo docs/thu_tu_su_dung_ai_agent_2026.md)
+                if (configImageModel) {
+                    this.selectedModel = configImageModel;
                 } else {
-                    this.selectedVideoModel = this.availableModels[0] || '';
+                    const savedModel =
+                        settings.ai_type_selected_model ||
+                        localStorage.getItem('ai_type_selected_model');
+                    if (
+                        savedModel &&
+                        (this.imageModels.includes(savedModel) ||
+                            this.availableModels.includes(savedModel) ||
+                            Object.keys(MODEL_HINTS).some(
+                                (k) => k.toLowerCase() === savedModel.toLowerCase(),
+                            ))
+                    ) {
+                        this.selectedModel = savedModel;
+                    } else if (this.imageModels.length > 0) {
+                        this.selectedModel =
+                            this.imageModels.find(
+                                (m) =>
+                                    m !== 'Local ComfyUI' &&
+                                    m !== this.GOOGLE_FLOW_MODEL,
+                            ) || this.imageModels[0];
+                    } else {
+                        this.selectedModel =
+                            this.availableModels[0] || 'Local ComfyUI';
+                    }
+                }
+
+                if (configVideoModel) {
+                    this.selectedVideoModel = configVideoModel;
+                } else {
+                    const savedVideoModel =
+                        settings.ai_type_selected_video_model ||
+                        localStorage.getItem('ai_type_selected_video_model');
+                    if (
+                        savedVideoModel &&
+                        (this.videoModels.includes(savedVideoModel) ||
+                            this.availableModels.includes(savedVideoModel) ||
+                            Object.keys(MODEL_HINTS).some(
+                                (k) =>
+                                    k.toLowerCase() ===
+                                    savedVideoModel.toLowerCase(),
+                            ))
+                    ) {
+                        this.selectedVideoModel = savedVideoModel;
+                    } else if (this.videoModels.length > 0) {
+                        const defaultVideoModel = this.videoModels.find(
+                            (m) =>
+                                m.toLowerCase().includes('wan') ||
+                                m.toLowerCase().includes('kling') ||
+                                m.toLowerCase().includes('seedance') ||
+                                m.toLowerCase().includes('vidu'),
+                        );
+                        this.selectedVideoModel =
+                            defaultVideoModel || this.videoModels[0];
+                    } else {
+                        this.selectedVideoModel = this.availableModels[0] || '';
+                    }
                 }
             }
 
@@ -2340,7 +2485,17 @@ export class NodeEditorComponent
 
             const electron = (window as any).electron;
 
-            this.toastr.info('Đang gửi yêu cầu tạo hình nhân vật...');
+            const useGoogleFlowChar =
+                this.isElectronEnv &&
+                (this.isGoogleFlowModel(this.selectedModel) ||
+                    (!this.isMitomAiEnabled &&
+                        this.selectedModel !== 'Local ComfyUI'));
+
+            this.toastr.info(
+                useGoogleFlowChar
+                    ? 'Đang tạo hình ảnh nhân vật bằng Google Flow (Web Tools)...'
+                    : 'Đang gửi yêu cầu tạo hình nhân vật...',
+            );
 
             this.beginPromptJob();
             this.cdr.detectChanges();
@@ -2382,19 +2537,52 @@ export class NodeEditorComponent
                     }
                 }
 
-                const response = await this.genaiService.generateContent({
-                    model: this.selectedModel || 'gemini-3.8-flash',
-                    contents: [
-                        { role: 'user', parts: charParts },
-                    ],
-                    config: {
+                let base64Data: string | null = null;
+                if (useGoogleFlowChar) {
+                    const { projectKey, projectName } = this.getFlowProjectMeta();
+                    const savedProj = this.googleFlowService.getSavedProjectInfo(
+                        projectKey,
+                        projectName,
+                    );
+                    const flowRefs: FlowReferenceImageInput[] = charAttachedImages
+                        .slice(0, 6)
+                        .map((af, idx) => ({
+                            base64: this.extractCleanBase64(af.base64),
+                            mimeType: af.mimeType || 'image/png',
+                            fileName: af.file?.name || `char_ref_${idx + 1}.png`,
+                        }))
+                        .filter((r) => !!r.base64);
+                    const flowRes = await this.googleFlowService.generateImage({
+                        prompt: String(charParts[0].text || finalPrompt)
+                            .replace(/\s*--ar\s+\S+/gi, '')
+                            .trim(),
                         aspectRatio: '1:1',
-                        responseModalities: ['IMAGE'],
-                    } as any,
-                });
+                        referenceImages: flowRefs,
+                        projectKey,
+                        projectName,
+                        savedProjectUrl:
+                            this.projectData?.flowProjectUrl ||
+                            savedProj?.url ||
+                            undefined,
+                    });
+                    if (flowRes?.projectUrl && this.projectData) {
+                        this.projectData.flowProjectUrl = flowRes.projectUrl;
+                    }
+                    base64Data =
+                        flowRes?.base64 ||
+                        this.extractCleanBase64(flowRes?.dataUrl);
+                } else {
+                    const response = await this.genaiService.generateContent({
+                        model: this.selectedModel || 'gemini-3.8-flash',
+                        contents: [{ role: 'user', parts: charParts }],
+                        config: {
+                            aspectRatio: '1:1',
+                            responseModalities: ['IMAGE'],
+                        } as any,
+                    });
 
-                const base64Data =
-                    await this.extractBase64FromResponse(response);
+                    base64Data = await this.extractBase64FromResponse(response);
+                }
 
                 if (base64Data) {
                     const username = this.projectData?.username || 'anonymous';
@@ -2676,8 +2864,21 @@ export class NodeEditorComponent
             }
 
             let finalPrompts = prompts;
+            const currentModelPreview =
+                targetModality === 'VIDEO'
+                    ? this.selectedVideoModel || this.selectedModel
+                    : this.selectedModel;
+            const useGoogleFlowForScene =
+                this.isElectronEnv &&
+                targetModality !== 'AUDIO' &&
+                (this.isGoogleFlowModel(currentModelPreview) ||
+                    (!this.isMitomAiEnabled &&
+                        currentModelPreview !== 'Local ComfyUI'));
+            // Google Flow dùng chung 1 WebView nên chạy tuần tự từng cảnh thay vì đồng loạt
             const isConcurrentBatchVideo =
-                generateAll && targetModality === 'VIDEO';
+                generateAll &&
+                targetModality === 'VIDEO' &&
+                !useGoogleFlowForScene;
             this.beginPromptJob();
 
             if (isConcurrentBatchVideo) {
@@ -2689,17 +2890,21 @@ export class NodeEditorComponent
             this.cdr.detectChanges();
 
             this.toastr.info(
-                isConcurrentBatchVideo
-                    ? `Đang đồng loạt tạo video cho ${finalPrompts.length} phân cảnh cùng lúc...`
-                    : `Đang gửi ${finalPrompts.length} prompts lên server vẽ...`,
+                useGoogleFlowForScene
+                    ? targetModality === 'VIDEO'
+                        ? `Đang dựng video bằng Google Flow cho ${finalPrompts.length} phân cảnh...`
+                        : `Đang tạo hình ảnh bằng Google Flow cho ${finalPrompts.length} phân cảnh...`
+                    : isConcurrentBatchVideo
+                      ? `Đang đồng loạt tạo video cho ${finalPrompts.length} phân cảnh cùng lúc...`
+                      : `Đang gửi ${finalPrompts.length} prompts lên server vẽ...`,
             );
             try {
                 const ratio = this.projectData?.aspectRatio || '16:9';
-                const currentModel =
-                    targetModality === 'VIDEO'
-                        ? this.selectedVideoModel || this.selectedModel
-                        : this.selectedModel;
-                if (currentModel && currentModel !== 'Local ComfyUI') {
+                const currentModel = currentModelPreview;
+                if (
+                    useGoogleFlowForScene ||
+                    (currentModel && currentModel !== 'Local ComfyUI')
+                ) {
                     let completedScenesCount = 0;
                     const processSingleScene = async (
                         i: number,
@@ -3063,22 +3268,196 @@ export class NodeEditorComponent
                                 this.projectData?.settings?.resolution ||
                                 '720p';
 
-                            const response =
-                                await this.genaiService.generateContent({
-                                    model: effectiveSceneModel,
-                                    contents: [
-                                        { role: 'user', parts: requestParts },
-                                    ],
-                                    config: {
-                                        aspectRatio: nodeRatio,
-                                        duration: nodeDuration,
-                                        resolution: nodeResolution,
-                                        avatarDialogueText:
-                                            avatarDialogueText || undefined,
-                                        responseModalities: [targetModality],
-                                        bypassModelOverride: true,
-                                    } as any,
-                                });
+                            let response: any;
+                            if (useGoogleFlowForScene) {
+                                const { projectKey, projectName } =
+                                    this.getFlowProjectMeta();
+                                const savedProj =
+                                    this.googleFlowService.getSavedProjectInfo(
+                                        projectKey,
+                                        projectName,
+                                    );
+                                const scenePromptText = String(
+                                    requestParts[0]?.text || finalPrompts[i] || '',
+                                )
+                                    .replace(/\s*--ar\s+\S+/gi, '')
+                                    .trim();
+                                const startFrameParts = requestParts.filter(
+                                    (p: any) =>
+                                        p?.referenceType === 'START_FRAME' &&
+                                        p?.inlineData?.data &&
+                                        String(p.inlineData.mimeType || '').startsWith(
+                                            'image/',
+                                        ),
+                                );
+                                const otherImageParts = requestParts.filter(
+                                    (p: any) =>
+                                        p?.referenceType !== 'START_FRAME' &&
+                                        p?.inlineData?.data &&
+                                        String(p.inlineData.mimeType || '').startsWith(
+                                            'image/',
+                                        ),
+                                );
+
+                                if (targetModality === 'IMAGE') {
+                                    const flowImgRefs: FlowReferenceImageInput[] = [
+                                        ...startFrameParts,
+                                        ...otherImageParts,
+                                    ]
+                                        .slice(0, 6)
+                                        .map((p: any, idx: number) => ({
+                                            base64: this.extractCleanBase64(
+                                                p.inlineData.data,
+                                            ),
+                                            mimeType:
+                                                p.inlineData.mimeType ||
+                                                'image/png',
+                                            fileName:
+                                                p.characterName ||
+                                                `scene_ref_${idx + 1}.png`,
+                                        }))
+                                        .filter((r) => !!r.base64);
+
+                                    const flowImg =
+                                        await this.googleFlowService.generateImage({
+                                            prompt: scenePromptText,
+                                            aspectRatio:
+                                                this.resolveFlowImageAspectRatio(
+                                                    nodeRatio,
+                                                ),
+                                            referenceImages: flowImgRefs,
+                                            projectKey,
+                                            projectName,
+                                            savedProjectUrl:
+                                                this.projectData?.flowProjectUrl ||
+                                                savedProj?.url ||
+                                                undefined,
+                                        });
+                                    if (flowImg?.projectUrl && this.projectData) {
+                                        this.projectData.flowProjectUrl =
+                                            flowImg.projectUrl;
+                                    }
+                                    const imgB64 =
+                                        flowImg?.base64 ||
+                                        this.extractCleanBase64(
+                                            flowImg?.dataUrl,
+                                        );
+                                    response = {
+                                        candidates: [
+                                            {
+                                                content: {
+                                                    parts: imgB64
+                                                        ? [
+                                                              {
+                                                                  inlineData: {
+                                                                      data: imgB64,
+                                                                      mimeType:
+                                                                          flowImg?.mimeType ||
+                                                                          'image/png',
+                                                                  },
+                                                              },
+                                                          ]
+                                                        : [],
+                                                },
+                                            },
+                                        ],
+                                    };
+                                } else {
+                                    let videoSubMode: 'frames' | 'ingredients' =
+                                        'frames';
+                                    let flowVidRefs: FlowReferenceImageInput[] = [];
+                                    if (startFrameParts.length > 0) {
+                                        videoSubMode = 'frames';
+                                        const sf = startFrameParts[0];
+                                        const sfB64 = this.extractCleanBase64(
+                                            sf.inlineData.data,
+                                        );
+                                        if (sfB64) {
+                                            flowVidRefs = [
+                                                {
+                                                    base64: sfB64,
+                                                    mimeType:
+                                                        sf.inlineData.mimeType ||
+                                                        'image/png',
+                                                    fileName: 'start_frame.png',
+                                                },
+                                            ];
+                                        }
+                                    } else if (otherImageParts.length > 0) {
+                                        videoSubMode = 'ingredients';
+                                        flowVidRefs = otherImageParts
+                                            .slice(0, 3)
+                                            .map((p: any, idx: number) => ({
+                                                base64: this.extractCleanBase64(
+                                                    p.inlineData.data,
+                                                ),
+                                                mimeType:
+                                                    p.inlineData.mimeType ||
+                                                    'image/png',
+                                                fileName:
+                                                    p.characterName ||
+                                                    `char_${idx + 1}.png`,
+                                            }))
+                                            .filter((r) => !!r.base64);
+                                    }
+
+                                    const flowVid =
+                                        await this.googleFlowService.generateVideo({
+                                            prompt: scenePromptText,
+                                            aspectRatio:
+                                                this.resolveFlowVideoAspectRatio(
+                                                    nodeRatio,
+                                                ),
+                                            referenceImages: flowVidRefs,
+                                            videoSubMode,
+                                            projectKey,
+                                            projectName,
+                                            savedProjectUrl:
+                                                this.projectData?.flowProjectUrl ||
+                                                savedProj?.url ||
+                                                undefined,
+                                        });
+                                    if (flowVid?.projectUrl && this.projectData) {
+                                        this.projectData.flowProjectUrl =
+                                            flowVid.projectUrl;
+                                    }
+                                    const vidB64 = await this.readFlowVideoBase64(
+                                        flowVid?.localPath,
+                                        flowVid?.videoUrl,
+                                    );
+                                    if (!vidB64) {
+                                        throw new Error(
+                                            'Google Flow không trả về dữ liệu video hợp lệ.',
+                                        );
+                                    }
+                                    response = {
+                                        video: {
+                                            base64: vidB64,
+                                            url: flowVid?.videoUrl || '',
+                                            duration:
+                                                flowVid?.durationSec ||
+                                                nodeDuration,
+                                        },
+                                    };
+                                }
+                            } else {
+                                response =
+                                    await this.genaiService.generateContent({
+                                        model: effectiveSceneModel,
+                                        contents: [
+                                            { role: 'user', parts: requestParts },
+                                        ],
+                                        config: {
+                                            aspectRatio: nodeRatio,
+                                            duration: nodeDuration,
+                                            resolution: nodeResolution,
+                                            avatarDialogueText:
+                                                avatarDialogueText || undefined,
+                                            responseModalities: [targetModality],
+                                            bypassModelOverride: true,
+                                        } as any,
+                                    });
+                            }
 
                             const username =
                                 this.projectData?.username || 'anonymous';
