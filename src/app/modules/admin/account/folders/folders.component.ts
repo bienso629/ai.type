@@ -191,7 +191,7 @@ export class WorkspaceFoldersComponent implements OnInit {
     private readonly _promptInstructionStorageKey = 'ws_folder_prompt_custom_instruction';
     private readonly _promptAutoSketchStorageKey = 'ws_folder_prompt_auto_sketch';
     private readonly _quickVideoEngineStorageKey = 'ws_folder_quick_video_engine';
-    quickVideoEngine: 'default' | 'google_flow' = 'default';
+    quickVideoEngine: 'default' | 'google_flow' = 'google_flow';
     promptCustomizeMode: 'ai' | 'manual' = 'ai';
     promptCustomizeEditOnly = false;
     promptCustomInstruction = '';
@@ -1259,9 +1259,14 @@ export class WorkspaceFoldersComponent implements OnInit {
             } else if (savedAutoSketch === 'true') {
                 this.promptAutoGenerateSketch = true;
             }
-            const savedEngine = localStorage.getItem(this._quickVideoEngineStorageKey);
-            if (savedEngine === 'google_flow' || savedEngine === 'default') {
-                this.quickVideoEngine = savedEngine;
+            if (this.isElectronEnv) {
+                this.quickVideoEngine = 'google_flow';
+                const savedEngine = localStorage.getItem(this._quickVideoEngineStorageKey);
+                if (savedEngine === 'google_flow' || savedEngine === 'default') {
+                    this.quickVideoEngine = savedEngine;
+                }
+            } else {
+                this.quickVideoEngine = 'default';
             }
         } catch (_) {}
     }

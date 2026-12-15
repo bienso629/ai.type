@@ -282,6 +282,41 @@ export class GoogleFlowWebToolsService {
         }
     }
 
+    /**
+     * Kiểm tra phiên đăng nhập thực tế với máy chủ Google Flow bằng fetch có cookie.
+     * Bắt được tình huống trang Angular SPA vẫn giữ giao diện/dự án cũ trong RAM nhưng cookie Google đã hết hạn (HTTP 401 trên batchexecute).
+     */
+    private async checkLiveFlowAuth(
+        webview: any,
+    ): Promise<{ authenticated: boolean; reason: string }> {
+        try {
+            const res = await webview.executeJavaScript(`(async () => {
+                try {
+                    const r = await fetch('/', { credentials: 'include', cache: 'no-store' });
+                    if (r.status === 401 || r.status === 403) {
+                        return { authenticated: false, reason: 'http_' + r.status };
+                    }
+                    if (String(r.url || '').includes('accounts.google.com')) {
+                        return { authenticated: false, reason: 'redirect_login' };
+                    }
+                    const html = await r.text();
+                    const hasToken = html.includes('SNlM0e');
+                    const hasSignIn = html.includes('accounts.google.com/ServiceLogin');
+                    if (!hasToken && hasSignIn) {
+                        return { authenticated: false, reason: 'service_login_html' };
+                    }
+                    return { authenticated: true, reason: hasToken ? 'snlm0e_ok' : 'status_200' };
+                } catch (_) {
+                    return { authenticated: true, reason: 'probe_skipped' };
+                }
+            })()`);
+            if (res && typeof res.authenticated === 'boolean') {
+                return res;
+            }
+        } catch (_) {}
+        return { authenticated: true, reason: 'probe_unavailable' };
+    }
+
     private async tryAutoRefreshFlowSession(
         webview: any,
         partition: string,
@@ -291,6 +326,28 @@ export class GoogleFlowWebToolsService {
         const bridge = this.getElectronBridge();
         if (!bridge?.requestWebToolExtensionSync) return false;
         const toolId = String(webview?.getAttribute?.('data-tool-id') || '');
+
+        // Kiểm tra nhanh xem Extension AI.Type Session Bridge trên Chrome có đang kết nối không (tránh treo 16s vô ích)
+        if (typeof bridge.getWebToolPartitionStatus === 'function') {
+            let extConnected = false;
+            for (let chk = 0; chk < 2; chk++) {
+                try {
+                    const st = await bridge.getWebToolPartitionStatus({
+                        partition,
+                        url: 'https://flow.google.com/',
+                    });
+                    if (st?.extensionConnected) {
+                        extConnected = true;
+                        break;
+                    }
+                } catch (_) {}
+                if (chk === 0) await this.sleep(400);
+            }
+            if (!extConnected) {
+                return false;
+            }
+        }
+
         onStatus?.('Phiên Google Flow vừa hết hạn — đang tự hút lại cookie mới từ Chrome...');
         try {
             const syncRes = await bridge.requestWebToolExtensionSync({
@@ -313,13 +370,40 @@ export class GoogleFlowWebToolsService {
                 pathname: location.pathname,
                 hasSignInLink: !!document.querySelector('a[href*="accounts.google.com/ServiceLogin"]')
             })`);
-            return !(
+            if (
                 postState?.href?.includes('accounts.google.com') ||
                 (String(postState?.pathname || '').startsWith('/about') && postState?.hasSignInLink)
-            );
+            ) {
+                return false;
+            }
+            const liveAuth = await this.checkLiveFlowAuth(webview);
+            return liveAuth.authenticated;
         } catch (_) {
             return false;
         }
+    }
+
+    private async handleExpiredFlowSession(
+        webview: any,
+        partition: string,
+        targetUrl: string,
+        onStatus?: (msg: string) => void,
+    ): Promise<boolean> {
+        const refreshed = await this.tryAutoRefreshFlowSession(webview, partition, targetUrl, onStatus);
+        if (refreshed) return true;
+
+        // Tải lại trang để xóa giao diện SPA cũ trong RAM, hiển thị đúng màn hình yêu cầu đăng nhập cho người dùng
+        try {
+            if (typeof webview.reloadIgnoringCache === 'function') {
+                webview.reloadIgnoringCache();
+            } else if (typeof webview.loadURL === 'function') {
+                await webview.loadURL('https://flow.google.com/').catch(() => {});
+            }
+        } catch (_) {}
+        this.revealFlowWebTools();
+        throw new Error(
+            'Phiên đăng nhập Google Flow trên Web Tools đã hết hạn (HTTP 401). Hãy đăng nhập lại trực tiếp trên khung Google Flow vừa mở hoặc bấm Hút phiên từ Chrome (biểu tượng chìa khóa trong Web Tools) rồi thử lại.',
+        );
     }
 
     private async ensureFlowWebview(
@@ -391,11 +475,37 @@ export class GoogleFlowWebToolsService {
                         );
                     }
                     if (state.ready === 'complete' || state.ready === 'interactive') {
+                        // Xác thực trực tiếp với máy chủ (bắt trường hợp trang SPA còn cache giao diện cũ nhưng cookie Google đã hết hạn 401)
+                        if (state.href.includes('flow.google.com')) {
+                            const liveAuth = await this.checkLiveFlowAuth(webview);
+                            if (!liveAuth.authenticated) {
+                                if (!triedAutoRefresh) {
+                                    triedAutoRefresh = true;
+                                    await this.handleExpiredFlowSession(
+                                        webview,
+                                        partition,
+                                        state.href,
+                                        onStatus,
+                                    );
+                                    break;
+                                }
+                                this.revealFlowWebTools();
+                                throw new Error(
+                                    'Phiên đăng nhập Google Flow trên Web Tools đã hết hạn (HTTP 401). Hãy đăng nhập lại hoặc bấm Hút phiên từ Chrome trên Web Tools rồi thử lại.',
+                                );
+                            }
+                        }
                         break;
                     }
                 }
             } catch (err: any) {
-                if (err?.message?.includes('chưa đăng nhập')) throw err;
+                if (
+                    err?.message?.includes('chưa đăng nhập') ||
+                    err?.message?.includes('hết hạn') ||
+                    err?.message?.includes('HTTP 401')
+                ) {
+                    throw err;
+                }
             }
             await this.sleep(400);
         }
@@ -407,7 +517,7 @@ export class GoogleFlowWebToolsService {
         webview: any,
         maxWaitMs = 20000,
         isCancelled?: () => boolean,
-    ): Promise<{ ok: boolean; url: string; title: string }> {
+    ): Promise<{ ok: boolean; url: string; title: string; loadError?: boolean; loadErrorText?: string }> {
         const start = Date.now();
         while (Date.now() - start < maxWaitMs) {
             if (isCancelled?.()) throw new Error('Đã hủy tiến trình tạo bằng Google Flow.');
@@ -416,11 +526,21 @@ export class GoogleFlowWebToolsService {
                     href: location.href,
                     pathname: location.pathname,
                     hasComposer: !!document.querySelector('.ProseMirror') && !!document.querySelector('.settings-trigger-button'),
-                    title: (document.querySelector('input.editable-text-input')?.value || '').trim()
+                    title: (document.querySelector('input.editable-text-input')?.value || '').trim(),
+                    loadErrorText: (document.querySelector('.project-load-error-container, .project-load-error-card')?.textContent || '').replace(/\\s+/g, ' ').trim()
                 })`);
                 if (st?.href?.includes('accounts.google.com')) {
                     this.revealFlowWebTools();
                     throw new Error('Google Flow trên Web Tools cần đăng nhập trước khi tạo ảnh/video.');
+                }
+                if (st?.loadErrorText) {
+                    return {
+                        ok: false,
+                        url: this.extractProjectBaseUrl(st.href),
+                        title: '',
+                        loadError: true,
+                        loadErrorText: st.loadErrorText,
+                    };
                 }
                 if (st?.hasComposer && /\/project\/[a-zA-Z0-9_-]+/i.test(st?.pathname || '')) {
                     return {
@@ -517,6 +637,7 @@ export class GoogleFlowWebToolsService {
             isCancelled?: () => boolean;
         },
     ): Promise<{ projectUrl: string; projectName: string }> {
+        const partition = String(webview?.getAttribute?.('partition') || 'persist:gemini-webview');
         const targetTitle = this.normalizeProjectTitle(options.projectName);
         const savedEntry = this.getSavedProjectInfo(options.projectKey, targetTitle);
         const preferredUrl = this.extractProjectBaseUrl(options.savedProjectUrl || savedEntry?.url || '');
@@ -580,6 +701,22 @@ export class GoogleFlowWebToolsService {
                 await webview.executeJavaScript(`location.href = ${JSON.stringify(preferredUrl)}`);
             }
             const loaded = await this.waitForFlowComposer(webview, 18000, options.isCancelled);
+            if (loaded.loadError) {
+                const liveAuth = await this.checkLiveFlowAuth(webview);
+                if (!liveAuth.authenticated) {
+                    const recovered = await this.handleExpiredFlowSession(webview, partition, preferredUrl, options.onStatus);
+                    if (recovered) {
+                        const retried = await this.waitForFlowComposer(webview, 18000, options.isCancelled);
+                        if (retried.ok && retried.url.toLowerCase() === preferredUrl.toLowerCase()) {
+                            if (options.projectName && this.normalizeMatchKey(retried.title) !== this.normalizeMatchKey(targetTitle)) {
+                                await this.renameCurrentFlowProject(webview, targetTitle);
+                            }
+                            this.saveProjectInfo(options.projectKey, targetTitle, retried.url);
+                            return { projectUrl: retried.url, projectName: targetTitle };
+                        }
+                    }
+                }
+            }
             if (loaded.ok && loaded.url.toLowerCase() === preferredUrl.toLowerCase()) {
                 if (options.projectName && this.normalizeMatchKey(loaded.title) !== this.normalizeMatchKey(targetTitle)) {
                     await this.renameCurrentFlowProject(webview, targetTitle);
@@ -619,7 +756,7 @@ export class GoogleFlowWebToolsService {
                 href: location.href,
                 pathname: location.pathname,
                 hasSignInLink: !!document.querySelector('a[href*="accounts.google.com/ServiceLogin"]'),
-                hasNewBtn: !!(document.querySelector('button.new-project-button, button.new-project-fab') || Array.from(document.querySelectorAll('button.mat-mdc-fab, button')).find(b => /dự án mới|new project/i.test(b.textContent || ''))),
+                hasNewBtn: !!(document.querySelector('button.projects-grid-new-project-button, button.new-project-button, button.new-project-fab') || Array.from(document.querySelectorAll('button.mat-mdc-fab, button')).find(b => /dự án mới|new project/i.test(b.textContent || ''))),
                 cardCount: document.querySelectorAll('.project-card, a.project-thumbnail-container').length
             })`);
             if (
@@ -658,6 +795,20 @@ export class GoogleFlowWebToolsService {
             if (matchedHref) {
                 options.onStatus?.(`Đã tìm thấy dự án "${targetTitle}" trên Google Flow — đang mở...`);
                 const opened = await this.waitForFlowComposer(webview, 18000, options.isCancelled);
+                if (opened.loadError) {
+                    const liveAuth = await this.checkLiveFlowAuth(webview);
+                    if (!liveAuth.authenticated) {
+                        const targetDest = this.extractProjectBaseUrl(matchedHref) || 'https://flow.google.com/';
+                        const recovered = await this.handleExpiredFlowSession(webview, partition, targetDest, options.onStatus);
+                        if (recovered) {
+                            const retried = await this.waitForFlowComposer(webview, 18000, options.isCancelled);
+                            if (retried.ok) {
+                                this.saveProjectInfo(options.projectKey, targetTitle, retried.url);
+                                return { projectUrl: retried.url, projectName: targetTitle };
+                            }
+                        }
+                    }
+                }
                 if (opened.ok) {
                     this.saveProjectInfo(options.projectKey, targetTitle, opened.url);
                     return { projectUrl: opened.url, projectName: targetTitle };
@@ -667,24 +818,41 @@ export class GoogleFlowWebToolsService {
 
         // Không có dự án cùng tên -> tạo dự án mới riêng cho sản phẩm này và đặt tên theo tên sản phẩm
         options.onStatus?.(`Đang tạo dự án mới "${targetTitle}" trên Google Flow...`);
-        await webview.executeJavaScript(`(() => {
-            const newBtn =
-                document.querySelector('button.new-project-button, button.new-project-fab') ||
-                Array.from(document.querySelectorAll('button.mat-mdc-fab, button')).find(b =>
-                    /dự án mới|new project/i.test(b.textContent || '')
-                );
-            if (newBtn) {
-                newBtn.click();
-                return 'clicked_new';
-            }
-            return 'none';
-        })()`);
+        const clickNewProjectBtn = async () => {
+            await webview.executeJavaScript(`(() => {
+                const newBtn =
+                    document.querySelector('button.projects-grid-new-project-button, button.new-project-button, button.new-project-fab') ||
+                    Array.from(document.querySelectorAll('button.mat-mdc-fab, button')).find(b =>
+                        /dự án mới|new project/i.test(b.textContent || '')
+                    );
+                if (newBtn) {
+                    newBtn.click();
+                    return 'clicked_new';
+                }
+                return 'none';
+            })()`);
+        };
 
-        const created = await this.waitForFlowComposer(webview, 22000, options.isCancelled);
+        await clickNewProjectBtn();
+
+        let created = await this.waitForFlowComposer(webview, 22000, options.isCancelled);
+        if (!created.ok) {
+            const liveAuth = await this.checkLiveFlowAuth(webview);
+            if (!liveAuth.authenticated) {
+                const recovered = await this.handleExpiredFlowSession(webview, partition, 'https://flow.google.com/', options.onStatus);
+                if (recovered) {
+                    await this.sleep(800);
+                    await clickNewProjectBtn();
+                    created = await this.waitForFlowComposer(webview, 22000, options.isCancelled);
+                }
+            }
+        }
         if (!created.ok) {
             this.revealFlowWebTools();
             throw new Error(
-                'Không tìm thấy ô nhập prompt trên Google Flow. Hãy kiểm tra xem trang Google Flow trên Web Tools đã đăng nhập và mở sẵn chưa.',
+                created.loadError
+                    ? 'Google Flow báo "Không tải được dự án" (phiên đăng nhập có thể đã hết hạn hoặc máy chủ Google tạm lỗi). Hãy kiểm tra trên khung Web Tools vừa mở.'
+                    : 'Không tìm thấy ô nhập prompt trên Google Flow. Hãy kiểm tra xem trang Google Flow trên Web Tools đã đăng nhập và mở sẵn chưa.',
             );
         }
 
