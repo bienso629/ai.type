@@ -7031,8 +7031,65 @@ ${contentFromDone || '(Chưa có văn bản)'}
                     }
                     return ok;
                 },
+                onInsertVideo: async ({ url, title, target }: { url: string; title: string; target: 'outline' | 'source' }) => {
+                    const ok = await this._insertRelatedVideoForParagraph(
+                        paragraphIndex + insertedOffset,
+                        url,
+                        title,
+                        target,
+                    );
+                    if (ok && target === 'outline') {
+                        insertedOffset += 1;
+                    }
+                    return ok;
+                },
             },
         });
+    }
+
+    private async _insertRelatedVideoForParagraph(
+        anchorIndex: number,
+        rawUrl: string,
+        title: string,
+        target: 'outline' | 'source',
+    ): Promise<boolean> {
+        const cleanUrl = String(rawUrl || '').trim();
+        if (!cleanUrl || !/^https?:\/\//i.test(cleanUrl)) {
+            this.toastr.warning('Đường dẫn video không hợp lệ.');
+            return false;
+        }
+
+        // 1. Luôn bảo đảm video có mặt trong Source playlist để phục vụ AI phân tích/trích xuất
+        this.ensureVideoInSource(cleanUrl);
+
+        if (target === 'outline') {
+            if (!Array.isArray(this.done)) {
+                this.done = [];
+            }
+
+            // Trích xuất YouTube videoId
+            const ytMatch = cleanUrl.match(/(?:youtube\.com\/(?:watch\?v=|embed\/)|youtu\.be\/)([a-zA-Z0-9_-]{11})/i);
+            const videoId = ytMatch ? ytMatch[1] : '';
+
+            let videoHtml = '';
+            if (videoId) {
+                videoHtml = `<p id="outline-yt-${uuid.v4()}"><iframe class="youtube-playlist rounded-lg" src="https://www.youtube.com/embed/${videoId}" title="${(title || 'YouTube video').replace(/"/g, '&quot;')}" frameborder="0" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" referrerpolicy="strict-origin-when-cross-origin" allowfullscreen></iframe></p>`;
+            } else {
+                videoHtml = `<p id="outline-video-${uuid.v4()}"><a href="${cleanUrl}" target="_blank" class="text-primary underline">${title || cleanUrl}</a></p>`;
+            }
+
+            const insertAt = Math.max(0, Math.min(this.done.length, anchorIndex + 1));
+            this.done.splice(insertAt, 0, videoHtml);
+            this.update(false);
+            this.cd.markForCheck();
+            this.toastr.success('Đã chèn video YouTube ngay dưới đoạn văn!', 'Thành công');
+            return true;
+        }
+
+        this.update(false);
+        this.cd.markForCheck();
+        this.toastr.success('Đã lưu video YouTube vào danh sách Video nguồn (Source)!', 'Thành công');
+        return true;
     }
 
     private async _insertGoogleImageForParagraph(

@@ -363,8 +363,12 @@ export class renderTrustHTML implements PipeTransform {
                 .replace(/&nbsp;/g, ' ');
 
             if (value.indexOf('youtube-playlist') >= 0) {
-                const playlist = $(value).text();
-                value = `<iframe class="youtube-playlist" src="https://www.youtube.com/embed/?playlist=${playlist}&autoplay=0&controls=0&enablejsapi=1&showinfo=0&modestbranding=0&loop=0&fs=1&cc_load_policty=0&iv_load_policy=3&playsinline=1&color=1&widgetid=1"></iframe>`;
+                // Nếu thẻ iframe đã có sẵn src embed video hợp lệ thì giữ nguyên, không ghi đè thành playlist rỗng
+                const hasValidEmbedSrc = /src=["']https?:\/\/www\.youtube\.com\/embed\/[a-zA-Z0-9_-]+/i.test(value);
+                if (!hasValidEmbedSrc) {
+                    const playlist = $(value).text();
+                    value = `<iframe class="youtube-playlist" src="https://www.youtube.com/embed/?playlist=${playlist}&autoplay=0&controls=0&enablejsapi=1&showinfo=0&modestbranding=0&loop=0&fs=1&cc_load_policty=0&iv_load_policy=3&playsinline=1&color=1&widgetid=1"></iframe>`;
+                }
             }
             
             return this.sanitized.bypassSecurityTrustHtml(value);
