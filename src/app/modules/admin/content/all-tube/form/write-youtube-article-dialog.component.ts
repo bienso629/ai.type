@@ -38,7 +38,7 @@ export interface WriteYoutubeArticleDialogData {
 }
 
 interface ArticleModeOption {
-    id: 'analysis' | 'tutorial' | 'seo_blog' | 'summary';
+    id: 'analysis' | 'tutorial' | 'seo_blog' | 'summary' | 'storytelling';
     label: string;
     desc: string;
     defaultPrompt: string;
@@ -161,9 +161,16 @@ export class WriteYoutubeArticleDialogComponent implements OnInit {
             defaultPrompt:
                 'Tổng hợp và đánh giá súc tích nội dung cốt lõi của video bằng tiếng Việt: tóm tắt nhanh nội dung chính, liệt kê các điểm nổi bật nhất được đề cập trong âm thanh và hình ảnh, kèm nhận xét khách quan giúp người đọc nắm bắt toàn bộ giá trị video trong vài phút.',
         },
+        {
+            id: 'storytelling',
+            label: 'Viết thành 1 câu chuyện hay hơn',
+            desc: 'Kể lại diễn biến, nhân vật và thông điệp video dưới dạng câu chuyện lôi cuốn, cảm xúc',
+            defaultPrompt:
+                'Chuyển hóa toàn bộ nội dung, tình huống, âm thanh lời thoại và diễn biến trong video thành một câu chuyện kể hấp dẫn, sâu sắc và truyền cảm hứng bằng tiếng Việt. Khắc họa rõ nét nhân vật/hoàn cảnh, tạo mạch truyện lôi cuốn có mở đầu gợi mở, nút thắt cao trào và bài học ý nghĩa đọng lại cho người đọc.',
+        },
     ];
 
-    selectedModeId: 'analysis' | 'tutorial' | 'seo_blog' | 'summary' = 'analysis';
+    selectedModeId: 'analysis' | 'tutorial' | 'seo_blog' | 'summary' | 'storytelling' = 'analysis';
     customPrompt: string = '';
     writingStyles: WritingStyleOption[] = [...DEFAULT_WRITING_STYLES];
     selectedWritingStyleName: string = '';

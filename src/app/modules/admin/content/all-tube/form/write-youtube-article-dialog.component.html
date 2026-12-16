@@ -1,27 +1,31 @@
 <!-- Header -->
-<div class="yt-write-header">
-    <div class="yt-write-header-left">
+<div class="flex items-center justify-between gap-3 p-6 border-b bg-gray-50 dark:bg-gray-900/60 shrink-0">
+    <div class="flex items-center gap-3.5 min-w-0 flex-1">
         @if (thumbnailUrl) {
-            <img [src]="thumbnailUrl" alt="Thumbnail" class="yt-write-thumb" />
+            <img [src]="thumbnailUrl" alt="Thumbnail" class="w-[68px] h-[46px] rounded-md object-cover shrink-0" />
         }
         <div class="min-w-0 flex-1">
-            <div class="yt-write-title-row">
-                <h2 class="yt-write-title">Viết bài phân tích &amp; hướng dẫn bằng AI</h2>
+            <div class="flex items-center gap-2.5 flex-wrap">
+                <h2 class="text-xl font-bold tracking-tight text-gray-800 dark:text-gray-100 m-0">
+                    Viết bài phân tích &amp; hướng dẫn bằng AI
+                </h2>
                 @if (existingPostUuid) {
                     <a
                         href="javascript:void(0)"
                         (click)="$event.preventDefault(); openExistingArticle()"
-                        class="yt-write-done-badge yt-write-done-badge--link"
+                        class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-300 dark:border-emerald-700 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 no-underline"
                         matTooltip="Đã viết bài — bấm để mở trong Trình soạn thảo"
                     >
                         <mat-icon class="icon-size-3.5" [svgIcon]="'feather:check-circle'"></mat-icon>
                         <span class="font-mono">{{ videoId || existingPostUuid }}</span>
                     </a>
                 } @else if (videoId) {
-                    <span class="yt-write-video-id">{{ videoId }}</span>
+                    <span class="inline-block px-2 py-0.5 rounded-md text-xs font-mono font-medium bg-gray-100 dark:bg-gray-800 text-gray-600 dark:text-gray-300">
+                        {{ videoId }}
+                    </span>
                 }
             </div>
-            <p class="yt-write-subtitle" [title]="videoTitle">
+            <p class="text-sm text-secondary m-0 mt-1 truncate" [title]="videoTitle">
                 Video gốc: {{ videoTitle || "(Đang đọc tiêu đề video...)" }}
             </p>
         </div>
@@ -40,7 +44,7 @@
             (click)="close()"
             matTooltip="Đóng hộp thoại"
         >
-            <mat-icon [svgIcon]="'heroicons_outline:x'"></mat-icon>
+            <mat-icon [svgIcon]="'feather:x'"></mat-icon>
         </button>
     </div>
 </div>
@@ -421,15 +425,14 @@
 </mat-dialog-content>
 
 <!-- Footer -->
-<div class="yt-write-footer">
+<div class="flex items-center justify-between gap-3 p-6 border-t bg-gray-50 dark:bg-gray-900/60 shrink-0">
     <button
         type="button"
-        mat-flat-button
-        class="bg-slate-200 hover:bg-slate-300 text-slate-800"
+        mat-stroked-button
         (click)="close()"
         [disabled]="isSavingArticle"
     >
-        <mat-label class="text-slate-800">Đóng</mat-label>
+        <mat-label>Đóng</mat-label>
     </button>
 
     <div class="flex flex-wrap items-center gap-2">

@@ -8209,9 +8209,9 @@
         <!-- Header -->
         <div class="flex items-center justify-between px-6 py-4 border-b border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800/60 shrink-0">
             <div class="flex items-center gap-3 min-w-0">
-                <div class="w-9 h-9 rounded-lg bg-emerald-100 dark:bg-emerald-900/40 flex items-center justify-center shrink-0">
+                <div class="w-9 h-9 rounded-lg bg-primary-100 dark:bg-primary-900/40 flex items-center justify-center shrink-0">
                     <mat-icon
-                        class="icon-size-5 text-emerald-600 dark:text-emerald-400"
+                        class="icon-size-5 text-primary-600 dark:text-primary-400"
                         [svgIcon]="'heroicons_outline:film'"
                     ></mat-icon>
                 </div>
@@ -8244,10 +8244,9 @@
                     type="button"
                     mat-icon-button
                     mat-dialog-close
-                    class="text-gray-400 hover:text-gray-700 dark:hover:text-gray-200 shrink-0"
                     [matTooltip]="bulkVideoInProgress ? 'Thu nhỏ (tiếp tục chạy nền)' : 'Đóng'"
                 >
-                    <mat-icon class="icon-size-4" [svgIcon]="'feather:x'"></mat-icon>
+                    <mat-icon [svgIcon]="'feather:x'"></mat-icon>
                 </button>
             </div>
         </div>
@@ -8268,7 +8267,7 @@
                                 class="flex flex-col items-center justify-center gap-1.5 py-2 px-1 rounded-md transition-colors cursor-pointer select-none border"
                                 [ngClass]="
                                     bulkVideoAspectRatio === opt.value
-                                        ? 'bg-white dark:bg-gray-700 text-emerald-700 dark:text-emerald-300 border-emerald-400 dark:border-emerald-500 font-semibold'
+                                        ? 'bg-white dark:bg-gray-700 text-primary-700 dark:text-primary-300 border-primary-500 dark:border-primary-400 font-semibold shadow-sm'
                                         : 'bg-transparent border-transparent text-gray-500 dark:text-gray-400 hover:text-gray-800 dark:hover:text-gray-200 hover:bg-white/60 dark:hover:bg-gray-700/40 font-medium'
                                 "
                             >
@@ -8299,7 +8298,7 @@
                                     class="py-2 px-1 rounded-md text-[13px] text-center transition-colors cursor-pointer select-none border"
                                     [ngClass]="
                                         bulkVideoResolution === res.value
-                                            ? 'bg-white dark:bg-gray-700 text-emerald-700 dark:text-emerald-300 border-emerald-400 dark:border-emerald-500 font-semibold'
+                                            ? 'bg-white dark:bg-gray-700 text-primary-700 dark:text-primary-300 border-primary-500 dark:border-primary-400 font-semibold shadow-sm'
                                             : 'bg-transparent border-transparent text-gray-500 dark:text-gray-400 hover:text-gray-800 dark:hover:text-gray-200 font-medium'
                                     "
                                 >
@@ -8323,7 +8322,7 @@
                                     class="py-2 px-1 rounded-md text-[13px] text-center transition-colors select-none border truncate"
                                     [ngClass]="
                                         (isBulkVideoGoogleFlow ? cOpt.value === 1 : bulkVideoConcurrency === cOpt.value)
-                                            ? 'bg-white dark:bg-gray-700 text-emerald-700 dark:text-emerald-300 border-emerald-400 dark:border-emerald-500 font-semibold cursor-pointer'
+                                            ? 'bg-white dark:bg-gray-700 text-primary-700 dark:text-primary-300 border-primary-500 dark:border-primary-400 font-semibold cursor-pointer shadow-sm'
                                             : isBulkVideoGoogleFlow && cOpt.value > 1
                                                 ? 'bg-transparent border-transparent text-gray-400 dark:text-gray-500 opacity-50 cursor-not-allowed font-medium'
                                                 : 'bg-transparent border-transparent text-gray-500 dark:text-gray-400 hover:text-gray-800 dark:hover:text-gray-200 font-medium cursor-pointer'
@@ -8342,7 +8341,7 @@
                         <span class="text-[14px] font-semibold text-gray-700 dark:text-gray-200">
                             Thời lượng mỗi video
                         </span>
-                        <span class="text-[14px] font-semibold text-emerald-600 dark:text-emerald-400">
+                        <span class="text-[14px] font-semibold text-primary-600 dark:text-primary-400">
                             {{
                                 bulkVideoDuration === 0
                                     ? 'Tự động (theo nội dung)'
@@ -8373,7 +8372,7 @@
                                         class="w-[1.5px] h-1.5 rounded-full transition-colors"
                                         [ngClass]="
                                             bulkVideoDuration === tick
-                                                ? 'bg-emerald-600 dark:bg-emerald-400'
+                                                ? 'bg-primary-600 dark:bg-primary-400'
                                                 : 'bg-gray-300 dark:bg-gray-600 group-hover:bg-gray-400'
                                         "
                                     ></span>
@@ -8381,7 +8380,7 @@
                                         class="text-[12px] leading-tight mt-0.5 transition-colors"
                                         [ngClass]="
                                             bulkVideoDuration === tick
-                                                ? 'text-emerald-600 dark:text-emerald-400 font-bold'
+                                                ? 'text-primary-600 dark:text-primary-400 font-bold'
                                                 : 'text-gray-400 dark:text-gray-500 group-hover:text-gray-700 dark:group-hover:text-gray-200'
                                         "
                                     >
@@ -8402,7 +8401,7 @@
                         [(ngModel)]="bulkVideoPrompt"
                         rows="3"
                         placeholder="Nhập yêu cầu bổ sung về phong cách, góc quay, ánh sáng, nhịp dựng... (tự động kết hợp cùng nội dung từng đoạn văn đã chọn)"
-                        class="w-full px-3.5 py-2.5 rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 text-[14px] leading-relaxed text-gray-800 dark:text-gray-100 placeholder:text-gray-400 focus:outline-none focus:border-emerald-500 resize-y"
+                        class="w-full px-3.5 py-2.5 rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 text-[14px] leading-relaxed text-gray-800 dark:text-gray-100 placeholder:text-gray-400 focus:outline-none focus:border-primary-500 focus:ring-1 focus:ring-primary-500 resize-y"
                     ></textarea>
                 </div>
 
@@ -8435,10 +8434,10 @@
                     <button
                         type="button"
                         (click)="quickBulkVideoFileInput.click()"
-                        class="w-full flex items-center justify-center gap-3 px-4 py-3.5 rounded-lg border border-dashed border-gray-300 dark:border-gray-600 bg-gray-50/70 dark:bg-gray-800/40 hover:border-emerald-500 hover:bg-emerald-50/40 dark:hover:bg-emerald-900/20 text-gray-600 dark:text-gray-300 transition-colors cursor-pointer"
+                        class="w-full flex items-center justify-center gap-3 px-4 py-3.5 rounded-lg border border-dashed border-gray-300 dark:border-gray-600 bg-gray-50/70 dark:bg-gray-800/40 hover:border-primary-500 hover:bg-primary-50/40 dark:hover:bg-primary-900/20 text-gray-600 dark:text-gray-300 transition-colors cursor-pointer"
                     >
                         <mat-icon
-                            class="icon-size-5 text-emerald-600 dark:text-emerald-400 shrink-0"
+                            class="icon-size-5 text-primary-600 dark:text-primary-400 shrink-0"
                             [svgIcon]="'feather:paperclip'"
                         ></mat-icon>
                         <div class="text-left">
@@ -8529,7 +8528,7 @@
                                     }
                                 }
                             </span>
-                            <span class="text-emerald-600 dark:text-emerald-400">
+                            <span class="text-primary-600 dark:text-primary-400">
                                 {{ bulkVideoProgressPercent }}%
                             </span>
                         </div>
@@ -8565,7 +8564,7 @@
                                             [ngClass]="{
                                                 'text-gray-400': item.status === 'pending' || item.status === 'cancelled',
                                                 'text-blue-600 dark:text-blue-400': item.status === 'running',
-                                                'text-emerald-600 dark:text-emerald-400': item.status === 'done',
+                                                'text-primary-600 dark:text-primary-400': item.status === 'done',
                                                 'text-red-500': item.status === 'error'
                                             }"
                                         >
@@ -8581,7 +8580,7 @@
                                             <button
                                                 type="button"
                                                 mat-icon-button
-                                                class="text-gray-500 hover:text-emerald-600 hover:bg-emerald-50 dark:hover:bg-emerald-900/30"
+                                                class="text-gray-500 hover:text-primary-600 hover:bg-primary-50 dark:hover:bg-primary-900/30"
                                                 (click)="openBulkVideoFolder(item)"
                                                 matTooltip="Mở thư mục chứa video"
                                             >
@@ -8598,7 +8597,7 @@
         </div>
 
         <!-- Footer -->
-        <div class="flex items-center justify-between gap-3 px-6 py-4 border-t border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800/60 shrink-0">
+        <div class="flex items-center justify-between gap-3 p-6 border-t border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800/60 shrink-0">
             <div class="text-[13px] text-gray-500 dark:text-gray-400 truncate">
                 @if (bulkVideoViewMode === 'config') {
                     {{ bulkVideoTargets.length }} video · {{ bulkVideoAspectRatio }} · {{ bulkVideoResolution.toUpperCase() }} · {{ bulkVideoDuration === 0 ? 'Tự động' : bulkVideoDuration + 's' }}
@@ -8609,18 +8608,27 @@
 
             <div class="flex items-center gap-2 shrink-0">
                 @if (bulkVideoViewMode === 'config') {
-                    <button type="button" mat-button mat-dialog-close>
-                        Hủy
+                    <button
+                        type="button"
+                        mat-stroked-button
+                        mat-dialog-close
+                    >
+                        <mat-label>Hủy</mat-label>
                     </button>
                     <button
                         type="button"
                         mat-flat-button
-                        class="bg-emerald-600 hover:bg-emerald-700 text-white"
+                        [color]="'primary'"
                         [disabled]="bulkVideoTargets.length === 0"
                         (click)="startBulkVideoGeneration()"
                     >
-                        <mat-icon class="icon-size-4" [svgIcon]="'heroicons_outline:video-camera'"></mat-icon>
-                        <span class="ml-2">Tạo {{ bulkVideoTargets.length }} video{{ isBulkVideoGoogleFlow ? ' (Flow)' : '' }}</span>
+                        <mat-icon
+                            class="icon-size-4 !text-white"
+                            [svgIcon]="'feather:zap'"
+                        ></mat-icon>
+                        <mat-label class="ml-2">
+                            Tạo {{ bulkVideoTargets.length }} video{{ isBulkVideoGoogleFlow ? ' (Flow)' : '' }}
+                        </mat-label>
                     </button>
                 } @else if (bulkVideoInProgress) {
                     <button type="button" mat-button mat-dialog-close>
@@ -8658,7 +8666,7 @@
                         <button
                             type="button"
                             mat-flat-button
-                            class="bg-emerald-600 hover:bg-emerald-700 text-white"
+                            [color]="'primary'"
                             (click)="openQuickBulkVideoResultInEditor()"
                         >
                             <mat-icon class="icon-size-4" [svgIcon]="'feather:film'"></mat-icon>

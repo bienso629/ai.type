@@ -1026,6 +1026,7 @@ export class ScanVideoLinkFormComponent implements OnInit, AfterViewInit, OnDest
             width: '960px',
             maxWidth: '95vw',
             maxHeight: '92vh',
+            panelClass: 'custom-dialog-bulk',
             disableClose: false,
             data: {
                 videoId,
