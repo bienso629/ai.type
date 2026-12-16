@@ -5,6 +5,7 @@ import {
     OnInit,
     ViewChild,
     ChangeDetectionStrategy,
+    ChangeDetectorRef,
 } from '@angular/core';
 import {
     UntypedFormBuilder,
@@ -65,7 +66,6 @@ import { getSettings } from 'app/_services/user-settings.service';
                         class="flex w-full fuse-mat-dense fuse-mat-emphasized-affix"
                         [subscriptSizing]="'dynamic'"
                     >
-                        <!-- <mat-label>Tự động tạo Content:</mat-label> -->
                         <input
                             [formControlName]="'keyword'"
                             [placeholder]="'Từ khoá'"
@@ -78,6 +78,7 @@ import { getSettings } from 'app/_services/user-settings.service';
                             mat-icon-button
                             type="button"
                             color="primary"
+                            [disabled]="isLoading"
                             (click)="keywordGoolge()"
                             matTooltipPosition="above"
                             matTooltip="Bắt đầu quét nội dung"
@@ -94,14 +95,40 @@ import { getSettings } from 'app/_services/user-settings.service';
         </form>
 
         <div mat-dialog-content class="mt-4 p-0">
-            @if (blocks.length > 0) {
-                <h2 class="mt-2 font-semibold">Đoạn văn:</h2>
-                <!-- <p class="hover:bg-grey-50 my-2 border p-2 rounded cursor-pointer" matTooltipPosition="right" matTooltip="Chọn kết quả vào Nguồn" *ngFor="let item of data.data['span']">{{item}}</p> -->
-                <mat-selection-list class="m-0 p-0" #item>
+            @if (isLoading) {
+                <div class="flex flex-col items-center justify-center p-8 gap-3 text-hint">
+                    <mat-spinner [diameter]="36"></mat-spinner>
+                    <div class="text-sm font-medium">{{ loadingStatus }}</div>
+                </div>
+            } @else if (blocks.length > 0) {
+                <div class="flex items-center justify-between mt-2 mb-2">
+                    <h2 class="font-semibold text-gray-800">
+                        Đoạn văn ({{ blocks.length }} đoạn):
+                    </h2>
+                    <div class="flex items-center gap-2">
+                        <button
+                            mat-button
+                            type="button"
+                            class="text-xs text-primary"
+                            (click)="selectAll()"
+                        >
+                            Chọn tất cả
+                        </button>
+                        <button
+                            mat-button
+                            type="button"
+                            class="text-xs text-secondary"
+                            (click)="deselectAll()"
+                        >
+                            Bỏ chọn
+                        </button>
+                    </div>
+                </div>
+                <mat-selection-list class="keyword-google-list m-0 p-0 max-h-[55vh] overflow-y-auto" #item>
                     @for (item of blocks; track item) {
                         <mat-list-option
                             [disableRipple]="true"
-                            class="hover:bg-grey-50 mt-2 border p-2 rounded cursor-pointer"
+                            class="hover:bg-grey-50 dark:hover:bg-gray-800 mt-2.5 border border-gray-200 dark:border-gray-700 p-3 rounded-lg cursor-pointer leading-relaxed text-base text-gray-800 dark:text-gray-200 font-normal"
                             matTooltipPosition="above"
                             [value]="item"
                             >{{ item }}</mat-list-option
@@ -109,37 +136,51 @@ import { getSettings } from 'app/_services/user-settings.service';
                     }
                 </mat-selection-list>
             } @else {
-                <mat-label class="mt-2">Chưa tìm thấy nội dung nào.</mat-label>
+                <div class="p-6 text-center text-hint border rounded-lg mt-3 bg-gray-50/50">
+                    <mat-icon class="icon-size-8 text-gray-400 mb-2" [svgIcon]="'feather:inbox'"></mat-icon>
+                    <div>Chưa tìm thấy nội dung nào. Nhập từ khóa và bấm nút mũi tên để quét.</div>
+                </div>
             }
         </div>
 
         @if (blocks.length > 0) {
             <div mat-dialog-actions class="p-0 mt-6 flex justify-end gap-2">
-                @if (blocks.length > 0) {
-                    <button
-                        mat-flat-button
-                        color="primary"
-                        (click)="get()"
-                        class=""
-                    >
-                        <mat-label>Sử dụng kết quả</mat-label>
-                    </button>
-                }
+                <button
+                    mat-flat-button
+                    color="primary"
+                    (click)="get()"
+                    class=""
+                >
+                    <mat-label>Sử dụng kết quả ({{ item?.selectedOptions?.selected?.length || 0 }})</mat-label>
+                </button>
             </div>
         }`,
-    changeDetection: ChangeDetectionStrategy.Eager,
+    changeDetection: ChangeDetectionStrategy.OnPush,
+    styles: [`
+        ::ng-deep .keyword-google-list .mat-mdc-list-item-title,
+        ::ng-deep .keyword-google-list .mdc-list-item__primary-text {
+            font-size: 0.975rem !important;
+            line-height: 1.65 !important;
+            white-space: normal !important;
+            display: -webkit-box !important;
+            -webkit-box-orient: vertical !important;
+        }
+    `],
     standalone: false,
 })
 export class KeywordGoogleDataDialog implements OnInit, OnDestroy {
     user: User;
     code: string =
         'td|body\nlabel|body\nspan|body\nh1|body\nh2|body\nh3|body\nh4|body\nh5|body\np|body\nimg,src+title+alt|body\niframe,src|body\na,href+title|body\nli|body\ni|body\ndd|body\npre|body\nsource,src|html\ntitle|html>head\nmeta,content:name|html>head\nmeta,content:property|html>head';
-    blocks = [];
+    blocks: string[] = [];
     api_keys = [];
 
     settings: any;
     secretKey: any;
     searchAPIKey: any;
+
+    isLoading: boolean = false;
+    loadingStatus: string = 'Đang tìm kiếm trên Google...';
 
     queryForm: UntypedFormGroup;
 
@@ -155,120 +196,9 @@ export class KeywordGoogleDataDialog implements OnInit, OnDestroy {
         suffix: '',
         thousands: '.',
         nullable: false,
-        // min: 25000,
-        // max: 10000000
     };
 
-    /* END TWO OBJECTS */
     private _unsubscribeAll: Subject<any> = new Subject<any>();
-
-    googleSearch(query: string, index: number, searchType?: string) {
-        return this._blogService.googleSearchPromise({
-            query: query,
-            searchAPIKey: this.searchAPIKey,
-            index: index,
-            searchType: searchType,
-        });
-    }
-
-    /**
-     * Dung tu khoa tim tren google roi tao thanh van ban
-     */
-    async keywordGoolge() {
-        this.blocks = [];
-
-        const requests = [
-            this.googleSearch(`${this.queryForm.get('keyword').value}`, 0),
-        ];
-
-        const short_keywords = await Promise.all(requests);
-        short_keywords.forEach((links: any) => {
-            if (links && links.length > 0) {
-                links.map((link: any) => {
-                    this._crawlService
-                        .storeNode({
-                            url: link.link,
-                            request: this.code,
-                            type: 'website',
-                            username: this.user.name,
-                        })
-                        .pipe(takeUntil(this._unsubscribeAll))
-                        .subscribe({
-                            next: async (result) => {
-                                if (result && result.success) {
-                                    for (var k in result.data) {
-                                        if (
-                                            result.data.hasOwnProperty(k) &&
-                                            k === 'p'
-                                        ) {
-                                            const temp = result.data[k];
-
-                                            if (temp && temp.length > 0) {
-                                                temp.map(
-                                                    (
-                                                        content: string,
-                                                        _index: number,
-                                                    ) => {
-                                                        content =
-                                                            content.replace(
-                                                                /(\r\n|\n|\r)/gm,
-                                                                '',
-                                                            );
-
-                                                        const limit =
-                                                            this.queryForm.get(
-                                                                'amountCtrl',
-                                                            ).value;
-                                                        const wordCount =
-                                                            content
-                                                                ? content
-                                                                      .trim()
-                                                                      .split(
-                                                                          /\s+/,
-                                                                      )
-                                                                : [];
-                                                        const words =
-                                                            wordCount.length;
-
-                                                        if (words >= limit) {
-                                                            this.blocks.push(
-                                                                content.trimStart(),
-                                                            );
-                                                        }
-                                                    },
-                                                );
-                                            }
-                                        }
-                                    }
-                                }
-                            },
-                            error: () => {},
-                            complete: () => {},
-                        });
-                });
-            }
-        });
-    }
-
-    getSelected() {
-        let results = [];
-
-        if (this.item && this.blocks.length > 0) {
-            results.push(
-                this.item.selectedOptions.selected.map(
-                    (s) => `<p id="source-word-${uuid.v4()}">${s.value}</p>`,
-                ),
-            );
-        }
-
-        return results;
-    }
-
-    get(): void {
-        this.dialogRef.close({
-            result: this.getSelected(),
-        });
-    }
 
     constructor(
         public dialogRef: MatDialogRef<any>,
@@ -277,8 +207,8 @@ export class KeywordGoogleDataDialog implements OnInit, OnDestroy {
         private _formBuilder: UntypedFormBuilder,
         private _userService: UserService,
         private _crawlService: CrawlService,
+        private _cd: ChangeDetectorRef,
     ) {
-        // lấy secretKey và searchAPIKey
         this.settings = getSettings();
         if (this.settings) {
             this.secretKey = this.settings.secretKey
@@ -290,30 +220,217 @@ export class KeywordGoogleDataDialog implements OnInit, OnDestroy {
         }
     }
 
-    /**
-     * On init
-     */
     ngOnInit(): void {
-        // Create the form
         this.queryForm = this._formBuilder.group({
-            keyword: [this.data.keyword, Validators.required],
+            keyword: [this.data?.keyword || '', Validators.required],
             amountCtrl: [20, Validators.required],
         });
 
-        // Subscribe to user changes
         this._userService.user$
             .pipe(takeUntil(this._unsubscribeAll))
             .subscribe((user: User) => {
                 this.user = user;
+                this._cd.markForCheck();
             });
+
+        // Nếu đã có sẵn từ khóa, tự động quét ngay
+        if (this.data?.keyword && String(this.data.keyword).trim()) {
+            setTimeout(() => {
+                this.keywordGoolge();
+            }, 100);
+        }
+    }
+
+    ngOnDestroy(): void {
+        this._unsubscribeAll.next(null);
+        this._unsubscribeAll.complete();
+    }
+
+    googleSearch(query: string, index: number, searchType?: string) {
+        return this._blogService.googleSearchPromise({
+            query: query,
+            searchAPIKey: this.searchAPIKey,
+            index: index,
+            searchType: searchType,
+        });
     }
 
     /**
-     * On destroy
+     * Bóc tách các đoạn văn (p, span, li...) từ chuỗi HTML
      */
-    ngOnDestroy(): void {
-        // Unsubscribe from all subscriptions
-        this._unsubscribeAll.next(null);
-        this._unsubscribeAll.complete();
+    private extractParagraphsFromHtml(html: string, minWords: number): string[] {
+        if (!html) return [];
+        try {
+            const doc = new DOMParser().parseFromString(html, 'text/html');
+
+            // Xóa thẻ rác không liên quan nội dung
+            const junk = doc.querySelectorAll('script, style, noscript, svg, nav, header, footer, iframe');
+            junk.forEach((el) => el.remove());
+
+            const extracted: string[] = [];
+            const seen = new Set<string>();
+
+            // Quét các thẻ p, li, blockquote trong main/article hoặc toàn body
+            const target = doc.querySelector('article, main, .post-content, .entry-content, .content, #content') || doc.body;
+            const nodes = target.querySelectorAll('p, blockquote, li, div[class*="text"], div[class*="content"]');
+
+            nodes.forEach((el) => {
+                const text = (el.textContent || '')
+                    .replace(/(\r\n|\n|\r)/gm, ' ')
+                    .replace(/\s+/g, ' ')
+                    .trim();
+
+                if (!text || seen.has(text)) return;
+
+                const words = text.split(/\s+/).filter(Boolean).length;
+                if (words >= minWords && words <= 200) {
+                    seen.add(text);
+                    extracted.push(text);
+                }
+            });
+
+            return extracted;
+        } catch (e) {
+            console.error('[KeywordGoogleDataDialog] Lỗi bóc tách HTML:', e);
+            return [];
+        }
+    }
+
+    /**
+     * Dùng từ khóa tìm kiếm trên Google rồi cào nội dung các bài viết
+     */
+    async keywordGoolge() {
+        const keyword = (this.queryForm.get('keyword')?.value || '').trim();
+        if (!keyword) return;
+
+        this.blocks = [];
+        this.isLoading = true;
+        this.loadingStatus = `Đang tìm kết quả Google cho "${keyword}"...`;
+        this._cd.markForCheck();
+
+        const limit = Number(this.queryForm.get('amountCtrl')?.value) || 20;
+        const electron = (window as any).electron;
+
+        try {
+            const searchResults = await this.googleSearch(keyword, 0);
+            const links: string[] = [];
+
+            if (Array.isArray(searchResults)) {
+                searchResults.forEach((item: any) => {
+                    const l = item?.link || item?.url;
+                    if (l && typeof l === 'string' && /^https?:\/\//i.test(l)) {
+                        links.push(l);
+                    }
+                });
+            }
+
+            if (links.length === 0) {
+                this.isLoading = false;
+                this._cd.markForCheck();
+                return;
+            }
+
+            const uniqueBlocks: string[] = [];
+            const seenBlocks = new Set<string>();
+            const topLinks = links.slice(0, 5);
+
+            for (let i = 0; i < topLinks.length; i++) {
+                const url = topLinks[i];
+                this.loadingStatus = `Đang bóc tách nội dung (${i + 1}/${topLinks.length}): ${new URL(url).hostname}...`;
+                this._cd.markForCheck();
+
+                let crawledParas: string[] = [];
+
+                // 1. Nếu ở môi trường Desktop, dùng Electron IPC tải trực tiếp (không bị CORS)
+                if (electron && typeof electron.invoke === 'function') {
+                    try {
+                        const htmlRes = await electron.invoke('ai:fetch-html', url);
+                        if (htmlRes && htmlRes.success && htmlRes.html) {
+                            crawledParas = this.extractParagraphsFromHtml(htmlRes.html, limit);
+                        }
+                    } catch (fetchErr) {
+                        console.warn('[KeywordGoogleDataDialog] Lỗi fetch-html:', url, fetchErr);
+                    }
+                }
+
+                // 2. Fallback gọi qua CrawlService storeNode nếu chưa có dữ liệu
+                if (crawledParas.length === 0) {
+                    try {
+                        await new Promise<void>((resolve) => {
+                            this._crawlService
+                                .storeNode({
+                                    url: url,
+                                    request: this.code,
+                                    type: 'website',
+                                    username: this.user?.name || 'admin',
+                                })
+                                .pipe(takeUntil(this._unsubscribeAll))
+                                .subscribe({
+                                    next: (res: any) => {
+                                        if (res && res.success && res.data) {
+                                            const pList = res.data['p'] || [];
+                                            pList.forEach((rawText: string) => {
+                                                const cleanText = String(rawText || '')
+                                                    .replace(/(\r\n|\n|\r)/gm, ' ')
+                                                    .replace(/\s+/g, ' ')
+                                                    .trim();
+                                                const words = cleanText.split(/\s+/).filter(Boolean).length;
+                                                if (words >= limit) {
+                                                    crawledParas.push(cleanText);
+                                                }
+                                            });
+                                        }
+                                        resolve();
+                                    },
+                                    error: () => resolve(),
+                                });
+                        });
+                    } catch (e) {}
+                }
+
+                crawledParas.forEach((p) => {
+                    if (!seenBlocks.has(p)) {
+                        seenBlocks.add(p);
+                        uniqueBlocks.push(p);
+                    }
+                });
+
+                this.blocks = [...uniqueBlocks];
+                this._cd.markForCheck();
+            }
+        } catch (error) {
+            console.error('[KeywordGoogleDataDialog] Lỗi quét nội dung:', error);
+        } finally {
+            this.isLoading = false;
+            this._cd.markForCheck();
+        }
+    }
+
+    selectAll() {
+        if (this.item) {
+            this.item.selectAll();
+            this._cd.markForCheck();
+        }
+    }
+
+    deselectAll() {
+        if (this.item) {
+            this.item.deselectAll();
+            this._cd.markForCheck();
+        }
+    }
+
+    getSelected(): string[] {
+        if (!this.item || !this.blocks.length) return [];
+        const selected = this.item.selectedOptions?.selected || [];
+        return selected.map(
+            (s) => `<p id="source-word-${uuid.v4()}">${s.value}</p>`,
+        );
+    }
+
+    get(): void {
+        this.dialogRef.close({
+            result: this.getSelected(),
+        });
     }
 }

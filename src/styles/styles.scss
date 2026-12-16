@@ -962,9 +962,11 @@ audio::-webkit-media-controls-panel,
 }
 
 .youtube-playlist {
-    height: 300px;
     width: 100%;
-    background: #fff !important;
+    aspect-ratio: 16 / 9;
+    height: auto;
+    max-height: 480px;
+    background: #000 !important;
     color: #fff !important;
 }
 
@@ -1979,7 +1981,8 @@ input[type=checkbox]:checked:after {
 
 @media (max-width: 500px) {
     .youtube-playlist {
-        height: 250px;
+        aspect-ratio: 16 / 9;
+        height: auto;
     }
 }
 
