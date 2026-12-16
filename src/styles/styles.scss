@@ -1574,12 +1574,9 @@ mat-icon {
     border-bottom-width: 2px !important;
 }
 
-.mat-mdc-button {
-    border: none !important;
-    border-radius: 4px !important;
-    background: transparent !important;
-    background-color: transparent !important;
-    box-shadow: none !important;
+.mat-mdc-button,
+.mdc-button {
+    background-color: #f3f3f3 !important;
 }
 
 .mat-mdc-tab-group .mat-mdc-tab-header .mat-mdc-tab-label-container {

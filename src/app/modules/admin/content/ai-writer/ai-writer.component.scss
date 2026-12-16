@@ -704,9 +704,9 @@ mat-list-option {
         width: 16px !important;
         height: 16px !important;
         border-radius: 50% !important;
-        background: #059669 !important;
+        background: var(--fuse-primary, #10b981) !important;
         border: 2px solid #ffffff !important;
-        box-shadow: 0 0 0 1px rgba(5, 150, 105, 0.35) !important;
+        box-shadow: 0 0 0 2px rgba(16, 185, 129, 0.25) !important;
         cursor: pointer;
     }
 
@@ -714,9 +714,9 @@ mat-list-option {
         width: 16px !important;
         height: 16px !important;
         border-radius: 50% !important;
-        background: #059669 !important;
+        background: var(--fuse-primary, #10b981) !important;
         border: 2px solid #ffffff !important;
-        box-shadow: 0 0 0 1px rgba(5, 150, 105, 0.35) !important;
+        box-shadow: 0 0 0 2px rgba(16, 185, 129, 0.25) !important;
         cursor: pointer;
     }
 }

@@ -8936,7 +8936,7 @@ Chỉ trả về JSON thuần túy, bắt đầu từ '{' và kết thúc bằng
 
     getBulkVideoDurationSliderBg(): string {
         const pct = Math.max(0, Math.min(100, (this.bulkVideoDuration / 30) * 100));
-        return `linear-gradient(to right, #059669 0%, #059669 ${pct}%, #d1d5db ${pct}%, #d1d5db 100%)`;
+        return `linear-gradient(to right, var(--fuse-primary, #10b981) 0%, var(--fuse-primary, #10b981) ${pct}%, #d1d5db ${pct}%, #d1d5db 100%)`;
     }
 
     formatFileSize(bytes: number): string {
