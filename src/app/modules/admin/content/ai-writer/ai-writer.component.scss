@@ -5,6 +5,24 @@
     align-items: flex-start;
 }
 
+ai-writer {
+    input.mat-mdc-input-element,
+    textarea.mat-mdc-input-element {
+        font-size: 15px !important;
+        line-height: 1.5 !important;
+    }
+
+    .ql-editor {
+        font-size: 15px !important;
+        line-height: 1.5 !important;
+    }
+
+    .text-base {
+        font-size: 15px !important;
+        line-height: 1.5 !important;
+    }
+}
+
 .mat-badge-small.mat-badge-overlap .mat-badge-content {
     top: 8px !important;
 }
@@ -145,10 +163,10 @@
     color: white;
     border-radius: 3px;
     white-space: nowrap;
-    font-size: 13px !important;
+    font-size: 15px !important;
     top: 0px !important;
     position: relative;
-    line-height: 18px;
+    line-height: 22px;
     cursor: pointer;
 
     &::after {
@@ -228,7 +246,7 @@
     justify-content: space-between;
     box-sizing: border-box;
     // cursor: move;
-    font-size: 13px !important;
+    font-size: 15px !important;
     line-height: 1.5 !important;
     border-radius: 12px;
     margin-left: 6px;
@@ -262,11 +280,11 @@
     }
 
     .flex-1 {
-        font-size: 13px !important;
+        font-size: 15px !important;
         line-height: 1.5 !important;
 
         p, div, span {
-            font-size: 13px !important;
+            font-size: 15px !important;
             line-height: 1.5 !important;
         }
     }
@@ -285,7 +303,7 @@
     justify-content: space-between;
     box-sizing: border-box;
     // cursor: move;
-    font-size: 13px !important;
+    font-size: 15px !important;
     line-height: 1.5 !important;
     border-radius: 12px;
     padding-right: 10px !important;
@@ -320,11 +338,11 @@
     }
 
     .flex-1 {
-        font-size: 13px !important;
+        font-size: 15px !important;
         line-height: 1.5 !important;
 
         p, div, span {
-            font-size: 13px !important;
+            font-size: 15px !important;
             line-height: 1.5 !important;
         }
     }
@@ -341,7 +359,7 @@
 
         code {
             text-wrap: pretty;
-            font-size: 13px;
+            font-size: 15px;
         }
     }
 }
