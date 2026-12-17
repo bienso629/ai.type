@@ -1,20 +1,26 @@
-<div class="flex items-center justify-between mb-4">
-    <h2 class="text-lg font-semibold m-0">
-        Sửa Prompt Phân Cảnh #{{ editingSceneIndex + 1 }}
-        @if (editingVideoIndex >= 0) {
-            - Phần {{ editingVideoIndex + 1 }}
-        }
-    </h2>
-    <div class="flex items-center gap-2">
-        <button mat-icon-button mat-dialog-close>
-            <mat-icon [svgIcon]="'heroicons_outline:x'"></mat-icon>
+<div class="flex flex-col bg-card rounded-xl overflow-hidden w-full max-h-[90vh]">
+    <!-- Header -->
+    <div class="flex items-center justify-between gap-3 px-6 py-4 border-b border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800/60 shrink-0">
+        <div class="flex items-center gap-3 min-w-0">
+            <div class="w-9 h-9 rounded-lg bg-primary-100 dark:bg-primary-900/40 flex items-center justify-center shrink-0">
+                <mat-icon class="icon-size-5 text-primary-600 dark:text-primary-400" [svgIcon]="'feather:edit-3'"></mat-icon>
+            </div>
+            <div class="min-w-0">
+                <h2 class="text-[18px] font-bold text-gray-900 dark:text-gray-100 m-0 leading-tight truncate">
+                    Sửa Prompt Phân Cảnh #{{ editingSceneIndex + 1 }}
+                    @if (editingVideoIndex >= 0) {
+                        - Phần {{ editingVideoIndex + 1 }}
+                    }
+                </h2>
+            </div>
+        </div>
+        <button type="button" mat-icon-button mat-dialog-close matTooltip="Đóng">
+            <mat-icon [svgIcon]="'feather:x'"></mat-icon>
         </button>
     </div>
-</div>
 
-<mat-dialog-content
-    class="flex flex-col gap-4 p-0 overflow-x-hidden scrollbar-hide !max-h-none"
->
+    <!-- Body -->
+    <div class="flex-1 overflow-y-auto p-6 flex flex-col gap-4 min-h-0">
     <!-- Frame Attachment Banner -->
     @if (frameBgUrl) {
         <div
@@ -581,73 +587,79 @@
             </label>
         }
     </div>
-</mat-dialog-content>
-
-<mat-dialog-actions align="end" class="p-0 mt-4 mb-0 gap-2">
-    <div class="flex items-center gap-2 mr-auto">
-        <a
-            href="javascript:void(0)"
-            class="text-teal-700 text-sm hover:text-teal-900"
-            (click)="openControlNetDialog()"
-        >
-            <span class="flex items-center">
-                <mat-icon class="icon-size-4 mr-2 text-teal-600"
-                    >accessibility_new</mat-icon
-                >
-                {{ "app.auto_skeleton" | transloco }}
-            </span>
-        </a>
-
-        <div class="w-px h-4 bg-slate-300"></div>
-
-        <a
-            href="javascript:void(0)"
-            class="text-teal-700 text-sm hover:text-teal-900"
-            (click)="openDirectorModeForScene()"
-        >
-            <span class="flex items-center">
-                <mat-icon class="icon-size-4 mr-2 text-teal-600"
-                    >movie_filter</mat-icon
-                >
-                Director Mode
-            </span>
-        </a>
-
-        @if (editingScenePrompt?.videoUrl) {
-            <div class="w-px h-4 bg-slate-300"></div>
-            <a
-                href="javascript:void(0)"
-                class="text-indigo-700 text-sm hover:text-indigo-900"
-                (click)="openCropVideoDialog()"
-            >
-                <span class="flex items-center">
-                    <mat-icon class="icon-size-4 mr-1.5 text-indigo-600"
-                        >crop</mat-icon
-                    >
-                    Crop Video
-                </span>
-            </a>
-        }
     </div>
 
-    <button
-        mat-stroked-button
-        color="accent"
-        (click)="generateVideo()"
-        [disabled]="isGeneratingVideo || isGeneratingImage"
-        class="gap-1.5 border-amber-500/50 text-amber-600 hover:bg-amber-50"
-    >
-        @if (isGeneratingVideo) {
-            <mat-spinner diameter="18" class="mr-1"></mat-spinner>
-        }
-        @if (!isGeneratingVideo) {
-            <mat-icon class="icon-size-4 text-amber-600">videocam</mat-icon>
-        }
-        <span>{{
-            isGeneratingVideo ? "Đang tạo Video..." : "Tạo Video AI"
-        }}</span>
-    </button>
-    <button mat-flat-button color="primary" (click)="save()">
-        {{ "app.auto_save_information" | transloco }}
-    </button>
-</mat-dialog-actions>
+    <!-- Footer -->
+    <div class="flex flex-wrap items-center justify-between gap-3 px-6 py-5 border-t border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800/60 shrink-0">
+        <div class="flex items-center gap-2">
+            <a
+                href="javascript:void(0)"
+                class="text-primary-700 dark:text-primary-400 text-[13px] font-medium hover:underline"
+                (click)="openControlNetDialog()"
+            >
+                <span class="flex items-center">
+                    <mat-icon class="icon-size-4 mr-1.5 text-primary-600 dark:text-primary-400"
+                        >accessibility_new</mat-icon
+                    >
+                    {{ "app.auto_skeleton" | transloco }}
+                </span>
+            </a>
+
+            <div class="w-px h-4 bg-gray-300 dark:bg-gray-600"></div>
+
+            <a
+                href="javascript:void(0)"
+                class="text-primary-700 dark:text-primary-400 text-[13px] font-medium hover:underline"
+                (click)="openDirectorModeForScene()"
+            >
+                <span class="flex items-center">
+                    <mat-icon class="icon-size-4 mr-1.5 text-primary-600 dark:text-primary-400"
+                        >movie_filter</mat-icon
+                    >
+                    Director Mode
+                </span>
+            </a>
+
+            @if (editingScenePrompt?.videoUrl) {
+                <div class="w-px h-4 bg-gray-300 dark:bg-gray-600"></div>
+                <a
+                    href="javascript:void(0)"
+                    class="text-indigo-700 dark:text-indigo-400 text-[13px] font-medium hover:underline"
+                    (click)="openCropVideoDialog()"
+                >
+                    <span class="flex items-center">
+                        <mat-icon class="icon-size-4 mr-1.5 text-indigo-600 dark:text-indigo-400"
+                            >crop</mat-icon
+                        >
+                        Crop Video
+                    </span>
+                </a>
+            }
+        </div>
+
+        <div class="flex items-center gap-2 shrink-0">
+            <button type="button" mat-button mat-dialog-close>Hủy</button>
+            <button
+                type="button"
+                mat-stroked-button
+                color="accent"
+                (click)="generateVideo()"
+                [disabled]="isGeneratingVideo || isGeneratingImage"
+                class="border-amber-500/50 text-amber-600 hover:bg-amber-50"
+            >
+                @if (isGeneratingVideo) {
+                    <mat-icon class="icon-size-4 animate-spin text-amber-600" [svgIcon]="'feather:loader'"></mat-icon>
+                } @else {
+                    <mat-icon class="icon-size-4 text-amber-600">videocam</mat-icon>
+                }
+                <span class="ml-2">{{
+                    isGeneratingVideo ? "Đang tạo Video..." : "Tạo Video AI"
+                }}</span>
+            </button>
+            <button type="button" mat-flat-button [color]="'primary'" (click)="save()">
+                <mat-icon class="icon-size-4 !text-white" [svgIcon]="'feather:check'"></mat-icon>
+                <span class="ml-2">{{ "app.auto_save_information" | transloco }}</span>
+            </button>
+        </div>
+    </div>
+</div>

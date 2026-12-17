@@ -357,7 +357,7 @@ function createStreamingTtsEmitter(sender, requestId, ttsVoice, ttsRate, skipTTS
         const clean = stripMarkdownForTts(sentence);
         if (!clean || clean.length < 2) return;
         chain = chain.then(async () => {
-            if (stopped || sender.isDestroyed()) return;
+            if (stopped || !sender || sender.isDestroyed()) return;
             try {
                 const escaped = xmlEscapeSimple(clean);
                 const res = await edgeTts.synthesizeChunk(
@@ -459,7 +459,9 @@ function spawnSingleCliRun({
     savedPaths,
     ttsEmitter,
     timeoutMs,
-    isImageRequest
+    isImageRequest,
+    extraDirs = [],
+    onDelta
 }) {
     return new Promise((resolve) => {
         const cwd = getAgentWorkspaceDir();
@@ -516,6 +518,12 @@ function spawnSingleCliRun({
             if (promptFileDir) {
                 args.push('--add-dir', promptFileDir);
             }
+            for (const ed of (Array.isArray(extraDirs) ? extraDirs : [])) {
+                const trimmed = String(ed || '').trim();
+                if (trimmed && trimmed !== promptFileDir && fs.existsSync(trimmed)) {
+                    args.push('--add-dir', trimmed);
+                }
+            }
             args.push(`-p=${promptArgValue}`);
         } else {
             // Claude CLI
@@ -546,6 +554,12 @@ function spawnSingleCliRun({
             }
             if (promptFileDir) {
                 args.push('--add-dir', promptFileDir);
+            }
+            for (const ed of (Array.isArray(extraDirs) ? extraDirs : [])) {
+                const trimmed = String(ed || '').trim();
+                if (trimmed && trimmed !== promptFileDir && fs.existsSync(trimmed)) {
+                    args.push('--add-dir', trimmed);
+                }
             }
             stdinText = fullPrompt;
         }
@@ -594,6 +608,16 @@ function spawnSingleCliRun({
             if (!chunk || record.aborted) return;
             streamedText += chunk;
             if (ttsEmitter) ttsEmitter.push(chunk);
+            if (typeof onDelta === 'function') {
+                try {
+                    onDelta(chunk, {
+                        requestId,
+                        engine,
+                        model: normalizedModel,
+                        conversationId: detectedConversationId || undefined
+                    });
+                } catch (_) {}
+            }
             if (sender && !sender.isDestroyed()) {
                 sender.send('ai-agent:cli-stream', {
                     requestId,
@@ -756,15 +780,27 @@ function spawnSingleCliRun({
             }
 
             // Nếu CLI chỉ trả kết quả trong event result (không có delta trước đó), đẩy 1 lần cho UI
-            if (!streamedText && finalText && sender && !sender.isDestroyed()) {
+            if (!streamedText && finalText) {
                 if (ttsEmitter) ttsEmitter.push(finalText);
-                sender.send('ai-agent:cli-stream', {
-                    requestId,
-                    type: 'delta',
-                    content: finalText,
-                    engine,
-                    conversationId: detectedConversationId || undefined
-                });
+                if (typeof onDelta === 'function') {
+                    try {
+                        onDelta(finalText, {
+                            requestId,
+                            engine,
+                            model: normalizedModel,
+                            conversationId: detectedConversationId || undefined
+                        });
+                    } catch (_) {}
+                }
+                if (sender && !sender.isDestroyed()) {
+                    sender.send('ai-agent:cli-stream', {
+                        requestId,
+                        type: 'delta',
+                        content: finalText,
+                        engine,
+                        conversationId: detectedConversationId || undefined
+                    });
+                }
             }
 
             if (conversationKey && detectedConversationId) {
@@ -801,12 +837,20 @@ function spawnSingleCliRun({
 }
 
 async function runLocalCliAgent(event, payload = {}) {
+    return runLocalCliAgentInternal(payload, { sender: event?.sender || null });
+}
+
+async function runLocalCliAgentInternal(payload = {}, hooks = {}) {
+    const sender = hooks?.sender || null;
+    const onDelta = typeof hooks?.onDelta === 'function' ? hooks.onDelta : null;
+    const onStatus = typeof hooks?.onStatus === 'function' ? hooks.onStatus : null;
     const requestId = String(payload.requestId || `cli_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`);
     const preferredEngine = String(payload.engine || 'auto').toLowerCase();
     const rawModel = String(payload.model || '').trim();
     const conversationKey = String(payload.conversationKey || '').trim();
     const isFirstMessage = payload.isFirstMessage !== false;
-    const timeoutMs = Math.max(30000, Math.min(300000, Number(payload.timeoutMs) || 180000));
+    const timeoutMs = Math.max(30000, Math.min(480000, Number(payload.timeoutMs) || 180000));
+    const extraDirs = Array.isArray(payload.extraDirs) ? payload.extraDirs : [];
 
     const clis = await detectLocalClis(false);
     const available = [];
@@ -855,11 +899,11 @@ async function runLocalCliAgent(event, payload = {}) {
 
     const { tempDir, savedPaths } = writeAttachmentsToTempDir(requestId, payload.files);
     const ttsEmitter = createStreamingTtsEmitter(
-        event.sender,
+        sender,
         requestId,
         payload.ttsVoice,
         payload.ttsRate,
-        payload.skipTTS === true
+        payload.skipTTS === true || !sender
     );
 
     const disableThinking = payload.disableThinking === true;
@@ -887,12 +931,15 @@ async function runLocalCliAgent(event, payload = {}) {
             for (let mIdx = 0; mIdx < modelAttempts.length; mIdx++) {
                 const attemptModel = modelAttempts[mIdx];
                 const curResumeId = mIdx === 0 ? resumeSessionId : '';
+                if (onStatus) {
+                    try { onStatus({ engine: eng, model: attemptModel, attempt: mIdx + 1 }); } catch (_) {}
+                }
 
                 res = await spawnSingleCliRun({
                     engine: eng,
                     binaryPath,
                     requestId,
-                    sender: event.sender,
+                    sender,
                     prompt: payload.prompt || '',
                     systemInstructions: payload.systemInstructions || '',
                     historyText: payload.historyText || '',
@@ -904,20 +951,22 @@ async function runLocalCliAgent(event, payload = {}) {
                     savedPaths,
                     ttsEmitter,
                     timeoutMs,
-                    isImageRequest
+                    isImageRequest,
+                    extraDirs,
+                    onDelta
                 });
 
                 // Nếu resume phiên cũ lỗi -> tự khởi tạo phiên mới 1 lần
                 if (!res.success && !res.aborted && curResumeId) {
                     sessionMap.delete(conversationKey);
-                    if (event.sender && !event.sender.isDestroyed()) {
-                        event.sender.send('ai-agent:cli-stream', { requestId, type: 'reset' });
+                    if (sender && !sender.isDestroyed()) {
+                        sender.send('ai-agent:cli-stream', { requestId, type: 'reset' });
                     }
                     res = await spawnSingleCliRun({
                         engine: eng,
                         binaryPath,
                         requestId,
-                        sender: event.sender,
+                        sender,
                         prompt: payload.prompt || '',
                         systemInstructions: payload.systemInstructions || '',
                         historyText: payload.historyText || '',
@@ -929,7 +978,9 @@ async function runLocalCliAgent(event, payload = {}) {
                         savedPaths,
                         ttsEmitter,
                         timeoutMs,
-                        isImageRequest
+                        isImageRequest,
+                        extraDirs,
+                        onDelta
                     });
                 }
 
@@ -940,8 +991,8 @@ async function runLocalCliAgent(event, payload = {}) {
                 if (!isModelOverloadOrInvalid || mIdx === modelAttempts.length - 1) {
                     break;
                 }
-                if (event.sender && !event.sender.isDestroyed()) {
-                    event.sender.send('ai-agent:cli-stream', { requestId, type: 'reset' });
+                if (sender && !sender.isDestroyed()) {
+                    sender.send('ai-agent:cli-stream', { requestId, type: 'reset' });
                 }
                 appendCliLog(`RETRY_MODEL req=${requestId} eng=${eng} failedModel=${attemptModel} nextModel=${modelAttempts[mIdx + 1]} err=${errText.slice(0, 180)}`);
             }
@@ -953,8 +1004,8 @@ async function runLocalCliAgent(event, payload = {}) {
             if (!res || !res.retriableFallback || i === engineOrder.length - 1) {
                 break;
             }
-            if (event.sender && !event.sender.isDestroyed()) {
-                event.sender.send('ai-agent:cli-stream', { requestId, type: 'reset' });
+            if (sender && !sender.isDestroyed()) {
+                sender.send('ai-agent:cli-stream', { requestId, type: 'reset' });
             }
             console.warn(`[Local CLI Agent] ${eng} lỗi (${res.error}), tự động chuyển sang ${engineOrder[i + 1]}...`);
             appendCliLog(`FALLBACK_ENGINE req=${requestId} from=${eng} to=${engineOrder[i + 1]} err=${String(res.error || '').slice(0, 180)}`);
@@ -965,8 +1016,8 @@ async function runLocalCliAgent(event, payload = {}) {
 
         if (lastRes && lastRes.success) {
             ttsEmitter.flush();
-            if (event.sender && !event.sender.isDestroyed()) {
-                event.sender.send('ai-agent:cli-stream', {
+            if (sender && !sender.isDestroyed()) {
+                sender.send('ai-agent:cli-stream', {
                     requestId,
                     type: 'done',
                     engine: lastRes.engine,
@@ -1053,6 +1104,7 @@ function registerLocalCliAgentHandlers(ipcMain) {
 module.exports = {
     detectLocalClis,
     runLocalCliAgent,
+    runLocalCliAgentInternal,
     cancelLocalCliAgent,
     cancelAllLocalCliAgents,
     clearCliSessions,

@@ -48,25 +48,36 @@ import { getSettings } from 'app/_services/user-settings.service';
     ],
     providers: [MyKeysService],
     template: `
-        <div class="p-0 bg-white">
-            <div class="flex items-center justify-between mb-4">
-                <div class="flex items-center text-primary">
-                    <mat-icon class="mr-2 icon-size-5 text-primary"
-                        >bolt</mat-icon
-                    >
-                    <span class="text-xl font-semibold tracking-tight"
-                        >Tạo giọng đọc</span
-                    >
-                    @if (canUseColabGpu && isColabConnected) {
-                        <span class="inline-flex items-center px-2 py-0.5 rounded text-xs font-semibold bg-emerald-100 text-emerald-800 ml-2">
-                            Colab GPU Online
-                        </span>
-                    }
+        <div class="flex flex-col bg-card rounded-xl overflow-hidden w-full max-h-[90vh]">
+            <!-- Header -->
+            <div class="flex items-center justify-between gap-3 px-6 py-4 border-b border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800/60 shrink-0">
+                <div class="flex items-center gap-3 min-w-0">
+                    <div class="w-9 h-9 rounded-lg bg-primary-100 dark:bg-primary-900/40 flex items-center justify-center shrink-0">
+                        <mat-icon class="icon-size-5 text-primary-600 dark:text-primary-400">bolt</mat-icon>
+                    </div>
+                    <div class="min-w-0">
+                        <div class="flex items-center gap-2">
+                            <h2 class="text-[18px] font-bold text-gray-900 dark:text-gray-100 m-0 leading-tight truncate">
+                                Tạo giọng đọc
+                            </h2>
+                            @if (canUseColabGpu && isColabConnected) {
+                                <span class="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-100 text-emerald-800 shrink-0">
+                                    Colab GPU Online
+                                </span>
+                            }
+                        </div>
+                        <p class="text-[13px] text-secondary m-0 mt-0.5 truncate">
+                            Chọn giọng đọc, tốc độ và cao độ để tổng hợp âm thanh
+                        </p>
+                    </div>
                 </div>
-                <div class="flex items-center gap-2">
+                <div class="flex items-center gap-3 shrink-0">
                     @if (canUseColabGpu && isColabPluginActive) {
-                        <div
-                            class="flex items-center px-2 py-1 bg-gray-50 rounded-lg border border-gray-200"
+                        <mat-slide-toggle
+                            [checked]="isColabConnected"
+                            [disabled]="isColabConnecting"
+                            (change)="toggleColabGpu($event.checked)"
+                            color="primary"
                             [matTooltip]="
                                 isColabConnecting
                                     ? 'Đang xử lý kết nối Colab GPU...'
@@ -75,30 +86,24 @@ import { getSettings } from 'app/_services/user-settings.service';
                                     : 'BẬT để kết nối Google Colab GPU'
                             "
                         >
-                            <mat-slide-toggle
-                                [checked]="isColabConnected"
-                                [disabled]="isColabConnecting"
-                                (change)="toggleColabGpu($event.checked)"
-                                color="primary"
-                                class="scale-90"
-                            >
-                                <span class="text-xs font-medium text-slate-700 select-none">
-                                    Colab GPU
-                                </span>
-                            </mat-slide-toggle>
-                        </div>
+                            <span class="text-[13px] font-semibold whitespace-nowrap select-none">
+                                Colab GPU
+                            </span>
+                        </mat-slide-toggle>
                     }
                     <button
+                        type="button"
+                        mat-icon-button
                         (click)="cancel()"
-                        class="w-8 h-8 rounded-full hover:bg-gray-100 flex items-center justify-center text-gray-500 hover:text-gray-800 transition-colors"
+                        matTooltip="Đóng"
                     >
-                        <mat-icon class="icon-size-5">close</mat-icon>
+                        <mat-icon [svgIcon]="'feather:x'"></mat-icon>
                     </button>
                 </div>
             </div>
 
-            <div class="overflow-y-auto max-h-[75vh] scrollbar-hide">
-                <div class="space-y-4">
+            <!-- Body -->
+            <div class="flex-1 overflow-y-auto p-6 flex flex-col gap-4 min-h-0">
                     @if (!data?.standaloneTTSNode) {
                         <div
                             class="bg-blue-50 p-4 rounded-md border border-blue-100 flex items-start"
@@ -242,37 +247,39 @@ import { getSettings } from 'app/_services/user-settings.service';
                         >
                     </mat-form-field>
                     @if (isGenerating) {
-                        <div class="mt-4 p-3 bg-indigo-50 border border-indigo-100 rounded-lg">
-                            <div class="flex items-center gap-2 mb-2 text-indigo-700 text-xs font-semibold">
+                        <div class="p-3 bg-primary-50 dark:bg-primary-900/20 border border-primary-200 dark:border-primary-800 rounded-lg">
+                            <div class="flex items-center gap-2 mb-2 text-primary-700 dark:text-primary-300 text-[13px] font-semibold">
                                 <mat-spinner diameter="16" strokeWidth="2.5"></mat-spinner>
                                 <span>{{ generatingStatus || 'Đang tạo giọng đọc AI...' }}</span>
                             </div>
                             <mat-progress-bar mode="indeterminate" class="rounded-full overflow-hidden"></mat-progress-bar>
                         </div>
                     }
-                </div>
             </div>
 
-            <div class="flex justify-end gap-2 mt-6">
+            <!-- Footer -->
+            <div class="flex items-center justify-end gap-2 px-6 py-5 border-t border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800/60 shrink-0">
                 <button
-                    mat-flat-button
-                    color="accent"
+                    type="button"
+                    mat-button
                     [disabled]="isGenerating"
                     (click)="cancel()"
                 >
-                    Hủy bỏ
+                    Hủy
                 </button>
                 <button
+                    type="button"
                     mat-flat-button
-                    color="primary"
+                    [color]="'primary'"
                     [disabled]="isGenerating"
                     (click)="startParallelProcess()"
-                    class="flex items-center gap-2"
                 >
                     @if (isGenerating) {
-                        <mat-spinner diameter="16" strokeWidth="2.5" class="mr-1"></mat-spinner>
+                        <mat-icon class="icon-size-4 !text-white animate-spin" [svgIcon]="'feather:loader'"></mat-icon>
+                    } @else {
+                        <mat-icon class="icon-size-4 !text-white" [svgIcon]="'feather:volume-2'"></mat-icon>
                     }
-                    <span>{{ isGenerating ? 'ĐANG TẠO AUDIO...' : 'BẮT ĐẦU TẠO AUDIO' }}</span>
+                    <span class="ml-2">{{ isGenerating ? 'Đang tạo Audio...' : 'Bắt đầu tạo Audio' }}</span>
                 </button>
             </div>
         </div>

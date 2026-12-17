@@ -476,8 +476,8 @@ export class NodeEditorComponent
 
         if (m === 'google flow') {
             return this.globalActiveModality === 'VIDEO'
-                ? 'Google Flow (Web Tools): mặc định khi chưa bật Mì Tôm AI — tự tạo/mở dự án theo tên video, dùng Start Frame hoặc tối đa 3 ảnh nhân vật để dựng video.'
-                : 'Google Flow (Web Tools): mặc định khi chưa bật Mì Tôm AI — tự tạo/mở dự án theo tên video, hỗ trợ tạo hình nhân vật & ảnh phân cảnh kèm tối đa 6 ảnh tham chiếu.';
+                ? 'Google Flow (Web Tools): mặc định khi chưa bật AI Proxy — tự tạo/mở dự án theo tên video, dùng Start Frame hoặc tối đa 3 ảnh nhân vật để dựng video.'
+                : 'Google Flow (Web Tools): mặc định khi chưa bật AI Proxy — tự tạo/mở dự án theo tên video, hỗ trợ tạo hình nhân vật & ảnh phân cảnh kèm tối đa 6 ảnh tham chiếu.';
         }
 
         let info = MODEL_HINTS[activeModel];
@@ -570,8 +570,8 @@ export class NodeEditorComponent
             let imageList: string[] = ['Local ComfyUI'];
             let videoList: string[] = [];
 
-            // Ưu tiên endpoint URL mà người dùng cấu hình trong cài đặt Mì Tôm AI
-            let modelsApiUrl = 'https://api-vn-sg.mitom.ai/v1/models';
+            // Ưu tiên endpoint URL mà người dùng cấu hình trong cài đặt AI Proxy
+            let modelsApiUrl = 'https://api.openai.com/v1/models';
             if (settings.umodelverseUrl && typeof settings.umodelverseUrl === 'string') {
                 modelsApiUrl = `${GenaiService.resolveApiBase(settings.umodelverseUrl).versioned}/models`;
             }
@@ -677,7 +677,7 @@ export class NodeEditorComponent
                 }
             }
 
-            // Đảm bảo các model người dùng đã cấu hình trong Mì Tôm AI luôn có mặt trong danh sách
+            // Đảm bảo các model người dùng đã cấu hình trong AI Proxy luôn có mặt trong danh sách
             const configImageModel = settings.umodelverseImageModel?.trim();
             const configVideoModel = settings.umodelverseVideoModel?.trim();
 
@@ -716,12 +716,12 @@ export class NodeEditorComponent
                 this.isElectronEnv && !this.isMitomAiEnabled;
             this._lastMitomEnabled = this.isMitomAiEnabled;
 
-            // Nếu chưa bật Mì Tôm AI trên Desktop -> ưu tiên mặc định Google Flow cho cả ảnh nhân vật/cảnh và video
+            // Nếu chưa bật AI Proxy trên Desktop -> ưu tiên mặc định Google Flow cho cả ảnh nhân vật/cảnh và video
             if (preferGoogleFlowDefault) {
                 this.selectedModel = this.GOOGLE_FLOW_MODEL;
                 this.selectedVideoModel = this.GOOGLE_FLOW_MODEL;
             } else {
-                // Ưu tiên cao nhất model cấu hình từ Mì Tôm AI (Tầng 1 theo docs/thu_tu_su_dung_ai_agent_2026.md)
+                // Ưu tiên cao nhất model cấu hình từ AI Proxy (Tầng 1 theo docs/thu_tu_su_dung_ai_agent_2026.md)
                 if (configImageModel) {
                     this.selectedModel = configImageModel;
                 } else {

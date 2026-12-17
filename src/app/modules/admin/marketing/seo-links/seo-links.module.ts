@@ -39,42 +39,43 @@ import { MarkdownPipe } from 'app/markdown.pipe';
 @Component({
     selector: 'app-dialog-content',
     template: ` <div
-        class="flex flex-col h-full min-h-[580px] max-h-[85vh] overflow-hidden"
+        class="flex flex-col bg-card rounded-xl overflow-hidden w-full h-full min-h-[580px] max-h-[90vh]"
     >
         <!-- Dialog Header -->
         <div
-            class="flex items-center justify-between pb-3 border-b border-gray-200 dark:border-gray-700 shrink-0"
+            class="flex items-center justify-between gap-3 px-6 py-4 border-b border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800/60 shrink-0"
         >
-            <div
-                class="text-base font-semibold text-gray-900 dark:text-gray-100 flex items-center min-w-0 mr-2"
-            >
-                <mat-icon
-                    class="mr-2 icon-size-5 text-blue-600 shrink-0"
-                    [svgIcon]="'heroicons_solid:check-circle'"
-                ></mat-icon>
-                <span class="truncate"
-                    >Kiểm tra & Đề xuất SEO cho: {{ data.link }}</span
-                >
+            <div class="flex items-center gap-3 min-w-0">
+                <div class="w-9 h-9 rounded-lg bg-primary-100 dark:bg-primary-900/40 flex items-center justify-center shrink-0">
+                    <mat-icon
+                        class="icon-size-5 text-primary-600 dark:text-primary-400"
+                        [svgIcon]="'heroicons_solid:check-circle'"
+                    ></mat-icon>
+                </div>
+                <div class="min-w-0">
+                    <h2 class="text-[18px] font-bold text-gray-900 dark:text-gray-100 m-0 leading-tight truncate">
+                        Kiểm tra &amp; Đề xuất SEO
+                    </h2>
+                </div>
             </div>
 
             <button
+                type="button"
                 mat-icon-button
                 (click)="close()"
-                title="Đóng"
+                matTooltip="Đóng"
                 class="shrink-0"
             >
-                <mat-icon
-                    class="icon-size-5"
-                    [svgIcon]="'heroicons_solid:x'"
-                ></mat-icon>
+                <mat-icon [svgIcon]="'feather:x'"></mat-icon>
             </button>
         </div>
 
         <!-- Chat area / scroll list -->
-        <div
-            id="seoChatList"
-            class="flex-auto overflow-y-auto my-4 space-y-4 p-4 bg-gray-50 dark:bg-slate-900/60 border border-gray-200 dark:border-gray-800 rounded-xl scrollbar-thin"
-        >
+        <div class="flex-1 overflow-hidden p-6 flex flex-col gap-4 min-h-0">
+            <div
+                id="seoChatList"
+                class="flex-auto overflow-y-auto space-y-4 p-4 bg-gray-50 dark:bg-slate-900/60 border border-gray-200 dark:border-gray-800 rounded-xl scrollbar-thin min-h-0"
+            >
             @for (msg of messages; track msg; let isFirst = $first) {
                 <!-- User message -->
                 @if (msg.role === 'user') {
@@ -119,15 +120,11 @@ import { MarkdownPipe } from 'app/markdown.pipe';
                     </div>
                 </div>
             }
-        </div>
+            </div>
 
-        <!-- Dialog Actions & Input -->
-        <div
-            class="flex flex-col space-y-3 pt-3 border-t border-gray-200 dark:border-gray-700 shrink-0"
-        >
             <!-- Chat Input Area -->
             <div
-                class="flex items-center bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-700 rounded-lg px-3 py-1.5 shadow-sm"
+                class="flex items-center bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-700 rounded-lg px-3 py-1.5 shadow-sm shrink-0"
             >
                 <input
                     #chatInput
@@ -140,12 +137,13 @@ import { MarkdownPipe } from 'app/markdown.pipe';
                 />
 
                 <button
+                    type="button"
                     mat-mini-fab
                     color="primary"
                     [disabled]="isLoading || !newQuestion?.trim()"
                     (click)="sendMessage()"
                     class="ml-2 w-8 h-8 min-w-8 min-h-8 flex items-center justify-center shadow-sm focus:outline-none shrink-0"
-                    title="Gửi câu hỏi"
+                    matTooltip="Gửi câu hỏi"
                 >
                     <mat-icon
                         class="icon-size-4 text-white"
@@ -153,30 +151,31 @@ import { MarkdownPipe } from 'app/markdown.pipe';
                     ></mat-icon>
                 </button>
             </div>
+        </div>
 
-            <!-- Footer Action Row -->
-            <div class="flex justify-between items-center w-full">
-                <button mat-button (click)="close()" class="ml-0">
-                    {{ 'app.close_window' | transloco }}
-                </button>
+        <!-- Footer Action Row -->
+        <div class="flex items-center justify-end gap-2 px-6 py-5 border-t border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800/60 shrink-0">
+            <button type="button" mat-button (click)="close()">
+                {{ 'app.close_window' | transloco }}
+            </button>
 
-                <button
-                    mat-flat-button
-                    color="accent"
-                    (click)="exportPDF()"
-                    [disabled]="isExporting"
-                >
-                    <mat-icon
-                        class="icon-size-4 mr-2"
-                        [svgIcon]="'heroicons_solid:download'"
-                    ></mat-icon>
-                    <span>{{
-                        isExporting
-                            ? ('app.processing' | transloco)
-                            : ('app.export_pdf' | transloco)
-                    }}</span>
-                </button>
-            </div>
+            <button
+                type="button"
+                mat-flat-button
+                [color]="'primary'"
+                (click)="exportPDF()"
+                [disabled]="isExporting"
+            >
+                <mat-icon
+                    class="icon-size-4 !text-white"
+                    [svgIcon]="'heroicons_solid:download'"
+                ></mat-icon>
+                <span class="ml-2">{{
+                    isExporting
+                        ? ('app.processing' | transloco)
+                        : ('app.export_pdf' | transloco)
+                }}</span>
+            </button>
         </div>
     </div>`,
     styles: [

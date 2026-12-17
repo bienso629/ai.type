@@ -1399,17 +1399,16 @@
 
 <!-- DIALOG GẮN LINK SẢN PHẨM TIKTOK SHOP AFFILIATE -->
 <ng-template #attachTiktokLinkDialog>
-    <div class="tiktok-attach-dialog">
-        <div class="tiktok-attach-dialog__header">
-            <div class="flex items-center gap-2.5 min-w-0">
-                <mat-icon class="icon-size-5 text-primary shrink-0" [svgIcon]="'feather:link-2'"></mat-icon>
+    <div class="tiktok-attach-dialog flex flex-col bg-card rounded-xl overflow-hidden w-full max-h-[90vh]">
+        <div class="flex items-center justify-between gap-3 px-6 py-4 border-b border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800/60 shrink-0">
+            <div class="flex items-center gap-3 min-w-0">
+                <div class="w-9 h-9 rounded-lg bg-primary-100 dark:bg-primary-900/40 flex items-center justify-center shrink-0">
+                    <mat-icon class="icon-size-5 text-primary-600 dark:text-primary-400" [svgIcon]="'feather:link-2'"></mat-icon>
+                </div>
                 <div class="min-w-0">
-                    <h2 class="text-lg font-bold m-0 leading-tight">
+                    <h2 class="text-[18px] font-bold text-gray-900 dark:text-gray-100 m-0 leading-tight truncate">
                         {{ tiktokAttachEditingId ? 'Chỉnh sửa sản phẩm TikTok Shop Affiliate' : 'Gắn link sản phẩm TikTok Shop Affiliate' }}
                     </h2>
-                    <div class="text-sm text-secondary mt-0.5">
-                        Dán link chia sẻ TikTok Shop (ví dụ: https://vt.tiktok.com/...) để tự động lấy tên &amp; ảnh sản phẩm
-                    </div>
                 </div>
             </div>
             <button
@@ -1418,11 +1417,11 @@
                 (click)="closeAttachTiktokLinkDialog()"
                 matTooltip="Đóng"
             >
-                <mat-icon class="icon-size-4" [svgIcon]="'feather:x'"></mat-icon>
+                <mat-icon [svgIcon]="'feather:x'"></mat-icon>
             </button>
         </div>
 
-        <div class="tiktok-attach-dialog__body">
+        <div class="flex-1 overflow-y-auto p-6 flex flex-col gap-4 min-h-0">
             <!-- Ô dán link (tự động lấy thông tin khi dán hoặc nhập xong) -->
             <mat-form-field
                 class="w-full fuse-mat-dense fuse-mat-emphasized-affix"
@@ -1632,14 +1631,14 @@
             }
         </div>
 
-        <div class="tiktok-attach-dialog__footer">
+        <div class="flex items-center justify-end gap-2 px-6 py-5 border-t border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800/60 shrink-0">
             <button
                 type="button"
-                mat-stroked-button
+                mat-button
                 (click)="closeAttachTiktokLinkDialog()"
                 [disabled]="tiktokAttachSaving"
             >
-                <mat-label>Hủy</mat-label>
+                Hủy
             </button>
             <button
                 type="button"
@@ -1648,8 +1647,8 @@
                 [disabled]="tiktokAttachSaving || tiktokAttachResolving || !tiktokAttachForm.rawUrl?.trim()"
                 (click)="saveAttachedTiktokOffer()"
             >
-                <mat-icon class="icon-size-4" [svgIcon]="'feather:check'"></mat-icon>
-                <mat-label class="ml-2">{{ tiktokAttachSaving ? 'Đang lưu...' : (tiktokAttachEditingId ? 'Cập nhật sản phẩm' : 'Lưu sản phẩm') }}</mat-label>
+                <mat-icon class="icon-size-4 !text-white" [svgIcon]="'feather:check'"></mat-icon>
+                <span class="ml-2">{{ tiktokAttachSaving ? 'Đang lưu...' : (tiktokAttachEditingId ? 'Cập nhật sản phẩm' : 'Lưu sản phẩm') }}</span>
             </button>
         </div>
     </div>
@@ -1657,17 +1656,16 @@
 
 <!-- DIALOG GẮN LINK SẢN PHẨM SHOPEE AFFILIATE -->
 <ng-template #attachShopeeLinkDialog>
-    <div class="tiktok-attach-dialog">
-        <div class="tiktok-attach-dialog__header">
-            <div class="flex items-center gap-2.5 min-w-0">
-                <mat-icon class="icon-size-5 text-orange-600 shrink-0" [svgIcon]="'feather:link-2'"></mat-icon>
+    <div class="tiktok-attach-dialog flex flex-col bg-card rounded-xl overflow-hidden w-full max-h-[90vh]">
+        <div class="flex items-center justify-between gap-3 px-6 py-4 border-b border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800/60 shrink-0">
+            <div class="flex items-center gap-3 min-w-0">
+                <div class="w-9 h-9 rounded-lg bg-primary-100 dark:bg-primary-900/40 flex items-center justify-center shrink-0">
+                    <mat-icon class="icon-size-5 text-primary-600 dark:text-primary-400" [svgIcon]="'feather:link-2'"></mat-icon>
+                </div>
                 <div class="min-w-0">
-                    <h2 class="text-lg font-bold m-0 leading-tight">
+                    <h2 class="text-[18px] font-bold text-gray-900 dark:text-gray-100 m-0 leading-tight truncate">
                         {{ shopeeAttachEditingId ? 'Chỉnh sửa sản phẩm Shopee Affiliate' : 'Gắn link sản phẩm Shopee Affiliate' }}
                     </h2>
-                    <div class="text-sm text-secondary mt-0.5">
-                        Dán link Affiliate hoặc link sản phẩm Shopee (ví dụ: https://s.shopee.vn/... hoặc https://shopee.vn/...) để tự động lấy ảnh, giá &amp; chi tiết
-                    </div>
                 </div>
             </div>
             <button
@@ -1676,11 +1674,11 @@
                 (click)="closeAttachShopeeLinkDialog()"
                 matTooltip="Đóng"
             >
-                <mat-icon class="icon-size-4" [svgIcon]="'feather:x'"></mat-icon>
+                <mat-icon [svgIcon]="'feather:x'"></mat-icon>
             </button>
         </div>
 
-        <div class="tiktok-attach-dialog__body">
+        <div class="flex-1 overflow-y-auto p-6 flex flex-col gap-4 min-h-0">
             <!-- Ô dán link Shopee (tự động lấy thông tin khi dán hoặc nhập xong) -->
             <mat-form-field
                 class="w-full fuse-mat-dense fuse-mat-emphasized-affix"
@@ -1890,14 +1888,14 @@
             }
         </div>
 
-        <div class="tiktok-attach-dialog__footer">
+        <div class="flex items-center justify-end gap-2 px-6 py-5 border-t border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800/60 shrink-0">
             <button
                 type="button"
-                mat-stroked-button
+                mat-button
                 (click)="closeAttachShopeeLinkDialog()"
                 [disabled]="shopeeAttachSaving"
             >
-                <mat-label>Hủy</mat-label>
+                Hủy
             </button>
             <button
                 type="button"
@@ -1906,8 +1904,8 @@
                 [disabled]="shopeeAttachSaving || shopeeAttachResolving || !shopeeAttachForm.rawUrl?.trim()"
                 (click)="saveAttachedShopeeOffer()"
             >
-                <mat-icon class="icon-size-4" [svgIcon]="'feather:check'"></mat-icon>
-                <mat-label class="ml-2">{{ shopeeAttachSaving ? 'Đang lưu...' : (shopeeAttachEditingId ? 'Cập nhật sản phẩm' : 'Lưu sản phẩm') }}</mat-label>
+                <mat-icon class="icon-size-4 !text-white" [svgIcon]="'feather:check'"></mat-icon>
+                <span class="ml-2">{{ shopeeAttachSaving ? 'Đang lưu...' : (shopeeAttachEditingId ? 'Cập nhật sản phẩm' : 'Lưu sản phẩm') }}</span>
             </button>
         </div>
     </div>
@@ -1915,19 +1913,16 @@
 
 <!-- HỘP THOẠI GẮN LINK SẢN PHẨM LAZADA AFFILIATE -->
 <ng-template #attachLazadaLinkDialog>
-    <div class="tiktok-attach-dialog">
-        <div class="tiktok-attach-dialog__header">
-            <div class="flex items-center gap-2.5 min-w-0">
-                <div class="w-9 h-9 rounded-lg bg-indigo-50 text-indigo-800 flex items-center justify-center shrink-0">
-                    <mat-icon class="icon-size-5" [svgIcon]="'feather:link-2'"></mat-icon>
+    <div class="tiktok-attach-dialog flex flex-col bg-card rounded-xl overflow-hidden w-full max-h-[90vh]">
+        <div class="flex items-center justify-between gap-3 px-6 py-4 border-b border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800/60 shrink-0">
+            <div class="flex items-center gap-3 min-w-0">
+                <div class="w-9 h-9 rounded-lg bg-primary-100 dark:bg-primary-900/40 flex items-center justify-center shrink-0">
+                    <mat-icon class="icon-size-5 text-primary-600 dark:text-primary-400" [svgIcon]="'feather:link-2'"></mat-icon>
                 </div>
                 <div class="min-w-0">
-                    <h2 class="text-lg font-semibold leading-tight m-0 truncate">
+                    <h2 class="text-[18px] font-bold text-gray-900 dark:text-gray-100 leading-tight m-0 truncate">
                         {{ lazadaAttachEditingId ? 'Chỉnh sửa sản phẩm Lazada Affiliate' : 'Gắn link sản phẩm Lazada Affiliate' }}
                     </h2>
-                    <div class="text-sm text-secondary mt-0.5">
-                        Dán link Affiliate hoặc link sản phẩm Lazada (ví dụ: https://s.lazada.vn/... hoặc https://www.lazada.vn/products/...) để tự động lấy ảnh, giá &amp; chi tiết
-                    </div>
                 </div>
             </div>
             <button
@@ -1936,11 +1931,11 @@
                 (click)="closeAttachLazadaLinkDialog()"
                 matTooltip="Đóng"
             >
-                <mat-icon class="icon-size-4" [svgIcon]="'feather:x'"></mat-icon>
+                <mat-icon [svgIcon]="'feather:x'"></mat-icon>
             </button>
         </div>
 
-        <div class="tiktok-attach-dialog__body">
+        <div class="flex-1 overflow-y-auto p-6 flex flex-col gap-4 min-h-0">
             <mat-form-field
                 class="w-full fuse-mat-dense fuse-mat-emphasized-affix"
                 [subscriptSizing]="'dynamic'"
@@ -2148,14 +2143,14 @@
             }
         </div>
 
-        <div class="tiktok-attach-dialog__footer">
+        <div class="flex items-center justify-end gap-2 px-6 py-5 border-t border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800/60 shrink-0">
             <button
                 type="button"
-                mat-stroked-button
+                mat-button
                 (click)="closeAttachLazadaLinkDialog()"
                 [disabled]="lazadaAttachSaving"
             >
-                <mat-label>Hủy</mat-label>
+                Hủy
             </button>
             <button
                 type="button"
@@ -2164,8 +2159,8 @@
                 [disabled]="lazadaAttachSaving || lazadaAttachResolving || !lazadaAttachForm.rawUrl?.trim()"
                 (click)="saveAttachedLazadaOffer()"
             >
-                <mat-icon class="icon-size-4" [svgIcon]="'feather:check'"></mat-icon>
-                <mat-label class="ml-2">{{ lazadaAttachSaving ? 'Đang lưu...' : (lazadaAttachEditingId ? 'Cập nhật sản phẩm' : 'Lưu sản phẩm') }}</mat-label>
+                <mat-icon class="icon-size-4 !text-white" [svgIcon]="'feather:check'"></mat-icon>
+                <span class="ml-2">{{ lazadaAttachSaving ? 'Đang lưu...' : (lazadaAttachEditingId ? 'Cập nhật sản phẩm' : 'Lưu sản phẩm') }}</span>
             </button>
         </div>
     </div>

@@ -55,31 +55,35 @@ export interface GoogleImageSearchDialogData {
     changeDetection: ChangeDetectionStrategy.OnPush,
     template: `
         <div
-            class="flex flex-col bg-card text-default rounded-lg overflow-hidden"
+            class="flex flex-col bg-card text-default rounded-xl overflow-hidden w-full max-h-[90vh]"
             style="width: min(1060px, 92vw); height: min(86vh, 780px);"
         >
             <!-- Header -->
-            <div class="flex items-center justify-between gap-4 p-6 bg-gray-50 dark:bg-gray-900/60 border-b shrink-0">
-                <div class="min-w-0 flex-1">
-                    <div class="flex items-center gap-2">
-                        <mat-icon class="icon-size-5 text-primary" [svgIcon]="activeTab === 'image' ? 'feather:image' : 'feather:video'"></mat-icon>
-                        <h2 class="text-xl font-bold m-0 truncate">Tìm hình ảnh & Video liên quan</h2>
-                        @if (insertedCount > 0) {
-                            <span class="px-2 py-0.5 text-sm font-semibold rounded-full bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300">
-                                Đã chèn {{ insertedCount }} ảnh
-                            </span>
-                        }
-                        @if (insertedVideoCount > 0) {
-                            <span class="px-2 py-0.5 text-sm font-semibold rounded-full bg-red-100 text-red-700 dark:bg-red-900/40 dark:text-red-300">
-                                Đã chèn {{ insertedVideoCount }} video
-                            </span>
-                        }
+            <div class="flex items-center justify-between gap-3 px-6 py-4 border-b border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800/60 shrink-0">
+                <div class="flex items-center gap-3 min-w-0 flex-1">
+                    <div class="w-9 h-9 rounded-lg bg-primary-100 dark:bg-primary-900/40 flex items-center justify-center shrink-0">
+                        <mat-icon class="icon-size-5 text-primary-600 dark:text-primary-400" [svgIcon]="activeTab === 'image' ? 'feather:image' : 'feather:video'"></mat-icon>
                     </div>
-                    <div
-                        class="text-base text-secondary truncate mt-0.5"
-                        [title]="paragraphPreview"
-                    >
-                        Đoạn văn: {{ paragraphPreview }}
+                    <div class="min-w-0 flex-1">
+                        <div class="flex items-center gap-2">
+                            <h2 class="text-[18px] font-bold text-gray-900 dark:text-gray-100 m-0 leading-tight truncate">Tìm hình ảnh &amp; Video liên quan</h2>
+                            @if (insertedCount > 0) {
+                                <span class="px-2 py-0.5 text-xs font-semibold rounded-full bg-primary-100 text-primary-700 dark:bg-primary-900/40 dark:text-primary-300 shrink-0">
+                                    Đã chèn {{ insertedCount }} ảnh
+                                </span>
+                            }
+                            @if (insertedVideoCount > 0) {
+                                <span class="px-2 py-0.5 text-xs font-semibold rounded-full bg-red-100 text-red-700 dark:bg-red-900/40 dark:text-red-300 shrink-0">
+                                    Đã chèn {{ insertedVideoCount }} video
+                                </span>
+                            }
+                        </div>
+                        <p
+                            class="text-[13px] text-secondary truncate m-0 mt-0.5"
+                            [title]="paragraphPreview"
+                        >
+                            Đoạn văn: {{ paragraphPreview }}
+                        </p>
                     </div>
                 </div>
                 <button
@@ -93,7 +97,7 @@ export interface GoogleImageSearchDialogData {
             </div>
 
             <!-- Thanh tìm kiếm + gợi ý từ khóa -->
-            <div class="p-6 pb-4 border-b flex flex-col gap-3.5 bg-card shrink-0">
+            <div class="px-6 py-4 border-b border-gray-200 dark:border-gray-700 flex flex-col gap-3 bg-card shrink-0">
                 <div class="flex flex-wrap items-center gap-2">
                     <mat-form-field
                         class="flex-1 min-w-[240px] fuse-mat-dense fuse-mat-emphasized-affix"
@@ -209,7 +213,7 @@ export interface GoogleImageSearchDialogData {
             </div>
 
             <!-- Vùng nội dung kết quả -->
-            <div class="flex-1 min-h-0 overflow-y-auto px-6 py-5 bg-default">
+            <div class="flex-1 min-h-0 overflow-y-auto p-4 bg-default">
                 @if (activeTab === 'image') {
                     @if (isLoadingApi && apiResults.length === 0) {
                         <div class="h-full flex flex-col items-center justify-center gap-3 text-secondary py-12">
@@ -254,7 +258,7 @@ export interface GoogleImageSearchDialogData {
                                             </span>
                                         }
                                     </div>
-                                    <div class="p-3 flex flex-col gap-1.5 flex-1">
+                                    <div class="p-2.5 flex flex-col gap-1.5 flex-1">
                                         <div
                                             class="text-base font-medium line-clamp-2 leading-snug text-default"
                                             [title]="img.title"
@@ -296,17 +300,17 @@ export interface GoogleImageSearchDialogData {
                             <div class="flex justify-center mt-4 pb-2">
                                 <button
                                     type="button"
-                                    mat-button
-                                    class="text-primary hover:underline font-medium"
+                                    mat-flat-button
+                                    [color]="'accent'"
                                     [disabled]="isLoadingApi"
                                     (click)="loadMoreApi()"
                                 >
                                     <mat-icon
-                                        class="icon-size-4 mr-2 text-primary"
+                                        class="icon-size-4 !text-white"
                                         [class.animate-spin]="isLoadingApi"
                                         [svgIcon]="isLoadingApi ? 'feather:loader' : 'feather:plus'"
                                     ></mat-icon>
-                                    <span class="ml-2">{{ isLoadingApi ? 'Đang tải...' : 'Tải thêm ảnh' }}</span>
+                                    <span class="ml-1.5">{{ isLoadingApi ? 'Đang tải...' : 'Tải thêm ảnh' }}</span>
                                 </button>
                             </div>
                         }
@@ -359,7 +363,7 @@ export interface GoogleImageSearchDialogData {
                                             <mat-icon class="icon-size-10 text-white drop-shadow" [svgIcon]="'feather:play-circle'"></mat-icon>
                                         </a>
                                     </div>
-                                    <div class="p-3 flex flex-col gap-1.5 flex-1">
+                                    <div class="p-2.5 flex flex-col gap-1.5 flex-1">
                                         <div
                                             class="text-base font-medium line-clamp-2 leading-snug text-default"
                                             [title]="vid.title"
@@ -404,19 +408,52 @@ export interface GoogleImageSearchDialogData {
                 }
             </div>
 
-            <!-- Footer: Đóng dialog -->
-            <div class="flex items-center justify-between p-6 border-t bg-gray-50 dark:bg-gray-900/60 shrink-0">
-                <div class="text-xs text-secondary">
-                    Nhấp vào nút trên thẻ để chèn trực tiếp vào Dàn ý hoặc lưu vào Kho
-                </div>
+            <!-- Footer: Dán nhanh URL ảnh + Đóng -->
+            <div class="px-6 py-5 border-t border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800/60 flex flex-wrap items-center gap-2 shrink-0">
+                <mat-form-field
+                    class="flex-1 min-w-[240px] fuse-mat-dense fuse-mat-emphasized-affix"
+                    [subscriptSizing]="'dynamic'"
+                >
+                    <mat-icon
+                        class="icon-size-4"
+                        matPrefix
+                        [svgIcon]="'feather:link-2'"
+                    ></mat-icon>
+                    <input
+                        matInput
+                        type="text"
+                        [(ngModel)]="manualImageUrl"
+                        (keyup.enter)="insertManualUrl('outline')"
+                        [placeholder]="activeTab === 'image' ? 'Hoặc dán trực tiếp đường dẫn ảnh (https://...) để chèn ngay dưới đoạn văn' : 'Hoặc dán trực tiếp đường dẫn YouTube (https://www.youtube.com/watch?v=...) để chèn'"
+                    />
+                    @if (manualImageUrl) {
+                        <button
+                            type="button"
+                            mat-icon-button
+                            matSuffix
+                            (click)="manualImageUrl = ''"
+                            matTooltip="Xóa đường dẫn"
+                        >
+                            <mat-icon class="icon-size-4" [svgIcon]="'feather:x'"></mat-icon>
+                        </button>
+                    }
+                </mat-form-field>
+                <button
+                    type="button"
+                    mat-button
+                    (click)="close()"
+                >
+                    Đóng
+                </button>
                 <button
                     type="button"
                     mat-flat-button
-                    color="primary"
-                    (click)="close()"
+                    [color]="'primary'"
+                    [disabled]="!manualImageUrl.trim() || insertingUrl === manualImageUrl.trim()"
+                    (click)="insertManualUrl('outline')"
                 >
-                    <mat-icon class="icon-size-4" [svgIcon]="'feather:check'"></mat-icon>
-                    <span class="ml-2">Hoàn tất</span>
+                    <mat-icon class="icon-size-4 !text-white" [svgIcon]="'feather:plus-circle'"></mat-icon>
+                    <span class="ml-2">Chèn URL</span>
                 </button>
             </div>
         </div>

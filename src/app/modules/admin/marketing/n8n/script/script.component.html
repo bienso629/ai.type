@@ -1011,25 +1011,28 @@
 
 <ng-template #promptDialog>
     <div
-        class="flex flex-col h-full bg-card p-0 rounded-lg overflow-hidden"
+        class="flex flex-col bg-card rounded-xl overflow-hidden w-full max-h-[90vh]"
         style="max-width: 600px"
     >
         <div
-            class="flex items-center justify-between p-6 bg-gray-50 border-b shrink-0"
+            class="flex items-center justify-between gap-3 px-6 py-4 border-b border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800/60 shrink-0"
         >
-            <h2 class="text-xl font-semibold m-0 text-gray-800">
-                {{ "app.use_ai_to_create" | transloco }}
-            </h2>
-            <button mat-icon-button (click)="_matDialog.closeAll()">
+            <div class="flex items-center gap-3 min-w-0">
+                <div class="w-9 h-9 rounded-lg bg-primary-100 dark:bg-primary-900/40 flex items-center justify-center shrink-0">
+                    <mat-icon class="icon-size-5 text-primary-600 dark:text-primary-400" [svgIcon]="'feather:cpu'"></mat-icon>
+                </div>
+                <div class="min-w-0">
+                    <h2 class="text-[18px] font-bold text-gray-900 dark:text-gray-100 m-0 leading-tight truncate">
+                        {{ "app.use_ai_to_create" | transloco }}
+                    </h2>
+                </div>
+            </div>
+            <button type="button" mat-icon-button (click)="_matDialog.closeAll()" matTooltip="Đóng">
                 <mat-icon [svgIcon]="'feather:x'"></mat-icon>
             </button>
         </div>
-        <div class="p-6">
-            <p class="text-gray-600 text-sm">
-                {{ "app.auto_enter_specific_instructions_fo" | transloco }}
-            </p>
-
-            <mat-form-field class="w-full mt-3" appearance="outline">
+        <div class="flex-1 overflow-y-auto p-6 flex flex-col gap-3 min-h-0">
+            <mat-form-field class="w-full" appearance="outline" [subscriptSizing]="'dynamic'">
                 <mat-label class="ml-2">{{
                     "app.auto_enter_additional_prompt" | transloco
                 }}</mat-label>
@@ -1044,26 +1047,26 @@
                 ></textarea>
             </mat-form-field>
 
-            <p class="text-blue-700 text-xs">
+            <p class="text-primary-700 dark:text-primary-400 text-[13px] m-0">
                 <strong>Ví dụ: </strong>
                 {{ "app.auto_create_a_comment_script_and_as" | transloco }}
             </p>
         </div>
 
         <div
-            class="flex items-center justify-end p-6 border-t bg-gray-50 shrink-0"
+            class="flex items-center justify-end gap-2 px-6 py-5 border-t border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800/60 shrink-0"
         >
-            <button mat-button (click)="_matDialog.closeAll()">
+            <button type="button" mat-button (click)="_matDialog.closeAll()">
                 {{ "app.auto_cancel" | transloco }}
             </button>
             <button
+                type="button"
                 mat-flat-button
-                color="primary"
+                [color]="'primary'"
                 (click)="confirmGenerateComment()"
-                class="ml-2"
             >
                 <mat-icon
-                    class="icon-size-5"
+                    class="icon-size-4 !text-white"
                     [svgIcon]="'feather:check'"
                 ></mat-icon>
                 <span class="ml-2">{{
@@ -1076,18 +1079,23 @@
 
 <ng-template #commentDialog>
     <div
-        class="flex flex-col h-full bg-card p-0 rounded-lg w-full overflow-hidden"
+        class="flex flex-col bg-card rounded-xl w-full h-full max-h-[90vh] overflow-hidden"
     >
         <div
-            class="flex items-center justify-between px-6 py-4 bg-gray-50 border-b shrink-0 z-10"
+            class="flex items-center justify-between gap-3 px-6 py-4 border-b border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800/60 shrink-0 z-10"
         >
-            <div>
-                <h2 class="text-2xl font-semibold m-0 text-gray-800">
-                    {{ "app.auto_approve_script_total_selected" | transloco }}
-                    <strong>{{ totalSelected }}</strong> comment)
-                </h2>
+            <div class="flex items-center gap-3 min-w-0">
+                <div class="w-9 h-9 rounded-lg bg-primary-100 dark:bg-primary-900/40 flex items-center justify-center shrink-0">
+                    <mat-icon class="icon-size-5 text-primary-600 dark:text-primary-400" [svgIcon]="'feather:message-circle'"></mat-icon>
+                </div>
+                <div class="min-w-0">
+                    <h2 class="text-[18px] font-bold text-gray-900 dark:text-gray-100 m-0 leading-tight truncate">
+                        {{ "app.auto_approve_script_total_selected" | transloco }}
+                        <strong>{{ totalSelected }}</strong> comment)
+                    </h2>
+                </div>
             </div>
-            <button mat-icon-button (click)="_matDialog.closeAll()">
+            <button type="button" mat-icon-button (click)="_matDialog.closeAll()" matTooltip="Đóng">
                 <mat-icon [svgIcon]="'feather:x'"></mat-icon>
             </button>
         </div>
@@ -1430,29 +1438,28 @@
         </div>
 
         <div
-            class="flex items-center justify-between p-6 border-t bg-gray-50 shrink-0 z-10"
+            class="flex items-center justify-between gap-3 px-6 py-5 border-t border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800/60 shrink-0 z-10"
         >
-            <div class="text-sm text-gray-600 ml-2">
-                <span class="text-gray-500 mr-4">{{
-                    "app.statistics" | transloco
-                }}</span>
-                <span class="text-blue-600 mr-4"
+            <div class="text-[13px] text-gray-500 dark:text-gray-400">
+                <span class="mr-3">{{ "app.statistics" | transloco }}</span>
+                <span class="text-blue-600 font-semibold mr-3"
                     >Comment: {{ countTypeInGroups("COMMENT") }}</span
                 >
-                <span class="text-pink-600"
+                <span class="text-pink-600 font-semibold"
                     >Thả tim: {{ countTypeInGroups("LIKE") }}</span
                 >
             </div>
-            <div class="flex gap-2 mr-2">
-                <button mat-button (click)="_matDialog.closeAll()">Đóng</button>
+            <div class="flex items-center gap-2 shrink-0">
+                <button type="button" mat-button (click)="_matDialog.closeAll()">Đóng</button>
                 <button
+                    type="button"
                     mat-flat-button
-                    color="primary"
+                    [color]="'primary'"
                     (click)="submitToN8n()"
                     [disabled]="totalSelected === 0"
                 >
                     <mat-icon
-                        class="icon-size-5"
+                        class="icon-size-4 !text-white"
                         [svgIcon]="'feather:send'"
                     ></mat-icon>
                     <span class="ml-2">Gửi sang N8N ({{ totalSelected }})</span>
@@ -1464,22 +1471,29 @@
 
 <ng-template #likeDialog>
     <div
-        class="flex flex-col h-full bg-card p-0 rounded-lg overflow-hidden"
+        class="flex flex-col bg-card rounded-xl overflow-hidden w-full max-h-[90vh]"
         style="min-width: 500px"
     >
         <div
-            class="flex items-center justify-between p-6 bg-gray-50 border-b shrink-0"
+            class="flex items-center justify-between gap-3 px-6 py-4 border-b border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800/60 shrink-0"
         >
-            <h2 class="text-xl font-semibold m-0 text-gray-800">
-                {{ "app.mass_hearting_script_settings" | transloco }}
-            </h2>
-            <button mat-icon-button (click)="_matDialog.closeAll()">
+            <div class="flex items-center gap-3 min-w-0">
+                <div class="w-9 h-9 rounded-lg bg-primary-100 dark:bg-primary-900/40 flex items-center justify-center shrink-0">
+                    <mat-icon class="icon-size-5 text-primary-600 dark:text-primary-400" [svgIcon]="'feather:heart'"></mat-icon>
+                </div>
+                <div class="min-w-0">
+                    <h2 class="text-[18px] font-bold text-gray-900 dark:text-gray-100 m-0 leading-tight truncate">
+                        {{ "app.mass_hearting_script_settings" | transloco }}
+                    </h2>
+                </div>
+            </div>
+            <button type="button" mat-icon-button (click)="_matDialog.closeAll()" matTooltip="Đóng">
                 <mat-icon [svgIcon]="'feather:x'"></mat-icon>
             </button>
         </div>
 
-        <div class="p-6">
-            <mat-form-field class="w-full mt-3" appearance="outline">
+        <div class="flex-1 overflow-y-auto p-6 flex flex-col gap-4 min-h-0">
+            <mat-form-field class="w-full" appearance="outline" [subscriptSizing]="'dynamic'">
                 <mat-label class="ml-2">Link video TikTok</mat-label>
                 <input
                     matInput
@@ -1493,47 +1507,45 @@
                 ></mat-icon>
             </mat-form-field>
 
-            <div class="flex flex-col gap-2">
-                <div class="flex gap-6">
-                    <mat-form-field class="flex-1" appearance="outline">
-                        <mat-label class="ml-2">{{
-                            "app.auto_from_the_moment" | transloco
-                        }}</mat-label>
-                        <input
-                            matInput
-                            type="datetime-local"
-                            #startTimeInput
-                            (click)="startTimeInput.showPicker()"
-                            [(ngModel)]="likeStartTime"
-                        />
-                        <mat-icon
-                            matSuffix
-                            class="icon-size-5"
-                            [svgIcon]="'feather:calendar'"
-                        ></mat-icon>
-                    </mat-form-field>
+            <div class="flex gap-4">
+                <mat-form-field class="flex-1" appearance="outline" [subscriptSizing]="'dynamic'">
+                    <mat-label class="ml-2">{{
+                        "app.auto_from_the_moment" | transloco
+                    }}</mat-label>
+                    <input
+                        matInput
+                        type="datetime-local"
+                        #startTimeInput
+                        (click)="startTimeInput.showPicker()"
+                        [(ngModel)]="likeStartTime"
+                    />
+                    <mat-icon
+                        matSuffix
+                        class="icon-size-5"
+                        [svgIcon]="'feather:calendar'"
+                    ></mat-icon>
+                </mat-form-field>
 
-                    <mat-form-field class="flex-1" appearance="outline">
-                        <mat-label class="ml-2">{{
-                            "app.auto_by_the_time" | transloco
-                        }}</mat-label>
-                        <input
-                            matInput
-                            type="datetime-local"
-                            #endTimeInput
-                            (click)="endTimeInput.showPicker()"
-                            [(ngModel)]="likeEndTime"
-                        />
-                        <mat-icon
-                            matSuffix
-                            class="icon-size-5"
-                            [svgIcon]="'feather:clock'"
-                        ></mat-icon>
-                    </mat-form-field>
-                </div>
+                <mat-form-field class="flex-1" appearance="outline" [subscriptSizing]="'dynamic'">
+                    <mat-label class="ml-2">{{
+                        "app.auto_by_the_time" | transloco
+                    }}</mat-label>
+                    <input
+                        matInput
+                        type="datetime-local"
+                        #endTimeInput
+                        (click)="endTimeInput.showPicker()"
+                        [(ngModel)]="likeEndTime"
+                    />
+                    <mat-icon
+                        matSuffix
+                        class="icon-size-5"
+                        [svgIcon]="'feather:clock'"
+                    ></mat-icon>
+                </mat-form-field>
             </div>
 
-            <p class="text-blue-700 text-xs m-0">
+            <p class="text-primary-700 dark:text-primary-400 text-[13px] m-0">
                 <strong>{{ "app.auto_note_1" | transloco }}</strong>
                 {{ "app.auto_the_system_will_randomly_sprea" | transloco }}
                 <b>{{ items.length }} Profiles</b>
@@ -1542,18 +1554,19 @@
         </div>
 
         <div
-            class="flex items-center justify-end p-6 border-t bg-gray-50 shrink-0"
+            class="flex items-center justify-end gap-2 px-6 py-5 border-t border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800/60 shrink-0"
         >
-            <button mat-button (click)="_matDialog.closeAll()">
+            <button type="button" mat-button (click)="_matDialog.closeAll()">
                 {{ "app.auto_cancel" | transloco }}
             </button>
             <button
+                type="button"
                 mat-flat-button
-                color="primary"
+                [color]="'primary'"
                 (click)="confirmGenerateLike()"
-                class="ml-2 px-6"
             >
-                {{ "app.auto_confirm_creation" | transloco }}
+                <mat-icon class="icon-size-4 !text-white" [svgIcon]="'feather:check'"></mat-icon>
+                <span class="ml-2">{{ "app.auto_confirm_creation" | transloco }}</span>
             </button>
         </div>
     </div>

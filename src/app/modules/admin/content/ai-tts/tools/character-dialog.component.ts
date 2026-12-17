@@ -392,7 +392,7 @@ export class CharacterDialogComponent {
 
             if (useGoogleFlow) {
                 this.toastr.info(
-                    'Chưa bật Mì Tôm AI — đang tạo hình ảnh nhân vật bằng Google Flow (Web Tools)...',
+                    'Chưa bật AI Proxy — đang tạo hình ảnh nhân vật bằng Google Flow (Web Tools)...',
                 );
                 const flowRefs: FlowReferenceImageInput[] = requestParts
                     .filter((p: any) => p?.inlineData?.data)

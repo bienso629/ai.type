@@ -1,62 +1,64 @@
-<div class="flex items-center justify-between">
-    <div
-        class="text-[20px] font-semibold text-gray-800 dark:text-gray-100 tracking-tight flex items-center gap-2"
-    >
-        <mat-icon
-            class="icon-size-5 text-primary-500"
-            [svgIcon]="'feather:send'"
-        ></mat-icon>
-        <span>Hướng dẫn đăng nhập</span>
+<div class="flex flex-col bg-card rounded-xl overflow-hidden w-full max-h-[90vh]">
+    <!-- Header -->
+    <div class="flex items-center justify-between gap-3 px-6 py-4 border-b border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800/60 shrink-0">
+        <div class="flex items-center gap-3 min-w-0">
+            <div class="w-9 h-9 rounded-lg bg-primary-100 dark:bg-primary-900/40 flex items-center justify-center shrink-0">
+                <mat-icon
+                    class="icon-size-5 text-primary-600 dark:text-primary-400"
+                    [svgIcon]="'feather:send'"
+                ></mat-icon>
+            </div>
+            <div class="min-w-0">
+                <h2 class="text-[18px] font-bold text-gray-900 dark:text-gray-100 m-0 leading-tight truncate">
+                    Hướng dẫn đăng nhập
+                </h2>
+            </div>
+        </div>
+        <button
+            mat-icon-button
+            type="button"
+            (click)="close()"
+            matTooltip="Đóng"
+        >
+            <mat-icon [svgIcon]="'feather:x'"></mat-icon>
+        </button>
     </div>
-    <button
-        mat-icon-button
-        type="button"
-        (click)="close()"
-        class="text-gray-400 hover:text-gray-600 dark:hover:text-gray-200"
-    >
-        <mat-icon
-            class="icon-size-5"
-            [svgIcon]="'heroicons_outline:x'"
-        ></mat-icon>
-    </button>
-</div>
 
-<div
-    mat-dialog-content
-    class="mt-4 p-0 space-y-3.5 text-[16px] leading-[1.7] text-gray-600 dark:text-gray-300"
->
-    <div>
-        <p class="font-semibold text-gray-900 dark:text-white mb-2">
-            Các trường hợp thường gặp:
+    <!-- Body -->
+    <div class="flex-1 overflow-y-auto p-6 flex flex-col gap-4 text-[14px] leading-relaxed text-gray-600 dark:text-gray-300 min-h-0">
+        <div>
+            <p class="font-semibold text-gray-900 dark:text-white mb-2 mt-0">
+                Các trường hợp thường gặp:
+            </p>
+            <ul class="list-disc pl-5 space-y-2 text-gray-600 dark:text-gray-300 m-0">
+                <li>Chưa kích hoạt tài khoản diễn đàn <strong>type.vn</strong></li>
+                <li>Quên mật khẩu hoặc tài khoản chưa được gán quyền AI Type</li>
+                <li>Hết hạn gói dịch vụ hoặc cần hỗ trợ nạp key / gia hạn</li>
+            </ul>
+        </div>
+
+        <p class="m-0">
+            Hãy liên hệ trực tiếp với bộ phận hỗ trợ kỹ thuật qua Telegram
+            (<strong>&#64;AITypeSupport_bot</strong>) để được xử lý nhanh nhất.
         </p>
-        <ul class="list-disc pl-5 space-y-2 text-gray-600 dark:text-gray-300">
-            <li>Chưa kích hoạt tài khoản diễn đàn <strong>type.vn</strong></li>
-            <li>Quên mật khẩu hoặc tài khoản chưa được gán quyền AI Type</li>
-            <li>Hết hạn gói dịch vụ hoặc cần hỗ trợ nạp key / gia hạn</li>
-        </ul>
     </div>
 
-    <p>
-        Hãy liên hệ trực tiếp với bộ phận hỗ trợ kỹ thuật qua Telegram
-        (<strong>&#64;AITypeSupport_bot</strong>) để được xử lý nhanh nhất.
-    </p>
-</div>
-
-<div mat-dialog-actions class="p-0 mt-6 flex justify-end gap-2">
-    <button mat-button type="button" (click)="close()" class="text-[15px]">
-        Đóng
-    </button>
-    <button
-        mat-flat-button
-        type="button"
-        [color]="'primary'"
-        (click)="openTelegramExternal()"
-        class="text-[15px]"
-    >
-        <mat-icon
-            class="icon-size-4 text-white"
-            [svgIcon]="'feather:send'"
-        ></mat-icon>
-        <span class="ml-2">Mở Telegram</span>
-    </button>
+    <!-- Footer -->
+    <div class="flex items-center justify-end gap-2 px-6 py-5 border-t border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800/60 shrink-0">
+        <button mat-button type="button" (click)="close()">
+            Đóng
+        </button>
+        <button
+            mat-flat-button
+            type="button"
+            [color]="'primary'"
+            (click)="openTelegramExternal()"
+        >
+            <mat-icon
+                class="icon-size-4 !text-white"
+                [svgIcon]="'feather:send'"
+            ></mat-icon>
+            <span class="ml-2">Mở Telegram</span>
+        </button>
+    </div>
 </div>

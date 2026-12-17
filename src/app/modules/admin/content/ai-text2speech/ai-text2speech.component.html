@@ -1,70 +1,60 @@
-<div class="flex flex-col max-h-[calc(90vh-48px)] overflow-hidden">
+<div class="flex flex-col bg-card rounded-xl overflow-hidden w-full max-h-[90vh]">
     <!-- Header -->
-    <div class="shrink-0 pb-2">
-        <div class="flex items-center justify-between mb-3">
-            <div
-                class="flex items-center gap-2 text-xl font-bold text-gray-800 dark:text-gray-100"
-            >
+    <div class="flex items-center justify-between gap-3 px-6 py-4 border-b border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800/60 shrink-0">
+        <div class="flex items-center gap-3 min-w-0">
+            <div class="w-9 h-9 rounded-lg bg-primary-100 dark:bg-primary-900/40 flex items-center justify-center shrink-0">
                 <mat-icon
                     [svgIcon]="'feather:volume-2'"
-                    class="text-emerald-500 icon-size-6"
+                    class="icon-size-5 text-primary-600 dark:text-primary-400"
                 ></mat-icon>
-                <span>Tạo giọng đọc</span>
-                @if (canUseColabGpu && isColabConnected) {
-                    <span class="inline-flex items-center px-2 py-0.5 rounded text-xs font-semibold bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-300 ml-2">
-                        Colab GPU Online
-                    </span>
-                }
             </div>
-            <div class="flex items-center gap-3">
-                @if (canUseColabGpu && isColabPluginActive) {
-                    <div
-                        class="flex items-center px-2 py-1 bg-gray-50 dark:bg-gray-800/80 rounded-lg border border-gray-200/60 dark:border-gray-700/60"
-                        [matTooltip]="
-                            isColabConnecting
-                                ? 'Đang xử lý kết nối Colab GPU...'
-                                : isColabConnected
-                                ? 'Colab GPU đang BẬT. Nhấp để ngắt kết nối'
-                                : 'BẬT để kết nối Google Colab GPU'
-                        "
-                    >
-                        <mat-slide-toggle
-                            [checked]="isColabConnected"
-                            [disabled]="isColabConnecting"
-                            (change)="toggleColabGpu($event.checked)"
-                            color="primary"
-                            class="scale-90"
-                        >
-                            <span class="text-xs font-medium text-slate-700 dark:text-slate-200 select-none">
-                                Colab GPU
-                            </span>
-                        </mat-slide-toggle>
-                    </div>
-                }
-                <button
-                    type="button"
-                    mat-icon-button
-                    (click)="close()"
-                    class="bg-gray-100 dark:bg-gray-800 text-gray-500 hover:text-gray-700 hover:bg-gray-200 dark:hover:bg-gray-700 dark:text-gray-400"
-                >
-                    <mat-icon
-                        class="icon-size-5"
-                        [svgIcon]="'heroicons_outline:x'"
-                    ></mat-icon>
-                </button>
+            <div class="min-w-0">
+                <div class="flex items-center gap-2">
+                    <h2 class="text-[18px] font-bold text-gray-900 dark:text-gray-100 m-0 leading-tight truncate">
+                        Tạo giọng đọc
+                    </h2>
+                    @if (canUseColabGpu && isColabConnected) {
+                        <span class="inline-flex items-center px-2 py-0.5 rounded text-xs font-semibold bg-primary-100 text-primary-800 dark:bg-primary-900/40 dark:text-primary-300 shrink-0">
+                            Colab GPU Online
+                        </span>
+                    }
+                </div>
+                <p class="text-[13px] text-secondary m-0 mt-0.5 truncate">
+                    Chuyển đổi văn bản thành giọng đọc truyền cảm với tốc độ, cao độ tùy chỉnh
+                </p>
             </div>
         </div>
-
-        <p
-            class="text-base text-gray-600 dark:text-gray-400 mb-6 leading-relaxed"
-        >
-            Chuyển đổi văn bản thành giọng đọc truyền cảm với các tùy chỉnh tốc
-            độ, cao độ và giọng đọc đa dạng.
-        </p>
+        <div class="flex items-center gap-3 shrink-0">
+            @if (canUseColabGpu && isColabPluginActive) {
+                <mat-slide-toggle
+                    [checked]="isColabConnected"
+                    [disabled]="isColabConnecting"
+                    (change)="toggleColabGpu($event.checked)"
+                    [color]="'primary'"
+                    [matTooltip]="
+                        isColabConnecting
+                            ? 'Đang xử lý kết nối Colab GPU...'
+                            : isColabConnected
+                            ? 'Colab GPU đang BẬT. Nhấp để ngắt kết nối'
+                            : 'BẬT để kết nối Google Colab GPU'
+                    "
+                >
+                    <span class="text-[13px] font-semibold whitespace-nowrap">Colab GPU</span>
+                </mat-slide-toggle>
+            }
+            <button
+                type="button"
+                mat-icon-button
+                (click)="close()"
+                matTooltip="Đóng"
+            >
+                <mat-icon [svgIcon]="'feather:x'"></mat-icon>
+            </button>
+        </div>
     </div>
 
-    <!-- Form (Scrollable) -->
-    <div class="flex-1 overflow-y-auto pr-1 flex flex-col gap-4">
+    <!-- Body (Scrollable) -->
+    <div class="flex-1 overflow-y-auto p-6 flex flex-col gap-4 min-h-0">
         <!-- Waveform Container with padding & border -->
         <div
             class="p-3 bg-gray-50 dark:bg-gray-800/60 rounded-xl border border-gray-100 dark:border-gray-800"
@@ -176,12 +166,11 @@
     </div>
 
     <!-- Footer -->
-    <div class="shrink-0 flex items-center justify-end gap-2.5 mt-6">
+    <div class="flex items-center justify-end gap-2 px-6 py-5 border-t border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800/60 shrink-0">
         <button
             mat-button
             (click)="close()"
             type="button"
-            class="text-gray-600 dark:text-gray-300 font-medium"
         >
             Đóng
         </button>
@@ -194,32 +183,32 @@
         >
             @if (!isGenerating) {
                 <mat-icon
-                    class="icon-size-5"
+                    class="icon-size-4 !text-white"
                     [svgIcon]="'feather:radio'"
                 ></mat-icon>
             }
             @if (isGenerating) {
                 <mat-icon
-                    class="icon-size-5 animate-spin"
+                    class="icon-size-4 !text-white animate-spin"
                     [svgIcon]="'feather:loader'"
                 ></mat-icon>
             }
-            <mat-label class="ml-2">{{
+            <span class="ml-2">{{
                 isGenerating ? "Đang tạo..." : "Tạo giọng đọc"
-            }}</mat-label>
+            }}</span>
         </button>
         @if (generatedAudioUrl) {
             <button
                 mat-flat-button
+                [color]="'primary'"
                 type="button"
                 (click)="insertIntoParagraph()"
-                class="!bg-emerald-600 hover:!bg-emerald-700 !text-white font-medium"
             >
                 <mat-icon
-                    class="icon-size-5"
+                    class="icon-size-4 !text-white"
                     [svgIcon]="'heroicons_outline:plus-circle'"
                 ></mat-icon>
-                <mat-label class="ml-2">Chèn</mat-label>
+                <span class="ml-2">Chèn</span>
             </button>
         }
     </div>

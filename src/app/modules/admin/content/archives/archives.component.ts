@@ -37,6 +37,7 @@ import { MultiAccountService } from 'app/_services/multi-account.service';
 import { ProjectStoreService } from 'app/_services/project-store.service';
 import { MatDialog } from '@angular/material/dialog';
 import { GenaiService } from 'app/genai.service';
+import { GoogleFlowWebToolsService } from 'app/_services/google-flow-webtools.service';
 import { ArticlePasswordDialog } from '../ai-writer/tools/article-password-dialog';
 import * as CryptoJS from 'crypto-js';
 import {
@@ -143,6 +144,9 @@ export class AIArchiveComponent implements OnInit, OnDestroy {
 
     // ── Bulk Video Generation State ──
     bulkVideoDialogRef: any = null;
+    bulkVideoEngine: 'google_flow' | 'default' = 'google_flow';
+    private _bulkVideoFlowProjectKey: string = '';
+    private _bulkVideoFlowProjectUrl: string = '';
     bulkVideoViewMode: 'config' | 'progress' = 'config';
     bulkVideoTargets: any[] = [];
     bulkVideoAspectRatio: string = '9:16';
@@ -201,6 +205,25 @@ export class AIArchiveComponent implements OnInit, OnDestroy {
     ];
 
     readonly bulkVideoDurationTicks = [0, 5, 10, 15, 20, 25, 30];
+
+
+    get isElectronEnv(): boolean {
+        return Boolean((window as any)?.electron?.invoke);
+    }
+
+    get isBulkVideoGoogleFlow(): boolean {
+        return this.isElectronEnv && this.bulkVideoEngine === 'google_flow';
+    }
+
+    setBulkVideoEngine(engine: 'google_flow' | 'default'): void {
+        if (this.bulkVideoInProgress) return;
+        this.bulkVideoEngine = engine === 'google_flow' ? 'google_flow' : 'default';
+        if (this.bulkVideoEngine === 'google_flow') {
+            this.bulkVideoConcurrency = 1;
+        }
+        this.persistBulkVideoPreferences();
+        this.cd.markForCheck();
+    }
 
     get bulkVideoFinishedCount(): number {
         return (this.bulkVideoItems || []).filter(
@@ -1130,6 +1153,12 @@ Chỉ trả về JSON thuần túy hợp lệ. Không giải thích, không dùn
 
     private loadBulkVideoPreferences(): void {
         try {
+            const savedEngine = localStorage.getItem('archives_bulk_video_engine');
+            this.bulkVideoEngine = savedEngine === 'default' ? 'default' : 'google_flow';
+        } catch (_) {
+            this.bulkVideoEngine = 'google_flow';
+        }
+        try {
             const raw = localStorage.getItem('archives_bulk_video_prefs');
             if (!raw) return;
             const prefs = JSON.parse(raw);
@@ -1150,6 +1179,7 @@ Chỉ trả về JSON thuần túy hợp lệ. Không giải thích, không dùn
 
     persistBulkVideoPreferences(): void {
         try {
+            localStorage.setItem('archives_bulk_video_engine', this.bulkVideoEngine);
             localStorage.setItem(
                 'archives_bulk_video_prefs',
                 JSON.stringify({
@@ -1163,9 +1193,12 @@ Chỉ trả về JSON thuần túy hợp lệ. Không giải thích, không dùn
     }
 
     getBulkVideoEngineLabel(): string {
+        if (this.isBulkVideoGoogleFlow) {
+            return 'Động cơ: Google Flow (Web Tools)';
+        }
         if (this._genaiService.isUModelverseEnabled()) {
             const model = this._genaiService.umodelverseVideoModel || 'doubao-seedance-2-5-260628-global';
-            return `Động cơ: Mì Tôm AI (${model})`;
+            return `Động cơ: AI Proxy (${model})`;
         }
         return 'Động cơ: Google Gemini Veo 3.1';
     }
@@ -1381,7 +1414,9 @@ Chỉ trả về JSON thuần túy hợp lệ. Không giải thích, không dùn
 
     private async runBulkVideoQueue(itemsToRun: any[]): Promise<void> {
         const username = this.getCurrentUsername();
-        const maxWorkers = Math.max(1, Math.min(3, Number(this.bulkVideoConcurrency) || 2));
+        const maxWorkers = this.isBulkVideoGoogleFlow
+            ? 1
+            : Math.max(1, Math.min(3, Number(this.bulkVideoConcurrency) || 2));
         let cursor = 0;
 
         const worker = async (): Promise<void> => {
@@ -1640,7 +1675,7 @@ Chỉ trả về JSON thuần túy hợp lệ. Không giải thích, không dùn
                         ? `thời lượng ${this.bulkVideoDuration} giây`
                         : 'thời lượng tự động phù hợp nội dung';
                 const condensePrompt = `Bạn là đạo diễn hình ảnh chuyên viết prompt cho mô hình tạo video AI (Seedance 2.0/2.5, Veo, Kling).
-Hãy chuyển nội dung dưới đây thành MỘT prompt tạo video duy nhất, trực quan, giàu chi tiết điện ảnh (bối cảnh, hành động liên tục, góc quay, ánh sáng, nhịp chuyển động) phù hợp với ${durHint} và tỷ lệ khung hình ${this.bulkVideoAspectRatio}.${imgDirectives}${videoDirective}
+Hãy chuyển nội dung dưới đây thành MỘT prompt tạo video duy nhất, trực quan, giàu chi tiết điện ảnh (bối cảnh, hành động liên tục, góc quay, ánh sáng, nhịp chuyển động) phù hợp với ${durHint} và tỷ lệ khung hình ${this.bulkVideoAspectRatio}.${this.isBulkVideoGoogleFlow ? '\n- TUYỆT ĐỐI KHÔNG ghi bất kỳ độ phân giải nào (1080p/1080P/720p/4K) vào prompt — Google Flow tự chọn độ phân giải theo model.' : ''}${imgDirectives}${videoDirective}
 - Giữ trọn nội dung, thông điệp, sản phẩm và bối cảnh từ bài viết gốc kết hợp với yêu cầu bổ sung của người dùng (nếu có).
 - Không giải thích, không markdown, không đánh số thừa, tối đa 1700 ký tự.
 
@@ -1713,7 +1748,92 @@ ${rawCombined.slice(0, 6000)}`;
     private async generateSingleBatchVideo(
         finalPrompt: string,
         media: { referenceImages: any[]; veoReferenceImages: any[]; hasRefVideo: boolean; hasRefAudio: boolean },
-    ): Promise<{ base64: string; remoteUrl: string | null; duration: number }> {
+        context?: { item?: any; title?: string; uuid?: string },
+    ): Promise<{ base64: string; remoteUrl: string | null; duration: number; localPath?: string }> {
+        if (this.isBulkVideoGoogleFlow) {
+            const flowAspectRatio: '16:9' | '9:16' =
+                this.bulkVideoAspectRatio === '16:9' || this.bulkVideoAspectRatio === '21:9' || this.bulkVideoAspectRatio === '4:3'
+                    ? '16:9'
+                    : '9:16';
+
+            const flowRefs = (media.referenceImages || [])
+                .filter((im: any) => im && im.rawBase64)
+                .slice(0, 3)
+                .map((im: any) => ({
+                    base64: im.rawBase64,
+                    mimeType: im.mimeType || 'image/png',
+                    fileName: im.name || `ref_${im.index}.png`,
+                }));
+
+            const rawProjectName = (context?.title || '').trim() || 'AI.Type Article';
+            const projectKey = `archives:${context?.uuid || rawProjectName}`;
+            const savedProj = this._googleFlowService.getSavedProjectInfo(projectKey, rawProjectName);
+            const cachedProjectUrl =
+                this._bulkVideoFlowProjectKey === projectKey && this._bulkVideoFlowProjectUrl
+                    ? this._bulkVideoFlowProjectUrl
+                    : savedProj?.url || undefined;
+
+            const flowRes = await this._googleFlowService.generateVideo({
+                prompt: finalPrompt,
+                aspectRatio: flowAspectRatio,
+                referenceImages: flowRefs.length > 0 ? flowRefs : undefined,
+                videoSubMode: flowRefs.length > 0 ? 'ingredients' : 'frames',
+                projectKey,
+                projectName: rawProjectName,
+                savedProjectUrl: cachedProjectUrl,
+                onStatus: (msg: string) => {
+                    if (context?.item && !this.bulkVideoCancelRequested) {
+                        context.item.statusText = `[Google Flow] ${msg}`;
+                        this.cd.markForCheck();
+                    }
+                },
+                isCancelled: () => this.bulkVideoCancelRequested,
+            });
+
+            if (flowRes?.projectUrl) {
+                this._bulkVideoFlowProjectKey = projectKey;
+                this._bulkVideoFlowProjectUrl = flowRes.projectUrl;
+            }
+
+            let pureBase64 = '';
+            const electron = (window as any).electron;
+            if (flowRes?.localPath && electron?.invoke) {
+                try {
+                    if (context?.item) {
+                        context.item.statusText = '[Google Flow] Đang đọc tệp video đã tải...';
+                        this.cd.markForCheck();
+                    }
+                    const readRes = await electron.invoke('read-file-base64', { filePath: flowRes.localPath });
+                    if (typeof readRes === 'string') {
+                        pureBase64 = readRes;
+                    } else if (readRes?.base64) {
+                        pureBase64 = readRes.base64;
+                    } else if (readRes?.data) {
+                        pureBase64 = readRes.data;
+                    }
+                } catch (readErr) {
+                    console.warn('[ArchivesBulkVideo][Google Flow] Không đọc được base64 từ tệp local:', readErr);
+                }
+            } else if (flowRes?.videoUrl && /^https?:\/\//i.test(flowRes.videoUrl)) {
+                try {
+                    if (context?.item) {
+                        context.item.statusText = '[Google Flow] Đang tải tệp video về máy...';
+                        this.cd.markForCheck();
+                    }
+                    pureBase64 = await this._genaiService.downloadVideoAsBase64(flowRes.videoUrl);
+                } catch (dlErr) {
+                    console.warn('[ArchivesBulkVideo][Google Flow] Không tải được base64 từ URL:', dlErr);
+                }
+            }
+
+            return {
+                base64: pureBase64,
+                remoteUrl: flowRes?.videoUrl || null,
+                duration: Number(flowRes?.durationSec) || this.bulkVideoDuration || 8,
+                localPath: flowRes?.localPath || '',
+            };
+        }
+
         const isProxy = this._genaiService.isUModelverseEnabled();
         const outMeta: { url?: string | null; duration?: number } = {};
 
@@ -1749,7 +1869,7 @@ ${rawCombined.slice(0, 6000)}`;
             };
         }
 
-        // Fallback Google Veo 3.1 trực tiếp khi tắt Mì Tôm AI
+        // Fallback Google Veo 3.1 trực tiếp khi tắt AI Proxy
         const settings: any = getSettings() || {};
         const keyList: string[] = Array.isArray(settings?.geminiKeys)
             ? settings.geminiKeys
@@ -1763,7 +1883,7 @@ ${rawCombined.slice(0, 6000)}`;
             this._genaiService.googleAi ||
             (geminiApiKey ? new GoogleGenAI({ apiKey: geminiApiKey }) : null);
         if (!ai) {
-            throw new Error('Chưa bật Mì Tôm AI và thiếu Gemini API Key trong Cài đặt.');
+            throw new Error('Chưa bật AI Proxy và thiếu Gemini API Key trong Cài đặt.');
         }
 
         const videoConfig: any = {
@@ -1849,10 +1969,12 @@ ${rawCombined.slice(0, 6000)}`;
                 return;
             }
 
-            item.statusText = `Đang tạo video AI (${this.bulkVideoAspectRatio} · ${this.bulkVideoDuration > 0 ? this.bulkVideoDuration + 's' : 'tự động'})...`;
+            item.statusText = this.isBulkVideoGoogleFlow
+                ? `[Google Flow] Đang gửi yêu cầu tạo video (${this.bulkVideoAspectRatio})...`
+                : `Đang tạo video AI (${this.bulkVideoAspectRatio} · ${this.bulkVideoDuration > 0 ? this.bulkVideoDuration + 's' : 'tự động'})...`;
             this.cd.markForCheck();
 
-            const genRes = await this.generateSingleBatchVideo(finalPrompt, media);
+            const genRes = await this.generateSingleBatchVideo(finalPrompt, media, { item, title: item.title, uuid: item.uuid });
             if (!genRes.base64 && !genRes.remoteUrl) {
                 throw new Error('API không trả về dữ liệu video.');
             }
@@ -3358,6 +3480,7 @@ ${rawCombined.slice(0, 6000)}`;
         private multiAccountService: MultiAccountService,
     private projectStore: ProjectStoreService,
         private _genaiService: GenaiService,
+        private _googleFlowService: GoogleFlowWebToolsService,
         private _blogService: BlogService,
         public _matDialog: MatDialog,
         private _fuseMediaWatcherService: FuseMediaWatcherService,

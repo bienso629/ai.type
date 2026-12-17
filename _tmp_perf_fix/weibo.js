@@ -198,25 +198,50 @@ $(window).on('action:ajaxify.end action:posts.loaded action:topics.loaded', func
         });
     });
 
-    // Helper: Tự động gắn class float 1/2 cho ảnh vuông tỉ lệ 1:1 (sai số 0.9 - 1.12, tránh icon nhỏ < 150px)
+    // Helper: Tự động gắn class float 1/2 cho ảnh dọc (9:16, 2:3, 3:4, 4:5) và ảnh vuông 1:1 (ratio 0.35 - 1.12, tránh icon nhỏ < 150px)
     function applySquareImageFloat($img, $target) {
         if (!$img || !$img.length || !$target || !$target.length) return;
         var evaluate = function () {
             var el = $img[0];
-            if (!el || !el.naturalWidth || !el.naturalHeight) return;
-            var w = el.naturalWidth;
-            var h = el.naturalHeight;
+            if (!el) return;
+            var w = el.naturalWidth || parseInt(el.getAttribute('width'), 10) || 0;
+            var h = el.naturalHeight || parseInt(el.getAttribute('height'), 10) || 0;
+            if (!w || !h) return;
             var ratio = w / h;
-            if (w >= 150 && h >= 150 && ratio >= 0.9 && ratio <= 1.12) {
+            if (w >= 150 && h >= 150 && ratio >= 0.35 && ratio <= 1.12) {
                 $target.addClass('weibo-media-float');
+                // Nếu phần tử float nằm cùng <p> với chữ (vd: <p><a><img></a><br>Text</p>),
+                // gỡ <br> thừa ngay sau nó và nhấc ra ngay trước <p> (nếu ở đầu đoạn) để tránh rule CSS p:has(> a:only-child > img) ghi đè width: 100%
+                if ($target.is('img, a')) {
+                    var targetNode = $target[0];
+                    var parentP = targetNode.parentNode;
+                    var nextNode = targetNode.nextSibling;
+                    while (nextNode && nextNode.nodeType === 3 && nextNode.textContent.trim() === '') {
+                        var wsAfter = nextNode;
+                        nextNode = nextNode.nextSibling;
+                        if (parentP && parentP.tagName === 'P') {
+                            parentP.removeChild(wsAfter);
+                        }
+                    }
+                    if (nextNode && nextNode.nodeType === 1 && nextNode.tagName === 'BR') {
+                        nextNode.parentNode.removeChild(nextNode);
+                    }
+                    if (parentP && parentP.tagName === 'P' && parentP.parentNode) {
+                        var firstNode = parentP.firstChild;
+                        while (firstNode && firstNode.nodeType === 3 && firstNode.textContent.trim() === '') {
+                            firstNode = firstNode.nextSibling;
+                        }
+                        if (firstNode === targetNode) {
+                            parentP.parentNode.insertBefore(targetNode, parentP);
+                        }
+                    }
+                }
             } else {
                 $target.removeClass('weibo-media-float');
             }
         };
         $img.off('load.weiboFloat').on('load.weiboFloat', evaluate);
-        if ($img[0].complete && $img[0].naturalWidth > 0) {
-            evaluate();
-        }
+        evaluate();
     }
 
     // 1. Xử lý ảnh dạng Grid Album (Weibo-style) cho Feed / danh sách bài viết
@@ -230,6 +255,7 @@ $(window).on('action:ajaxify.end action:posts.loaded action:topics.loaded', func
         var children = $content.contents();
         var currentGroup = [];
         var groupsToBuild = [];
+        var mixedInlineTargets = [];
 
         function flushGroup() {
             if (currentGroup.length > 0) {
@@ -276,6 +302,26 @@ $(window).on('action:ajaxify.end action:posts.loaded action:topics.loaded', func
                         });
                     } else {
                         flushGroup();
+                        // Trường hợp <p> chứa 1 ảnh kèm chữ (vd: <p><img ...><br>Nội dung...</p>)
+                        if ($el.is('p') && $imgs.length === 1) {
+                            var $singleImg = $imgs.first();
+                            var imgHolder = $singleImg.parent('a').length ? $singleImg.parent('a')[0] : $singleImg[0];
+                            // Kiểm tra xem ảnh có đứng ngay đầu thẻ <p> không
+                            var isLeading = false;
+                            var firstChild = $el[0].firstChild;
+                            while (firstChild && firstChild.nodeType === 3 && firstChild.textContent.trim() === '') {
+                                firstChild = firstChild.nextSibling;
+                            }
+                            if (firstChild === imgHolder) {
+                                isLeading = true;
+                            }
+                            mixedInlineTargets.push({
+                                $p: $el,
+                                $img: $singleImg,
+                                $holder: $(imgHolder),
+                                isLeading: isLeading
+                            });
+                        }
                     }
                 } else {
                     flushGroup();
@@ -284,10 +330,46 @@ $(window).on('action:ajaxify.end action:posts.loaded action:topics.loaded', func
         });
         flushGroup();
 
-        if (groupsToBuild.length === 0) return;
+        if (groupsToBuild.length === 0 && mixedInlineTargets.length === 0) return;
 
         // Lấy link topic để chuyển trang khi nhấp vào hình
         var topicUrl = $content.closest('li[component="category/topic"]').find('a[href*="/topic/"]').attr('href') || '#';
+
+        // Xử lý các ảnh đơn nằm chung thẻ <p> với chữ (vd: <p><img ...><br>Nội dung...</p>)
+        mixedInlineTargets.forEach(function (item) {
+            if (item.isLeading) {
+                var $grid = $('<div class="weibo-img-grid grid-1"></div>');
+                $grid.insertBefore(item.$p);
+
+                // Gỡ <br> thừa ngay sau ảnh ở đầu đoạn <p> để chữ bên phải thẳng hàng mép trên ảnh
+                var nextNode = item.$holder[0].nextSibling;
+                while (nextNode && nextNode.nodeType === 3 && nextNode.textContent.trim() === '') {
+                    var wsNode = nextNode;
+                    nextNode = nextNode.nextSibling;
+                    wsNode.parentNode.removeChild(wsNode);
+                }
+                if (nextNode && nextNode.nodeType === 1 && nextNode.tagName === 'BR') {
+                    nextNode.parentNode.removeChild(nextNode);
+                }
+
+                item.$img.detach();
+                if (item.$holder[0] !== item.$img[0] && item.$holder.length && item.$holder.html().trim() === '') {
+                    item.$holder.remove();
+                }
+
+                var $wrap = $('<a href="' + topicUrl + '" class="grid-img-wrap text-decoration-none fb-skeleton-loading"></a>');
+                $wrap.append(item.$img);
+                item.$img.on('load', function () {
+                    $wrap.removeClass('fb-skeleton-loading');
+                }).each(function () {
+                    if (this.complete) item.$img.trigger('load');
+                });
+                $grid.append($wrap);
+                applySquareImageFloat(item.$img, $grid);
+            } else {
+                applySquareImageFloat(item.$img, item.$holder);
+            }
+        });
 
         groupsToBuild.forEach(function (group) {
             var $images = $(group.images.map(function ($img) { return $img[0]; }));
@@ -1371,4 +1453,38 @@ window.addEventListener('message', function (event) {
         }
         bindYoutubeListeners();
     });
+})();
+
+// Anti-bot JS proof cho form đăng ký /register (chạy cho cả SSR và điều hướng AJAX)
+(function () {
+    function computeWbRegProof(ts, nonce, sig) {
+        var input = String(ts || '') + ':' + String(nonce || '') + ':' + String(sig || '').slice(0, 16) + ':typevn2026';
+        var h1 = 0x811c9dc5;
+        var h2 = 0x9e3779b9;
+        for (var i = 0; i < input.length; i++) {
+            var c = input.charCodeAt(i);
+            h1 ^= c;
+            h1 = Math.imul(h1, 0x01000193) >>> 0;
+            h2 = Math.imul(h2 ^ (c + i), 0x85ebca6b) >>> 0;
+        }
+        return h1.toString(16).padStart(8, '0') + h2.toString(16).padStart(8, '0');
+    }
+
+    function fillRegisterProof() {
+        var form = document.getElementById('register-form');
+        if (!form) return;
+        var tsEl = document.getElementById('wb_reg_ts');
+        var nonceEl = document.getElementById('wb_reg_nonce');
+        var sigEl = document.getElementById('wb_reg_sig');
+        var jsEl = document.getElementById('wb_reg_js');
+        if (!tsEl || !nonceEl || !sigEl || !jsEl) return;
+        if (tsEl.value && nonceEl.value && sigEl.value) {
+            jsEl.value = computeWbRegProof(tsEl.value, nonceEl.value, sigEl.value);
+        }
+    }
+
+    $(document).ready(fillRegisterProof);
+    $(window).on('action:ajaxify.end.weiboRegGuard', fillRegisterProof);
+    $(document).off('.weiboRegGuard')
+        .on('focusin.weiboRegGuard submit.weiboRegGuard', '#register-form', fillRegisterProof);
 })();

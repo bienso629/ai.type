@@ -1,35 +1,32 @@
 <ng-container *transloco="let t">
-    <div class="flex flex-col w-full max-w-full max-h-[calc(90vh-48px)] overflow-hidden">
+    <div class="flex flex-col bg-card rounded-xl overflow-hidden w-full max-w-full max-h-[90vh]">
         <!-- Header -->
-        <div class="shrink-0 pb-2">
-            <div class="flex items-center justify-between mb-3">
-                <div class="flex items-center gap-2 text-[18px] font-bold text-gray-800 dark:text-gray-100">
+        <div class="flex items-center justify-between gap-3 px-6 py-4 border-b border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800/60 shrink-0">
+            <div class="flex items-center gap-3 min-w-0">
+                <div class="w-9 h-9 rounded-lg bg-primary-100 dark:bg-primary-900/40 flex items-center justify-center shrink-0">
                     <mat-icon
                         [svgIcon]="'heroicons_outline:film'"
-                        class="text-emerald-500 icon-size-6"
+                        class="icon-size-5 text-primary-600 dark:text-primary-400"
                     ></mat-icon>
-                    <span>Prompt tạo video</span>
                 </div>
-                <button
-                    type="button"
-                    mat-icon-button
-                    (click)="cancel()"
-                    class="bg-gray-100 dark:bg-gray-800 text-gray-500 hover:text-gray-700 hover:bg-gray-200 dark:hover:bg-gray-700 dark:text-gray-400"
-                >
-                    <mat-icon
-                        class="icon-size-5"
-                        [svgIcon]="'heroicons_outline:x'"
-                    ></mat-icon>
-                </button>
+                <div class="min-w-0">
+                    <h2 class="text-[18px] font-bold text-gray-900 dark:text-gray-100 m-0 leading-tight truncate">
+                        Prompt tạo video
+                    </h2>
+                </div>
             </div>
-
-            <p class="text-[13px] text-gray-600 dark:text-gray-400 mb-4 leading-relaxed">
-                Tùy chỉnh phong cách nội dung, định dạng, tỷ lệ khung hình, độ phân giải và thời lượng để hệ thống tự động dựng video.
-            </p>
+            <button
+                type="button"
+                mat-icon-button
+                (click)="cancel()"
+                matTooltip="Đóng"
+            >
+                <mat-icon [svgIcon]="'feather:x'"></mat-icon>
+            </button>
         </div>
 
         <!-- Form (Scrollable) -->
-        <div class="flex-1 overflow-y-auto pr-1 flex flex-col gap-4">
+        <div class="flex-1 overflow-y-auto p-6 flex flex-col gap-4 min-h-0">
             <div class="flex flex-col w-full gap-2">
                 <mat-form-field
                     class="w-full fuse-mat-dense fuse-mat-emphasized-affix"
@@ -256,12 +253,11 @@
         </div>
 
         <!-- Footer -->
-        <div class="shrink-0 flex items-center justify-end gap-3 mt-6">
+        <div class="flex items-center justify-end gap-2 px-6 py-5 border-t border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800/60 shrink-0">
             <button
                 type="button"
                 mat-button
                 (click)="cancel()"
-                class="text-gray-600 dark:text-gray-300 font-medium"
             >
                 Hủy
             </button>
@@ -269,40 +265,40 @@
             @if (hasVideoProject) {
                 <button
                     type="button"
-                    class="bg-blue-600 hover:bg-blue-700 text-white font-medium px-4 py-2 rounded-md"
+                    mat-stroked-button
+                    [color]="'primary'"
                     (click)="submit('script')"
-                    mat-flat-button
                 >
                     <mat-icon
-                        class="icon-size-5 text-white"
+                        class="icon-size-4"
                         [svgIcon]="'heroicons_outline:document-text'"
                     ></mat-icon>
-                    <mat-label class="ml-2">{{ "app.auto_script_1" | transloco }}</mat-label>
+                    <span class="ml-2">{{ "app.auto_script_1" | transloco }}</span>
                 </button>
             }
 
             <button
                 type="button"
                 mat-flat-button
-                class="bg-emerald-600 hover:bg-emerald-700 text-white font-medium px-4 py-2 rounded-md"
+                [color]="'primary'"
                 (click)="submit('create')"
                 [disabled]="isAnalyzing"
             >
                 @if (isAnalyzing) {
                     <mat-icon
-                        class="animate-spin icon-size-5 text-white"
+                        class="animate-spin icon-size-4 !text-white"
                         [svgIcon]="'feather:loader'"
                     ></mat-icon>
                 }
                 @if (!isAnalyzing) {
                     <mat-icon
-                        class="icon-size-5"
+                        class="icon-size-4 !text-white"
                         [svgIcon]="'heroicons_outline:video-camera'"
                     ></mat-icon>
                 }
-                <mat-label class="ml-2">{{
+                <span class="ml-2">{{
                     isAnalyzing ? "Đang phân tích..." : "Dựng video"
-                }}</mat-label>
+                }}</span>
             </button>
         </div>
     </div>

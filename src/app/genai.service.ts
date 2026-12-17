@@ -1940,7 +1940,7 @@ export class GenaiService {
 
             const isPro = this._userService.isPro();
 
-            // Cập nhật cấu hình Mì Tôm AI (dùng độc lập theo cấu hình người dùng, không phụ thuộc gói tài khoản)
+            // Cập nhật cấu hình AI Proxy (dùng độc lập theo cấu hình người dùng, không phụ thuộc gói tài khoản)
             this._enableUmodelverse = settings.enableUmodelverse === true;
             this._umodelverseUrl = settings.umodelverseUrl?.trim() || '';
             this._umodelverseKey = settings.umodelverseKey?.trim() || '';
@@ -1955,7 +1955,7 @@ export class GenaiService {
                 const field = ('_umodelverse' + cfgKey + 'Model') as keyof this;
                 const val = String(this[field] || '').toLowerCase();
                 if (val && deadGeminiModels.includes(val)) {
-                    console.warn(`[GenaiService] Model Mì Tôm AI ${cfgKey.toLowerCase()} cai dat (${val}) da bi khai tu, tu dong bo qua de dung model mac dinh.`);
+                    console.warn(`[GenaiService] Model AI Proxy ${cfgKey.toLowerCase()} cai dat (${val}) da bi khai tu, tu dong bo qua de dung model mac dinh.`);
                     (this as any)[field] = '';
                 }
             }
@@ -2048,7 +2048,7 @@ export class GenaiService {
             return `AI Agent cục bộ (${engLabel}${modelLabel})`;
         }
         if (this.isUModelverseEnabled()) {
-            return 'Mì Tôm AI';
+            return 'AI Proxy';
         }
         return 'Google Gemini API';
     }
@@ -2099,7 +2099,7 @@ export class GenaiService {
     }
 
     /**
-     * Header xác thực cho Mì Tôm AI. API gốc Anthropic dùng x-api-key + anthropic-version
+     * Header xác thực cho AI Proxy. API gốc Anthropic dùng x-api-key + anthropic-version
      * (kèm cờ cho phép gọi thẳng từ renderer để không dính CORS), các proxy khác dùng Bearer.
      */
     public static buildUModelverseHeaders(url: string, key: string, withJson = true): Record<string, string> {
@@ -2126,7 +2126,7 @@ export class GenaiService {
      * Chuẩn hoá Base URL cho mọi dịch vụ tương thích OpenAI.
      * - versioned: gốc đã gồm phiên bản API, dùng để nối /chat/completions, /models, /images/..., /messages.
      *   Nếu Base URL đã có đoạn phiên bản (/v1, /v3, /v4, /v1beta/openai...) thì giữ nguyên, chưa có thì gắn /v1.
-     * - root: phần đứng trước đoạn phiên bản (dùng cho đường riêng như /v1beta/models/... của Gemini, /v1/{model} của Mì Tôm).
+     * - root: phần đứng trước đoạn phiên bản (dùng cho đường riêng như /v1beta/models/... của Gemini, /v1/{model} của AI Proxy).
      */
     public static resolveApiBase(url: string): { versioned: string; root: string } {
         let base = (url || '').trim();
@@ -2235,7 +2235,7 @@ export class GenaiService {
         }
 
         // Chuẩn hóa toàn bộ tệp đính kèm (PDF văn bản, PDF scan/ảnh, DOCX, TXT/MD/CSV/JSON, ảnh thiếu MIME)
-        // ngay phía client để cả Mì Tôm AI (OpenAI/Anthropic/Gemini proxy) lẫn Gemini API Key đều đọc đầy đủ.
+        // ngay phía client để cả AI Proxy (OpenAI/Anthropic/Gemini proxy) lẫn Gemini API Key đều đọc đầy đủ.
         const isMediaGenOnly =
             Boolean(params.config?.responseModalities?.includes('VIDEO')) ||
             Boolean(params.config?.responseModalities?.includes('IMAGE')) ||
@@ -2284,9 +2284,9 @@ export class GenaiService {
         const willUseAiAgent = isAiAgentActive && !isVideoRequest && !bypassAiAgent;
         const willUseUModelverse = isUModelverse && !bypassUModelverse;
 
-        // Lưu model gốc trước khi áp model của Mì Tôm AI để giữ đúng model cho AI Agent (Tầng 1) và Gemini fallback (Tầng 3)
+        // Lưu model gốc trước khi áp model của AI Proxy để giữ đúng model cho AI Agent (Tầng 1) và Gemini fallback (Tầng 3)
         if (willUseUModelverse && !willUseAiAgent) {
-            // Khi Mì Tôm AI được bật (và không dùng AI Agent trước), áp dụng model của Mì Tôm AI
+            // Khi AI Proxy được bật (và không dùng AI Agent trước), áp dụng model của AI Proxy
             if ((isImageRequest || isImageEdit) && this._umodelverseImageModel && !bypassModelOverride) {
                 params.model = this._umodelverseImageModel;
             } else if (isImageRequest && !isImageEdit && (!params.model || params.model.includes('gemini-') && !params.model.includes('image') || params.model.includes('claude'))) {
@@ -2335,7 +2335,7 @@ export class GenaiService {
                 throw new Error('AI Agent Plugin chưa được bật hoặc chưa sẵn sàng CLI cục bộ trong Cài đặt -> Plugins.');
             }
             if (strictProvider === 'mitom' && !isUModelverse) {
-                throw new Error('Mì Tôm AI chưa được bật hoặc chưa cấu hình URL / API Key trong Cài đặt.');
+                throw new Error('AI Proxy chưa được bật hoặc chưa cấu hình URL / API Key trong Cài đặt.');
             }
 
             // 1. Tầng Ưu Tiên 1: AI Agent Plugin cục bộ (AGY CLI / Claude CLI) khi người dùng đã bật!
@@ -2354,16 +2354,16 @@ export class GenaiService {
 
             throwIfAborted();
 
-            // 2. Tầng Ưu Tiên 2 (và Tầng 1 cho Tạo Video): Mì Tôm AI / UModelverse
+            // 2. Tầng Ưu Tiên 2 (và Tầng 1 cho Tạo Video): AI Proxy / UModelverse
             if (willUseUModelverse) {
                 try {
                     const uRes = await this.generateWithUModelverse(params);
-                    this.lastUsedProvider = 'Mì Tôm AI';
+                    this.lastUsedProvider = 'AI Proxy';
                     return uRes;
                 } catch (uErr: any) {
                     if (this.isAbortError(uErr, abortSignal) || strictProvider === 'mitom') throw uErr;
-                    console.warn(`[GenaiService] Mì Tôm AI lỗi (${uErr?.message || uErr}).`);
-                    // Tuyệt đối không fallback sang model nào khác nếu đang tạo Video bằng Mì Tôm AI!
+                    console.warn(`[GenaiService] AI Proxy lỗi (${uErr?.message || uErr}).`);
+                    // Tuyệt đối không fallback sang model nào khác nếu đang tạo Video bằng AI Proxy!
                     if (isVideoRequest) {
                         throw uErr;
                     }
@@ -2375,9 +2375,9 @@ export class GenaiService {
 
             throwIfAborted();
 
-            // Nếu là yêu cầu tạo Video nhưng Mì Tôm AI không khả dụng hoặc bị lỗi, dừng lại ngay, không nhảy sang Gemini Studio
+            // Nếu là yêu cầu tạo Video nhưng AI Proxy không khả dụng hoặc bị lỗi, dừng lại ngay, không nhảy sang Gemini Studio
             if (isVideoRequest) {
-                throw lastError || new Error("Không thể tạo video: Mì Tôm AI bị lỗi hoặc chưa được cấu hình. Vui lòng kiểm tra lại cấu hình hoặc model.");
+                throw lastError || new Error("Không thể tạo video: AI Proxy bị lỗi hoặc chưa được cấu hình. Vui lòng kiểm tra lại cấu hình hoặc model.");
             }
 
             // 3. Tầng Dự Phòng 3: Gemini Studio mặc định của app (Google AI API Key)
@@ -2560,7 +2560,7 @@ export class GenaiService {
                             consecutive503Keys++;
                             if (consecutive503Keys >= 2) {
                                 const agentHint = aiAgentError ? ` (AI Agent cục bộ trước đó cũng lỗi: ${aiAgentError?.message || aiAgentError})` : '';
-                                throw new Error(`Máy chủ Google Gemini đang quá tải (HTTP 503).${agentHint} Vui lòng thử lại sau ít giây hoặc kiểm tra cấu hình AI Agent / Mì Tôm AI.`);
+                                throw new Error(`Máy chủ Google Gemini đang quá tải (HTTP 503).${agentHint} Vui lòng thử lại sau ít giây hoặc kiểm tra cấu hình AI Agent / AI Proxy.`);
                             }
                         } else {
                             consecutive503Keys = 0;
@@ -2592,7 +2592,7 @@ export class GenaiService {
                                 priorParts.push(`AI Agent lỗi: ${String(aiAgentError?.message || aiAgentError).slice(0, 140)}`);
                             }
                             if (umodelverseError) {
-                                priorParts.push(`Mì Tôm AI lỗi: ${String(umodelverseError?.message || umodelverseError).slice(0, 140)}`);
+                                priorParts.push(`AI Proxy lỗi: ${String(umodelverseError?.message || umodelverseError).slice(0, 140)}`);
                             }
                             const priorNote = priorParts.length > 0 ? ` [${priorParts.join(' | ')}]` : '';
 
@@ -3283,7 +3283,7 @@ export class GenaiService {
         this.syncConfigFromStorage();
         const url = this._umodelverseUrl;
         if (!url) {
-            throw new Error("Vui lòng cấu hình Base URL (Mì tôm AI) trong mục Cài đặt trước khi sử dụng.");
+            throw new Error("Vui lòng cấu hình Base URL (AI Proxy) trong mục Cài đặt trước khi sử dụng.");
         }
         const key = this._umodelverseKey;
         const headers = GenaiService.buildUModelverseHeaders(url, key);
@@ -3437,7 +3437,7 @@ export class GenaiService {
                 targetModel = this._umodelverseChatModel;
             }
             if (!targetModel || !targetModel.toLowerCase().includes('claude')) {
-                throw new Error("Đang dùng Anthropic (api.anthropic.com): vui lòng nhập model Claude hợp lệ vào ô Model chat của Mì Tôm AI trong Cài đặt.");
+                throw new Error("Đang dùng Anthropic (api.anthropic.com): vui lòng nhập model Claude hợp lệ vào ô Model chat của AI Proxy trong Cài đặt.");
             }
         }
         const apiBase = GenaiService.resolveApiBase(url);
@@ -3880,8 +3880,8 @@ export class GenaiService {
             return redirected;
         }
 
-        // Nếu request có đính kèm ảnh / PDF scan nhưng model chat hiện tại trên Mì Tôm AI là model chỉ hỗ trợ text
-        // (trả về HTTP 400/404/415/422 từ chối image_url / multimodal), tự động tìm model Vision khả dụng trên Mì Tôm AI để xử lý.
+        // Nếu request có đính kèm ảnh / PDF scan nhưng model chat hiện tại trên AI Proxy là model chỉ hỗ trợ text
+        // (trả về HTTP 400/404/415/422 từ chối image_url / multimodal), tự động tìm model Vision khả dụng trên AI Proxy để xử lý.
         if (
             !response.ok &&
             hasImageAttachment &&
@@ -3926,7 +3926,7 @@ export class GenaiService {
             const errMsg = (data?.error && (data.error.message || (typeof data.error === 'string' ? data.error : ''))) || data?.message;
             if (hasImageAttachment && (response.status === 400 || response.status === 415 || response.status === 422)) {
                 throw new Error(
-                    `Model chat "${targetModel}" trên Mì Tôm AI không hỗ trợ đọc hình ảnh hoặc PDF scan (${errMsg || 'HTTP ' + response.status}). Vui lòng chọn model có hỗ trợ thị giác (như gpt-4o, gemini, claude, qwen-vl, glm-4v) trong Cài đặt Mì Tôm AI.`
+                    `Model chat "${targetModel}" trên AI Proxy không hỗ trợ đọc hình ảnh hoặc PDF scan (${errMsg || 'HTTP ' + response.status}). Vui lòng chọn model có hỗ trợ thị giác (như gpt-4o, gemini, claude, qwen-vl, glm-4v) trong Cài đặt AI Proxy.`
                 );
             }
             throw new Error(errMsg || `HTTP Error: ${response.status} (${apiBase.versioned}${endpointPath})`);
@@ -4089,7 +4089,7 @@ export class GenaiService {
         ) {
             overrideModel = null;
         }
-        // Tôn trọng model do editor chỉ định khi có bypassModelOverride; ngược lại ưu tiên model hình ảnh người dùng đã cấu hình cho Mì Tôm AI
+        // Tôn trọng model do editor chỉ định khi có bypassModelOverride; ngược lại ưu tiên model hình ảnh người dùng đã cấu hình cho AI Proxy
         let model = (bypassModelOverride && overrideModel)
             ? overrideModel
             : (this._umodelverseImageModel || overrideModel || (isImageEdit ? 'gemini-3.1-flash-image-preview' : 'dall-e-3'));
@@ -4235,9 +4235,9 @@ export class GenaiService {
                         // Với tác vụ chỉnh sửa ảnh trực tiếp, nếu proxy không thực hiện được qua Gemini Compatible Interface thì ném lỗi ngay
                         // để hệ thống tự động fallback sang Tầng 3 (Gemini Studio API Key trực tiếp của Google) với inlineData gốc,
                         // TUYỆT ĐỐI KHÔNG fallback sang OpenAI text-to-image /images/generations vì sẽ làm mất ảnh gốc và sinh ra người/nội dung mới hoàn toàn!
-                        throw new Error(`Mì Tôm AI Gemini Image Edit thất bại (Mã lỗi ${geminiResponse.status}): ${errMsg}`);
+                        throw new Error(`AI Proxy Gemini Image Edit thất bại (Mã lỗi ${geminiResponse.status}): ${errMsg}`);
                     }
-                    // Nếu proxy UModelverse không hỗ trợ endpoint Gemini Native /v1beta/models, chuyển activeModel sang model hình ảnh Mì Tôm AI (hoặc dall-e-3) để tiếp tục thử OpenAI format
+                    // Nếu proxy UModelverse không hỗ trợ endpoint Gemini Native /v1beta/models, chuyển activeModel sang model hình ảnh AI Proxy (hoặc dall-e-3) để tiếp tục thử OpenAI format
                     if (this._umodelverseImageModel && this._umodelverseImageModel !== activeModel) {
                         activeModel = this._umodelverseImageModel;
                     } else if (activeModel.includes('gemini')) {
@@ -4431,9 +4431,9 @@ export class GenaiService {
         }
 
         // [PATCH 2026-10-16] SỬA ẢNH (isImageEdit): mặc định không rơi vào vòng /images/generations text-to-image thuần.
-        // Chỉ cho phép thử các payload Image-to-Image có đính kèm image/ref_image khi allowImageToImageFallback=true (VD: Seedream / Flux-Kontext / Qwen trên Mì Tôm AI).
+        // Chỉ cho phép thử các payload Image-to-Image có đính kèm image/ref_image khi allowImageToImageFallback=true (VD: Seedream / Flux-Kontext / Qwen trên AI Proxy).
         if (isImageEdit && !(allowImageToImageFallback && b64DataUris.length > 0)) {
-            throw new Error(`Sửa ảnh thất bại trên proxy Mì Tôm AI (/images/edits): ${lastErrorMsg || 'không rõ nguyên nhân'}. Hệ thống sẽ chuyển sang tầng dự phòng giữ nguyên ảnh gốc.`);
+            throw new Error(`Sửa ảnh thất bại trên proxy AI Proxy (/images/edits): ${lastErrorMsg || 'không rõ nguyên nhân'}. Hệ thống sẽ chuyển sang tầng dự phòng giữ nguyên ảnh gốc.`);
         }
 
         for (let i = 0; i < candidateRequests.length; i++) {
@@ -5527,7 +5527,7 @@ export class GenaiService {
                         // cho model nay -> moi payload co anh deu se bi tu choi giong het.
                         // Dung som voi thong bao ro rang thay vi thu 30+ request that bai.
                         if (errStr.includes('convertimagerequest not implemented')) {
-                            throw new Error("Model này trên proxy Mì Tôm AI hiện CHẢNG hỗ trợ gửi ảnh tham chiỏu (adapter báo: ConvertImageRequest not implemented). Vui lòng chọn model khác có hỗ trợ ảnh (vd: doubao-seedance, kling, wan, veo) hoảc liên hệ nhà cung cấp proxy bổ sung tính năng.");
+                            throw new Error("Model này trên proxy AI Proxy hiện CHẢNG hỗ trợ gửi ảnh tham chiỏu (adapter báo: ConvertImageRequest not implemented). Vui lòng chọn model khác có hỗ trợ ảnh (vd: doubao-seedance, kling, wan, veo) hoảc liên hệ nhà cung cấp proxy bổ sung tính năng.");
                         }
                     }
                 } catch (e: any) {
@@ -6202,7 +6202,7 @@ Trả về JSON duy nhất (không bọc code block markdown):
     }
 
     /**
-     * Chọn tự động một model có khả năng đọc ảnh / PDF scan trên Mì Tôm AI
+     * Chọn tự động một model có khả năng đọc ảnh / PDF scan trên AI Proxy
      * khi model chat mặc định của người dùng là model chỉ hỗ trợ văn bản.
      */
     private async _pickUModelverseVisionFallbackModel(currentModel: string): Promise<string | null> {
@@ -6247,11 +6247,11 @@ Trả về JSON duy nhất (không bọc code block markdown):
 
     /**
      * Tiền xử lý đồng nhất mọi tệp đính kèm trong params.contents trước khi định tuyến tới
-     * Mì Tôm AI, AI Agent hoặc Gemini API Key:
+     * AI Proxy, AI Agent hoặc Gemini API Key:
      * - Nhận diện đúng MIME type qua tên file và chữ ký byte đầu (kể cả khi trình duyệt trả file.type rỗng).
      * - PDF có lớp văn bản: trích xuất toàn bộ nội dung theo trang thành văn bản thuần.
      * - PDF scan / sách ảnh (hoặc PDF chỉ có watermark ngắn): tự động render các trang ra ảnh JPEG sắc nét
-     *   để cả Mì Tôm AI (OpenAI image_url / Anthropic image) lẫn Gemini API Key đọc được bằng Vision OCR.
+     *   để cả AI Proxy (OpenAI image_url / Anthropic image) lẫn Gemini API Key đọc được bằng Vision OCR.
      * - Tệp Word (.docx) và tệp văn bản (.txt, .md, .csv, .json, .html, .xml, .srt): giải mã trực tiếp thành text.
      */
     private async _convertPdfAttachmentsToText(

@@ -1156,26 +1156,31 @@
 </div>
 
 <ng-template #generateImageDialog>
-    <div class="trend-ai-dialog">
-        <div class="trend-ai-dialog-header">
-            <div>
-                <h2 class="trend-ai-dialog-title">Tạo ảnh AI từ các ảnh đã chọn</h2>
-                <p class="trend-ai-dialog-subtitle">
-                    Đang dùng {{ getTotalAiReferenceImageCount() }} ảnh tham chiếu{{ getTotalAiReferenceImageCount() > 8 ? ' (AI dùng tối đa 8 ảnh đầu tiên)' : '' }}
-                </p>
+    <div class="trend-ai-dialog flex flex-col bg-card rounded-xl overflow-hidden w-full max-h-[90vh]">
+        <div class="flex items-center justify-between gap-3 px-6 py-4 border-b border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800/60 shrink-0">
+            <div class="flex items-center gap-3 min-w-0">
+                <div class="w-9 h-9 rounded-lg bg-primary-100 dark:bg-primary-900/40 flex items-center justify-center shrink-0">
+                    <mat-icon class="icon-size-5 text-primary-600 dark:text-primary-400" [svgIcon]="'feather:image'"></mat-icon>
+                </div>
+                <div class="min-w-0">
+                    <h2 class="text-[18px] font-bold text-gray-900 dark:text-gray-100 m-0 leading-tight truncate">
+                        Tạo ảnh AI từ các ảnh đã chọn
+                    </h2>
+                </div>
             </div>
             <button
                 type="button"
                 mat-icon-button
                 mat-dialog-close
                 [disabled]="isGeneratingAiImage"
+                matTooltip="Đóng"
                 aria-label="Đóng"
             >
-                <mat-icon class="icon-size-5" [svgIcon]="'feather:x'"></mat-icon>
+                <mat-icon [svgIcon]="'feather:x'"></mat-icon>
             </button>
         </div>
 
-        <mat-dialog-content class="trend-ai-dialog-body">
+        <div class="flex-1 overflow-y-auto p-6 flex flex-col gap-4 min-h-0">
             <div class="trend-ai-section">
                 <div class="trend-ai-section-head">
                     <span class="trend-ai-section-label">Ảnh tham chiếu đã chọn ({{ getTotalAiReferenceImageCount() }})</span>
@@ -1337,12 +1342,12 @@
                     />
                 </div>
             }
-        </mat-dialog-content>
+        </div>
 
-        <mat-dialog-actions align="end" class="trend-ai-dialog-actions">
+        <div class="flex items-center justify-end gap-2 px-6 py-5 border-t border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800/60 shrink-0">
             <button
                 type="button"
-                mat-stroked-button
+                mat-button
                 mat-dialog-close
                 [disabled]="isGeneratingAiImage"
             >
@@ -1352,54 +1357,54 @@
                 <button
                     type="button"
                     mat-flat-button
-                    class="trend-btn-create-image"
+                    [color]="'primary'"
                     [disabled]="true"
                 >
-                    <mat-progress-spinner
-                        class="trend-btn-spinner"
-                        [diameter]="16"
-                        [strokeWidth]="2.5"
-                        [mode]="'indeterminate'"
-                    ></mat-progress-spinner>
-                    <mat-label class="ml-2">Đang tạo ảnh AI...</mat-label>
+                    <mat-icon class="icon-size-4 !text-white animate-spin" [svgIcon]="'feather:loader'"></mat-icon>
+                    <span class="ml-2">Đang tạo ảnh AI...</span>
                 </button>
             } @else {
                 <button
                     type="button"
                     mat-flat-button
-                    class="trend-btn-create-image"
+                    [color]="'primary'"
                     [disabled]="getTotalAiReferenceImageCount() === 0 || !customImagePrompt.trim()"
                     (click)="generateImageFromSelected()"
                 >
-                    <mat-icon class="icon-size-4" [svgIcon]="'feather:image'"></mat-icon>
-                    <mat-label class="ml-2">{{ lastGeneratedAiImageUrl ? 'Tạo thêm ảnh khác' : 'Tạo ảnh' }}</mat-label>
+                    <mat-icon class="icon-size-4 !text-white" [svgIcon]="'feather:image'"></mat-icon>
+                    <span class="ml-2">{{ lastGeneratedAiImageUrl ? 'Tạo thêm ảnh khác' : 'Tạo ảnh' }}</span>
                 </button>
             }
-        </mat-dialog-actions>
+        </div>
     </div>
 </ng-template>
 
 <ng-template #rewriteAiDialog>
-    <div class="trend-ai-dialog trend-ai-dialog--rewrite">
-        <div class="trend-ai-dialog-header">
-            <div>
-                <h2 class="trend-ai-dialog-title">Viết lại bài viết bằng AI</h2>
-                <p class="trend-ai-dialog-subtitle">
-                    Nhập yêu cầu tùy chỉnh hoặc để trống để AI viết lại tự nhiên mặc định
-                </p>
+    <div class="trend-ai-dialog trend-ai-dialog--rewrite flex flex-col bg-card rounded-xl overflow-hidden w-full max-h-[90vh]">
+        <div class="flex items-center justify-between gap-3 px-6 py-4 border-b border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800/60 shrink-0">
+            <div class="flex items-center gap-3 min-w-0">
+                <div class="w-9 h-9 rounded-lg bg-primary-100 dark:bg-primary-900/40 flex items-center justify-center shrink-0">
+                    <mat-icon class="icon-size-5 text-primary-600 dark:text-primary-400" [svgIcon]="'feather:edit-3'"></mat-icon>
+                </div>
+                <div class="min-w-0">
+                    <h2 class="text-[18px] font-bold text-gray-900 dark:text-gray-100 m-0 leading-tight truncate">
+                        Viết lại bài viết bằng AI
+                    </h2>
+                </div>
             </div>
             <button
                 type="button"
                 mat-icon-button
                 mat-dialog-close
                 [disabled]="isRewritingPreview"
+                matTooltip="Đóng"
                 aria-label="Đóng"
             >
-                <mat-icon class="icon-size-5" [svgIcon]="'feather:x'"></mat-icon>
+                <mat-icon [svgIcon]="'feather:x'"></mat-icon>
             </button>
         </div>
 
-        <mat-dialog-content class="trend-ai-dialog-body">
+        <div class="flex-1 overflow-y-auto p-6 flex flex-col gap-4 min-h-0">
             <div class="trend-ai-section">
                 <div class="trend-ai-section-head">
                     <span class="trend-ai-section-label">
@@ -1563,12 +1568,12 @@
                     {{ aiRewriteError }}
                 </div>
             }
-        </mat-dialog-content>
+        </div>
 
-        <mat-dialog-actions align="end" class="trend-ai-dialog-actions">
+        <div class="flex items-center justify-end gap-2 px-6 py-5 border-t border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800/60 shrink-0">
             <button
                 type="button"
-                mat-stroked-button
+                mat-button
                 mat-dialog-close
                 [disabled]="isRewritingPreview"
             >
@@ -1578,29 +1583,24 @@
                 <button
                     type="button"
                     mat-flat-button
-                    class="trend-btn-rewrite"
+                    [color]="'primary'"
                     [disabled]="true"
                 >
-                    <mat-progress-spinner
-                        class="trend-btn-spinner"
-                        [diameter]="16"
-                        [strokeWidth]="2.5"
-                        [mode]="'indeterminate'"
-                    ></mat-progress-spinner>
-                    <mat-label class="ml-2">Đang viết lại...</mat-label>
+                    <mat-icon class="icon-size-4 !text-white animate-spin" [svgIcon]="'feather:loader'"></mat-icon>
+                    <span class="ml-2">Đang viết lại...</span>
                 </button>
             } @else {
                 <button
                     type="button"
                     mat-flat-button
-                    class="trend-btn-rewrite"
+                    [color]="'primary'"
                     [disabled]="!hasPreviewContent()"
                     (click)="rewritePreviewWithAI(false, customRewritePrompt)"
                 >
-                    <mat-icon class="icon-size-4" [svgIcon]="'feather:edit-3'"></mat-icon>
-                    <mat-label class="ml-2">Viết lại</mat-label>
+                    <mat-icon class="icon-size-4 !text-white" [svgIcon]="'feather:edit-3'"></mat-icon>
+                    <span class="ml-2">Viết lại</span>
                 </button>
             }
-        </mat-dialog-actions>
+        </div>
     </div>
 </ng-template>

@@ -24,325 +24,344 @@ export interface WebToolSessionDialogData {
 @Component({
     selector: 'web-tool-session-dialog',
     template: `
-        <!-- Header -->
-        <div class="flex items-center justify-between mb-4">
-            <div class="flex items-center gap-2 text-xl font-bold text-gray-800 dark:text-gray-100 min-w-0">
-                <mat-icon
-                    [svgIcon]="'feather:key'"
-                    class="text-primary-500 shrink-0"
-                ></mat-icon>
-                <span class="truncate">Đồng bộ phiên · {{ data.tool?.name }}</span>
-            </div>
-            <button mat-icon-button mat-dialog-close type="button" class="-mr-2">
-                <mat-icon [svgIcon]="'heroicons_outline:x'"></mat-icon>
-            </button>
-        </div>
-
-        <!-- Content -->
-        <div mat-dialog-content class="!p-0 !m-0 flex flex-col gap-3">
-            <!-- Target summary -->
-            <div class="px-4 py-3 rounded-md bg-gray-50 dark:bg-gray-800/50 flex items-center justify-between gap-4">
-                <div class="min-w-0 flex-1">
-                    <div class="text-sm font-semibold text-gray-800 dark:text-gray-100 truncate">
-                        {{ data.partitionLabel }}
+        <div class="flex flex-col bg-card rounded-xl overflow-hidden w-full max-h-[90vh]">
+            <!-- Header -->
+            <div class="flex items-center justify-between gap-3 px-6 py-4 border-b border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800/60 shrink-0">
+                <div class="flex items-center gap-3 min-w-0">
+                    <div class="w-9 h-9 rounded-lg bg-primary-100 dark:bg-primary-900/40 flex items-center justify-center shrink-0">
+                        <mat-icon
+                            class="icon-size-5 text-primary-600 dark:text-primary-400"
+                            [svgIcon]="'feather:key'"
+                        ></mat-icon>
                     </div>
-                    <div class="text-xs text-gray-500 truncate mt-0.5" dir="ltr">
-                        {{ data.tool?.url || data.partition }}
+                    <div class="min-w-0">
+                        <h2 class="text-[18px] font-bold text-gray-900 dark:text-gray-100 m-0 leading-tight truncate">
+                            Đồng bộ phiên · {{ data.tool?.name }}
+                        </h2>
                     </div>
                 </div>
-                <span
-                    class="text-xs font-semibold shrink-0"
-                    [ngClass]="
-                        hasRealSession
-                            ? 'text-primary-600 dark:text-primary-400'
-                            : 'text-gray-500'
-                    "
-                >
-                    {{ hasRealSession ? 'Đã đăng nhập (' + cookieCount + ' cookie)' : 'Chưa đăng nhập' }}
-                </span>
+                <div class="flex items-center gap-3 shrink-0">
+                    <button
+                        type="button"
+                        mat-icon-button
+                        mat-dialog-close
+                        matTooltip="Đóng"
+                    >
+                        <mat-icon [svgIcon]="'feather:x'"></mat-icon>
+                    </button>
+                </div>
             </div>
 
-            @if (statusMessage) {
-                <div
-                    class="px-4 py-2.5 rounded-md text-sm leading-relaxed"
-                    [ngClass]="
-                        statusType === 'success'
-                            ? 'bg-emerald-50 dark:bg-emerald-900/25 text-emerald-700 dark:text-emerald-300'
-                            : statusType === 'info'
-                                ? 'bg-blue-50 dark:bg-blue-900/25 text-blue-700 dark:text-blue-300'
-                                : 'bg-red-50 dark:bg-red-900/25 text-red-700 dark:text-red-300'
-                    "
-                >
-                    {{ statusMessage }}
+            <!-- Body -->
+            <div class="flex-1 overflow-y-auto p-6 flex flex-col gap-4 min-h-0">
+                <!-- Target summary -->
+                <div class="px-4 py-3 rounded-lg bg-gray-50 dark:bg-gray-800/60 border border-gray-200 dark:border-gray-700 flex items-center justify-between gap-4">
+                    <div class="min-w-0 flex-1">
+                        <div class="text-[14px] font-semibold text-gray-800 dark:text-gray-100 truncate">
+                            {{ data.partitionLabel }}
+                        </div>
+                        <div class="text-xs text-gray-500 truncate mt-0.5" dir="ltr">
+                            {{ data.tool?.url || data.partition }}
+                        </div>
+                    </div>
+                    <span
+                        class="text-xs font-semibold px-2.5 py-1 rounded-full shrink-0"
+                        [ngClass]="
+                            hasRealSession
+                                ? 'bg-primary-100 dark:bg-primary-900/40 text-primary-700 dark:text-primary-300'
+                                : 'bg-gray-200/70 dark:bg-gray-700 text-gray-600 dark:text-gray-300'
+                        "
+                    >
+                        {{ hasRealSession ? 'Đã đăng nhập (' + cookieCount + ' cookie)' : 'Chưa đăng nhập' }}
+                    </span>
                 </div>
-            }
 
-            <!-- Native Material Tabs (styles.scss applies 20px padding inside mat-tab-body-content, so inner wrapper uses p-0) -->
-            <mat-tab-group
-                class="rounded-md border border-gray-200 dark:border-gray-700 bg-card"
-                animationDuration="0ms"
-                mat-stretch-tabs="false"
-                mat-align-tabs="start"
-            >
-                <!-- TAB 1: Pull from Chrome Extension (Zero re-login) -->
-                <mat-tab label="Từ Chrome có sẵn">
-                    <div class="flex flex-col gap-4">
-                        <div class="flex flex-col gap-2">
-                            <div class="flex items-center justify-between gap-2">
-                                <span class="text-sm font-semibold text-gray-800 dark:text-gray-100">
-                                    Bước 1: Nạp Extension cầu nối trên Chrome (chỉ làm 1 lần)
-                                </span>
-                                <span
-                                    class="text-xs font-semibold shrink-0"
-                                    [ngClass]="
-                                        extensionConnected
-                                            ? 'text-primary-600 dark:text-primary-400'
-                                            : 'text-gray-500'
-                                    "
-                                >
-                                    {{ extensionConnected ? 'Đã kết nối Extension' : 'Chưa kết nối' }}
-                                </span>
+                @if (statusMessage) {
+                    <div
+                        class="px-4 py-2.5 rounded-lg border text-sm leading-relaxed"
+                        [ngClass]="
+                            statusType === 'success'
+                                ? 'bg-primary-50 dark:bg-primary-900/25 border-primary-200 dark:border-primary-800/40 text-primary-700 dark:text-primary-300'
+                                : statusType === 'info'
+                                    ? 'bg-blue-50 dark:bg-blue-900/25 border-blue-200 dark:border-blue-800/40 text-blue-700 dark:text-blue-300'
+                                    : 'bg-red-50 dark:bg-red-900/25 border-red-200 dark:border-red-800/40 text-red-700 dark:text-red-300'
+                        "
+                    >
+                        {{ statusMessage }}
+                    </div>
+                }
+
+                <!-- Native Material Tabs (styles.scss applies 20px padding inside mat-tab-body-content, so inner wrapper uses p-0) -->
+                <mat-tab-group
+                    class="rounded-lg border border-gray-200 dark:border-gray-700 bg-card overflow-hidden"
+                    animationDuration="0ms"
+                    mat-stretch-tabs="false"
+                    mat-align-tabs="start"
+                >
+                    <!-- TAB 1: Pull from Chrome Extension (Zero re-login) -->
+                    <mat-tab label="Từ Chrome có sẵn">
+                        <div class="flex flex-col gap-4">
+                            <div class="flex flex-col gap-2">
+                                <div class="flex items-center justify-between gap-2">
+                                    <span class="text-[14px] font-semibold text-gray-700 dark:text-gray-200">
+                                        Bước 1: Nạp Extension cầu nối trên Chrome (chỉ làm 1 lần)
+                                    </span>
+                                    <span
+                                        class="text-xs font-semibold shrink-0"
+                                        [ngClass]="
+                                            extensionConnected
+                                                ? 'text-primary-600 dark:text-primary-400'
+                                                : 'text-gray-500'
+                                        "
+                                    >
+                                        {{ extensionConnected ? 'Đã kết nối Extension' : 'Chưa kết nối' }}
+                                    </span>
+                                </div>
+                                <p class="text-[13px] text-gray-600 dark:text-gray-400 m-0 leading-relaxed">
+                                    Bấm <strong>Mở thư mục Extension</strong> bên dưới, sau đó trên đúng profile Chrome đang đăng nhập mở
+                                    <code class="px-1.5 py-0.5 rounded bg-gray-100 dark:bg-gray-800 text-xs">chrome://extensions</code>,
+                                    bật <strong>Developer mode</strong> rồi bấm <strong>Load unpacked</strong> chọn thư mục vừa mở.
+                                </p>
+                                <div class="flex flex-wrap items-center gap-2 pt-1">
+                                    <button
+                                        mat-stroked-button
+                                        type="button"
+                                        (click)="openExtensionFolder()"
+                                    >
+                                        <mat-icon [svgIcon]="'feather:folder'" class="icon-size-4"></mat-icon>
+                                        <span class="ml-2">Mở thư mục Extension</span>
+                                    </button>
+                                    @if (data.tool?.chromeApp) {
+                                        <button
+                                            mat-button
+                                            type="button"
+                                            (click)="openOriginalChromeApp()"
+                                        >
+                                            <mat-icon [svgIcon]="'feather:external-link'" class="icon-size-4"></mat-icon>
+                                            <span class="ml-1.5">Mở Chrome gốc</span>
+                                        </button>
+                                    }
+                                </div>
                             </div>
-                            <p class="text-sm text-gray-600 dark:text-gray-400 m-0 leading-relaxed">
-                                Bấm <strong>Mở thư mục Extension</strong> bên dưới, sau đó trên đúng profile Chrome đang đăng nhập mở
-                                <code class="px-1.5 py-0.5 rounded bg-gray-100 dark:bg-gray-800 text-xs">chrome://extensions</code>,
-                                bật <strong>Developer mode</strong> rồi bấm <strong>Load unpacked</strong> chọn thư mục vừa mở.
+
+                            <div class="border-t border-gray-200 dark:border-gray-700"></div>
+
+                            <div class="flex flex-col gap-2">
+                                <span class="text-[14px] font-semibold text-gray-700 dark:text-gray-200">
+                                    Bước 2: Hút cookie và phiên đăng nhập sang AI.Type
+                                </span>
+                                <p class="text-[13px] text-gray-600 dark:text-gray-400 m-0 leading-relaxed">
+                                    Không cần đăng nhập lại và không cần copy mã. Bấm nút bên dưới để AI.Type tự lấy phiên từ Chrome và mở ngay trong Web Tools.
+                                </p>
+                                <div class="pt-1">
+                                    <button
+                                        mat-flat-button
+                                        [color]="'primary'"
+                                        type="button"
+                                        (click)="pullFromChromeExtension()"
+                                        [disabled]="extensionSyncRunning || autoSyncRunning"
+                                    >
+                                        @if (extensionSyncRunning) {
+                                            <mat-icon [svgIcon]="'feather:loader'" class="animate-spin icon-size-4 !text-white"></mat-icon>
+                                        } @else {
+                                            <mat-icon [svgIcon]="'feather:download-cloud'" class="icon-size-4 !text-white"></mat-icon>
+                                        }
+                                        <span class="ml-2">
+                                            {{ extensionSyncRunning ? 'Đang hút từ Chrome...' : 'Hút phiên ngay từ Chrome' }}
+                                        </span>
+                                    </button>
+                                </div>
+                            </div>
+                        </div>
+                    </mat-tab>
+
+                    <!-- TAB 2: Direct Chrome Auto Login (No Extension needed) -->
+                    <mat-tab label="Đăng nhập trực tiếp">
+                        <div class="flex flex-col gap-3">
+                            <div class="text-[14px] font-semibold text-gray-700 dark:text-gray-200">
+                                Không cần cài Extension
+                            </div>
+                            <p class="text-[13px] text-gray-600 dark:text-gray-400 m-0 leading-relaxed">
+                                @if (hasAuthProfileLogin) {
+                                    Hồ sơ đồng bộ đã lưu sẵn tài khoản. Bấm 1 chạm để tự động làm mới cookie và phiên đăng nhập trong vài giây mà không cần nhập lại mật khẩu.
+                                } @else {
+                                    AI.Type sẽ mở cửa sổ Chrome thật để bạn đăng nhập 1 lần duy nhất, sau đó tự động lấy toàn bộ cookie và phiên nạp vào Web Tools rồi tự đóng cửa sổ. Từ lần sau bấm là tự làm mới trong 3 giây.
+                                }
                             </p>
                             <div class="flex flex-wrap items-center gap-2 pt-1">
                                 <button
-                                    mat-stroked-button
+                                    mat-flat-button
+                                    [color]="'primary'"
                                     type="button"
-                                    (click)="openExtensionFolder()"
+                                    (click)="startAutoChromeSync()"
+                                    [disabled]="autoSyncRunning || extensionSyncRunning"
                                 >
-                                    <mat-icon [svgIcon]="'feather:folder'" class="icon-size-4"></mat-icon>
-                                    <span class="ml-2">Mở thư mục Extension</span>
+                                    @if (autoSyncRunning) {
+                                        <mat-icon [svgIcon]="'feather:loader'" class="animate-spin icon-size-4 !text-white"></mat-icon>
+                                    } @else {
+                                        <mat-icon [svgIcon]="'feather:refresh-cw'" class="icon-size-4 !text-white"></mat-icon>
+                                    }
+                                    <span class="ml-2">
+                                        @if (autoSyncRunning) {
+                                            Đang chờ đăng nhập trên Chrome...
+                                        } @else if (hasAuthProfileLogin) {
+                                            Làm mới phiên tự động (1 chạm)
+                                        } @else if (data.tool?.chromeApp?.profileEmail) {
+                                            Đăng nhập {{ data.tool.chromeApp.profileEmail }} & Tự đồng bộ
+                                        } @else {
+                                            Đăng nhập & Tự đồng bộ ngay
+                                        }
+                                    </span>
                                 </button>
-                                @if (data.tool?.chromeApp) {
+
+                                @if (autoSyncRunning) {
                                     <button
-                                        mat-button
+                                        mat-stroked-button
                                         type="button"
-                                        (click)="openOriginalChromeApp()"
+                                        (click)="finishAutoChromeSyncNow()"
                                     >
-                                        <mat-icon [svgIcon]="'feather:external-link'" class="icon-size-4"></mat-icon>
-                                        <span class="ml-1.5">Mở Chrome gốc</span>
+                                        <mat-icon [svgIcon]="'feather:check'" class="icon-size-4"></mat-icon>
+                                        <span class="ml-2">Đã đăng nhập xong — Chốt ngay</span>
                                     </button>
                                 }
                             </div>
                         </div>
+                    </mat-tab>
 
-                        <div class="border-t border-gray-200 dark:border-gray-700"></div>
-
-                        <div class="flex flex-col gap-2">
-                            <span class="text-sm font-semibold text-gray-800 dark:text-gray-100">
-                                Bước 2: Hút cookie và phiên đăng nhập sang AI.Type
-                            </span>
-                            <p class="text-sm text-gray-600 dark:text-gray-400 m-0 leading-relaxed">
-                                Không cần đăng nhập lại và không cần copy mã. Bấm nút bên dưới để AI.Type tự lấy phiên từ Chrome và mở ngay trong Web Tools.
-                            </p>
-                            <div class="pt-1">
-                                <button
-                                    mat-flat-button
-                                    color="primary"
-                                    type="button"
-                                    (click)="pullFromChromeExtension()"
-                                    [disabled]="extensionSyncRunning || autoSyncRunning"
-                                >
-                                    @if (extensionSyncRunning) {
-                                        <mat-icon [svgIcon]="'feather:loader'" class="animate-spin icon-size-4"></mat-icon>
-                                    } @else {
-                                        <mat-icon [svgIcon]="'feather:download-cloud'" class="icon-size-4"></mat-icon>
-                                    }
-                                    <span class="ml-2">
-                                        {{ extensionSyncRunning ? 'Đang hút từ Chrome...' : 'Hút phiên ngay từ Chrome' }}
+                    <!-- TAB 3: File Import / Export -->
+                    <mat-tab label="Import / Export File">
+                        <div class="flex flex-col gap-4">
+                            <!-- Import Section -->
+                            <div class="flex flex-col gap-2.5">
+                                <div class="flex items-center justify-between gap-2">
+                                    <span class="text-[14px] font-semibold text-gray-700 dark:text-gray-200">
+                                        Import Cookie & Session từ file
                                     </span>
-                                </button>
-                            </div>
-                        </div>
-                    </div>
-                </mat-tab>
-
-                <!-- TAB 2: Direct Chrome Auto Login (No Extension needed) -->
-                <mat-tab label="Đăng nhập trực tiếp">
-                    <div class="flex flex-col gap-3">
-                        <div class="text-sm font-semibold text-gray-800 dark:text-gray-100">
-                            Không cần cài Extension
-                        </div>
-                        <p class="text-sm text-gray-600 dark:text-gray-400 m-0 leading-relaxed">
-                            @if (hasAuthProfileLogin) {
-                                Hồ sơ đồng bộ đã lưu sẵn tài khoản. Bấm 1 chạm để tự động làm mới cookie và phiên đăng nhập trong vài giây mà không cần nhập lại mật khẩu.
-                            } @else {
-                                AI.Type sẽ mở cửa sổ Chrome thật để bạn đăng nhập 1 lần duy nhất, sau đó tự động lấy toàn bộ cookie và phiên nạp vào Web Tools rồi tự đóng cửa sổ. Từ lần sau bấm là tự làm mới trong 3 giây.
-                            }
-                        </p>
-                        <div class="flex flex-wrap items-center gap-2 pt-1">
-                            <button
-                                mat-flat-button
-                                color="primary"
-                                type="button"
-                                (click)="startAutoChromeSync()"
-                                [disabled]="autoSyncRunning || extensionSyncRunning"
-                            >
-                                @if (autoSyncRunning) {
-                                    <mat-icon [svgIcon]="'feather:loader'" class="animate-spin icon-size-4"></mat-icon>
-                                } @else {
-                                    <mat-icon [svgIcon]="'feather:refresh-cw'" class="icon-size-4"></mat-icon>
-                                }
-                                <span class="ml-2">
-                                    @if (autoSyncRunning) {
-                                        Đang chờ đăng nhập trên Chrome...
-                                    } @else if (hasAuthProfileLogin) {
-                                        Làm mới phiên tự động (1 chạm)
-                                    } @else if (data.tool?.chromeApp?.profileEmail) {
-                                        Đăng nhập {{ data.tool.chromeApp.profileEmail }} & Tự đồng bộ
-                                    } @else {
-                                        Đăng nhập & Tự đồng bộ ngay
-                                    }
-                                </span>
-                            </button>
-
-                            @if (autoSyncRunning) {
-                                <button
-                                    mat-stroked-button
-                                    type="button"
-                                    (click)="finishAutoChromeSyncNow()"
-                                >
-                                    <mat-icon [svgIcon]="'feather:check'" class="icon-size-4"></mat-icon>
-                                    <span class="ml-2">Đã đăng nhập xong — Chốt ngay</span>
-                                </button>
-                            }
-                        </div>
-                    </div>
-                </mat-tab>
-
-                <!-- TAB 3: File Import / Export -->
-                <mat-tab label="Import / Export File">
-                    <div class="flex flex-col gap-4">
-                        <!-- Import Section -->
-                        <div class="flex flex-col gap-2.5">
-                            <div class="flex items-center justify-between gap-2">
-                                <span class="text-sm font-semibold text-gray-800 dark:text-gray-100">
-                                    Import Cookie & Session từ file
-                                </span>
-                                <button
-                                    mat-button
-                                    color="primary"
-                                    type="button"
-                                    class="-mr-2"
-                                    (click)="pickSessionFile()"
-                                    [disabled]="busy"
-                                >
-                                    <mat-icon [svgIcon]="'feather:upload'" class="icon-size-4"></mat-icon>
-                                    <span class="ml-1.5">Chọn file (.json / .txt)</span>
-                                </button>
-                            </div>
-                            <p class="text-xs text-gray-500 m-0 leading-relaxed">
-                                Hỗ trợ file .json xuất từ Extension AI.Type, Cookie-Editor, EditThisCookie hoặc file Netscape cookies.txt.
-                            </p>
-
-                            @if (selectedFileName) {
-                                <div class="text-xs font-medium text-primary-600 dark:text-primary-400">
-                                    Đã chọn file: {{ selectedFileName }}{{ isEncryptedInput ? ' (có mã hóa mật khẩu)' : '' }}
+                                    <button
+                                        mat-button
+                                        [color]="'primary'"
+                                        type="button"
+                                        class="-mr-2"
+                                        (click)="pickSessionFile()"
+                                        [disabled]="busy"
+                                    >
+                                        <mat-icon [svgIcon]="'feather:upload'" class="icon-size-4"></mat-icon>
+                                        <span class="ml-1.5">Chọn file (.json / .txt)</span>
+                                    </button>
                                 </div>
-                            }
+                                <p class="text-xs text-gray-500 m-0 leading-relaxed">
+                                    Hỗ trợ file .json xuất từ Extension AI.Type, Cookie-Editor, EditThisCookie hoặc file Netscape cookies.txt.
+                                </p>
 
-                            <mat-form-field
-                                class="w-full custom-textarea fuse-mat-dense fuse-mat-no-subscript"
-                                appearance="fill"
-                                subscriptSizing="dynamic"
-                            >
-                                <mat-label>Nội dung JSON hoặc Netscape cookies.txt</mat-label>
-                                <textarea
-                                    matInput
-                                    rows="4"
-                                    class="min-h-[88px] max-h-[160px]"
-                                    placeholder="Chọn file ở trên hoặc dán nội dung JSON / cookies.txt vào đây..."
-                                    [(ngModel)]="importText"
-                                    (ngModelChange)="onImportTextChanged()"
-                                ></textarea>
-                            </mat-form-field>
+                                @if (selectedFileName) {
+                                    <div class="text-xs font-medium text-primary-600 dark:text-primary-400">
+                                        Đã chọn file: {{ selectedFileName }}{{ isEncryptedInput ? ' (có mã hóa mật khẩu)' : '' }}
+                                    </div>
+                                }
 
-                            @if (isEncryptedInput || needsPassword) {
                                 <mat-form-field
-                                    class="w-full fuse-mat-dense fuse-mat-no-subscript"
+                                    class="w-full custom-textarea fuse-mat-dense fuse-mat-no-subscript"
                                     appearance="fill"
                                     subscriptSizing="dynamic"
                                 >
-                                    <mat-label>Mật khẩu giải mã file session</mat-label>
-                                    <input
+                                    <mat-label>Nội dung JSON hoặc Netscape cookies.txt</mat-label>
+                                    <textarea
                                         matInput
-                                        type="password"
-                                        [(ngModel)]="importPassword"
-                                    />
+                                        rows="4"
+                                        class="min-h-[88px] max-h-[160px]"
+                                        placeholder="Chọn file ở trên hoặc dán nội dung JSON / cookies.txt vào đây..."
+                                        [(ngModel)]="importText"
+                                        (ngModelChange)="onImportTextChanged()"
+                                    ></textarea>
                                 </mat-form-field>
-                            }
 
-                            <div class="flex justify-end pt-0.5">
-                                <button
-                                    mat-flat-button
-                                    color="primary"
-                                    type="button"
-                                    (click)="runImport()"
-                                    [disabled]="busy || !importText.trim()"
-                                >
-                                    <mat-icon [svgIcon]="'feather:download'" class="icon-size-4"></mat-icon>
-                                    <span class="ml-2">Import & Mở trong Web Tools</span>
-                                </button>
+                                @if (isEncryptedInput || needsPassword) {
+                                    <mat-form-field
+                                        class="w-full fuse-mat-dense fuse-mat-no-subscript"
+                                        appearance="fill"
+                                        subscriptSizing="dynamic"
+                                    >
+                                        <mat-label>Mật khẩu giải mã file session</mat-label>
+                                        <input
+                                            matInput
+                                            type="password"
+                                            [(ngModel)]="importPassword"
+                                        />
+                                    </mat-form-field>
+                                }
+
+                                <div class="flex justify-end pt-0.5">
+                                    <button
+                                        mat-flat-button
+                                        [color]="'primary'"
+                                        type="button"
+                                        (click)="runImport()"
+                                        [disabled]="busy || !importText.trim()"
+                                    >
+                                        <mat-icon [svgIcon]="'feather:download'" class="icon-size-4 !text-white"></mat-icon>
+                                        <span class="ml-2">Import & Mở trong Web Tools</span>
+                                    </button>
+                                </div>
+                            </div>
+
+                            <div class="border-t border-gray-200 dark:border-gray-700"></div>
+
+                            <!-- Export Section -->
+                            <div class="flex flex-col gap-2">
+                                <span class="text-[14px] font-semibold text-gray-700 dark:text-gray-200">
+                                    Export phiên hiện tại ra file (.json)
+                                </span>
+                                <p class="text-xs text-gray-500 m-0 leading-relaxed">
+                                    Lưu lại cookie và session của công cụ này trong AI.Type để sao lưu hoặc chuyển sang máy khác.
+                                </p>
+                                <div class="flex items-end gap-2 pt-1">
+                                    <mat-form-field
+                                        class="flex-1 fuse-mat-dense fuse-mat-no-subscript"
+                                        appearance="fill"
+                                        subscriptSizing="dynamic"
+                                    >
+                                        <mat-label>Mật khẩu mã hóa file xuất (tùy chọn)</mat-label>
+                                        <input
+                                            matInput
+                                            type="password"
+                                            [(ngModel)]="exportPassword"
+                                        />
+                                    </mat-form-field>
+                                    <button
+                                        mat-stroked-button
+                                        type="button"
+                                        class="shrink-0 !h-[40px]"
+                                        (click)="runExport()"
+                                        [disabled]="busy"
+                                    >
+                                        <mat-icon [svgIcon]="'feather:download-cloud'" class="icon-size-4"></mat-icon>
+                                        <span class="ml-2">Export (.json)</span>
+                                    </button>
+                                </div>
                             </div>
                         </div>
+                    </mat-tab>
+                </mat-tab-group>
+            </div>
 
-                        <div class="border-t border-gray-200 dark:border-gray-700"></div>
-
-                        <!-- Export Section -->
-                        <div class="flex flex-col gap-2">
-                            <span class="text-sm font-semibold text-gray-800 dark:text-gray-100">
-                                Export phiên hiện tại ra file (.json)
-                            </span>
-                            <p class="text-xs text-gray-500 m-0 leading-relaxed">
-                                Lưu lại cookie và session của công cụ này trong AI.Type để sao lưu hoặc chuyển sang máy khác.
-                            </p>
-                            <div class="flex items-end gap-2 pt-1">
-                                <mat-form-field
-                                    class="flex-1 fuse-mat-dense fuse-mat-no-subscript"
-                                    appearance="fill"
-                                    subscriptSizing="dynamic"
-                                >
-                                    <mat-label>Mật khẩu mã hóa file xuất (tùy chọn)</mat-label>
-                                    <input
-                                        matInput
-                                        type="password"
-                                        [(ngModel)]="exportPassword"
-                                    />
-                                </mat-form-field>
-                                <button
-                                    mat-stroked-button
-                                    type="button"
-                                    class="shrink-0 !h-[40px]"
-                                    (click)="runExport()"
-                                    [disabled]="busy"
-                                >
-                                    <mat-icon [svgIcon]="'feather:download-cloud'" class="icon-size-4"></mat-icon>
-                                    <span class="ml-2">Export (.json)</span>
-                                </button>
-                            </div>
-                        </div>
-                    </div>
-                </mat-tab>
-            </mat-tab-group>
-        </div>
-
-        <!-- Footer -->
-        <div mat-dialog-actions class="!p-0 !mt-5 !min-h-0 flex justify-end gap-2">
-            <button mat-button type="button" mat-dialog-close>Đóng</button>
-            @if (syncedSuccessfully) {
-                <button
-                    mat-flat-button
-                    color="primary"
-                    type="button"
-                    (click)="dialogRef.close({ synced: true, openNow: true })"
-                >
-                    Mở ngay trong Web Tools
-                </button>
-            }
+            <!-- Footer -->
+            <div class="flex items-center justify-end gap-3 px-6 py-5 border-t border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800/60 shrink-0">
+                <button mat-button type="button" mat-dialog-close>Đóng</button>
+                @if (syncedSuccessfully) {
+                    <button
+                        mat-flat-button
+                        [color]="'primary'"
+                        type="button"
+                        (click)="dialogRef.close({ synced: true, openNow: true })"
+                    >
+                        <mat-icon
+                            class="icon-size-4 !text-white"
+                            [svgIcon]="'feather:external-link'"
+                        ></mat-icon>
+                        <span class="ml-2">Mở ngay trong Web Tools</span>
+                    </button>
+                }
+            </div>
         </div>
     `,
     changeDetection: ChangeDetectionStrategy.Eager,

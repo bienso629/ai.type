@@ -1114,7 +1114,7 @@ Instructions:
 
             if (useGoogleFlowImg) {
                 this.toastr.info(
-                    'Chưa bật Mì Tôm AI — đang tạo hình ảnh phân cảnh bằng Google Flow (Web Tools)...',
+                    'Chưa bật AI Proxy — đang tạo hình ảnh phân cảnh bằng Google Flow (Web Tools)...',
                 );
                 const flowRefs: FlowReferenceImageInput[] = requestParts
                     .filter((p: any) => p?.inlineData?.data)
@@ -1444,7 +1444,7 @@ Instructions:
                 : undefined;
 
             if (isProxy) {
-                // Sử dụng Mì Tôm AI (Proxy) để tạo Video
+                // Sử dụng AI Proxy (Proxy) để tạo Video
                 let modelName =
                     this._genaiService.umodelverseVideoModel || 'cogvideox-5b';
 
@@ -1464,7 +1464,7 @@ Instructions:
                 }
 
                 this.toastr.info(
-                    `Đang gửi yêu cầu tạo video qua Mì Tôm AI (Base URL: ${this._genaiService.umodelverseUrl}, Model: ${modelName})...`,
+                    `Đang gửi yêu cầu tạo video qua AI Proxy (Base URL: ${this._genaiService.umodelverseUrl}, Model: ${modelName})...`,
                     'Hệ thống',
                     { timeOut: 5000 },
                 );
@@ -1479,9 +1479,9 @@ Instructions:
                     this.selectedResolution,
                 );
             } else if (electron?.invoke) {
-                // Mì Tôm AI chưa bật trên Desktop -> ưu tiên tạo video bằng Google Flow (Web Tools)
+                // AI Proxy chưa bật trên Desktop -> ưu tiên tạo video bằng Google Flow (Web Tools)
                 this.toastr.info(
-                    'Chưa bật Mì Tôm AI — đang dựng video phân cảnh bằng Google Flow (Web Tools)...',
+                    'Chưa bật AI Proxy — đang dựng video phân cảnh bằng Google Flow (Web Tools)...',
                     'Google Flow',
                     { timeOut: 5000 },
                 );
@@ -2195,63 +2195,87 @@ Instructions:
     ],
     changeDetection: ChangeDetectionStrategy.Eager,
     template: `
-        <h2 class="text-lg font-semibold mb-4 text-slate-800">
-            {{ data.title }}
-        </h2>
-        <mat-form-field
-            class="custom-textarea fuse-mat-dense w-full fuse-mat-emphasized-affix"
-            [subscriptSizing]="'dynamic'"
-        >
-            <textarea
-                matInput
-                [(ngModel)]="value"
-                [placeholder]="data.placeholder"
-                cdkTextareaAutosize
-                cdkAutosizeMinRows="3"
-            ></textarea>
-        </mat-form-field>
-
-        <div class="flex justify-between items-center mt-4">
-            <div class="flex items-center gap-2 overflow-hidden mr-2">
-                <button
-                    mat-icon-button
-                    class="text-blue-600 bg-blue-50 hover:bg-blue-100 transition-colors rounded-full flex-shrink-0"
-                    matTooltip="Đính kèm ảnh/tài liệu"
-                    (click)="fileInput.click()"
-                >
-                    <mat-icon class="icon-size-5">attach_file</mat-icon>
-                </button>
-                <input
-                    #fileInput
-                    type="file"
-                    class="hidden"
-                    (change)="onFileSelected($event)"
-                />
-
-                @if (attachedFile) {
-                    <div
-                        class="flex items-center gap-1 overflow-hidden bg-slate-50 rounded-full px-3 py-1 pr-1"
-                    >
-                        <span
-                            class="text-sm text-slate-700 truncate max-w-[200px]"
-                            [matTooltip]="attachedFileName"
-                            >{{ attachedFileName }}</span
-                        >
-                        <button
-                            mat-icon-button
-                            class="text-red-500 hover:bg-red-50 icon-size-6 flex-shrink-0"
-                            (click)="removeFile()"
-                        >
-                            <mat-icon class="icon-size-4">close</mat-icon>
-                        </button>
+        <div class="flex flex-col bg-card rounded-xl overflow-hidden w-full max-h-[90vh]">
+            <!-- Header -->
+            <div class="flex items-center justify-between gap-3 px-6 py-4 border-b border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800/60 shrink-0">
+                <div class="flex items-center gap-3 min-w-0">
+                    <div class="w-9 h-9 rounded-lg bg-primary-100 dark:bg-primary-900/40 flex items-center justify-center shrink-0">
+                        <mat-icon class="icon-size-5 text-primary-600 dark:text-primary-400" [svgIcon]="'feather:edit-3'"></mat-icon>
                     </div>
-                }
-            </div>
-            <div class="flex gap-2 flex-shrink-0">
-                <button mat-button (click)="dialogRef.close(null)">Hủy</button>
-                <button mat-flat-button color="primary" (click)="submit()">
-                    Đồng ý
+                    <div class="min-w-0">
+                        <h2 class="text-[18px] font-bold text-gray-900 dark:text-gray-100 m-0 leading-tight truncate">
+                            {{ data.title }}
+                        </h2>
+                    </div>
+                </div>
+                <button type="button" mat-icon-button (click)="dialogRef.close(null)" matTooltip="Đóng">
+                    <mat-icon [svgIcon]="'feather:x'"></mat-icon>
                 </button>
+            </div>
+
+            <!-- Body -->
+            <div class="flex-1 overflow-y-auto p-6 flex flex-col gap-4 min-h-0">
+                <mat-form-field
+                    class="custom-textarea fuse-mat-dense w-full fuse-mat-emphasized-affix"
+                    [subscriptSizing]="'dynamic'"
+                >
+                    <textarea
+                        matInput
+                        [(ngModel)]="value"
+                        [placeholder]="data.placeholder"
+                        cdkTextareaAutosize
+                        cdkAutosizeMinRows="3"
+                        class="px-2"
+                    ></textarea>
+                </mat-form-field>
+            </div>
+
+            <!-- Footer -->
+            <div class="flex items-center justify-between gap-3 px-6 py-5 border-t border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800/60 shrink-0">
+                <div class="flex items-center gap-2 overflow-hidden min-w-0">
+                    <button
+                        type="button"
+                        mat-icon-button
+                        class="text-primary-600 bg-primary-50 hover:bg-primary-100 transition-colors rounded-full shrink-0"
+                        matTooltip="Đính kèm ảnh/tài liệu"
+                        (click)="fileInput.click()"
+                    >
+                        <mat-icon class="icon-size-5">attach_file</mat-icon>
+                    </button>
+                    <input
+                        #fileInput
+                        type="file"
+                        class="hidden"
+                        (change)="onFileSelected($event)"
+                    />
+
+                    @if (attachedFile) {
+                        <div
+                            class="flex items-center gap-1 overflow-hidden bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-full px-3 py-1 pr-1"
+                        >
+                            <span
+                                class="text-[13px] text-gray-700 dark:text-gray-200 truncate max-w-[200px]"
+                                [matTooltip]="attachedFileName"
+                                >{{ attachedFileName }}</span
+                            >
+                            <button
+                                type="button"
+                                mat-icon-button
+                                class="text-red-500 hover:bg-red-50 icon-size-6 shrink-0"
+                                (click)="removeFile()"
+                            >
+                                <mat-icon class="icon-size-4">close</mat-icon>
+                            </button>
+                        </div>
+                    }
+                </div>
+                <div class="flex items-center gap-2 shrink-0">
+                    <button type="button" mat-button (click)="dialogRef.close(null)">Hủy</button>
+                    <button type="button" mat-flat-button [color]="'primary'" (click)="submit()">
+                        <mat-icon class="icon-size-4 !text-white" [svgIcon]="'feather:check'"></mat-icon>
+                        <span class="ml-2">Đồng ý</span>
+                    </button>
+                </div>
             </div>
         </div>
     `,

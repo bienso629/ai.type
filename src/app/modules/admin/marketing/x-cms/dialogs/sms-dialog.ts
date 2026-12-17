@@ -16,45 +16,57 @@ import { Subject, takeUntil } from 'rxjs';
 
 @Component({
     selector: 'customer-sms-dialog',
-    template: `<div
-            class="text-xl font-normal text-gray-500 tracking-tight flex items-stretch"
-        >
-            <mat-icon
-                class="self-center mr-2 icon-size-5"
-                [svgIcon]="'feather:copy'"
-            ></mat-icon>
-            <mat-label class="self-center"
-                >Gửi tin nhắn tới nhóm khách hàng</mat-label
-            >
-        </div>
+    template: `<div class="flex flex-col bg-card rounded-xl overflow-hidden w-full max-h-[90vh]">
+            <!-- Header -->
+            <div class="flex items-center justify-between gap-3 px-6 py-4 border-b border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800/60 shrink-0">
+                <div class="flex items-center gap-3 min-w-0">
+                    <div class="w-9 h-9 rounded-lg bg-primary-100 dark:bg-primary-900/40 flex items-center justify-center shrink-0">
+                        <mat-icon
+                            class="icon-size-5 text-primary-600 dark:text-primary-400"
+                            [svgIcon]="'feather:message-square'"
+                        ></mat-icon>
+                    </div>
+                    <div class="min-w-0">
+                        <h2 class="text-[18px] font-bold text-gray-900 dark:text-gray-100 m-0 leading-tight truncate">
+                            Gửi tin nhắn tới nhóm khách hàng
+                        </h2>
+                    </div>
+                </div>
+                <button type="button" mat-icon-button (click)="onNoClick()" matTooltip="Đóng">
+                    <mat-icon [svgIcon]="'feather:x'"></mat-icon>
+                </button>
+            </div>
 
-        <div mat-dialog-content class="mt-4 p-0">
-            <form [formGroup]="smsForm">
-                <mat-form-field
-                    class="w-full custom-textarea fuse-mat-dense fuse-mat-emphasized-affix p-0"
-                    [subscriptSizing]="'dynamic'"
-                >
-                    <textarea
-                        class="max-h-80 min-h-40 px-2"
-                        [formControlName]="'content'"
-                        [placeholder]="'Soạn nội dung.'"
-                        type="text"
-                        (keyup.enter)="send()"
-                        required
-                        matInput
-                        cdkTextareaAutosize
-                    ></textarea>
-                </mat-form-field>
-            </form>
-        </div>
+            <!-- Body -->
+            <div class="flex-1 overflow-y-auto p-6 min-h-0">
+                <form [formGroup]="smsForm">
+                    <mat-form-field
+                        class="w-full custom-textarea fuse-mat-dense fuse-mat-emphasized-affix"
+                        [subscriptSizing]="'dynamic'"
+                    >
+                        <mat-label>Nội dung tin nhắn</mat-label>
+                        <textarea
+                            class="max-h-80 min-h-40 px-2"
+                            [formControlName]="'content'"
+                            [placeholder]="'Soạn nội dung.'"
+                            type="text"
+                            (keyup.enter)="send()"
+                            required
+                            matInput
+                            cdkTextareaAutosize
+                        ></textarea>
+                    </mat-form-field>
+                </form>
+            </div>
 
-        <div mat-dialog-actions class="p-0 mt-4 flex justify-start gap-2">
-            <button mat-flat-button (click)="send()" color="primary" class="">
-                Gửi tin nhắn
-            </button>
-            <button mat-button (click)="onNoClick()" class="">
-                Đóng cửa sổ
-            </button>
+            <!-- Footer -->
+            <div class="flex items-center justify-end gap-2 px-6 py-5 border-t border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800/60 shrink-0">
+                <button type="button" mat-button (click)="onNoClick()">Hủy</button>
+                <button type="button" mat-flat-button (click)="send()" [color]="'primary'">
+                    <mat-icon class="icon-size-4 !text-white" [svgIcon]="'feather:send'"></mat-icon>
+                    <span class="ml-2">Gửi tin nhắn</span>
+                </button>
+            </div>
         </div>`,
     changeDetection: ChangeDetectionStrategy.Eager,
     standalone: false,

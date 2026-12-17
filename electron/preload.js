@@ -58,7 +58,7 @@ const ALLOWED_INVOKE_CHANNELS = new Set([
     'probe-and-extract-frame', 'profile:check-character-glb', 'profile:get', 'profile:read-glb',
     'profile:save', 'profile:save-character-glb', 'project-store:delete', 'project-store:list',
     'project-store:list-created-videos', 'project-store:load', 'project-store:migrate',
-    'project-store:save', 'props:delete', 'props:list', 'props:read-texture', 'props:save',
+    'project-store:save', 'props:cancel-3d', 'props:delete', 'props:generate-3d', 'props:list', 'props:read-texture', 'props:save',
     'props:save-texture', 'props:upload', 'read-file-base64', 'read-file-buffer', 'read-local-article',
     'read-text-file', 'register-license', 'remove-colab-account',
     'remove-from-local-collection', 'render-custom-video', 'render-final-composition', 'resolve-lazada-affiliate-link', 'resolve-shopee-affiliate-link', 'resolve-tiktok-affiliate-link',
@@ -98,7 +98,7 @@ const ALLOWED_ON_CHANNELS = new Set([
     'ai-agent:cli-stream', 'app:update-status', 'download-single-video-progress', 'download-video-progress',
     'dreamina:start', 'dreamina:stop', 'faiss-sync-progress', 'force-renewal', 'google-auth-synced',
     'livestream:closed', 'livestream:command', 'livestream:state',
-    'mocap:progress', 'pdf-analysis-progress', 'secondary-data', 'send-email-progress',
+    'mocap:progress', 'pdf-analysis-progress', 'props:3d-progress', 'secondary-data', 'send-email-progress',
     'stt-caption', 'stt-message', 'tools-log', 'tools-response', 'video-download-progress', 'wan-animate:progress', 'webview-audio-chunk',
     'webview-download-complete', 'webtools:session-imported', 'zalo-plugin:notify'
 ]);
@@ -438,6 +438,14 @@ if (isInternalAppOrigin) contextBridge.exposeInMainWorld('electron', {
     deleteProp:         (username, id)           => ipcRenderer.invoke('props:delete',               { username, id }),
     savePropTexture:    (username, propId, dataUrl) => ipcRenderer.invoke('props:save-texture',      { username, propId, dataUrl }),
     readPropTexture:    (filePath)               => ipcRenderer.invoke('props:read-texture',         { filePath }),
+    generateProp3d:     (payload)                => ipcRenderer.invoke('props:generate-3d',          payload),
+    cancelProp3d:       ()                       => ipcRenderer.invoke('props:cancel-3d'),
+    onProp3dProgress:   (callback) => {
+        if (typeof callback !== 'function') return () => {};
+        const listener = (_event, data) => callback(data);
+        ipcRenderer.on('props:3d-progress', listener);
+        return () => ipcRenderer.removeListener('props:3d-progress', listener);
+    },
 
     // ── Inventory ──
     getInventory:       (username)               => ipcRenderer.invoke('inventory:get',              { username }),

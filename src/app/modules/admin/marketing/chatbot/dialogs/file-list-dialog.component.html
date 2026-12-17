@@ -1,5 +1,25 @@
-<ngx-datatable
-    class="material fullscreen w-full shadow-none absolute inset-0"
+<div class="flex flex-col bg-card rounded-xl overflow-hidden w-full h-full max-h-[90vh]">
+    <!-- Header -->
+    <div class="flex items-center justify-between gap-3 px-6 py-4 border-b border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800/60 shrink-0">
+        <div class="flex items-center gap-3 min-w-0">
+            <div class="w-9 h-9 rounded-lg bg-primary-100 dark:bg-primary-900/40 flex items-center justify-center shrink-0">
+                <mat-icon class="icon-size-5 text-primary-600 dark:text-primary-400" [svgIcon]="'feather:folder'"></mat-icon>
+            </div>
+            <div class="min-w-0">
+                <h2 class="text-[18px] font-bold text-gray-900 dark:text-gray-100 m-0 leading-tight truncate">
+                    {{ "app.document_name" | transloco }} ({{ rows.length }})
+                </h2>
+            </div>
+        </div>
+        <button type="button" mat-icon-button mat-dialog-close matTooltip="Đóng">
+            <mat-icon [svgIcon]="'feather:x'"></mat-icon>
+        </button>
+    </div>
+
+    <!-- Body -->
+    <div class="flex-1 relative min-h-[480px] overflow-hidden">
+        <ngx-datatable
+            class="material fullscreen w-full shadow-none absolute inset-0"
     [virtualization]="true"
     [rows]="rows"
     [columnMode]="'force'"
@@ -215,4 +235,11 @@
             </div>
         </ng-template>
     </ngx-datatable-footer>
-</ngx-datatable>
+        </ngx-datatable>
+    </div>
+
+    <!-- Footer -->
+    <div class="flex items-center justify-end gap-2 px-6 py-5 border-t border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800/60 shrink-0">
+        <button type="button" mat-button mat-dialog-close>Đóng</button>
+    </div>
+</div>

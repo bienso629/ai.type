@@ -1372,7 +1372,7 @@ export class ChatBotComponent implements OnInit, OnDestroy {
 
         const hasAi = this._genaiService.isAiAvailable() || !!geminiKey;
         if (!hasAi) {
-            this.toastr.warning('Dịch vụ AI chưa sẵn sàng. Vui lòng bật AI Agent, Mì Tôm AI hoặc cấu hình API Key trong Cài đặt.');
+            this.toastr.warning('Dịch vụ AI chưa sẵn sàng. Vui lòng bật AI Agent, AI Proxy hoặc cấu hình API Key trong Cài đặt.');
             return;
         }
 

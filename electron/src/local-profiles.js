@@ -23,33 +23,52 @@ const { sanitizeGlbBuffer, ensureGlbFileSanitized } = require('./glb-sanitizer')
 const { readVaultText } = require('./vault-loader');
 
 /**
- * Resolve cách thực thi kịch bản 3D MoCap:
- * - Bản đóng gói: giải mã video_mocap_3d.py trực tiếp trong RAM từ dist/vault.bin và nạp qua stdin (`python -`),
+ * Resolve cách thực thi kịch bản Python nội bộ:
+ * - Bản đóng gói: giải mã trực tiếp trong RAM từ dist/vault.bin và nạp qua stdin (`python -`),
  *   không để tệp .py văn bản thuần trên đĩa.
- * - Môi trường dev: ưu tiên tệp nguồn local electron/scripts/video_mocap_3d.py.
+ * - Môi trường dev: ưu tiên tệp nguồn local electron/scripts/<fileName>.
  */
-function resolveMocapScriptSource() {
+function resolveScriptSource(fileName, vaultKey) {
     if (!app.isPackaged) {
         const devCandidates = [
-            path.join(__dirname, '..', 'scripts', 'video_mocap_3d.py'),
-            path.join(process.cwd(), 'electron', 'scripts', 'video_mocap_3d.py'),
+            path.join(__dirname, '..', 'scripts', fileName),
+            path.join(process.cwd(), 'electron', 'scripts', fileName),
         ];
         const devPath = devCandidates.find((p) => p && fs.existsSync(p));
         if (devPath) return { mode: 'file', scriptPath: devPath };
     }
 
-    const vaultCode = readVaultText('__internal__/video_mocap_3d.py');
-    if (vaultCode) return { mode: 'stdin', code: vaultCode };
+    if (vaultKey) {
+        const vaultCode = readVaultText(vaultKey);
+        if (vaultCode) return { mode: 'stdin', code: vaultCode };
+    }
 
     const fallbackCandidates = [
-        path.join(__dirname, '..', 'scripts', 'video_mocap_3d.py'),
-        path.join(process.resourcesPath || '', 'scripts', 'video_mocap_3d.py'),
-        path.join(process.cwd(), 'electron', 'scripts', 'video_mocap_3d.py'),
+        path.join(__dirname, '..', 'scripts', fileName),
+        path.join(process.resourcesPath || '', 'scripts', fileName),
+        path.join(process.cwd(), 'electron', 'scripts', fileName),
     ];
     const fallbackPath = fallbackCandidates.find((p) => p && fs.existsSync(p));
     if (fallbackPath) return { mode: 'file', scriptPath: fallbackPath };
 
     return null;
+}
+
+function resolveMocapScriptSource() {
+    return resolveScriptSource('video_mocap_3d.py', '__internal__/video_mocap_3d.py');
+}
+
+function resolveProp3dScriptSource() {
+    return resolveScriptSource('generate_prop_3d.py', '__internal__/generate_prop_3d.py');
+}
+
+function resolveAi3dLibsDir() {
+    const candidates = [
+        path.join(__dirname, '..', 'scripts', 'ai3d_libs'),
+        path.join(process.resourcesPath || '', 'scripts', 'ai3d_libs'),
+        path.join(process.cwd(), 'electron', 'scripts', 'ai3d_libs'),
+    ];
+    return candidates.find((p) => p && !isInsideAsarArchive(p) && fs.existsSync(p)) || '';
 }
 
 /** Kiểm tra đường dẫn có nằm bên trong kho lưu trữ đóng gói .asar (chỉ đọc, không thể tạo thư mục/chạy venv) hay không */
@@ -917,6 +936,10 @@ function registerProfileHandlers(binaries = null) {
                     mocap3dReady: Boolean(
                         d?.mocap_3d_ready ||
                         (Array.isArray(d?.tools) && d.tools.some((t) => t && t.name === 'mocap_video_3d'))
+                    ),
+                    prop3dReady: Boolean(
+                        d?.prop_3d_ready ||
+                        (Array.isArray(d?.tools) && d.tools.some((t) => t && t.name === 'prop_3d_generate'))
                     ),
                     wanAnimateReady: Boolean(
                         d?.wan_animate_ready ||
@@ -1837,6 +1860,605 @@ function registerProfileHandlers(binaries = null) {
             return { success: true, dataUrl: `data:${mime};base64,${buf.toString('base64')}` };
         } catch (e) {
             return { success: false, error: e.message };
+        }
+    });
+
+    let activeProp3dChild = null;
+    let activeColabProp3dTask = null;
+    let activeProp3dAgentReqId = '';
+
+    const terminateActiveProp3d = (reason = 'cancelled') => {
+        let killed = false;
+        const proc = activeProp3dChild;
+        if (proc) {
+            activeProp3dChild = null;
+            try {
+                proc._cancelledReason = reason;
+                if (!proc.killed && proc.exitCode === null) {
+                    proc.kill('SIGTERM');
+                    setTimeout(() => {
+                        try { if (proc.exitCode === null && !proc.killed) proc.kill('SIGKILL'); } catch (_) {}
+                    }, 700);
+                }
+                killed = true;
+            } catch (_) {}
+        }
+        if (activeProp3dAgentReqId) {
+            const reqIdToKill = activeProp3dAgentReqId;
+            activeProp3dAgentReqId = '';
+            try {
+                const { cancelLocalCliAgent } = require('./local-cli-agent');
+                if (cancelLocalCliAgent(reqIdToKill) > 0) {
+                    killed = true;
+                }
+            } catch (_) {}
+        }
+        const remote = activeColabProp3dTask;
+        if (remote) {
+            remote.cancelled = true;
+            activeColabProp3dTask = null;
+            killed = true;
+            if (remote.baseUrl && remote.taskId) {
+                fetch(`${remote.baseUrl}/cancel_task/${encodeURIComponent(remote.taskId)}`, {
+                    method: 'POST',
+                    signal: AbortSignal.timeout(4000)
+                }).catch(() => {});
+            }
+        }
+        return killed;
+    };
+
+    ipcMain.handle('props:cancel-3d', async () => {
+        const killed = terminateActiveProp3d('user');
+        return { success: true, killed };
+    });
+
+    const resolveLocalProp3dPython = (spawnSync) => {
+        const { pythonBin: mocapPy } = resolveMocapRuntime();
+        const pyCandidates = Array.from(new Set([
+            mocapPy,
+            process.platform === 'win32' ? 'python' : 'python3',
+            'python'
+        ].filter(Boolean)));
+
+        for (const checkExpr of [
+            'import torch, cv2, numpy, scipy, PIL, trimesh, skimage, xatlas, transformers, diffusers',
+            'import cv2, numpy, scipy, PIL, trimesh'
+        ]) {
+            for (const py of pyCandidates) {
+                try {
+                    const chk = spawnSync(py, ['-c', checkExpr], {
+                        windowsHide: true,
+                        timeout: 7000
+                    });
+                    if (chk.status === 0) return py;
+                } catch (_) {}
+            }
+        }
+        return mocapPy || pyCandidates[0] || 'python3';
+    };
+
+    /** Dựng mô hình đồ vật 3D .glb bằng AI Agent / Cloud AI Architect + Python Neural/CAD từ ảnh, video hoặc mô tả */
+    ipcMain.handle('props:generate-3d', async (event, {
+        username,
+        name,
+        prompt = '',
+        mode = 'auto',
+        aiModel = 'auto',
+        aiProvider = 'auto',
+        cliEngine = 'auto',
+        cliModel = '',
+        builderCode = '',
+        metallicFactor = -1,
+        roughnessFactor = -1,
+        computeMode = 'auto',
+        resolution = 0,
+        maxFrames = 14,
+        images = [],
+        videoPath = '',
+        videoBase64 = '',
+        videoName = 'ref.mp4'
+    } = {}) => {
+        const { spawn, spawnSync } = require('child_process');
+        const os = require('os');
+        const tmpFiles = [];
+        const tmpDirs = [];
+        let tmpOutGlb = '';
+        let cancelledByUser = false;
+
+        const sendProgress = (percent, stage, done = 0, total = 0) => {
+            if (event && event.sender && !event.sender.isDestroyed()) {
+                event.sender.send('props:3d-progress', { type: 'progress', percent, stage, done, total });
+            }
+        };
+
+        terminateActiveProp3d('superseded');
+
+        try {
+            const scriptSrc = resolveProp3dScriptSource();
+            if (!scriptSrc) {
+                return { success: false, error: 'Không tìm thấy chương trình Python electron/scripts/generate_prop_3d.py.' };
+            }
+
+            const imgList = Array.isArray(images) ? images : [];
+            const hasVideoPath = typeof videoPath === 'string' && videoPath.trim() && fs.existsSync(videoPath.trim());
+            const hasVideoB64 = typeof videoBase64 === 'string' && videoBase64.trim().length > 0;
+            const hasBuilderCode = typeof builderCode === 'string' && builderCode.trim().length > 0;
+            const hasPromptText = typeof prompt === 'string' && prompt.trim().length > 0;
+            const normalizedProvider = String(aiProvider || 'auto').trim().toLowerCase();
+
+            if (imgList.length === 0 && !hasVideoPath && !hasVideoB64 && !hasBuilderCode && !(hasPromptText && normalizedProvider === 'ai_agent')) {
+                return { success: false, error: 'Vui lòng đính kèm ít nhất 1 ảnh, video tham chiếu hoặc mô tả bằng chữ.' };
+            }
+
+            const stamp = `${Date.now()}_${Math.floor(Math.random() * 1e5)}`;
+            const safePropName = String(name || 'Do_vat_AI').trim() || `Do_vat_AI_${stamp}`;
+            const safeFile = safePropName.replace(/[^a-zA-Z0-9_\-\.]/g, '_').slice(0, 64) || 'prop_ai';
+            const computePref = String(computeMode || 'auto').trim().toLowerCase();
+
+            let glbBuffer = null;
+            let usedBackend = 'local';
+            let meshStats = {};
+
+            // Ghi sẵn ảnh & video vào file tạm nếu cần dùng cho AI Agent Plugin hoặc Python cục bộ
+            const writeInputsToTemp = (targetDir) => {
+                const writtenImgPaths = [];
+                const writtenViewTags = [];
+                for (let i = 0; i < imgList.length; i++) {
+                    const it = imgList[i];
+                    if (!it || typeof it.base64 !== 'string' || !it.base64.trim()) continue;
+                    const extRaw = String(it.mimeType || '').includes('jpeg') ? '.jpg' : (String(it.mimeType || '').includes('webp') ? '.webp' : '.png');
+                    const imgP = path.join(targetDir, `aitype_prop3d_in_${stamp}_${i}${extRaw}`);
+                    const cleanB64 = it.base64.includes(',') ? it.base64.split(',')[1] : it.base64;
+                    fs.writeFileSync(imgP, Buffer.from(cleanB64, 'base64'));
+                    writtenImgPaths.push(imgP);
+                    writtenViewTags.push(String(it.viewAngle || 'auto'));
+                    tmpFiles.push(imgP);
+                }
+
+                let localVideoPath = hasVideoPath ? videoPath.trim() : '';
+                if (!localVideoPath && hasVideoB64) {
+                    const vext = path.extname(String(videoName || 'ref.mp4')) || '.mp4';
+                    localVideoPath = path.join(targetDir, `aitype_prop3d_vid_${stamp}${vext}`);
+                    const cleanVB64 = videoBase64.includes(',') ? videoBase64.split(',')[1] : videoBase64;
+                    fs.writeFileSync(localVideoPath, Buffer.from(cleanVB64, 'base64'));
+                    tmpFiles.push(localVideoPath);
+                }
+                return { writtenImgPaths, writtenViewTags, localVideoPath };
+            };
+
+            // ── NHÁNH AI AGENT PLUGIN (AGY CLI / Claude CLI trực tiếp dựng/điều phối 3D) ──
+            if (normalizedProvider === 'ai_agent' && !hasBuilderCode && computePref !== 'colab') {
+                const { runLocalCliAgentInternal, detectLocalClis } = require('./local-cli-agent');
+                const clis = await detectLocalClis(false);
+                if (clis?.agy?.installed || clis?.claude?.installed) {
+                    const agentWorkDir = path.join(os.tmpdir(), `aitype_prop3d_agent_${stamp}`);
+                    fs.mkdirSync(agentWorkDir, { recursive: true });
+                    tmpDirs.push(agentWorkDir);
+
+                    const { writtenImgPaths, writtenViewTags, localVideoPath } = writeInputsToTemp(agentWorkDir);
+                    const agentOutGlb = path.join(agentWorkDir, `${safeFile}_out.glb`);
+                    const chosenPy = resolveLocalProp3dPython(spawnSync);
+                    const ai3dLibsDir = resolveAi3dLibsDir();
+
+                    let agentScriptPath = scriptSrc.scriptPath || '';
+                    if (!agentScriptPath && scriptSrc.code) {
+                        agentScriptPath = path.join(agentWorkDir, 'generate_prop_3d.py');
+                        fs.writeFileSync(agentScriptPath, scriptSrc.code, 'utf8');
+                    }
+
+                    const agentReqId = `prop3d_${stamp}`;
+                    activeProp3dAgentReqId = agentReqId;
+                    sendProgress(14, '[AI Agent Plugin] Đang phân tích ảnh/mô tả & lập kế hoạch dựng 3D...', 0, 1);
+
+                    const imgsDesc = writtenImgPaths.length > 0
+                        ? writtenImgPaths.map((p, idx) => `  - Ảnh ${idx + 1}: "${p}" (tag góc hiện tại: ${writtenViewTags[idx] || 'auto'})`).join('\n')
+                        : '  (Không có ảnh tĩnh)';
+                    const vidDesc = localVideoPath ? `"${localVideoPath}"` : '(Không có video)';
+                    const pbrHint = (Number(metallicFactor) >= 0 || Number(roughnessFactor) >= 0)
+                        ? `Metallic=${Number(metallicFactor) >= 0 ? metallicFactor : 0.04}, Roughness=${Number(roughnessFactor) >= 0 ? roughnessFactor : 0.62}`
+                        : 'Tự chọn realistic metallicFactor & roughnessFactor phù hợp chất liệu';
+
+                    const agentPrompt = [
+                        `Nhiệm vụ: Dựng mô hình 3D định dạng glTF 2.0 (.glb) chất lượng cao và lưu CHÍNH XÁC tại: "${agentOutGlb}".`,
+                        `Tên đồ vật: "${safePropName}"`,
+                        `Mô tả yêu cầu: "${String(prompt || safePropName).trim()}"`,
+                        `Chế độ: ${mode || 'auto'}`,
+                        `Ảnh tham chiếu:\n${imgsDesc}`,
+                        `Video tham chiếu: ${vidDesc}`,
+                        `Python runtime sẵn thư viện (trimesh, numpy, torch, PIL, cv2, xatlas): "${chosenPy}"`,
+                        `Script 3D đa năng có sẵn (--exec-builder & --ai-model hunyuan): "${agentScriptPath}"`,
+                        ai3dLibsDir ? `Thư mục AI 3D libs (--ai3d-libs): "${ai3dLibsDir}"` : '',
+                        `Thông số PBR gợi ý: ${pbrHint}`,
+                        ``,
+                        `HƯỚNG DẪN THỰC THI BẮT BUỘC:`,
+                        `1. Nếu có ảnh đính kèm, hãy MỞ VÀ QUAN SÁT TRỰC TIẾP các tệp ảnh bằng công cụ đọc ảnh để hiểu chính xác cấu tạo, tỷ lệ, màu sắc và góc chụp thực tế (front/left/back/right).`,
+                        `2. Chọn chiến lược tối ưu nhất:`,
+                        `   - CHIẾN LƯỢC A (Parametric CAD Python - dùng cho kiến trúc, nội thất, bàn ghế, thiết bị, vũ khí cứng, hình khối cơ học, hoặc khi CHỈ có mô tả chữ không có ảnh):`,
+                        `     Viết một script Python hoàn chỉnh tại "${path.join(agentWorkDir, 'build_cad.py')}" định nghĩa hàm \`build_prop_mesh()\` trả về \`trimesh.Scene\` gồm các khối thành phần chi tiết sắc nét có màu/PBR chân thực (hoặc ghép nhiều primitive bo vát mượt, chân thực theo ảnh/mô tả). Sau đó thực thi:`,
+                        `     \`"${chosenPy}" "${agentScriptPath}" --exec-builder "${path.join(agentWorkDir, 'build_cad.py')}" --out "${agentOutGlb}"\``,
+                        `   - CHIẾN LƯỢC B (Multi-View Neural Hunyuan3D-2mv + xatlas - dùng cho nhân vật, động vật, thú bông, tượng hữu cơ, đồ vật điêu khắc phức tạp nhiều họa tiết từ ảnh/video):`,
+                        `     * Nếu có ảnh nhưng THIẾU các góc nhìn (chỉ có 1 ảnh hoặc thiếu mặt sau/trái/phải) và mode không phải 'relief', nếu bạn có công cụ sinh ảnh/chỉnh ảnh hãy tạo thêm ảnh turnaround góc còn thiếu cùng nhân vật/nền trung tính trắng vào "${agentWorkDir}/view_*.png".`,
+                        `     * Xác định lại chính xác \`--view-tags\` (front/left/back/right) theo đúng nội dung bạn nhìn thấy trong từng ảnh rồi chạy:`,
+                        `     \`"${chosenPy}" "${agentScriptPath}" --out "${agentOutGlb}" --ai-model hunyuan --allow-network ${ai3dLibsDir ? `--ai3d-libs "${ai3dLibsDir}" ` : ''}--images <danh_sach_anh> --view-tags <front|left|back|right> ${localVideoPath ? `--video "${localVideoPath}"` : ''}\``,
+                        `3. TỰ KIỂM TRA CHẤT LƯỢNG: Xác nhận file "${agentOutGlb}" đã tồn tại, dung lượng > 500 bytes, đúng header glTF 2.0, đứng trên mặt sàn Y=0 và kích thước ~0.96m.`,
+                        `4. Sau khi hoàn tất, trả lời ngắn gọn kết quả dạng JSON {"ok": true, "strategy": "...", "triangles": ...}.`
+                    ].filter(Boolean).join('\n');
+
+                    let lastProgressPush = 0;
+                    let streamedAcc = '';
+                    const agentRes = await runLocalCliAgentInternal({
+                        requestId: agentReqId,
+                        engine: String(cliEngine || 'auto'),
+                        model: String(cliModel || ''),
+                        prompt: agentPrompt,
+                        systemInstructions: 'Bạn là Kỹ sư Đồ họa 3D & CAD AI cao cấp. Luôn kiểm tra trực tiếp ảnh tham chiếu, thực thi lệnh thực tế để tạo tệp .glb chuẩn xác nhất và tự kiểm chứng tệp đầu ra trước khi kết thúc.',
+                        skipTTS: true,
+                        disableThinking: false,
+                        timeoutMs: 420000,
+                        extraDirs: [agentWorkDir, path.dirname(agentScriptPath), ai3dLibsDir].filter(Boolean)
+                    }, {
+                        onDelta: (chunk) => {
+                            streamedAcc += chunk;
+                            const now = Date.now();
+                            if (now - lastProgressPush > 900) {
+                                lastProgressPush = now;
+                                const lines = streamedAcc.trim().split(/\r?\n/).filter(Boolean);
+                                const tail = (lines[lines.length - 1] || '').replace(/[`*#]/g, '').trim().slice(0, 90);
+                                const pct = Math.min(86, 20 + Math.round((streamedAcc.length / 4000) * 60));
+                                sendProgress(pct, tail ? `[AI Agent] ${tail}` : '[AI Agent Plugin] Đang dựng mô hình 3D...', 0, 1);
+                            }
+                        }
+                    });
+
+                    const wasCancelledOrSuperseded = activeProp3dAgentReqId !== agentReqId;
+                    if (activeProp3dAgentReqId === agentReqId) {
+                        activeProp3dAgentReqId = '';
+                    }
+                    if (wasCancelledOrSuperseded || agentRes?.aborted) {
+                        return { success: false, cancelled: true, error: 'Đã hủy dựng mô hình 3D.' };
+                    }
+
+                    if (fs.existsSync(agentOutGlb) && fs.statSync(agentOutGlb).size > 128) {
+                        const probeBuf = fs.readFileSync(agentOutGlb);
+                        if (probeBuf.length >= 20 && probeBuf.slice(0, 4).toString('ascii') === 'glTF') {
+                            glbBuffer = probeBuf;
+                            usedBackend = `ai-agent-${agentRes?.engine || 'cli'}`;
+                        }
+                    }
+
+                    if (!glbBuffer) {
+                        return {
+                            success: false,
+                            error: agentRes?.error
+                                ? `AI Agent Plugin chưa hoàn thành mô hình 3D: ${agentRes.error}`
+                                : 'AI Agent Plugin chưa xuất được tệp .GLB hợp lệ. Vui lòng thử lại hoặc chuyển sang chế độ khác.'
+                        };
+                    }
+                } else {
+                    return {
+                        success: false,
+                        error: 'Chưa cài đặt AGY CLI hoặc Claude CLI cho AI Agent Plugin. Vui lòng kiểm tra trong Cài đặt -> Plugins.'
+                    };
+                }
+            }
+
+            // ── NHÁNH COLAB GPU (nếu được chọn hoặc auto khi Colab đang bật) ──
+            if (!glbBuffer && (computePref === 'colab' || computePref === 'auto')) {
+                const colabConn = await resolveActiveColabGpuEndpoint({
+                    autoStart: computePref === 'colab',
+                    sendProgress
+                });
+
+                if (colabConn.ok && colabConn.prop3dReady) {
+                    const remoteCtx = { baseUrl: colabConn.url, taskId: '', cancelled: false };
+                    activeColabProp3dTask = remoteCtx;
+                    const shortGpu = colabConn.gpu || 'Tesla T4';
+
+                    try {
+                        sendProgress(6, `[Colab ${shortGpu}] Đang gửi ảnh/video lên Colab GPU...`, 0, 1);
+                        const scriptB64 = getMocapScriptBase64(scriptSrc);
+                        const payloadImages = imgList
+                            .filter((it) => it && typeof it.base64 === 'string' && it.base64.trim())
+                            .map((it, idx) => ({
+                                data_base64: it.base64.includes(',') ? it.base64.split(',')[1] : it.base64,
+                                filename: it.name || `ref_${idx}.png`,
+                                view_tag: String(it.viewAngle || 'auto')
+                            }));
+
+                        let ai3dLibsFiles = [];
+                        const libsDir = resolveAi3dLibsDir();
+                        if (libsDir) {
+                            const walkLibs = (dir, relBase = '') => {
+                                for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+                                    if (entry.name === '__pycache__' || entry.name.endsWith('.pyc')) continue;
+                                    const full = path.join(dir, entry.name);
+                                    const rel = relBase ? `${relBase}/${entry.name}` : entry.name;
+                                    if (entry.isDirectory()) {
+                                        walkLibs(full, rel);
+                                    } else if (entry.isFile() && /\.(py|yaml|json|txt)$/i.test(entry.name)) {
+                                        ai3dLibsFiles.push({
+                                            rel_path: rel,
+                                            data_base64: fs.readFileSync(full).toString('base64')
+                                        });
+                                    }
+                                }
+                            };
+                            try { walkLibs(libsDir); } catch (_) {}
+                        }
+
+                        let vidB64 = '';
+                        if (hasVideoB64) {
+                            vidB64 = videoBase64.includes(',') ? videoBase64.split(',')[1] : videoBase64;
+                        } else if (hasVideoPath) {
+                            vidB64 = fs.readFileSync(videoPath.trim()).toString('base64');
+                        }
+
+                        const startRes = await fetch(`${colabConn.url}/prop_3d_generate_async`, {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({
+                                images: payloadImages,
+                                video_base64: vidB64 || null,
+                                video_filename: videoName || (hasVideoPath ? path.basename(videoPath) : 'ref.mp4'),
+                                prop_script_base64: scriptB64,
+                                ai3d_libs_files: ai3dLibsFiles,
+                                prompt: String(prompt || ''),
+                                mode: String(mode || 'auto'),
+                                ai_model: String(aiModel || 'auto'),
+                                resolution: Number(resolution) || 0,
+                                max_frames: Number(maxFrames) || 14,
+                                allow_network: true,
+                                ...(hasBuilderCode ? { builder_code: String(builderCode) } : {}),
+                                ...(Number(metallicFactor) >= 0 ? { metallic: Number(metallicFactor) } : {}),
+                                ...(Number(roughnessFactor) >= 0 ? { roughness: Number(roughnessFactor) } : {})
+                            }),
+                            signal: AbortSignal.timeout(120000)
+                        });
+
+                        if (!startRes.ok) {
+                            const errTxt = await startRes.text().catch(() => '');
+                            throw new Error(`Colab GPU trả về HTTP ${startRes.status}: ${errTxt.slice(0, 220)}`);
+                        }
+                        const startJson = await startRes.json();
+                        if (!startJson?.task_id) {
+                            throw new Error('Colab GPU không trả về mã tác vụ dựng 3D.');
+                        }
+                        remoteCtx.taskId = String(startJson.task_id);
+
+                        const deadline = Date.now() + 8 * 60 * 1000;
+                        let pollFailures = 0;
+                        while (Date.now() < deadline) {
+                            if (remoteCtx.cancelled) {
+                                return { success: false, cancelled: true, error: 'Đã hủy dựng mô hình 3D trên Colab GPU.' };
+                            }
+                            await new Promise((r) => setTimeout(r, 1100));
+                            if (remoteCtx.cancelled) {
+                                return { success: false, cancelled: true, error: 'Đã hủy dựng mô hình 3D trên Colab GPU.' };
+                            }
+                            const stResp = await fetch(`${colabConn.url}/status/${encodeURIComponent(remoteCtx.taskId)}`, {
+                                signal: AbortSignal.timeout(15000)
+                            });
+                            if (!stResp.ok) {
+                                pollFailures++;
+                                if (pollFailures >= 5) throw new Error(`Mất kết nối tới Colab GPU (HTTP ${stResp.status}).`);
+                                continue;
+                            }
+                            pollFailures = 0;
+                            const st = await stResp.json();
+                            const stGpu = formatShortGpuName(st?.gpu || shortGpu);
+                            if (st?.status === 'cancelled') {
+                                return { success: false, cancelled: true, error: 'Đã hủy dựng mô hình 3D trên Colab GPU.' };
+                            }
+                            if (st?.status === 'error') {
+                                throw new Error(st?.message || 'Colab GPU dựng 3D thất bại.');
+                            }
+                            if (st?.status === 'done') {
+                                sendProgress(94, `[Colab ${stGpu}] Đang tải mô hình GLB về máy...`, 1, 1);
+                                const dlResp = await fetch(`${colabConn.url}/prop_3d_result/${encodeURIComponent(remoteCtx.taskId)}`, {
+                                    signal: AbortSignal.timeout(90000)
+                                });
+                                if (!dlResp.ok) {
+                                    throw new Error(`Không tải được tệp GLB từ Colab (HTTP ${dlResp.status}).`);
+                                }
+                                glbBuffer = Buffer.from(await dlResp.arrayBuffer());
+                                usedBackend = `Colab ${stGpu}`;
+                                break;
+                            }
+                            const pct = typeof st?.progress === 'number' ? st.progress : 15;
+                            const stageTxt = st?.stage ? `[Colab ${stGpu}] ${st.stage}` : `[Colab ${stGpu}] Đang dựng lưới 3D...`;
+                            sendProgress(pct, stageTxt, Number(st?.done) || 0, Number(st?.total) || 1);
+                        }
+                        if (!glbBuffer) {
+                            throw new Error('Quá thời gian chờ Colab GPU dựng mô hình 3D.');
+                        }
+                    } catch (colabErr) {
+                        if (computePref === 'colab') {
+                            throw colabErr;
+                        }
+                        sendProgress(8, 'Chuyển sang dựng mô hình 3D cục bộ...', 0, 1);
+                    } finally {
+                        if (activeColabProp3dTask === remoteCtx) {
+                            activeColabProp3dTask = null;
+                        }
+                    }
+                } else if (computePref === 'colab') {
+                    return {
+                        success: false,
+                        error: colabConn.ok
+                            ? 'Phiên Colab GPU hiện tại chưa bật API dựng Đồ vật 3D. Vui lòng khởi chạy lại Colab GPU trong Cài đặt > Plugins hoặc chọn chế độ Cục bộ.'
+                            : (colabConn.error || 'Chưa kết nối được Google Colab GPU.')
+                    };
+                }
+            }
+
+            // ── NHÁNH CỤC BỘ (generate_prop_3d.py) ──
+            if (!glbBuffer) {
+                const chosenPy = resolveLocalProp3dPython(spawnSync);
+
+                const { writtenImgPaths, writtenViewTags, localVideoPath } = writeInputsToTemp(os.tmpdir());
+
+                let localBuilderPath = '';
+                if (hasBuilderCode) {
+                    localBuilderPath = path.join(os.tmpdir(), `aitype_prop3d_builder_${stamp}.py`);
+                    fs.writeFileSync(localBuilderPath, String(builderCode), 'utf8');
+                    tmpFiles.push(localBuilderPath);
+                }
+
+                tmpOutGlb = path.join(os.tmpdir(), `aitype_prop3d_out_${stamp}.glb`);
+                tmpFiles.push(tmpOutGlb);
+
+                const args = [
+                    scriptSrc.mode === 'stdin' ? '-' : scriptSrc.scriptPath,
+                    '--out', tmpOutGlb,
+                    '--mode', String(mode || 'auto'),
+                    '--ai-model', String(aiModel || 'auto'),
+                    '--max-frames', String(Number(maxFrames) || 14),
+                    '--allow-network'
+                ];
+                if (localBuilderPath) {
+                    args.push('--exec-builder', localBuilderPath);
+                }
+                if (Number(metallicFactor) >= 0) {
+                    args.push('--metallic', String(Number(metallicFactor)));
+                }
+                if (Number(roughnessFactor) >= 0) {
+                    args.push('--roughness', String(Number(roughnessFactor)));
+                }
+                if (writtenImgPaths.length > 0) {
+                    args.push('--images', ...writtenImgPaths);
+                    args.push('--view-tags', ...writtenViewTags);
+                }
+                const ai3dLibsDir = resolveAi3dLibsDir();
+                if (ai3dLibsDir) {
+                    args.push('--ai3d-libs', ai3dLibsDir);
+                }
+                if (localVideoPath) {
+                    args.push('--video', localVideoPath);
+                }
+                if (prompt) {
+                    args.push('--prompt', String(prompt));
+                }
+                if (Number(resolution) > 0) {
+                    args.push('--resolution', String(Math.round(Number(resolution))));
+                }
+
+                let cancelledByReason = '';
+                await new Promise((resolve, reject) => {
+                    const child = spawn(chosenPy, args, {
+                        windowsHide: true,
+                        stdio: ['pipe', 'pipe', 'pipe'],
+                        env: {
+                            ...process.env,
+                            PYTHONIOENCODING: 'utf-8',
+                            PYTHONUNBUFFERED: '1',
+                            ...(ai3dLibsDir ? { AITYPE_AI3D_LIBS_DIR: ai3dLibsDir } : {})
+                        }
+                    });
+                    activeProp3dChild = child;
+                    if (scriptSrc.mode === 'stdin' && child.stdin) {
+                        child.stdin.write(scriptSrc.code, 'utf8');
+                        child.stdin.end();
+                    }
+
+                    let stdoutBuf = '';
+                    let stderrBuf = '';
+
+                    child.stdout.on('data', (chunk) => {
+                        stdoutBuf += chunk.toString('utf8');
+                        const lines = stdoutBuf.split(/\r?\n/);
+                        stdoutBuf = lines.pop() || '';
+                        for (const line of lines) {
+                            const trimmed = line.trim();
+                            if (!trimmed.startsWith('{')) continue;
+                            try {
+                                const msg = JSON.parse(trimmed);
+                                if (msg?.type === 'progress') {
+                                    sendProgress(msg.percent, msg.stage, msg.done, msg.total);
+                                } else if (msg?.type === 'result') {
+                                    meshStats = {
+                                        vertexCount: msg.vertexCount || 0,
+                                        triangleCount: msg.triangleCount || 0
+                                    };
+                                }
+                            } catch (_) {}
+                        }
+                    });
+
+                    child.stderr.on('data', (chunk) => {
+                        stderrBuf += chunk.toString('utf8');
+                        if (stderrBuf.length > 6000) stderrBuf = stderrBuf.slice(-6000);
+                    });
+
+                    child.on('error', (err) => {
+                        if (activeProp3dChild === child) activeProp3dChild = null;
+                        reject(err);
+                    });
+
+                    child.on('close', (code) => {
+                        if (activeProp3dChild === child) activeProp3dChild = null;
+                        if (child._cancelledReason) {
+                            cancelledByReason = child._cancelledReason;
+                            resolve();
+                        } else if (code === 0) {
+                            resolve();
+                        } else {
+                            const detail = extractMocapErrorSummary(stderrBuf, stdoutBuf);
+                            reject(new Error(`Dựng mô hình 3D thất bại (mã ${code}): ${detail}`));
+                        }
+                    });
+                });
+
+                if (cancelledByReason) {
+                    return { success: false, cancelled: true, error: 'Đã hủy dựng mô hình 3D.' };
+                }
+
+                if (!fs.existsSync(tmpOutGlb)) {
+                    return { success: false, error: 'Không tạo được tệp GLB đầu ra.' };
+                }
+                glbBuffer = fs.readFileSync(tmpOutGlb);
+                usedBackend = 'local-python';
+            }
+
+            // Chuẩn hóa GLB và lưu vĩnh viễn vào assets/props của profile
+            sendProgress(96, 'Đang chuẩn hóa hình học GLB và lưu vào kho đồ vật...', 1, 1);
+            const sanitizedGlb = sanitizeGlbBuffer(glbBuffer);
+            const propDir = getAssetsDir(username, 'props');
+            const finalFileName = `${safeFile}_${stamp}.glb`;
+            const destGlbPath = path.join(propDir, finalFileName);
+            fs.writeFileSync(destGlbPath, sanitizedGlb);
+
+            const listPath = path.join(getProfileDir(username), 'props.json');
+            const list = readJson(listPath, []);
+            const entry = {
+                id: `${safeFile}_${stamp}`,
+                name: safePropName,
+                glbPath: destGlbPath,
+                position: { x: 0, y: 0, z: 0 },
+                scale: 1.0,
+                addedAt: new Date().toISOString()
+            };
+            list.push(entry);
+            writeJson(listPath, list);
+
+            sendProgress(100, 'Hoàn tất dựng mô hình 3D!', 1, 1);
+            return {
+                success: true,
+                data: entry,
+                meta: {
+                    computeBackend: usedBackend,
+                    ...meshStats
+                }
+            };
+        } catch (err) {
+            return { success: false, error: err?.message || String(err) };
+        } finally {
+            for (const f of tmpFiles) {
+                try { if (f && fs.existsSync(f)) fs.unlinkSync(f); } catch (_) {}
+            }
+            for (const d of tmpDirs) {
+                try { if (d && fs.existsSync(d)) fs.rmSync(d, { recursive: true, force: true }); } catch (_) {}
+            }
         }
     });
 

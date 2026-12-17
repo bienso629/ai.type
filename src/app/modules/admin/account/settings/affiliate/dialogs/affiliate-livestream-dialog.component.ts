@@ -1393,7 +1393,7 @@ export class AffiliateLivestreamDialogComponent implements OnInit, OnDestroy {
         this.activePlaylistKey = `scene_${scene.id || sceneIndex}`;
         if (payload.source === 'ai') {
             this._toastr.success(
-                `Đã dựng xong video khớp miệng cho Cảnh ${sceneIndex + 1} (${scene.videoDurationSec || this.getSceneDurationSec(scene)}s) bằng Mì Tôm AI${payload.modelUsed ? ' (' + payload.modelUsed + ')' : ''}.`,
+                `Đã dựng xong video khớp miệng cho Cảnh ${sceneIndex + 1} (${scene.videoDurationSec || this.getSceneDurationSec(scene)}s) bằng AI Proxy${payload.modelUsed ? ' (' + payload.modelUsed + ')' : ''}.`,
                 'Dựng video thành công',
             );
         } else {
@@ -1670,7 +1670,7 @@ export class AffiliateLivestreamDialogComponent implements OnInit, OnDestroy {
         }
         if (!this.isGoogleFlowEngine && !this.isMitomAiEnabled) {
             this._toastr.warning(
-                'Chưa cấu hình Mì Tôm AI (Base URL + API Key) trong Cài đặt tài khoản. Vui lòng cấu hình Mì Tôm AI hoặc bật công tắc Google Flow trước khi dựng video.',
+                'Chưa cấu hình AI Proxy (Base URL + API Key) trong Cài đặt tài khoản. Vui lòng cấu hình AI Proxy hoặc bật công tắc Google Flow trước khi dựng video.',
             );
             return;
         }
@@ -1862,7 +1862,7 @@ export class AffiliateLivestreamDialogComponent implements OnInit, OnDestroy {
                 return;
             }
 
-            // Đường dẫn Mì Tôm AI: giữ nguyên quy trình dựng video tổng cảnh
+            // Đường dẫn AI Proxy: giữ nguyên quy trình dựng video tổng cảnh
             const anchorUrl = await this.ensureBackdropAnchorUrl(scene, updateSceneStatus, this.mediaEngine);
             const uuid = this._livestreamService.getLivestreamUuid(this.product);
             const result = await this._livestreamService.generateSceneLipSyncVideo({
@@ -1905,7 +1905,7 @@ export class AffiliateLivestreamDialogComponent implements OnInit, OnDestroy {
             console.error('[AffiliateLivestream] Lỗi dựng video cảnh:', err);
             this._toastr.error(
                 `Không thể dựng video cho Cảnh ${sceneIndex + 1}: ${err?.message || 'Lỗi không xác định'}`,
-                this.isGoogleFlowEngine ? 'Google Flow (Web Tools)' : 'Mì Tôm AI',
+                this.isGoogleFlowEngine ? 'Google Flow (Web Tools)' : 'AI Proxy',
                 { timeOut: 8000 },
             );
         } finally {

@@ -599,30 +599,30 @@
 
 <!-- Hộp thoại Tổng kết 1 năm (Tháng 1–12) & Tình trạng sức khỏe Domain -->
 <ng-template #domainYearlySummaryDialog>
-    <div class="domain-yearly-modal flex flex-col max-h-[88vh]">
+    <div class="domain-yearly-modal flex flex-col bg-card rounded-xl overflow-hidden w-full max-h-[90vh]">
         <!-- Header -->
-        <div class="flex flex-wrap items-center justify-between gap-3 px-6 py-4 border-b border-gray-200 shrink-0">
+        <div class="flex flex-wrap items-center justify-between gap-3 px-6 py-4 border-b border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800/60 shrink-0">
             <div class="flex items-center gap-3 min-w-0">
-                <div class="w-10 h-10 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center shrink-0">
-                    <mat-icon class="icon-size-5" [svgIcon]="'feather:bar-chart-2'"></mat-icon>
+                <div class="w-9 h-9 rounded-lg bg-primary-100 dark:bg-primary-900/40 flex items-center justify-center shrink-0">
+                    <mat-icon class="icon-size-5 text-primary-600 dark:text-primary-400" [svgIcon]="'feather:bar-chart-2'"></mat-icon>
                 </div>
                 <div class="min-w-0">
                     <div class="flex flex-wrap items-center gap-2">
-                        <h2 class="text-xl font-bold tracking-tight truncate m-0">
+                        <h2 class="text-[18px] font-bold text-gray-900 dark:text-gray-100 leading-tight truncate m-0">
                             Tổng kết năm {{ yearlySummaryYear }} · {{ yearlySummaryDomain }}
                         </h2>
                         @if (getOverallDomainHealth(); as health) {
                             <span
                                 [ngClass]="health.badgeClass"
-                                class="px-2.5 py-0.5 rounded-full text-sm font-semibold shrink-0"
+                                class="px-2.5 py-0.5 rounded-full text-[12px] font-semibold shrink-0"
                             >
                                 {{ health.label }}
                             </span>
                         }
                     </div>
-                    <div class="text-base text-secondary mt-0.5">
+                    <p class="text-[13px] text-secondary m-0 mt-0.5 truncate">
                         Báo cáo tiến độ từ tháng 1 đến tháng 12 và sức khỏe Google Search Console · PageSpeed · Analytics
-                    </div>
+                    </p>
                 </div>
             </div>
 
@@ -661,13 +661,13 @@
                     (click)="closeDomainYearlySummary()"
                     matTooltip="Đóng"
                 >
-                    <mat-icon class="icon-size-5" [svgIcon]="'feather:x'"></mat-icon>
+                    <mat-icon [svgIcon]="'feather:x'"></mat-icon>
                 </button>
             </div>
         </div>
 
         <!-- Body cuộn dọc -->
-        <div class="p-6 overflow-y-auto flex-1 space-y-6">
+        <div class="p-6 overflow-y-auto flex-1 space-y-6 min-h-0">
             <!-- 4 KPI Tổng kết cả năm -->
             <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
                 <div class="rounded-xl border border-gray-200 bg-card p-4">
@@ -1061,6 +1061,17 @@
                     </table>
                 </div>
             </div>
+        </div>
+
+        <!-- Footer -->
+        <div class="flex items-center justify-end gap-2 px-6 py-5 border-t border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800/60 shrink-0">
+            <button
+                type="button"
+                mat-button
+                (click)="closeDomainYearlySummary()"
+            >
+                Đóng
+            </button>
         </div>
     </div>
 </ng-template>

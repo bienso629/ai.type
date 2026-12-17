@@ -26,7 +26,7 @@ export interface ProcessedAttachmentResult {
 /**
  * Service xử lý và trích xuất nội dung tệp đính kèm (PDF văn bản, PDF scan/ảnh,
  * DOCX, TXT/MD/CSV/JSON/HTML/XML/SRT và hình ảnh) ngay phía client để tương thích
- * đồng nhất cho cả Mì Tôm AI (OpenAI/Anthropic/Gemini proxy) lẫn Gemini API Key.
+ * đồng nhất cho cả AI Proxy (OpenAI/Anthropic/Gemini proxy) lẫn Gemini API Key.
  */
 @Injectable({ providedIn: 'root' })
 export class PdfTextService {
@@ -173,7 +173,7 @@ export class PdfTextService {
      * Trích xuất đầy đủ PDF từ File hoặc ArrayBuffer:
      * - Trích xuất lớp văn bản có giữ cấu trúc xuống dòng.
      * - Nếu PDF là bản scan / sách ảnh (hoặc chỉ có watermark ngắn trên mỗi trang),
-     *   tự động render các trang đầu ra ảnh JPEG sắc nét để cả Mì Tôm AI lẫn Gemini đọc bằng Vision OCR.
+     *   tự động render các trang đầu ra ảnh JPEG sắc nét để cả AI Proxy lẫn Gemini đọc bằng Vision OCR.
      */
     public async extractPdf(
         fileOrBuffer: File | ArrayBuffer,

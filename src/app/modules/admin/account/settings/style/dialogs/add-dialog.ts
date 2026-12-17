@@ -21,115 +21,125 @@ import { MultiAccountService } from 'app/_services/multi-account.service';
 @Component({
     selector: 'styles-addmore-dialog',
     providers: [UserClientService],
-    template: `<div
-            class="text-xl font-normal text-gray-500 tracking-tight flex items-stretch"
-        >
-            <mat-icon
-                class="self-center mr-2 icon-size-5"
-                [svgIcon]="'feather:coffee'"
-            ></mat-icon>
-            @if (index < 0) {
-                <mat-label class="self-center">{{
-                    'app.add_style' | transloco
-                }}</mat-label>
-            }
-            @if (index > -1) {
-                <mat-label class="self-center">{{
-                    'app.edit_style' | transloco
-                }}</mat-label>
-            }
-        </div>
+    template: `<div class="flex flex-col bg-card rounded-xl overflow-hidden w-full max-h-[90vh]">
+            <!-- Header -->
+            <div class="flex items-center justify-between gap-3 px-6 py-4 border-b border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800/60 shrink-0">
+                <div class="flex items-center gap-3 min-w-0">
+                    <div class="w-9 h-9 rounded-lg bg-primary-100 dark:bg-primary-900/40 flex items-center justify-center shrink-0">
+                        <mat-icon
+                            class="icon-size-5 text-primary-600 dark:text-primary-400"
+                            [svgIcon]="'feather:coffee'"
+                        ></mat-icon>
+                    </div>
+                    <div class="min-w-0">
+                        <h2 class="text-[18px] font-bold text-gray-900 dark:text-gray-100 m-0 leading-tight truncate">
+                            {{ (index < 0 ? 'app.add_style' : 'app.edit_style') | transloco }}
+                        </h2>
+                    </div>
+                </div>
+                <button type="button" mat-icon-button mat-dialog-close matTooltip="Đóng">
+                    <mat-icon [svgIcon]="'feather:x'"></mat-icon>
+                </button>
+            </div>
 
-        <div mat-dialog-content class="mt-4 p-0">
-            <form [formGroup]="editForm">
-                <mat-form-field
-                    class="w-full mt-2 mb-3 fuse-mat-dense fuse-mat-emphasized-affix"
-                    [subscriptSizing]="'dynamic'"
-                >
-                    <mat-label>{{ 'app.style_name' | transloco }}</mat-label>
-                    <input
-                        [formControlName]="'name'"
-                        [placeholder]="'app.style_name' | transloco"
-                        type="text"
-                        required
-                        matInput
-                    />
-                </mat-form-field>
-
-                <mat-form-field
-                    class="w-full mt-2 mb-3 field-hidden-subscript fuse-mat-dense fuse-mat-emphasized-affix"
-                    [subscriptSizing]="'dynamic'"
-                >
-                    <mat-label>{{ 'app.style_avatar' | transloco }}</mat-label>
-                    <input
-                        [placeholder]="
-                            'app.style_avatar_placeholder' | transloco
-                        "
-                        [formControlName]="'avatar'"
-                        matInput
-                        [matAutocomplete]="avatar"
-                    />
-                    <mat-icon
-                        class="icon-size-4"
-                        matPrefix
-                        [svgIcon]="'feather:camera'"
-                    ></mat-icon>
-
-                    <mat-autocomplete
-                        #avatar="matAutocomplete"
-                        (optionSelected)="getAvatar($event.option.value)"
+            <!-- Body -->
+            <div class="flex-1 overflow-y-auto p-6 min-h-0">
+                <form [formGroup]="editForm" class="flex flex-col gap-4">
+                    <mat-form-field
+                        class="w-full fuse-mat-dense fuse-mat-emphasized-affix"
+                        [subscriptSizing]="'dynamic'"
                     >
-                        @for (avatar of avatars; track avatar) {
-                            <mat-option [value]="avatar" class="py-2 mb-2">
-                                <img class="w-10 h-10" src="{{ avatar }}" />
-                            </mat-option>
-                        }
-                    </mat-autocomplete>
-                </mat-form-field>
+                        <mat-label>{{ 'app.style_name' | transloco }}</mat-label>
+                        <input
+                            [formControlName]="'name'"
+                            [placeholder]="'app.style_name' | transloco"
+                            type="text"
+                            required
+                            matInput
+                        />
+                    </mat-form-field>
 
-                <mat-form-field
-                    class="w-full mt-2 mb-3 custom-textarea fuse-mat-dense fuse-mat-emphasized-affix"
-                    [subscriptSizing]="'dynamic'"
-                >
-                    <mat-label>{{
-                        'app.exact_description' | transloco
-                    }}</mat-label>
-                    <textarea
-                        class="max-h-40 min-h-10 px-2"
-                        [formControlName]="'desc'"
-                        [placeholder]="
-                            'app.exact_description_placeholder' | transloco
-                        "
-                        type="text"
-                        required
-                        matInput
-                        cdkTextareaAutosize
-                    ></textarea>
-                </mat-form-field>
-            </form>
-        </div>
+                    <mat-form-field
+                        class="w-full field-hidden-subscript fuse-mat-dense fuse-mat-emphasized-affix"
+                        [subscriptSizing]="'dynamic'"
+                    >
+                        <mat-label>{{ 'app.style_avatar' | transloco }}</mat-label>
+                        <input
+                            [placeholder]="
+                                'app.style_avatar_placeholder' | transloco
+                            "
+                            [formControlName]="'avatar'"
+                            matInput
+                            [matAutocomplete]="avatar"
+                        />
+                        <mat-icon
+                            class="icon-size-4"
+                            matPrefix
+                            [svgIcon]="'feather:camera'"
+                        ></mat-icon>
 
-        <div mat-dialog-actions class="p-0 mt-4 flex justify-start gap-2">
-            @if (index < 0) {
-                <button
-                    mat-flat-button
-                    (click)="save()"
-                    color="primary"
-                    class=""
-                >
-                    {{ 'app.add_style' | transloco }}
+                        <mat-autocomplete
+                            #avatar="matAutocomplete"
+                            (optionSelected)="getAvatar($event.option.value)"
+                        >
+                            @for (avatar of avatars; track avatar) {
+                                <mat-option [value]="avatar" class="py-2 mb-2">
+                                    <img class="w-10 h-10 rounded object-cover" src="{{ avatar }}" />
+                                </mat-option>
+                            }
+                        </mat-autocomplete>
+                    </mat-form-field>
+
+                    <mat-form-field
+                        class="w-full custom-textarea fuse-mat-dense fuse-mat-emphasized-affix"
+                        [subscriptSizing]="'dynamic'"
+                    >
+                        <mat-label>{{
+                            'app.exact_description' | transloco
+                        }}</mat-label>
+                        <textarea
+                            class="max-h-40 min-h-20 px-2"
+                            [formControlName]="'desc'"
+                            [placeholder]="
+                                'app.exact_description_placeholder' | transloco
+                            "
+                            type="text"
+                            required
+                            matInput
+                            cdkTextareaAutosize
+                        ></textarea>
+                    </mat-form-field>
+                </form>
+            </div>
+
+            <!-- Footer -->
+            <div class="flex items-center justify-end gap-2 px-6 py-5 border-t border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800/60 shrink-0">
+                <button type="button" mat-button mat-dialog-close>
+                    Hủy
                 </button>
-            }
-            @if (index > -1) {
-                <button
-                    mat-flat-button
-                    (click)="update()"
-                    color="primary"
-                    class=""
-                >
-                    {{ 'app.edit_style' | transloco }}
-                </button>
-            }
+                @if (index < 0) {
+                    <button
+                        type="button"
+                        mat-flat-button
+                        (click)="save()"
+                        [color]="'primary'"
+                    >
+                        <mat-icon class="icon-size-4 !text-white" [svgIcon]="'feather:plus'"></mat-icon>
+                        <span class="ml-2">{{ 'app.add_style' | transloco }}</span>
+                    </button>
+                }
+                @if (index > -1) {
+                    <button
+                        type="button"
+                        mat-flat-button
+                        (click)="update()"
+                        [color]="'primary'"
+                    >
+                        <mat-icon class="icon-size-4 !text-white" [svgIcon]="'feather:save'"></mat-icon>
+                        <span class="ml-2">{{ 'app.edit_style' | transloco }}</span>
+                    </button>
+                }
+            </div>
         </div>`,
     changeDetection: ChangeDetectionStrategy.Eager,
     standalone: false,

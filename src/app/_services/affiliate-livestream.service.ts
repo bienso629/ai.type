@@ -262,8 +262,8 @@ export class AffiliateLivestreamService {
         if (this._genaiService.isUModelverseEnabled()) {
             return true;
         }
-        // Khi tắt Google Flow, ưu tiên dùng Mì Tôm AI nếu tài khoản đã cấu hình Base URL Mì Tôm AI
-        // (kể cả khi công tắc Mì Tôm AI toàn cục trên thanh Header đang tắt)
+        // Khi tắt Google Flow, ưu tiên dùng AI Proxy nếu tài khoản đã cấu hình Base URL AI Proxy
+        // (kể cả khi công tắc AI Proxy toàn cục trên thanh Header đang tắt)
         const url = String(this._genaiService.umodelverseUrl || '').trim();
         return !!url && !GenaiService.isAnthropicDirectUrl(url);
     }
@@ -1190,7 +1190,7 @@ export class AffiliateLivestreamService {
     }
 
     /**
-     * Chế độ Demo: dùng AI Agent (ưu tiên Tầng 1 AI Agent cục bộ -> dự phòng Mì Tôm AI / Gemini Vision)
+     * Chế độ Demo: dùng AI Agent (ưu tiên Tầng 1 AI Agent cục bộ -> dự phòng AI Proxy / Gemini Vision)
      * quan sát trực tiếp hình ảnh sản phẩm đã tải lên cùng ghi chú người dùng để tự động đặt tên và mô tả chi tiết sản phẩm.
      */
     async describeDemoProductWithAgent(
@@ -2829,7 +2829,7 @@ ${selfCheckRule}`;
 
     /**
      * Tạo mô tả khóa nhận diện giọng nói nhân vật cố định xuyên suốt mọi phân cảnh/video
-     * để Google Flow (Veo) và Mì Tôm AI giữ nguyên 1 chất giọng, độ tuổi, vùng miền và âm học phòng thu đồng nhất.
+     * để Google Flow (Veo) và AI Proxy giữ nguyên 1 chất giọng, độ tuổi, vùng miền và âm học phòng thu đồng nhất.
      */
     buildCharacterVoiceIdentityLock(
         voice?: AffiliateLivestreamVoice | string,
@@ -2989,7 +2989,7 @@ ${selfCheckRule}`;
             return { videoUrl: fallbackRemoteUrl, localPath: '', fileName };
         }
 
-        throw new Error('Không thể lưu tệp video đầu ra sau khi Mì Tôm AI hoàn tất.');
+        throw new Error('Không thể lưu tệp video đầu ra sau khi AI Proxy hoàn tất.');
     }
 
     /**
@@ -3164,17 +3164,17 @@ ${selfCheckRule}`;
     }
 
     /**
-     * Dựng video nhân vật đọc toàn bộ lời thoại trong 1 phân cảnh với chuyển động khớp miệng bằng Mì Tôm AI.
+     * Dựng video nhân vật đọc toàn bộ lời thoại trong 1 phân cảnh với chuyển động khớp miệng bằng AI Proxy.
      * - Tự động khớp độ dài video theo toàn bộ số lượng câu thoại của cảnh.
      * - Nếu bật Giọng đọc TTS: tạo audio TTS từng câu rồi điều phối Seedance AI Avatar Lip-Sync khớp 100% khẩu hình và độ dài audio.
-     * - Nếu tắt Giọng đọc TTS: yêu cầu Mì Tôm AI tạo trực tiếp giọng tiếng Việt + khẩu hình khớp miệng, tự nối chuỗi mượt qua FFmpeg khi tổng thời lượng lời thoại dài hơn giới hạn 1 lượt của model.
+     * - Nếu tắt Giọng đọc TTS: yêu cầu AI Proxy tạo trực tiếp giọng tiếng Việt + khẩu hình khớp miệng, tự nối chuỗi mượt qua FFmpeg khi tổng thời lượng lời thoại dài hơn giới hạn 1 lượt của model.
      */
     async generateSceneLipSyncVideo(
         params: GenerateSceneLipSyncVideoParams,
     ): Promise<GenerateSceneLipSyncVideoResult> {
         const useGoogleFlow = params.mediaEngine === 'google_flow';
         if (!useGoogleFlow && !this.isMitomAiEnabled()) {
-            throw new Error('Vui lòng bật Mì Tôm AI và cấu hình URL + API Key trong mục Cài đặt trước khi dựng video.');
+            throw new Error('Vui lòng bật AI Proxy và cấu hình URL + API Key trong mục Cài đặt trước khi dựng video.');
         }
 
         const isFashionMode = params.videoMode === 'fashion_model';
@@ -3556,8 +3556,8 @@ ${selfCheckRule}`;
 
                 report(
                     visualDir.isStylized
-                        ? `Đang dựng video ${visualDir.labelVi} khớp miệng ~${Math.round(estTotalSec)}s (${activeSubs.length} câu thoại) bằng Mì Tôm AI (${targetModel})...`
-                        : `Đang dựng video khớp miệng ~${Math.round(estTotalSec)}s (${activeSubs.length} câu thoại) bằng Mì Tôm AI (${targetModel})...`,
+                        ? `Đang dựng video ${visualDir.labelVi} khớp miệng ~${Math.round(estTotalSec)}s (${activeSubs.length} câu thoại) bằng AI Proxy (${targetModel})...`
+                        : `Đang dựng video khớp miệng ~${Math.round(estTotalSec)}s (${activeSubs.length} câu thoại) bằng AI Proxy (${targetModel})...`,
                 );
 
                 const basePrompt = this.buildLivestreamLipSyncBasePrompt({
@@ -3647,7 +3647,7 @@ ${selfCheckRule}`;
 
         // 3. Đường dẫn B:
         //    - Chế độ Người mẫu thời trang không thoại: Dựng video chuyển động người mẫu mượt mà, tắt hoàn toàn âm thanh/thoại (generateAudio: false), tôn trọng đúng thời lượng hình ảnh.
-        //    - Chế độ Livestream tắt TTS: Dựng trực tiếp giọng nói + khớp miệng bằng Mì Tôm AI.
+        //    - Chế độ Livestream tắt TTS: Dựng trực tiếp giọng nói + khớp miệng bằng AI Proxy.
         const targetModel = configuredModel || 'doubao-seedance-2-5-260628-global';
         const maxClipSec = this.getMaxSingleClipSecForModel(targetModel);
 
@@ -3699,11 +3699,11 @@ ${selfCheckRule}`;
             report(
                 isFashionMode
                     ? visualDir.isStylized
-                        ? `Đang dựng video ${visualDir.labelVi} không thoại${partSuffix} (${activeSubs.length} nhịp chuyển động) bằng Mì Tôm AI (${targetModel})...`
-                        : `Đang dựng video người mẫu thời trang không thoại${partSuffix} (${activeSubs.length} nhịp chuyển động) bằng Mì Tôm AI (${targetModel})...`
+                        ? `Đang dựng video ${visualDir.labelVi} không thoại${partSuffix} (${activeSubs.length} nhịp chuyển động) bằng AI Proxy (${targetModel})...`
+                        : `Đang dựng video người mẫu thời trang không thoại${partSuffix} (${activeSubs.length} nhịp chuyển động) bằng AI Proxy (${targetModel})...`
                     : visualDir.isStylized
-                      ? `Đang dựng video ${visualDir.labelVi} khớp miệng${partSuffix} cho ${activeSubs.length} câu thoại bằng Mì Tôm AI (${targetModel})...`
-                      : `Đang dựng video khớp miệng${partSuffix} cho ${activeSubs.length} câu thoại bằng Mì Tôm AI (${targetModel})...`,
+                      ? `Đang dựng video ${visualDir.labelVi} khớp miệng${partSuffix} cho ${activeSubs.length} câu thoại bằng AI Proxy (${targetModel})...`
+                      : `Đang dựng video khớp miệng${partSuffix} cho ${activeSubs.length} câu thoại bằng AI Proxy (${targetModel})...`,
             );
 
             const grpHeldLabels = grp.subs
@@ -3771,7 +3771,7 @@ ${selfCheckRule}`;
             );
 
             if (!segB64 && !outMeta.url) {
-                throw new Error(`Mì Tôm AI không trả về video ở phần ${gIdx + 1}/${segmentGroups.length}.`);
+                throw new Error(`AI Proxy không trả về video ở phần ${gIdx + 1}/${segmentGroups.length}.`);
             }
 
             if (segmentGroups.length === 1) {

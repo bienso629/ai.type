@@ -854,39 +854,51 @@ export class WP2MDComponent implements OnInit, OnDestroy {
 
 @Component({
     selector: 'node-details-dialog',
-    template: `<div
-            class="text-xl font-normal text-gray-500 tracking-tight flex items-stretch"
-        >
-            <mat-icon
-                class="self-center mr-2 icon-size-4"
-                [svgIcon]="'feather:check-circle'"
-            ></mat-icon>
-            <mat-label class="self-center"
-                >Kết quả chuyển đổi Markdown</mat-label
-            >
-        </div>
+    template: `<div class="flex flex-col bg-card rounded-xl overflow-hidden w-full max-h-[90vh]">
+            <!-- Header -->
+            <div class="flex items-center justify-between gap-3 px-6 py-4 border-b border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800/60 shrink-0">
+                <div class="flex items-center gap-3 min-w-0">
+                    <div class="w-9 h-9 rounded-lg bg-primary-100 dark:bg-primary-900/40 flex items-center justify-center shrink-0">
+                        <mat-icon
+                            class="icon-size-5 text-primary-600 dark:text-primary-400"
+                            [svgIcon]="'feather:check-circle'"
+                        ></mat-icon>
+                    </div>
+                    <div class="min-w-0">
+                        <h2 class="text-[18px] font-bold text-gray-900 dark:text-gray-100 m-0 leading-tight truncate">
+                            Kết quả chuyển đổi Markdown
+                        </h2>
+                    </div>
+                </div>
+                <button type="button" mat-icon-button [mat-dialog-close] matTooltip="Đóng">
+                    <mat-icon [svgIcon]="'feather:x'"></mat-icon>
+                </button>
+            </div>
 
-        <div mat-dialog-content class="mt-4 p-0">
-            <textarea
-                class="w-full min-h-full"
-                value="{{ data }}"
-                matInput
-                cdkTextareaAutosize
-            ></textarea>
-        </div>
+            <!-- Body -->
+            <div class="flex-1 overflow-y-auto p-6 min-h-0">
+                <textarea
+                    class="w-full min-h-[240px] p-3.5 rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 text-[14px] font-mono leading-relaxed text-gray-800 dark:text-gray-100"
+                    [value]="data"
+                    readonly
+                ></textarea>
+            </div>
 
-        <div mat-dialog-actions class="p-0 mt-4">
-            <button
-                mat-flat-button
-                color="primary"
-                class="float-right"
-                (click)="copy()"
-            >
-                Sao chép
-            </button>
-            <button mat-button class="float-right ml-2" [mat-dialog-close]>
-                Đóng cửa sổ
-            </button>
+            <!-- Footer -->
+            <div class="flex items-center justify-end gap-2 px-6 py-5 border-t border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800/60 shrink-0">
+                <button type="button" mat-button [mat-dialog-close]>
+                    Đóng
+                </button>
+                <button
+                    type="button"
+                    mat-flat-button
+                    [color]="'primary'"
+                    (click)="copy()"
+                >
+                    <mat-icon class="icon-size-4 !text-white" [svgIcon]="'feather:copy'"></mat-icon>
+                    <span class="ml-2">Sao chép</span>
+                </button>
+            </div>
         </div>`,
     changeDetection: ChangeDetectionStrategy.Eager,
     standalone: false,

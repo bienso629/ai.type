@@ -64,66 +64,78 @@ import { getSettings, updateUserSettingsCache, saveSettingsPartial } from 'app/_
         MatIconModule,
     ],
     template: `
-        <div
-            class="text-xl font-normal text-gray-500 tracking-tight flex items-stretch"
-        >
-            <mat-icon
-                class="self-center mr-2 icon-size-5"
-                [svgIcon]="'feather:mail'"
-            ></mat-icon>
-            <mat-label class="self-center">Góp ý báo lỗi</mat-label>
-        </div>
-
-        <div mat-dialog-content class="mt-4 p-0">
-            <p class="text-blue-500 font-semibold mb-4 text-sm">
-                Mô tả lỗi hoặc góp ý của bạn. Trình duyệt sẽ mở ứng dụng mail
-                mặc định để gửi.
-            </p>
-            @if (data.screenshotPath) {
-                <div
-                    class="mb-4 text-xs text-blue-600 bg-blue-50 p-2 rounded break-all"
-                >
-                    Ảnh chụp màn hình đã lưu tại: {{ data.screenshotPath }}. Vui
-                    lòng đính kèm file này vào email nếu cần.
+        <div class="flex flex-col bg-card rounded-xl overflow-hidden w-full max-h-[90vh]">
+            <!-- Header -->
+            <div class="flex items-center justify-between gap-3 px-6 py-4 border-b border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800/60 shrink-0">
+                <div class="flex items-center gap-3 min-w-0">
+                    <div class="w-9 h-9 rounded-lg bg-primary-100 dark:bg-primary-900/40 flex items-center justify-center shrink-0">
+                        <mat-icon
+                            class="icon-size-5 text-primary-600 dark:text-primary-400"
+                            [svgIcon]="'feather:mail'"
+                        ></mat-icon>
+                    </div>
+                    <div class="min-w-0">
+                        <h2 class="text-[18px] font-bold text-gray-900 dark:text-gray-100 m-0 leading-tight truncate">
+                            Góp ý báo lỗi
+                        </h2>
+                    </div>
                 </div>
-            }
+                <button type="button" mat-icon-button mat-dialog-close matTooltip="Đóng">
+                    <mat-icon [svgIcon]="'feather:x'"></mat-icon>
+                </button>
+            </div>
 
-            <mat-form-field
-                class="w-full mb-3 fuse-mat-dense fuse-mat-emphasized-affix"
-                [subscriptSizing]="'dynamic'"
-            >
-                <mat-label>Tiêu đề</mat-label>
-                <input
-                    matInput
-                    [(ngModel)]="subject"
-                    placeholder="Nhập tiêu đề"
-                />
-            </mat-form-field>
+            <!-- Body -->
+            <div class="flex-1 overflow-y-auto p-6 flex flex-col gap-4 min-h-0">
+                @if (data.screenshotPath) {
+                    <div
+                        class="text-[13px] text-primary-700 dark:text-primary-300 bg-primary-50 dark:bg-primary-900/20 border border-primary-200 dark:border-primary-800 px-3.5 py-2.5 rounded-lg break-all"
+                    >
+                        Ảnh chụp màn hình đã lưu tại: {{ data.screenshotPath }}. Vui
+                        lòng đính kèm file này vào email nếu cần.
+                    </div>
+                }
 
-            <mat-form-field
-                class="w-full mb-3 custom-textarea fuse-mat-dense fuse-mat-emphasized-affix"
-                [subscriptSizing]="'dynamic'"
-            >
-                <mat-label>Nội dung</mat-label>
-                <textarea
-                    class="max-h-60 min-h-20 px-2"
-                    matInput
-                    [(ngModel)]="content"
-                    placeholder="Nhập nội dung báo lỗi..."
-                ></textarea>
-            </mat-form-field>
-        </div>
+                <mat-form-field
+                    class="w-full fuse-mat-dense fuse-mat-emphasized-affix"
+                    [subscriptSizing]="'dynamic'"
+                >
+                    <mat-label>Tiêu đề</mat-label>
+                    <input
+                        matInput
+                        [(ngModel)]="subject"
+                        placeholder="Nhập tiêu đề"
+                    />
+                </mat-form-field>
 
-        <div mat-dialog-actions class="p-0 mt-4 flex justify-end gap-2">
-            <button mat-button mat-dialog-close>Đóng cửa sổ</button>
-            <button
-                mat-flat-button
-                color="primary"
-                (click)="sendEmail()"
-                [disabled]="isSending"
-            >
-                {{ isSending ? 'Đang gửi...' : 'Gửi Email' }}
-            </button>
+                <mat-form-field
+                    class="w-full custom-textarea fuse-mat-dense fuse-mat-emphasized-affix"
+                    [subscriptSizing]="'dynamic'"
+                >
+                    <mat-label>Nội dung</mat-label>
+                    <textarea
+                        class="max-h-60 min-h-24 px-2"
+                        matInput
+                        [(ngModel)]="content"
+                        placeholder="Nhập nội dung báo lỗi..."
+                    ></textarea>
+                </mat-form-field>
+            </div>
+
+            <!-- Footer -->
+            <div class="flex items-center justify-end gap-2 px-6 py-5 border-t border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800/60 shrink-0">
+                <button type="button" mat-button mat-dialog-close>Hủy</button>
+                <button
+                    type="button"
+                    mat-flat-button
+                    [color]="'primary'"
+                    (click)="sendEmail()"
+                    [disabled]="isSending"
+                >
+                    <mat-icon class="icon-size-4 !text-white" [svgIcon]="'feather:send'"></mat-icon>
+                    <span class="ml-2">{{ isSending ? 'Đang gửi...' : 'Gửi Email' }}</span>
+                </button>
+            </div>
         </div>
     `,
     changeDetection: ChangeDetectionStrategy.Eager,

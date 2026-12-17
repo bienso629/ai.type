@@ -1,21 +1,30 @@
 <!-- Header -->
-<div class="yt-edit-dialog-header">
-    <div class="yt-edit-dialog-header-left">
+<div class="flex items-center justify-between gap-3 px-6 py-4 border-b border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800/60 shrink-0">
+    <div class="flex items-center gap-3 min-w-0 flex-1">
         @if (thumbnailUrl) {
-            <img [src]="thumbnailUrl" alt="Thumbnail" class="yt-edit-thumb" />
+            <img [src]="thumbnailUrl" alt="Thumbnail" class="w-12 h-9 rounded-lg object-cover shrink-0 border-0" />
+        } @else {
+            <div class="w-9 h-9 rounded-lg bg-primary-100 dark:bg-primary-900/40 flex items-center justify-center shrink-0">
+                <mat-icon class="icon-size-5 text-primary-600 dark:text-primary-400" [svgIcon]="'feather:youtube'"></mat-icon>
+            </div>
         }
         <div class="min-w-0 flex-1">
-            <div class="yt-edit-title-row">
-                <h2 class="yt-edit-title">Sửa nội dung video trên YouTube</h2>
-                <span class="yt-edit-video-id">{{ videoId }}</span>
+            <div class="flex items-center gap-2">
+                <h2 class="text-[18px] font-bold text-gray-900 dark:text-gray-100 m-0 leading-tight truncate">
+                    Sửa nội dung video trên YouTube
+                </h2>
+                <span class="px-2 py-0.5 rounded-md text-xs font-mono font-medium bg-gray-200/80 dark:bg-gray-700 text-gray-600 dark:text-gray-300 shrink-0">
+                    {{ videoId }}
+                </span>
             </div>
-            <p class="yt-edit-subtitle" [title]="originalTitle">
+            <p class="text-[13px] text-secondary m-0 mt-0.5 truncate" [title]="originalTitle">
                 Gốc: {{ originalTitle || "(Đang tải tiêu đề...)" }}
             </p>
         </div>
     </div>
     <div class="flex items-center gap-1 shrink-0">
         <button
+            type="button"
             mat-icon-button
             (click)="openYoutubeWatch()"
             matTooltip="Xem video trên YouTube"
@@ -23,11 +32,12 @@
             <mat-icon class="icon-size-5" [svgIcon]="'feather:external-link'"></mat-icon>
         </button>
         <button
+            type="button"
             mat-icon-button
             (click)="close()"
             matTooltip="Đóng"
         >
-            <mat-icon [svgIcon]="'heroicons_outline:x'"></mat-icon>
+            <mat-icon [svgIcon]="'feather:x'"></mat-icon>
         </button>
     </div>
 </div>
@@ -438,21 +448,22 @@
 </mat-dialog-content>
 
 <!-- Footer -->
-<mat-dialog-actions class="yt-edit-footer">
-    <button mat-button (click)="close()" [disabled]="isUpdatingYoutube">
+<div class="flex items-center justify-end gap-2 px-6 py-5 border-t border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800/60 shrink-0">
+    <button type="button" mat-button (click)="close()" [disabled]="isUpdatingYoutube">
         Đóng
     </button>
     <button
+        type="button"
         mat-flat-button
-        color="primary"
+        [color]="'primary'"
         (click)="updateToYoutube()"
         [disabled]="isUpdatingYoutube || !title.trim() || !isDesktopApp"
     >
         <mat-icon
-            class="icon-size-4"
+            class="icon-size-4 !text-white"
             [class.animate-spin]="isUpdatingYoutube"
             [svgIcon]="isUpdatingYoutube ? 'feather:loader' : 'feather:upload-cloud'"
         ></mat-icon>
         <span class="ml-2">{{ isUpdatingYoutube ? "Đang cập nhật..." : "Cập nhật lên YouTube" }}</span>
     </button>
-</mat-dialog-actions>
+</div>

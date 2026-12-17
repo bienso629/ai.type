@@ -1,24 +1,33 @@
-<div class="absolute inset-0 flex flex-col bg-white min-w-0 overflow-hidden">
+<div class="flex flex-col bg-card rounded-xl overflow-hidden w-full h-full max-h-[90vh]">
     <!-- Header -->
-    <div class="flex flex-row flex-0 items-center justify-between p-6">
-        <div class="flex-1 flex-row shrink-0 items-center">
-            <!-- Title -->
-            <label class="uppercase text-primary font-semibold">
-                {{ "app.auto_ai_type_software_user_guide" | transloco }}
-            </label>
+    <div class="flex items-center justify-between gap-3 px-6 py-4 border-b border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800/60 shrink-0">
+        <div class="flex items-center gap-3 min-w-0">
+            <div class="w-9 h-9 rounded-lg bg-primary-100 dark:bg-primary-900/40 flex items-center justify-center shrink-0">
+                <mat-icon
+                    class="icon-size-5 text-primary-600 dark:text-primary-400"
+                    [svgIcon]="'feather:help-circle'"
+                ></mat-icon>
+            </div>
+            <div class="min-w-0">
+                <h2 class="text-[18px] font-bold text-gray-900 dark:text-gray-100 m-0 leading-tight truncate">
+                    {{ "app.auto_ai_type_software_user_guide" | transloco }}
+                </h2>
+            </div>
         </div>
-
-        <!-- Actions -->
-        <div class="flex flex-row shrink-0 items-center">
-            <mat-icon
-                class="icon-size-4 text-primary"
-                svgIcon="feather:help-circle"
-            ></mat-icon>
+        <div class="flex items-center gap-3 shrink-0">
+            <button
+                type="button"
+                mat-icon-button
+                mat-dialog-close
+                matTooltip="Đóng"
+            >
+                <mat-icon [svgIcon]="'feather:x'"></mat-icon>
+            </button>
         </div>
     </div>
 
-    <!-- Main -->
-    <div class="flex-auto p-6 overflow-y-auto" cdkScrollable>
+    <!-- Body -->
+    <div class="flex-1 p-6 overflow-y-auto min-h-0" cdkScrollable>
         <mat-accordion>
             @for (guide of guides; track guide) {
                 <mat-expansion-panel class="mb-2">
@@ -34,5 +43,12 @@
                 </mat-expansion-panel>
             }
         </mat-accordion>
+    </div>
+
+    <!-- Footer -->
+    <div class="flex items-center justify-end gap-2 px-6 py-5 border-t border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800/60 shrink-0">
+        <button type="button" mat-flat-button [color]="'primary'" mat-dialog-close>
+            Đóng
+        </button>
     </div>
 </div>

@@ -18,6 +18,7 @@ import { TimeagoModule } from 'ngx-timeago';
 import { MatDialogModule } from '@angular/material/dialog';
 import { MatProgressBarModule } from '@angular/material/progress-bar';
 import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
+import { MatSlideToggleModule } from '@angular/material/slide-toggle';
 import { SharedModule } from 'app/shared.module';
 import { AIArchiveComponent } from 'app/modules/admin/content/archives/archives.component';
 
@@ -53,6 +54,7 @@ const Routes: Route[] = [
         MatDialogModule,
         MatProgressBarModule,
         MatProgressSpinnerModule,
+        MatSlideToggleModule,
         TimeagoModule.forRoot(),
         SharedModule
     ]

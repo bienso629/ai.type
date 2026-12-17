@@ -38,6 +38,7 @@ import { BlogService } from 'app/_services/blog';
 import { DomainService } from 'app/_services/domain';
 import { MyKeysService } from 'app/_services/mykey';
 import { WordpressService } from 'app/_services/wordpress';
+import { GoogleFlowWebToolsService } from 'app/_services/google-flow-webtools.service';
 import {
     embedPromptToImageBase64,
     extractPromptFromImageBytes,
@@ -103,6 +104,23 @@ export class AIImageComponent
     fileName = '';
 
     form: UntypedFormGroup;
+    imageEngine: 'google_flow' | 'default' = 'google_flow';
+
+    get isElectronEnv(): boolean {
+        return !!(window as any).electron;
+    }
+
+    get isGoogleFlowImage(): boolean {
+        return this.isElectronEnv && this.imageEngine === 'google_flow';
+    }
+
+    setGoogleFlowImage(enabled: boolean): void {
+        this.imageEngine = enabled ? 'google_flow' : 'default';
+        try {
+            localStorage.setItem('ai_image_engine_preference', this.imageEngine);
+        } catch (_) {}
+        this.cd.markForCheck();
+    }
     imageUrls: any = [];
     // Danh sach anh Gallery native (base64) - giu lai de khoi bi fetch() ghi de mat
     private nativeGalleryUrls: string[] = [];
@@ -955,6 +973,52 @@ export class AIImageComponent
         const selectedRatio = this.form.get('aspectRatio')?.value || '16:9';
         const modelId = this.form.get('modelId')?.value;
 
+        // Nếu bật Google Flow trên Electron -> tạo ảnh qua Google Flow Web Tools
+        if (this.isGoogleFlowImage) {
+            try {
+                this.toastr.info('Đang gửi lệnh tạo hình ảnh sang Google Flow...');
+                const refImgs = (this.referenceFiles || []).map((file, idx) => ({
+                    base64: file.base64Data,
+                    mimeType: file.mimeType || 'image/png',
+                    fileName: file.fileName || ('ref_' + idx + '.png'),
+                }));
+
+                const flowRes = await this._googleFlowService.generateImage({
+                    prompt: promptValue.trim(),
+                    aspectRatio: selectedRatio,
+                    referenceImages: refImgs,
+                    projectKey: 'gallery_images',
+                    projectName: 'AI Type Image Studio',
+                    onStatus: (msg) => {
+                        console.log('[Google Flow Image]:', msg);
+                    },
+                });
+
+                if (!flowRes || !flowRes.base64) {
+                    throw new Error('Google Flow không trả về dữ liệu ảnh hợp lệ.');
+                }
+
+                const metadata: ImagePromptMetadata = {
+                    prompt: promptValue,
+                    modelId: 'google-flow',
+                    aspectRatio: selectedRatio,
+                    createdAt: Date.now(),
+                };
+
+                await this.processAndUploadImage(flowRes.base64, flowRes.mimeType || 'image/png', metadata);
+                return;
+            } catch (flowErr: any) {
+                console.error('Lỗi tạo ảnh Google Flow:', flowErr);
+                this.toastr.error('Lỗi tạo ảnh Google Flow: ' + (flowErr?.message || 'Vui lòng kiểm tra lại.'));
+                this.loading = false;
+                this.cd.markForCheck();
+                return;
+            } finally {
+                this.loading = false;
+                this.cd.markForCheck();
+            }
+        }
+
         let qualityTag = '';
         if (modelId === 'gemini-3.1-flash-image-preview') {
             qualityTag = ', chất lượng 1K';
@@ -1347,6 +1411,7 @@ export class AIImageComponent
         private _h: HelperService,
         private _wordpressService: WordpressService,
         private _licenseStateService: LicenseStateService,
+        private _googleFlowService: GoogleFlowWebToolsService,
     ) {
         this.titleService.setTitle(`tạo hình | ai.type - công cụ tạo content`);
 

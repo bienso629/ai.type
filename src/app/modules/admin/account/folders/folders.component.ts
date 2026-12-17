@@ -3216,7 +3216,7 @@ Trả về duy nhất 1 đối tượng JSON hợp lệ (không bọc markdown c
                 }
 
                 if (!pureBase64) {
-                    throw new Error('Mì Tôm AI không trả về dữ liệu video hợp lệ.');
+                    throw new Error('AI Proxy không trả về dữ liệu video hợp lệ.');
                 }
             }
 
@@ -3278,7 +3278,7 @@ Trả về duy nhất 1 đối tượng JSON hợp lệ (không bọc markdown c
         }
         const useGoogleFlow = this.isGoogleFlowQuickVideo;
         if (!useGoogleFlow && !this._isMitomAiReadyForQuickVideo()) {
-            this._toastr.warning('Vui lòng cấu hình Mì Tôm AI trong Cài đặt tài khoản hoặc bật công tắc Google Flow trước khi tạo video nhanh.');
+            this._toastr.warning('Vui lòng cấu hình AI Proxy trong Cài đặt tài khoản hoặc bật công tắc Google Flow trước khi tạo video nhanh.');
             return;
         }
         const videoModel = this._genaiService.umodelverseVideoModel || 'doubao-seedance-2-5-260628-global';
@@ -3315,7 +3315,7 @@ Trả về duy nhất 1 đối tượng JSON hợp lệ (không bọc markdown c
         }
         const useGoogleFlow = this.isGoogleFlowQuickVideo;
         if (!useGoogleFlow && !this._isMitomAiReadyForQuickVideo()) {
-            this._toastr.warning('Vui lòng cấu hình Mì Tôm AI trong Cài đặt tài khoản hoặc bật công tắc Google Flow để tạo video nhanh.');
+            this._toastr.warning('Vui lòng cấu hình AI Proxy trong Cài đặt tài khoản hoặc bật công tắc Google Flow để tạo video nhanh.');
             return;
         }
 
@@ -3335,7 +3335,7 @@ Trả về duy nhất 1 đối tượng JSON hợp lệ (không bọc markdown c
         let failCount = 0;
         let shouldAutoClose = false;
         try {
-            // Google Flow dùng chung 1 WebView nên chạy tuần tự từng mục; Mì Tôm AI chạy song song tối đa 3 mục
+            // Google Flow dùng chung 1 WebView nên chạy tuần tự từng mục; AI Proxy chạy song song tối đa 3 mục
             const maxVideoWorkers = useGoogleFlow ? 1 : Math.min(3, readyJobs.length);
             let cursor = 0;
             const runWorker = async (): Promise<void> => {
@@ -3359,7 +3359,7 @@ Trả về duy nhất 1 đối tượng JSON hợp lệ (không bọc markdown c
                     this._toastr.error(
                         useGoogleFlow
                             ? 'Không thể tạo video bằng Google Flow. Vui lòng kiểm tra phiên đăng nhập Google Flow trên Web Tools.'
-                            : 'Không thể tạo video. Vui lòng kiểm tra lại cấu hình Mì Tôm AI.'
+                            : 'Không thể tạo video. Vui lòng kiểm tra lại cấu hình AI Proxy.'
                     );
                 }
             }

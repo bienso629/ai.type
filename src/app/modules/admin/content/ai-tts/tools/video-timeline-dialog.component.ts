@@ -16949,98 +16949,115 @@ ${JSON.stringify(subsToTranslate, null, 2)}`;
         MatButtonModule,
         FormsModule,
         MatIconModule,
+        MatTooltipModule,
     ],
     changeDetection: ChangeDetectionStrategy.Eager,
     template: `
-        <div class="flex items-center justify-between mb-4">
-            <div class="text-2xl font-bold text-gray-800 tracking-tight">
-                Tách cảnh và chỉnh sửa
-            </div>
-            <button mat-icon-button (click)="dialogRef.close()" type="button">
-                <mat-icon [svgIcon]="'heroicons_outline:x'"></mat-icon>
-            </button>
-        </div>
-
-        <div mat-dialog-content class="mt-4 p-0 overflow-hidden">
-            <mat-form-field
-                class="w-full custom-textarea fuse-mat-dense fuse-mat-emphasized-affix p-0"
-                [subscriptSizing]="'dynamic'"
-            >
-                <textarea
-                    class="px-2"
-                    [(ngModel)]="prompt"
-                    rows="4"
-                    [placeholder]="'Nhập prompt yêu cầu chỉnh sửa cho đoạn video này (VD: cinematic lighting, snow...)'"
-                    type="text"
-                    required
-                    matInput
-                    cdkTextareaAutosize
-                ></textarea>
-            </mat-form-field>
-
-            <div class="flex flex-col gap-3 mt-4">
-                <div class="flex items-center justify-between">
-                    <span class="text-sm text-gray-600"
-                        >File đính kèm (Ảnh / Video tham khảo)</span
-                    >
-                    <button
-                        mat-icon-button
-                        color="primary"
-                        matTooltip="Tải lên"
-                        (click)="fileInput.click()"
-                    >
-                        <mat-icon
-                            [svgIcon]="'heroicons_outline:paper-clip'"
-                        ></mat-icon>
-                    </button>
-                    <input
-                        type="file"
-                        #fileInput
-                        class="hidden"
-                        accept="image/*,video/*"
-                        (change)="onFileSelected($event)"
-                    />
-                </div>
-
-                @if (attachedFileUrl) {
-                    <div
-                        class="relative flex items-center justify-center w-full h-48 border border-gray-300 rounded overflow-hidden mt-2 bg-gray-50 group transition-all"
-                    >
-                        @if (isImage) {
-                            <img
-                                [src]="attachedFileUrl"
-                                class="h-full w-full object-contain"
-                            />
-                        }
-                        @if (!isImage) {
-                            <video
-                                [src]="attachedFileUrl"
-                                class="h-full w-full object-contain"
-                                controls
-                            ></video>
-                        }
-                        <div
-                            class="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center pointer-events-none"
-                        >
-                            <button
-                                mat-mini-fab
-                                color="warn"
-                                class="pointer-events-auto shadow-lg"
-                                (click)="removeAttachment()"
-                                matTooltip="Xóa file này"
-                            >
-                                <mat-icon>delete</mat-icon>
-                            </button>
-                        </div>
+        <div class="flex flex-col bg-card rounded-xl overflow-hidden w-full max-h-[90vh]">
+            <!-- Header -->
+            <div class="flex items-center justify-between gap-3 px-6 py-4 border-b border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800/60 shrink-0">
+                <div class="flex items-center gap-3 min-w-0">
+                    <div class="w-9 h-9 rounded-lg bg-primary-100 dark:bg-primary-900/40 flex items-center justify-center shrink-0">
+                        <mat-icon class="icon-size-5 text-primary-600 dark:text-primary-400" [svgIcon]="'feather:scissors'"></mat-icon>
                     </div>
-                }
+                    <div class="min-w-0">
+                        <h2 class="text-[18px] font-bold text-gray-900 dark:text-gray-100 m-0 leading-tight truncate">
+                            Tách cảnh và chỉnh sửa
+                        </h2>
+                    </div>
+                </div>
+                <button mat-icon-button (click)="dialogRef.close()" type="button" matTooltip="Đóng">
+                    <mat-icon [svgIcon]="'feather:x'"></mat-icon>
+                </button>
             </div>
-        </div>
 
-        <div mat-dialog-actions class="p-0 mt-6 flex justify-end gap-2">
-            <button mat-flat-button color="primary" (click)="submit()" class="">
-                Xác nhận
-            </button>
+            <!-- Body -->
+            <div class="flex-1 overflow-y-auto p-6 flex flex-col gap-4 min-h-0">
+                <mat-form-field
+                    class="w-full custom-textarea fuse-mat-dense fuse-mat-emphasized-affix"
+                    [subscriptSizing]="'dynamic'"
+                >
+                    <textarea
+                        class="px-2"
+                        [(ngModel)]="prompt"
+                        rows="4"
+                        [placeholder]="'Nhập prompt yêu cầu chỉnh sửa cho đoạn video này (VD: cinematic lighting, snow...)'"
+                        type="text"
+                        required
+                        matInput
+                        cdkTextareaAutosize
+                    ></textarea>
+                </mat-form-field>
+
+                <div class="flex flex-col gap-3">
+                    <div class="flex items-center justify-between">
+                        <span class="text-[14px] font-semibold text-gray-700 dark:text-gray-200"
+                            >File đính kèm (Ảnh / Video tham khảo)</span
+                        >
+                        <button
+                            type="button"
+                            mat-icon-button
+                            color="primary"
+                            matTooltip="Tải lên"
+                            (click)="fileInput.click()"
+                        >
+                            <mat-icon
+                                [svgIcon]="'heroicons_outline:paper-clip'"
+                            ></mat-icon>
+                        </button>
+                        <input
+                            type="file"
+                            #fileInput
+                            class="hidden"
+                            accept="image/*,video/*"
+                            (change)="onFileSelected($event)"
+                        />
+                    </div>
+
+                    @if (attachedFileUrl) {
+                        <div
+                            class="relative flex items-center justify-center w-full h-48 border border-gray-200 dark:border-gray-700 rounded-lg overflow-hidden bg-gray-50 dark:bg-gray-900 group transition-all"
+                        >
+                            @if (isImage) {
+                                <img
+                                    [src]="attachedFileUrl"
+                                    class="h-full w-full object-contain"
+                                />
+                            }
+                            @if (!isImage) {
+                                <video
+                                    [src]="attachedFileUrl"
+                                    class="h-full w-full object-contain"
+                                    controls
+                                ></video>
+                            }
+                            <div
+                                class="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center pointer-events-none"
+                            >
+                                <button
+                                    type="button"
+                                    mat-mini-fab
+                                    color="warn"
+                                    class="pointer-events-auto shadow-lg"
+                                    (click)="removeAttachment()"
+                                    matTooltip="Xóa file này"
+                                >
+                                    <mat-icon>delete</mat-icon>
+                                </button>
+                            </div>
+                        </div>
+                    }
+                </div>
+            </div>
+
+            <!-- Footer -->
+            <div class="flex items-center justify-end gap-2 px-6 py-5 border-t border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800/60 shrink-0">
+                <button type="button" mat-button (click)="dialogRef.close()">Hủy</button>
+                <button type="button" mat-flat-button [color]="'primary'" (click)="submit()">
+                    <mat-icon class="icon-size-4 !text-white" [svgIcon]="'feather:check'"></mat-icon>
+                    <span class="ml-2">Xác nhận</span>
+                </button>
+            </div>
         </div>
     `,
 })

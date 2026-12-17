@@ -27,134 +27,153 @@ import { getSettings } from 'app/_services/user-settings.service';
 @Component({
     selector: 'keyword-google-data-dialog',
     providers: [CrawlService, BlogService],
-    template: `<div class="flex items-center justify-between mb-4">
-            <div class="text-2xl font-bold text-gray-800 tracking-tight">
-                Phát triển nội dung với "{{ data.keyword }}"
-            </div>
-            <button mat-icon-button mat-dialog-close type="button">
-                <mat-icon [svgIcon]="'heroicons_outline:x'"></mat-icon>
-            </button>
-        </div>
-
-        <form [formGroup]="queryForm" class="flex flex-col mt-4">
-            <div class="mb-1 text-md text-hint">
-                Chỉ quét đoạn văn trên
-                {{ queryForm.get('amountCtrl').value }} từ.
-            </div>
-
-            <mat-grid-list cols="2" rowHeight="40" gutterSize="10px">
-                <mat-grid-tile>
-                    <mat-form-field
-                        class="flex w-full fuse-mat-dense fuse-mat-emphasized-affix"
-                        [subscriptSizing]="'dynamic'"
-                    >
-                        <input
-                            [currencyMask]="options"
-                            [formControlName]="'amountCtrl'"
-                            [placeholder]="'trên 20 từ'"
-                            required
-                            matInput
-                        />
-                        <mat-span matSuffix
-                            >trên
-                            {{ queryForm.get('amountCtrl').value }} từ</mat-span
-                        >
-                    </mat-form-field>
-                </mat-grid-tile>
-                <mat-grid-tile>
-                    <mat-form-field
-                        class="flex w-full fuse-mat-dense fuse-mat-emphasized-affix"
-                        [subscriptSizing]="'dynamic'"
-                    >
-                        <input
-                            [formControlName]="'keyword'"
-                            [placeholder]="'Từ khoá'"
-                            (keyup.enter)="keywordGoolge()"
-                            required
-                            matInput
-                        />
-
-                        <button
-                            mat-icon-button
-                            type="button"
-                            color="primary"
-                            [disabled]="isLoading"
-                            (click)="keywordGoolge()"
-                            matTooltipPosition="above"
-                            matTooltip="Bắt đầu quét nội dung"
-                            matSuffix
-                        >
-                            <mat-icon
-                                class="icon-size-4"
-                                [svgIcon]="'feather:arrow-right'"
-                            ></mat-icon>
-                        </button>
-                    </mat-form-field>
-                </mat-grid-tile>
-            </mat-grid-list>
-        </form>
-
-        <div mat-dialog-content class="mt-4 p-0">
-            @if (isLoading) {
-                <div class="flex flex-col items-center justify-center p-8 gap-3 text-hint">
-                    <mat-spinner [diameter]="36"></mat-spinner>
-                    <div class="text-sm font-medium">{{ loadingStatus }}</div>
-                </div>
-            } @else if (blocks.length > 0) {
-                <div class="flex items-center justify-between mt-2 mb-2">
-                    <h2 class="font-semibold text-gray-800">
-                        Đoạn văn ({{ blocks.length }} đoạn):
-                    </h2>
-                    <div class="flex items-center gap-2">
-                        <button
-                            mat-button
-                            type="button"
-                            class="text-xs text-primary"
-                            (click)="selectAll()"
-                        >
-                            Chọn tất cả
-                        </button>
-                        <button
-                            mat-button
-                            type="button"
-                            class="text-xs text-secondary"
-                            (click)="deselectAll()"
-                        >
-                            Bỏ chọn
-                        </button>
+    template: `<div class="flex flex-col bg-card rounded-xl overflow-hidden w-full max-h-[90vh]">
+            <!-- Header -->
+            <div class="flex items-center justify-between gap-3 px-6 py-4 border-b border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800/60 shrink-0">
+                <div class="flex items-center gap-3 min-w-0">
+                    <div class="w-9 h-9 rounded-lg bg-primary-100 dark:bg-primary-900/40 flex items-center justify-center shrink-0">
+                        <mat-icon
+                            class="icon-size-5 text-primary-600 dark:text-primary-400"
+                            [svgIcon]="'feather:search'"
+                        ></mat-icon>
+                    </div>
+                    <div class="min-w-0">
+                        <h2 class="text-[18px] font-bold text-gray-900 dark:text-gray-100 m-0 leading-tight truncate">
+                            Phát triển nội dung với "{{ data.keyword }}"
+                        </h2>
                     </div>
                 </div>
-                <mat-selection-list class="keyword-google-list m-0 p-0 max-h-[55vh] overflow-y-auto" #item>
-                    @for (item of blocks; track item) {
-                        <mat-list-option
-                            [disableRipple]="true"
-                            class="hover:bg-grey-50 dark:hover:bg-gray-800 mt-2.5 border border-gray-200 dark:border-gray-700 p-3 rounded-lg cursor-pointer leading-relaxed text-base text-gray-800 dark:text-gray-200 font-normal"
-                            matTooltipPosition="above"
-                            [value]="item"
-                            >{{ item }}</mat-list-option
-                        >
-                    }
-                </mat-selection-list>
-            } @else {
-                <div class="p-6 text-center text-hint border rounded-lg mt-3 bg-gray-50/50">
-                    <mat-icon class="icon-size-8 text-gray-400 mb-2" [svgIcon]="'feather:inbox'"></mat-icon>
-                    <div>Chưa tìm thấy nội dung nào. Nhập từ khóa và bấm nút mũi tên để quét.</div>
-                </div>
-            }
-        </div>
-
-        @if (blocks.length > 0) {
-            <div mat-dialog-actions class="p-0 mt-6 flex justify-end gap-2">
-                <button
-                    mat-flat-button
-                    color="primary"
-                    (click)="get()"
-                    class=""
-                >
-                    <mat-label>Sử dụng kết quả ({{ item?.selectedOptions?.selected?.length || 0 }})</mat-label>
+                <button mat-icon-button mat-dialog-close type="button" matTooltip="Đóng">
+                    <mat-icon [svgIcon]="'feather:x'"></mat-icon>
                 </button>
             </div>
-        }`,
+
+            <!-- Body -->
+            <div class="flex-1 overflow-y-auto p-6 flex flex-col gap-4 min-h-0">
+                <form [formGroup]="queryForm" class="flex flex-col">
+                    <mat-grid-list cols="2" rowHeight="44" gutterSize="12px">
+                        <mat-grid-tile>
+                            <mat-form-field
+                                class="flex w-full fuse-mat-dense fuse-mat-emphasized-affix"
+                                [subscriptSizing]="'dynamic'"
+                            >
+                                <input
+                                    [currencyMask]="options"
+                                    [formControlName]="'amountCtrl'"
+                                    [placeholder]="'trên 20 từ'"
+                                    required
+                                    matInput
+                                />
+                                <mat-span matSuffix
+                                    >trên
+                                    {{ queryForm.get('amountCtrl').value }} từ</mat-span
+                                >
+                            </mat-form-field>
+                        </mat-grid-tile>
+                        <mat-grid-tile>
+                            <mat-form-field
+                                class="flex w-full fuse-mat-dense fuse-mat-emphasized-affix"
+                                [subscriptSizing]="'dynamic'"
+                            >
+                                <input
+                                    [formControlName]="'keyword'"
+                                    [placeholder]="'Từ khoá'"
+                                    (keyup.enter)="keywordGoolge()"
+                                    required
+                                    matInput
+                                />
+
+                                <button
+                                    mat-icon-button
+                                    type="button"
+                                    color="primary"
+                                    [disabled]="isLoading"
+                                    (click)="keywordGoolge()"
+                                    matTooltipPosition="above"
+                                    matTooltip="Bắt đầu quét nội dung"
+                                    matSuffix
+                                >
+                                    <mat-icon
+                                        class="icon-size-4"
+                                        [svgIcon]="'feather:arrow-right'"
+                                    ></mat-icon>
+                                </button>
+                            </mat-form-field>
+                        </mat-grid-tile>
+                    </mat-grid-list>
+                </form>
+
+                @if (isLoading) {
+                    <div class="flex flex-col items-center justify-center p-8 gap-3 text-hint">
+                        <mat-spinner [diameter]="36"></mat-spinner>
+                        <div class="text-[14px] font-medium">{{ loadingStatus }}</div>
+                    </div>
+                } @else if (blocks.length > 0) {
+                    <div class="flex items-center justify-between">
+                        <span class="text-[14px] font-semibold text-gray-700 dark:text-gray-200">
+                            Đoạn văn ({{ blocks.length }} đoạn)
+                        </span>
+                        <div class="flex items-center gap-2">
+                            <button
+                                mat-button
+                                type="button"
+                                class="text-xs text-primary"
+                                (click)="selectAll()"
+                            >
+                                Chọn tất cả
+                            </button>
+                            <button
+                                mat-button
+                                type="button"
+                                class="text-xs text-secondary"
+                                (click)="deselectAll()"
+                            >
+                                Bỏ chọn
+                            </button>
+                        </div>
+                    </div>
+                    <mat-selection-list class="keyword-google-list m-0 p-0 max-h-[50vh] overflow-y-auto" #item>
+                        @for (item of blocks; track item) {
+                            <mat-list-option
+                                [disableRipple]="true"
+                                class="hover:bg-grey-50 dark:hover:bg-gray-800 mt-2.5 border border-gray-200 dark:border-gray-700 p-3 rounded-lg cursor-pointer leading-relaxed text-base text-gray-800 dark:text-gray-200 font-normal"
+                                matTooltipPosition="above"
+                                [value]="item"
+                                >{{ item }}</mat-list-option
+                            >
+                        }
+                    </mat-selection-list>
+                } @else {
+                    <div class="p-6 text-center text-hint border border-dashed border-gray-300 dark:border-gray-600 rounded-lg bg-gray-50/70 dark:bg-gray-800/40">
+                        <mat-icon class="icon-size-8 text-gray-400 mb-2" [svgIcon]="'feather:inbox'"></mat-icon>
+                        <div class="text-[14px]">Chưa tìm thấy nội dung nào. Nhập từ khóa và bấm nút mũi tên để quét.</div>
+                    </div>
+                }
+            </div>
+
+            <!-- Footer -->
+            <div class="flex items-center justify-between gap-3 px-6 py-5 border-t border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800/60 shrink-0">
+                <div class="text-[13px] text-gray-500 dark:text-gray-400 truncate">
+                    {{ blocks.length }} đoạn văn tìm thấy
+                </div>
+                <div class="flex items-center gap-2 shrink-0">
+                    <button type="button" mat-button mat-dialog-close>
+                        Hủy
+                    </button>
+                    @if (blocks.length > 0) {
+                        <button
+                            type="button"
+                            mat-flat-button
+                            [color]="'primary'"
+                            (click)="get()"
+                        >
+                            <mat-icon class="icon-size-4 !text-white" [svgIcon]="'feather:check'"></mat-icon>
+                            <span class="ml-2">Sử dụng kết quả ({{ item?.selectedOptions?.selected?.length || 0 }})</span>
+                        </button>
+                    }
+                </div>
+            </div>
+        </div>`,
     changeDetection: ChangeDetectionStrategy.OnPush,
     styles: [`
         ::ng-deep .keyword-google-list .mat-mdc-list-item-title,

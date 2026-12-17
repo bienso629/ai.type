@@ -378,41 +378,44 @@
 
 <!-- Dialog Cấu hình Tài khoản / Mật khẩu kết nối WordPress -->
 <ng-template #domainConfigDialogTemplate let-data>
-    <div class="flex flex-col p-6 min-w-[340px] sm:min-w-[460px] max-w-full">
-        <div class="flex items-center justify-between pb-4 border-b">
-            <div class="flex items-center gap-2">
-                <mat-icon
-                    class="text-primary-500 icon-size-5"
-                    [svgIcon]="'feather:key'"
-                ></mat-icon>
-                <h3 class="text-lg font-bold text-gray-900 dark:text-gray-100">
-                    Cấu hình kết nối WordPress
-                </h3>
+    <div class="flex flex-col bg-card rounded-xl overflow-hidden w-full min-w-[340px] sm:min-w-[460px] max-h-[90vh]">
+        <!-- Header -->
+        <div class="flex items-center justify-between gap-3 px-6 py-4 border-b border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800/60 shrink-0">
+            <div class="flex items-center gap-3 min-w-0">
+                <div class="w-9 h-9 rounded-lg bg-primary-100 dark:bg-primary-900/40 flex items-center justify-center shrink-0">
+                    <mat-icon
+                        class="icon-size-5 text-primary-600 dark:text-primary-400"
+                        [svgIcon]="'feather:key'"
+                    ></mat-icon>
+                </div>
+                <div class="min-w-0">
+                    <h2 class="text-[18px] font-bold text-gray-900 dark:text-gray-100 m-0 leading-tight truncate">
+                        Cấu hình kết nối WordPress
+                    </h2>
+                </div>
             </div>
             <button
+                type="button"
                 mat-icon-button
                 mat-dialog-close
-                class="text-gray-400 hover:text-gray-600"
+                matTooltip="Đóng"
             >
-                <mat-icon
-                    class="icon-size-5"
-                    [svgIcon]="'heroicons_outline:x'"
-                ></mat-icon>
+                <mat-icon [svgIcon]="'feather:x'"></mat-icon>
             </button>
         </div>
 
-        <div class="pt-4 flex flex-col gap-4 text-sm">
+        <!-- Body -->
+        <div class="flex-1 overflow-y-auto p-6 flex flex-col gap-4 min-h-0">
             <div
-                class="p-3 bg-blue-50 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300 rounded text-xs leading-relaxed"
+                class="p-3 bg-primary-50/70 dark:bg-primary-950/40 border border-primary-200 dark:border-primary-800 text-primary-800 dark:text-primary-200 rounded-lg text-[13px] leading-relaxed"
             >
-                Tài khoản và Mật khẩu ứng dụng (Application Password) được mã
-                hóa AES-256 an toàn ngay dưới máy tính của bạn và chỉ dùng để
-                gửi lệnh trực tiếp lên website.
+                Tài khoản và Mật khẩu ứng dụng (Application Password) được lưu bảo mật ngay dưới máy tính của bạn và chỉ dùng để gửi lệnh trực tiếp lên website.
             </div>
 
             <mat-form-field
                 class="w-full fuse-mat-dense fuse-mat-emphasized-affix"
                 appearance="fill"
+                [subscriptSizing]="'dynamic'"
             >
                 <mat-label>Tên miền (Domain)</mat-label>
                 <input
@@ -426,6 +429,7 @@
             <mat-form-field
                 class="w-full fuse-mat-dense fuse-mat-emphasized-affix"
                 appearance="fill"
+                [subscriptSizing]="'dynamic'"
             >
                 <mat-label>Tên đăng nhập WordPress (Username)</mat-label>
                 <mat-icon
@@ -443,6 +447,7 @@
             <mat-form-field
                 class="w-full fuse-mat-dense fuse-mat-emphasized-affix"
                 appearance="fill"
+                [subscriptSizing]="'dynamic'"
             >
                 <mat-label>Mật khẩu ứng dụng (Application Password)</mat-label>
                 <mat-icon
@@ -474,14 +479,17 @@
             </mat-form-field>
         </div>
 
-        <div class="flex items-center justify-end gap-2 pt-6 mt-2 border-t">
-            <button mat-button mat-dialog-close>Hủy</button>
+        <!-- Footer -->
+        <div class="flex items-center justify-end gap-2 px-6 py-5 border-t border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800/60 shrink-0">
+            <button type="button" mat-button mat-dialog-close>Hủy</button>
             <button
+                type="button"
                 mat-flat-button
-                color="primary"
+                [color]="'primary'"
                 (click)="saveDomainConfig()"
             >
-                Lưu cấu hình
+                <mat-icon class="icon-size-4 !text-white" [svgIcon]="'feather:save'"></mat-icon>
+                <span class="ml-2">Lưu cấu hình</span>
             </button>
         </div>
     </div>

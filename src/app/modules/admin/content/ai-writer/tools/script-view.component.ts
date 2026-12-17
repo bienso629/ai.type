@@ -733,87 +733,99 @@ import { isAutoSaveLocalEnabled } from 'app/_services/user-settings.service';
                     class="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
                 >
                     <div
-                        class="bg-white rounded-xl max-w-md w-full p-6 flex flex-col gap-4"
+                        class="flex flex-col bg-card rounded-xl overflow-hidden max-w-md w-full max-h-[90vh] shadow-2xl border border-gray-200 dark:border-gray-700"
                     >
-                        <div
-                            class="flex items-center justify-between border-b pb-3"
-                        >
-                            <h3 class="text-lg font-bold text-gray-900">
-                                Chỉnh sửa thông tin trang bìa
-                            </h3>
+                        <!-- Header -->
+                        <div class="flex items-center justify-between gap-3 px-6 py-4 border-b border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800/60 shrink-0">
+                            <div class="flex items-center gap-3 min-w-0">
+                                <div class="w-9 h-9 rounded-lg bg-primary-100 dark:bg-primary-900/40 flex items-center justify-center shrink-0">
+                                    <mat-icon class="icon-size-5 text-primary-600 dark:text-primary-400" svgIcon="feather:book-open"></mat-icon>
+                                </div>
+                                <div class="min-w-0">
+                                    <h3 class="text-[18px] font-bold text-gray-900 dark:text-gray-100 m-0 leading-tight truncate">
+                                        Chỉnh sửa thông tin trang bìa
+                                    </h3>
+                                </div>
+                            </div>
                             <button
+                                type="button"
                                 mat-icon-button
                                 (click)="showCoverEditModal = false"
+                                matTooltip="Đóng"
                             >
-                                <mat-icon
-                                    svgIcon="heroicons_outline:x"
-                                ></mat-icon>
+                                <mat-icon svgIcon="feather:x"></mat-icon>
                             </button>
                         </div>
-                        <div class="flex flex-col gap-3 font-sans">
+
+                        <!-- Body -->
+                        <div class="flex-1 overflow-y-auto p-6 flex flex-col gap-3 font-sans min-h-0">
                             <div>
                                 <label
-                                    class="block text-xs font-semibold text-gray-600 mb-1"
+                                    class="block text-[13px] font-semibold text-gray-700 dark:text-gray-200 mb-1"
                                     >Tên tác giả</label
                                 >
                                 <input
                                     #authorInput
                                     type="text"
                                     [value]="authorName"
-                                    class="w-full px-3 py-2 border rounded-lg text-sm focus:ring-2 focus:ring-primary-500 outline-none"
+                                    class="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg text-sm bg-white dark:bg-gray-800 focus:ring-2 focus:ring-primary-500 outline-none"
                                     placeholder="Nhập tên tác giả"
                                 />
                             </div>
                             <div>
                                 <label
-                                    class="block text-xs font-semibold text-gray-600 mb-1"
+                                    class="block text-[13px] font-semibold text-gray-700 dark:text-gray-200 mb-1"
                                     >Email liên hệ</label
                                 >
                                 <input
                                     #emailInput
                                     type="email"
                                     [value]="contactEmail"
-                                    class="w-full px-3 py-2 border rounded-lg text-sm focus:ring-2 focus:ring-primary-500 outline-none"
+                                    class="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg text-sm bg-white dark:bg-gray-800 focus:ring-2 focus:ring-primary-500 outline-none"
                                     placeholder="Nhập email liên hệ"
                                 />
                             </div>
                             <div>
                                 <label
-                                    class="block text-xs font-semibold text-gray-600 mb-1"
+                                    class="block text-[13px] font-semibold text-gray-700 dark:text-gray-200 mb-1"
                                     >Số điện thoại</label
                                 >
                                 <input
                                     #phoneInput
                                     type="text"
                                     [value]="contactPhone"
-                                    class="w-full px-3 py-2 border rounded-lg text-sm focus:ring-2 focus:ring-primary-500 outline-none"
+                                    class="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg text-sm bg-white dark:bg-gray-800 focus:ring-2 focus:ring-primary-500 outline-none"
                                     placeholder="Nhập số điện thoại"
                                 />
                             </div>
                             <div>
                                 <label
-                                    class="block text-xs font-semibold text-gray-600 mb-1"
+                                    class="block text-[13px] font-semibold text-gray-700 dark:text-gray-200 mb-1"
                                     >Địa chỉ / Đơn vị sản xuất</label
                                 >
                                 <input
                                     #addressInput
                                     type="text"
                                     [value]="contactAddress"
-                                    class="w-full px-3 py-2 border rounded-lg text-sm focus:ring-2 focus:ring-primary-500 outline-none"
+                                    class="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg text-sm bg-white dark:bg-gray-800 focus:ring-2 focus:ring-primary-500 outline-none"
                                     placeholder="Nhập địa chỉ"
                                 />
                             </div>
                         </div>
-                        <div class="flex justify-end gap-2 border-t pt-3 mt-2">
+
+                        <!-- Footer -->
+                        <div class="flex items-center justify-end gap-2 px-6 py-5 border-t border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800/60 shrink-0">
                             <button
+                                type="button"
                                 mat-button
                                 (click)="showCoverEditModal = false"
                             >
                                 Hủy
                             </button>
                             <button
+                                type="button"
                                 mat-flat-button
-                                color="primary"
+                                [color]="'primary'"
                                 (click)="
                                     saveCoverDetails(
                                         authorInput.value,
@@ -823,7 +835,8 @@ import { isAutoSaveLocalEnabled } from 'app/_services/user-settings.service';
                                     )
                                 "
                             >
-                                Lưu thông tin
+                                <mat-icon class="icon-size-4 !text-white" [svgIcon]="'feather:check'"></mat-icon>
+                                <span class="ml-2">Lưu thông tin</span>
                             </button>
                         </div>
                     </div>
@@ -836,104 +849,115 @@ import { isAutoSaveLocalEnabled } from 'app/_services/user-settings.service';
                     class="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
                 >
                     <div
-                        class="bg-white rounded-xl max-w-lg w-full p-6 space-y-4"
+                        class="flex flex-col bg-card rounded-xl overflow-hidden max-w-lg w-full max-h-[90vh] shadow-2xl border border-gray-200 dark:border-gray-700"
                     >
-                        <div
-                            class="flex justify-between items-center border-b pb-3"
-                        >
-                            <h3
-                                class="text-lg font-bold text-gray-900 flex items-center gap-2"
-                            >
-                                <mat-icon
-                                    class="text-primary-600 icon-size-5"
-                                    svgIcon="heroicons_outline:pencil-alt"
-                                ></mat-icon>
-                                <span>Sửa kịch bản 1 chương lẻ</span>
-                            </h3>
+                        <!-- Header -->
+                        <div class="flex items-center justify-between gap-3 px-6 py-4 border-b border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800/60 shrink-0">
+                            <div class="flex items-center gap-3 min-w-0">
+                                <div class="w-9 h-9 rounded-lg bg-primary-100 dark:bg-primary-900/40 flex items-center justify-center shrink-0">
+                                    <mat-icon
+                                        class="icon-size-5 text-primary-600 dark:text-primary-400"
+                                        svgIcon="heroicons_outline:pencil-alt"
+                                    ></mat-icon>
+                                </div>
+                                <div class="min-w-0">
+                                    <h3 class="text-[18px] font-bold text-gray-900 dark:text-gray-100 m-0 leading-tight truncate">
+                                        Sửa kịch bản 1 chương lẻ
+                                    </h3>
+                                </div>
+                            </div>
                             <button
+                                type="button"
                                 mat-icon-button
                                 (click)="showSingleChapterModal = false"
+                                matTooltip="Đóng"
                             >
-                                <mat-icon
-                                    svgIcon="heroicons_outline:x"
-                                ></mat-icon>
+                                <mat-icon svgIcon="feather:x"></mat-icon>
                             </button>
                         </div>
-                        <p class="text-xs text-gray-500">
-                            Chọn chương bạn vừa chỉnh sửa trong CSDL để AI
-                            chuyển thể lại riêng kịch bản cho chương đó mà không
-                            làm ảnh hưởng tới các chương khác:
-                        </p>
-                        <div
-                            class="max-h-72 overflow-y-auto divide-y border rounded-lg"
-                        >
-                            @if (isLoadingChapterList) {
-                                <div
-                                    class="p-4 text-center text-gray-500 text-sm animate-pulse flex items-center justify-center gap-2"
-                                >
-                                    <mat-progress-spinner
-                                        mode="indeterminate"
-                                        diameter="20"
-                                        color="primary"
-                                    ></mat-progress-spinner>
-                                    <span
-                                        >Đang nạp danh sách chương từ
-                                        CSDL...</span
+
+                        <!-- Body -->
+                        <div class="flex-1 overflow-y-auto p-6 flex flex-col gap-4 min-h-0">
+                            <p class="text-[13px] text-secondary m-0">
+                                Chọn chương bạn vừa chỉnh sửa trong CSDL để AI
+                                chuyển thể lại riêng kịch bản cho chương đó mà không
+                                làm ảnh hưởng tới các chương khác:
+                            </p>
+                            <div
+                                class="max-h-72 overflow-y-auto divide-y border border-gray-200 dark:border-gray-700 rounded-lg"
+                            >
+                                @if (isLoadingChapterList) {
+                                    <div
+                                        class="p-4 text-center text-gray-500 text-sm animate-pulse flex items-center justify-center gap-2"
                                     >
-                                </div>
-                            }
-                            @for (
-                                chapter of availableChapters;
-                                track chapter;
-                                let cIdx = $index
-                            ) {
-                                <div
-                                    class="p-3 hover:bg-primary-50/50 flex items-center justify-between transition-colors"
-                                >
-                                    <div class="flex flex-col pr-3 min-w-0">
+                                        <mat-progress-spinner
+                                            mode="indeterminate"
+                                            diameter="20"
+                                            color="primary"
+                                        ></mat-progress-spinner>
                                         <span
-                                            class="font-bold text-sm text-gray-800 truncate"
-                                            >Chương {{ cIdx + 1 }}:
-                                            {{ chapter.title }}</span
-                                        >
-                                        <span
-                                            class="text-xs text-gray-400 font-mono truncate"
-                                            >{{
-                                                chapter.done
-                                                    ? chapter.done.substring(
-                                                          0,
-                                                          50
-                                                      ) + '...'
-                                                    : 'Chưa có nội dung'
-                                            }}</span
+                                            >Đang nạp danh sách chương từ
+                                            CSDL...</span
                                         >
                                     </div>
-                                    <button
-                                        mat-flat-button
-                                        color="primary"
-                                        class="shrink-0 text-xs px-2.5 h-8"
-                                        (click)="openRegenerateScriptDialog(cIdx)"
-                                        [disabled]="isRegenerating"
+                                }
+                                @for (
+                                    chapter of availableChapters;
+                                    track chapter;
+                                    let cIdx = $index
+                                ) {
+                                    <div
+                                        class="p-3 hover:bg-primary-50/50 dark:hover:bg-primary-900/20 flex items-center justify-between transition-colors"
                                     >
-                                        Dựng lại chương này
-                                    </button>
-                                </div>
-                            }
-                            @if (
-                                !isLoadingChapterList &&
-                                (!availableChapters ||
-                                    availableChapters.length === 0)
-                            ) {
-                                <div
-                                    class="p-4 text-center text-gray-400 text-sm"
-                                >
-                                    Không tìm thấy bài viết nào trong
-                                    Collection!
-                                </div>
-                            }
+                                        <div class="flex flex-col pr-3 min-w-0">
+                                            <span
+                                                class="font-bold text-sm text-gray-800 dark:text-gray-100 truncate"
+                                                >Chương {{ cIdx + 1 }}:
+                                                {{ chapter.title }}</span
+                                            >
+                                            <span
+                                                class="text-xs text-gray-400 font-mono truncate"
+                                                >{{
+                                                    chapter.done
+                                                        ? chapter.done.substring(
+                                                              0,
+                                                              50
+                                                          ) + '...'
+                                                        : 'Chưa có nội dung'
+                                                }}</span
+                                            >
+                                        </div>
+                                        <button
+                                            type="button"
+                                            mat-flat-button
+                                            [color]="'primary'"
+                                            class="shrink-0 text-xs px-2.5 h-8"
+                                            (click)="openRegenerateScriptDialog(cIdx)"
+                                            [disabled]="isRegenerating"
+                                        >
+                                            Dựng lại chương này
+                                        </button>
+                                    </div>
+                                }
+                                @if (
+                                    !isLoadingChapterList &&
+                                    (!availableChapters ||
+                                        availableChapters.length === 0)
+                                ) {
+                                    <div
+                                        class="p-4 text-center text-gray-400 text-sm"
+                                    >
+                                        Không tìm thấy bài viết nào trong
+                                        Collection!
+                                    </div>
+                                }
+                            </div>
                         </div>
-                        <div class="flex justify-end pt-2 border-t">
+
+                        <!-- Footer -->
+                        <div class="flex items-center justify-end gap-2 px-6 py-5 border-t border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800/60 shrink-0">
                             <button
+                                type="button"
                                 mat-button
                                 (click)="showSingleChapterModal = false"
                             >
@@ -947,47 +971,48 @@ import { isAutoSaveLocalEnabled } from 'app/_services/user-settings.service';
             <!-- Dialog Custom Prompt & Phong cách viết khi Tạo lại kịch bản (MatDialog CDK Overlay nằm trên cùng tất cả) -->
             <ng-template #regenerateScriptDialogTpl>
                 <div
-                    class="flex flex-col bg-card rounded-xl w-full p-5 gap-4 max-h-[85vh] overflow-hidden"
+                    class="flex flex-col bg-card rounded-xl overflow-hidden w-full max-h-[90vh]"
                 >
                     <!-- Header -->
                     <div
-                        class="flex items-center justify-between border-b pb-2.5 shrink-0"
+                        class="flex items-center justify-between gap-3 px-6 py-4 border-b border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800/60 shrink-0"
                     >
-                        <div class="flex items-center gap-2.5">
-                            <mat-icon
-                                class="text-primary-600 icon-size-6"
-                                svgIcon="heroicons_outline:sparkles"
-                            ></mat-icon>
-                            <div>
-                                <h3 class="text-lg font-bold text-gray-900 m-0">
+                        <div class="flex items-center gap-3 min-w-0">
+                            <div class="w-9 h-9 rounded-lg bg-primary-100 dark:bg-primary-900/40 flex items-center justify-center shrink-0">
+                                <mat-icon
+                                    class="icon-size-5 text-primary-600 dark:text-primary-400"
+                                    svgIcon="heroicons_outline:sparkles"
+                                ></mat-icon>
+                            </div>
+                            <div class="min-w-0">
+                                <h2 class="text-[18px] font-bold text-gray-900 dark:text-gray-100 m-0 leading-tight truncate">
                                     {{
                                         targetChapterIndexForRegen !== null
                                             ? 'Tạo lại kịch bản Chương ' + (targetChapterIndexForRegen + 1)
                                             : 'Tạo lại kịch bản theo yêu cầu'
                                     }}
-                                </h3>
-                                <p class="text-xs text-gray-500 m-0 mt-0.5">
-                                    Chọn phong cách viết
-                                </p>
+                                </h2>
                             </div>
                         </div>
                         <button
+                            type="button"
                             mat-icon-button
                             (click)="closeRegenerateScriptDialog()"
+                            matTooltip="Đóng"
                         >
                             <mat-icon
-                                svgIcon="heroicons_outline:x"
+                                svgIcon="feather:x"
                             ></mat-icon>
                         </button>
                     </div>
 
                     <!-- Body -->
-                    <div class="flex-1 overflow-y-auto flex flex-col gap-4 pr-1">
+                    <div class="flex-1 overflow-y-auto p-6 flex flex-col gap-4 min-h-0">
                         <!-- Danh sách Phong cách viết -->
                         <div class="flex flex-col gap-1.5">
-                            <label class="text-sm font-semibold text-gray-700 flex items-center justify-between">
+                            <label class="text-[14px] font-semibold text-gray-700 dark:text-gray-200 flex items-center justify-between">
                                 <span>Phong cách viết kịch bản</span>
-                                <span class="text-xs font-normal text-gray-400">
+                                <span class="text-[13px] font-normal text-gray-400">
                                     {{ styles.length }} phong cách có sẵn
                                 </span>
                             </label>
@@ -1011,8 +1036,8 @@ import { isAutoSaveLocalEnabled } from 'app/_services/user-settings.service';
                                 </mat-select>
                             </mat-form-field>
                             @if (selectedStyle?.desc) {
-                                <div class="text-xs text-gray-600 bg-gray-50 border border-gray-200 rounded-lg p-2.5 leading-relaxed">
-                                    <span class="font-semibold text-gray-800">{{ selectedStyle.name }}:</span>
+                                <div class="text-[13px] text-gray-600 dark:text-gray-300 bg-gray-50 dark:bg-gray-800/60 border border-gray-200 dark:border-gray-700 rounded-lg p-3 leading-relaxed">
+                                    <span class="font-semibold text-gray-800 dark:text-gray-100">{{ selectedStyle.name }}:</span>
                                     {{ selectedStyle.desc }}
                                 </div>
                             }
@@ -1020,7 +1045,7 @@ import { isAutoSaveLocalEnabled } from 'app/_services/user-settings.service';
 
                         <!-- Custom Prompt -->
                         <div class="flex flex-col gap-1.5">
-                            <label class="text-sm font-semibold text-gray-700">
+                            <label class="text-[14px] font-semibold text-gray-700 dark:text-gray-200">
                                 Custom Prompt / Yêu cầu đạo diễn (tùy chọn)
                             </label>
                             <mat-form-field
@@ -1035,14 +1060,14 @@ import { isAutoSaveLocalEnabled } from 'app/_services/user-settings.service';
                                     placeholder="Ví dụ: Đẩy nhanh nhịp độ gay cấn ở các đoạn đối đầu, tăng chiều sâu độc thoại nội tâm, giữ lời thoại sắc bén mang màu sắc điện ảnh noir..."
                                 ></textarea>
                             </mat-form-field>
-                            <span class="text-xs text-gray-400">
+                            <span class="text-[13px] text-gray-400">
                                 Nếu để trống, AI sẽ chuyển thể bám sát nguyên tác kết hợp với phong cách viết đã chọn ở trên.
                             </span>
                         </div>
                     </div>
 
                     <!-- Footer -->
-                    <div class="flex items-center justify-end gap-2 border-t pt-3 shrink-0">
+                    <div class="flex items-center justify-end gap-2 px-6 py-5 border-t border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800/60 shrink-0">
                         <button
                             mat-button
                             type="button"
@@ -1052,17 +1077,16 @@ import { isAutoSaveLocalEnabled } from 'app/_services/user-settings.service';
                         </button>
                         <button
                             mat-flat-button
-                            color="primary"
+                            [color]="'primary'"
                             type="button"
-                            class="gap-2 font-semibold"
                             (click)="confirmRegenerateScript()"
                             [disabled]="isRegenerating"
                         >
                             <mat-icon
-                                class="icon-size-4"
+                                class="icon-size-4 !text-white"
                                 svgIcon="heroicons_outline:refresh"
                             ></mat-icon>
-                            <span>
+                            <span class="ml-2">
                                 {{
                                     targetChapterIndexForRegen !== null
                                         ? 'Tạo lại chương này'

@@ -12,6 +12,7 @@ const privileges = NodeBB.require('./src/privileges');
 const pagination = NodeBB.require('./src/pagination');
 const fs = require('fs');
 const path = require('path');
+const crypto = require('crypto');
 const meta = NodeBB.require('./src/meta');
 const topics = NodeBB.require('./src/topics');
 const categories = NodeBB.require('./src/categories');
@@ -1436,19 +1437,229 @@ plugin.onPostEdit = async function (hookData) {
     }
 };
 
-// Xử lý và kiểm tra khi đăng ký: Hỗ trợ đăng ký bằng Username, Email & Mật khẩu
+// === CHỐNG BOT SPAM ĐĂNG KÝ (Honeypot + Signed Time/JS Token + Chặn Domain Rác + Rate Limit IP) ===
+const REG_MIN_ELAPSED_MS = 2500;
+const REG_MAX_ELAPSED_MS = 30 * 60 * 1000;
+const REG_IP_WINDOW_MS = 24 * 60 * 60 * 1000;
+const REG_IP_MAX_ATTEMPTS = 3;
+const regIpAttempts = new Map();
+
+const BLOCKED_REG_IPS = new Set([
+    '193.93.231.70',
+]);
+
+const BLOCKED_EMAIL_DOMAINS = new Set([
+    // Các domain bot GSA / spam thực tế ghi nhận trên type.vn
+    'tellix.xyz',
+    'marvelo.xyz',
+    'pentec.xyz',
+    'myandroidonline.ru',
+    'gsasearchengineranker.shop',
+    'gsaserbuilder.store',
+    'theindexer.shop',
+    'enlacesgsa.com',
+    'blockchain-development-company.site',
+    'blockchain-development-company.lol',
+    'welcometotijuana.com',
+    'travel-e-store.com',
+    'ai-development-services.com',
+    'ai-software-development.net',
+    'bestvpsfor.xyz',
+    'seoautomationpro.com',
+    'gsavps.xyz',
+    'indexpulse.app',
+    // Các dịch vụ email tạm (disposable) phổ biến
+    'mailinator.com',
+    'guerrillamail.com',
+    'guerrillamail.net',
+    'guerrillamail.org',
+    'guerrillamailblock.com',
+    'sharklasers.com',
+    'grr.la',
+    'yopmail.com',
+    'yopmail.fr',
+    'yopmail.net',
+    'tempmail.com',
+    'temp-mail.org',
+    'temp-mail.io',
+    '10minutemail.com',
+    '10minutemail.net',
+    'trashmail.com',
+    'dispostable.com',
+    'fakeinbox.com',
+    'getnada.com',
+    'nada.email',
+    'mohmal.com',
+    'maildrop.cc',
+    'mailnesia.com',
+    'mintemail.com',
+    'throwawaymail.com',
+    'emailondeck.com',
+    'burnermail.io',
+    'dropmail.me',
+    'harakirimail.com',
+    'tempail.com',
+    'tempr.email',
+    'mailcatch.com',
+]);
+
+function getRegSecret() {
+    return String(nconf.get('secret') || 'typevn-reg-guard-fallback');
+}
+
+function signRegChallenge(ts, nonce) {
+    return crypto
+        .createHmac('sha256', getRegSecret())
+        .update(`${ts}|${nonce}`)
+        .digest('hex');
+}
+
+function computeWbRegProof(ts, nonce, sig) {
+    const input = `${String(ts || '')}:${String(nonce || '')}:${String(sig || '').slice(0, 16)}:typevn2026`;
+    let h1 = 0x811c9dc5;
+    let h2 = 0x9e3779b9;
+    for (let i = 0; i < input.length; i++) {
+        const c = input.charCodeAt(i);
+        h1 ^= c;
+        h1 = Math.imul(h1, 0x01000193) >>> 0;
+        h2 = Math.imul(h2 ^ (c + i), 0x85ebca6b) >>> 0;
+    }
+    return h1.toString(16).padStart(8, '0') + h2.toString(16).padStart(8, '0');
+}
+
+function getClientIp(req) {
+    if (!req) return '';
+    const cfIp = req.headers && (req.headers['cf-connecting-ip'] || req.headers['CF-Connecting-IP']);
+    if (cfIp) return String(cfIp).split(',')[0].trim();
+    const xff = req.headers && req.headers['x-forwarded-for'];
+    if (xff) return String(xff).split(',')[0].trim();
+    return String(req.ip || '').replace(/^::ffff:/, '').trim();
+}
+
+function isBlockedEmailDomain(domain) {
+    if (!domain) return true;
+    const d = domain.toLowerCase().trim();
+    if (BLOCKED_EMAIL_DOMAINS.has(d)) return true;
+    // Kiểm tra tên miền cha (vd: d.gsaserbuilder.store -> gsaserbuilder.store)
+    const parts = d.split('.');
+    for (let i = 1; i < parts.length - 1; i++) {
+        const parent = parts.slice(i).join('.');
+        if (BLOCKED_EMAIL_DOMAINS.has(parent)) return true;
+    }
+    // Chặn mẫu domain công cụ spam GSA / SEO auto
+    if (/(^|\.)(gsa[a-z0-9-]*|theindexer|enlacesgsa|seoautomationpro)\./i.test(d)) return true;
+    return false;
+}
+
+function checkAndRecordIpRateLimit(ip) {
+    if (!ip || ip === '127.0.0.1' || ip === '::1') return true;
+    if (BLOCKED_REG_IPS.has(ip)) return false;
+
+    const now = Date.now();
+    if (regIpAttempts.size > 5000) {
+        for (const [k, list] of regIpAttempts.entries()) {
+            const fresh = list.filter(t => now - t < REG_IP_WINDOW_MS);
+            if (!fresh.length) regIpAttempts.delete(k);
+            else regIpAttempts.set(k, fresh);
+        }
+    }
+    const existing = (regIpAttempts.get(ip) || []).filter(t => now - t < REG_IP_WINDOW_MS);
+    if (existing.length >= REG_IP_MAX_ATTEMPTS) {
+        regIpAttempts.set(ip, existing);
+        return false;
+    }
+    existing.push(now);
+    regIpAttempts.set(ip, existing);
+    return true;
+}
+
+// Sinh mã xác thực chống bot cho trang /register (chạy cho cả SSR và AJAX)
+plugin.filterRegisterBuild = async function (hookData) {
+    if (hookData && hookData.templateData) {
+        const ts = String(Date.now());
+        const nonce = crypto.randomBytes(8).toString('hex');
+        const sig = signRegChallenge(ts, nonce);
+        hookData.templateData.wbRegTs = ts;
+        hookData.templateData.wbRegNonce = nonce;
+        hookData.templateData.wbRegSig = sig;
+    }
+    return hookData;
+};
+
+// Xử lý và kiểm tra khi đăng ký: Chống bot spam + bắt buộc Email hợp lệ
 plugin.checkRegistration = async function (hookData) {
     if (hookData && hookData.userData) {
-        if (!hookData.userData.email && hookData.req?.body?.email) {
-            hookData.userData.email = String(hookData.req.body.email).trim();
+        const req = hookData.req;
+        const body = (req && req.body) || hookData.userData || {};
+        const clientIp = getClientIp(req);
+
+        // 1. Chặn bẫy Honeypot (bot tự điền trường ẩn website_url)
+        if (body.website_url && String(body.website_url).trim() !== '') {
+            throw new Error('Yêu cầu đăng ký không hợp lệ.');
         }
-        if (!hookData.userData.email) {
+
+        // 2. Chặn IP spam đã biết & giới hạn tần suất đăng ký theo IP (tối đa 3 lần / 24h)
+        if (!checkAndRecordIpRateLimit(clientIp)) {
+            throw new Error('Địa chỉ IP của bạn đã vượt quá số lượt đăng ký cho phép trong ngày. Vui lòng thử lại sau.');
+        }
+
+        // 3. Kiểm tra chữ ký thời gian + bằng chứng JS (chặn bot HTTP không chạy trình duyệt / gửi siêu tốc)
+        const ts = String(body.wb_reg_ts || '').trim();
+        const nonce = String(body.wb_reg_nonce || '').trim();
+        const sig = String(body.wb_reg_sig || '').trim();
+        const jsProof = String(body.wb_reg_js || '').trim();
+
+        if (!ts || !nonce || !sig || !jsProof) {
+            throw new Error('Phiên đăng ký không hợp lệ hoặc trình duyệt chưa bật JavaScript. Vui lòng tải lại trang và thử lại.');
+        }
+
+        const expectedSig = signRegChallenge(ts, nonce);
+        const sigBuf = Buffer.from(sig);
+        const expBuf = Buffer.from(expectedSig);
+        if (sigBuf.length !== expBuf.length || !crypto.timingSafeEqual(sigBuf, expBuf)) {
+            throw new Error('Mã xác thực phiên đăng ký không hợp lệ. Vui lòng tải lại trang và thử lại.');
+        }
+
+        const elapsed = Date.now() - parseInt(ts, 10);
+        if (!Number.isFinite(elapsed) || elapsed < REG_MIN_ELAPSED_MS || elapsed > REG_MAX_ELAPSED_MS) {
+            throw new Error('Thao tác đăng ký quá nhanh hoặc phiên đã hết hạn. Vui lòng thử lại sau vài giây.');
+        }
+
+        const expectedProof = computeWbRegProof(ts, nonce, sig);
+        if (jsProof !== expectedProof) {
+            throw new Error('Xác thực trình duyệt thất bại. Vui lòng tải lại trang và thử lại.');
+        }
+
+        // 4. Bắt buộc Email hợp lệ & chặn domain rác / mẫu email bot
+        if (!hookData.userData.email && body.email) {
+            hookData.userData.email = String(body.email).trim();
+        }
+        const email = String(hookData.userData.email || '').trim().toLowerCase();
+        if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) {
             throw new Error('Vui lòng nhập địa chỉ email hợp lệ.');
         }
+        const atIdx = email.lastIndexOf('@');
+        const localPart = email.slice(0, atIdx);
+        const domainPart = email.slice(atIdx + 1);
+        if (isBlockedEmailDomain(domainPart) || /^oximus777[a-z0-9]{4,}$/i.test(localPart)) {
+            throw new Error('Địa chỉ email này không được chấp nhận. Vui lòng sử dụng email cá nhân hợp lệ (Gmail, Outlook, Yahoo...).');
+        }
+        hookData.userData.email = email;
 
         if (hookData.userData.username) {
             hookData.userData.username = String(hookData.userData.username).trim();
         }
+    }
+    return hookData;
+};
+
+// Cho phép đăng nhập/đăng ký qua Google SSO (đã xác thực Gmail thật) vào thẳng không phải chờ duyệt,
+// trong khi mọi đăng ký form cục bộ đi qua hàng chờ duyệt (admin-approval) để không sinh user rác không email
+plugin.filterRegisterShouldQueue = async function (hookData) {
+    const reqUrl = String((hookData && hookData.req && (hookData.req.originalUrl || hookData.req.url)) || '');
+    const ud = hookData && hookData.userData;
+    if ((ud && (ud.gplusid || ud.googleid)) || /^\/auth\/google\b/i.test(reqUrl)) {
+        hookData.queue = false;
     }
     return hookData;
 };

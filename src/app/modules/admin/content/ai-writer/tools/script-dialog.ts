@@ -16,80 +16,87 @@ interface ScreenplayLine {
 @Component({
     selector: 'script-dialog',
     template: `
-        <div class="flex items-center justify-between mb-4 border-b pb-3">
-            <div
-                class="text-2xl font-bold text-gray-800 tracking-tight flex items-center"
-            >
-                <mat-icon
-                    class="mr-2 text-primary icon-size-6"
-                    svgIcon="heroicons_outline:document-text"
-                ></mat-icon>
-                Kịch Bản Tập Phim
+        <div class="flex flex-col bg-card rounded-xl overflow-hidden w-full max-h-[90vh]">
+            <!-- Header -->
+            <div class="flex items-center justify-between gap-3 px-6 py-4 border-b border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800/60 shrink-0">
+                <div class="flex items-center gap-3 min-w-0">
+                    <div class="w-9 h-9 rounded-lg bg-primary-100 dark:bg-primary-900/40 flex items-center justify-center shrink-0">
+                        <mat-icon
+                            class="icon-size-5 text-primary-600 dark:text-primary-400"
+                            svgIcon="heroicons_outline:document-text"
+                        ></mat-icon>
+                    </div>
+                    <div class="min-w-0">
+                        <h2 class="text-[18px] font-bold text-gray-900 dark:text-gray-100 m-0 leading-tight truncate">
+                            Kịch Bản Tập Phim
+                        </h2>
+                    </div>
+                </div>
+                <button mat-icon-button mat-dialog-close type="button" matTooltip="Đóng">
+                    <mat-icon [svgIcon]="'feather:x'"></mat-icon>
+                </button>
             </div>
-            <button mat-icon-button mat-dialog-close type="button">
-                <mat-icon [svgIcon]="'heroicons_outline:x'"></mat-icon>
-            </button>
-        </div>
 
-        <div mat-dialog-content class="mt-4 p-0 max-h-160 overflow-y-auto">
-            <div
-                class="bg-gray-50 border border-gray-200 rounded-lg p-6 font-mono text-sm leading-relaxed text-gray-900 screenplay-container shadow-inner"
-            >
-                <div class="screenplay-content">
-                    @for (item of parsedLines; track item) {
-                        @if (item.type === 'slugline') {
-                            <div class="screenplay-slugline">
-                                {{ item.text }}
-                            </div>
+            <!-- Body -->
+            <div class="flex-1 overflow-y-auto p-6 min-h-0">
+                <div
+                    class="bg-gray-50 border border-gray-200 rounded-lg p-6 font-mono text-sm leading-relaxed text-gray-900 screenplay-container shadow-inner"
+                >
+                    <div class="screenplay-content">
+                        @for (item of parsedLines; track item) {
+                            @if (item.type === 'slugline') {
+                                <div class="screenplay-slugline">
+                                    {{ item.text }}
+                                </div>
+                            }
+                            @if (item.type === 'action') {
+                                <div class="screenplay-action">
+                                    {{ item.text }}
+                                </div>
+                            }
+                            @if (item.type === 'character') {
+                                <div class="screenplay-character">
+                                    {{ item.text }}
+                                </div>
+                            }
+                            @if (item.type === 'parenthetical') {
+                                <div class="screenplay-parenthetical">
+                                    {{ item.text }}
+                                </div>
+                            }
+                            @if (item.type === 'dialogue') {
+                                <div class="screenplay-dialogue">
+                                    {{ item.text }}
+                                </div>
+                            }
+                            @if (item.type === 'empty') {
+                                <div class="screenplay-empty"></div>
+                            }
                         }
-                        @if (item.type === 'action') {
-                            <div class="screenplay-action">
-                                {{ item.text }}
-                            </div>
-                        }
-                        @if (item.type === 'character') {
-                            <div class="screenplay-character">
-                                {{ item.text }}
-                            </div>
-                        }
-                        @if (item.type === 'parenthetical') {
-                            <div class="screenplay-parenthetical">
-                                {{ item.text }}
-                            </div>
-                        }
-                        @if (item.type === 'dialogue') {
-                            <div class="screenplay-dialogue">
-                                {{ item.text }}
-                            </div>
-                        }
-                        @if (item.type === 'empty') {
-                            <div class="screenplay-empty"></div>
-                        }
-                    }
+                    </div>
                 </div>
             </div>
-        </div>
 
-        <div
-            mat-dialog-actions
-            class="p-0 mt-6 flex justify-between items-center border-t pt-3"
-        >
-            <span class="text-xs text-gray-400 italic"
-                >Đã lưu trữ thành công vào database (admin_scripts_2023)</span
-            >
-            <div class="flex gap-2">
-                <button
-                    mat-stroked-button
-                    (click)="copyToClipboard()"
-                    color="primary"
-                >
-                    <mat-icon
-                        class="icon-size-4 mr-2"
-                        svgIcon="heroicons_outline:clipboard-copy"
-                    ></mat-icon>
-                    Copy kịch bản
-                </button>
-                <button mat-button mat-dialog-close>Đóng</button>
+            <!-- Footer -->
+            <div class="flex items-center justify-between gap-3 px-6 py-5 border-t border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800/60 shrink-0">
+                <span class="text-[13px] text-gray-500 dark:text-gray-400 truncate">
+                    Đã lưu trữ kịch bản thành công
+                </span>
+                <div class="flex items-center gap-2 shrink-0">
+                    <button type="button" mat-button mat-dialog-close>Đóng</button>
+                    <button
+                        type="button"
+                        mat-flat-button
+                        [color]="'primary'"
+                        (click)="copyToClipboard()"
+                    >
+                        <mat-icon
+                            class="icon-size-4 !text-white"
+                            svgIcon="heroicons_outline:clipboard-copy"
+                        ></mat-icon>
+                        <span class="ml-2">Copy kịch bản</span>
+                    </button>
+                </div>
             </div>
         </div>
     `,

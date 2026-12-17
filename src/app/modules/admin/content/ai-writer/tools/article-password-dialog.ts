@@ -24,139 +24,137 @@ export interface ArticlePasswordDialogData {
 @Component({
     selector: 'article-password-dialog',
     template: `
-        <div class="flex items-center justify-between mb-4">
-            <div
-                class="flex items-center gap-2 text-xl font-bold text-gray-800 dark:text-gray-100"
-            >
-                <mat-icon
-                    [svgIcon]="
-                        data.mode === 'set' ? 'feather:lock' : 'feather:key'
-                    "
-                    class="text-primary-500"
-                ></mat-icon>
-                <span>{{
-                    data.mode === 'set' ? 'Mã hóa bài viết' : 'Giải mã bài viết'
-                }}</span>
-            </div>
-            <button mat-icon-button mat-dialog-close type="button">
-                <mat-icon [svgIcon]="'heroicons_outline:x'"></mat-icon>
-            </button>
-        </div>
-
-        <div mat-dialog-content class="mt-2 p-0 !overflow-hidden">
-            @if (data.mode === 'set') {
-                <p class="text-base text-gray-600 dark:text-gray-400 mb-4">
-                    Đặt mật khẩu để mã hóa toàn bộ nội dung của bài viết
-                    <strong>"{{ data.title || 'bài viết' }}"</strong> bằng thuật
-                    toán <strong>AES-256</strong>. Nội dung trên đĩa/server sẽ
-                    được mã hóa hoàn toàn.
-                </p>
-            }
-            @if (data.mode === 'unlock') {
-                <p class="text-base text-gray-600 dark:text-gray-400 mb-3">
-                    Bài viết <strong>"{{ data.title || 'này' }}"</strong> đã
-                    được bảo vệ. Vui lòng nhập mật khẩu để giải mã và xem/chỉnh
-                    sửa nội dung.
-                </p>
-            }
-
-            <!-- Dynamic Red Warning Banner ABOVE Input -->
-            @if (isLockedOut) {
-                <div
-                    class="p-3 bg-red-50 dark:bg-red-900/30 border border-red-200 dark:border-red-800 rounded-md text-red-600 dark:text-red-400 text-sm font-semibold mb-3 flex items-center gap-2"
-                    style="border-radius: 6px;"
-                >
-                    <mat-icon
-                        class="icon-size-4 text-red-500 shrink-0"
-                        [svgIcon]="'heroicons_outline:clock'"
-                    ></mat-icon>
-                    <span>Hệ thống tạm dừng {{ lockCountdownText }}.</span>
-                </div>
-            }
-
-            @if (!isLockedOut && (errorMessage || failedAttempts > 0)) {
-                <div
-                    class="p-2.5 bg-red-50 dark:bg-red-900/30 border border-red-200 dark:border-red-800 rounded-md text-red-600 dark:text-red-400 text-xs font-semibold mb-3 flex items-center gap-2"
-                    style="border-radius: 6px;"
-                >
-                    <mat-icon
-                        class="icon-size-4 text-red-500 shrink-0"
-                        [svgIcon]="'heroicons_outline:exclamation-circle'"
-                    ></mat-icon>
-                    <span>{{
-                        errorMessage
-                            ? errorMessage
-                            : 'Đã thử sai ' + failedAttempts + '/5 lần.'
-                    }}</span>
-                </div>
-            }
-
-            <form [formGroup]="passForm" (ngSubmit)="submit()">
-                <mat-form-field
-                    class="w-full fuse-mat-dense fuse-mat-no-subscript"
-                    appearance="fill"
-                    subscriptSizing="dynamic"
-                >
-                    <mat-label>Mật khẩu bảo vệ</mat-label>
-                    <input
-                        matInput
-                        [type]="hidePassword ? 'password' : 'text'"
-                        [formControlName]="'password'"
-                        placeholder="Nhập mật khẩu..."
-                        required
-                        autofocus
-                        [disabled]="isLockedOut || isSubmitting"
-                    />
-                    <button
-                        type="button"
-                        mat-icon-button
-                        matSuffix
-                        (click)="hidePassword = !hidePassword"
-                    >
+        <div class="flex flex-col bg-card rounded-xl overflow-hidden w-full max-h-[90vh]">
+            <!-- Header -->
+            <div class="flex items-center justify-between gap-3 px-6 py-4 border-b border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800/60 shrink-0">
+                <div class="flex items-center gap-3 min-w-0">
+                    <div class="w-9 h-9 rounded-lg bg-primary-100 dark:bg-primary-900/40 flex items-center justify-center shrink-0">
                         <mat-icon
+                            [svgIcon]="data.mode === 'set' ? 'feather:lock' : 'feather:key'"
+                            class="icon-size-5 text-primary-600 dark:text-primary-400"
+                        ></mat-icon>
+                    </div>
+                    <div class="min-w-0">
+                        <h2 class="text-[18px] font-bold text-gray-900 dark:text-gray-100 m-0 leading-tight truncate">
+                            {{ data.mode === 'set' ? 'Mã hóa bài viết' : 'Giải mã bài viết' }}
+                        </h2>
+                    </div>
+                </div>
+                <button mat-icon-button mat-dialog-close type="button" matTooltip="Đóng">
+                    <mat-icon [svgIcon]="'feather:x'"></mat-icon>
+                </button>
+            </div>
+
+            <!-- Body -->
+            <div class="flex-1 overflow-y-auto p-6 flex flex-col gap-4 min-h-0">
+                @if (data.mode === 'set') {
+                    <p class="text-[14px] text-gray-600 dark:text-gray-300 m-0 leading-relaxed">
+                        Đặt mật khẩu để bảo vệ toàn bộ nội dung của bài viết
+                        <strong>"{{ data.title || 'bài viết' }}"</strong>.
+                    </p>
+                }
+                @if (data.mode === 'unlock') {
+                    <p class="text-[14px] text-gray-600 dark:text-gray-300 m-0 leading-relaxed">
+                        Bài viết <strong>"{{ data.title || 'này' }}"</strong> đã
+                        được bảo vệ. Vui lòng nhập mật khẩu để mở khóa và xem/chỉnh
+                        sửa nội dung.
+                    </p>
+                }
+
+                @if (isLockedOut) {
+                    <div class="p-3 bg-red-50 dark:bg-red-900/30 border border-red-200 dark:border-red-800 rounded-lg text-red-600 dark:text-red-400 text-[13px] font-semibold flex items-center gap-2">
+                        <mat-icon
+                            class="icon-size-4 text-red-500 shrink-0"
+                            [svgIcon]="'heroicons_outline:clock'"
+                        ></mat-icon>
+                        <span>Hệ thống tạm dừng {{ lockCountdownText }}.</span>
+                    </div>
+                }
+
+                @if (!isLockedOut && (errorMessage || failedAttempts > 0)) {
+                    <div class="p-3 bg-red-50 dark:bg-red-900/30 border border-red-200 dark:border-red-800 rounded-lg text-red-600 dark:text-red-400 text-[13px] font-semibold flex items-center gap-2">
+                        <mat-icon
+                            class="icon-size-4 text-red-500 shrink-0"
+                            [svgIcon]="'heroicons_outline:exclamation-circle'"
+                        ></mat-icon>
+                        <span>{{
+                            errorMessage
+                                ? errorMessage
+                                : 'Đã thử sai ' + failedAttempts + '/5 lần.'
+                        }}</span>
+                    </div>
+                }
+
+                <form [formGroup]="passForm" (ngSubmit)="submit()">
+                    <mat-form-field
+                        class="w-full fuse-mat-dense fuse-mat-no-subscript"
+                        appearance="fill"
+                        subscriptSizing="dynamic"
+                    >
+                        <mat-label>Mật khẩu bảo vệ</mat-label>
+                        <input
+                            matInput
+                            [type]="hidePassword ? 'password' : 'text'"
+                            [formControlName]="'password'"
+                            placeholder="Nhập mật khẩu..."
+                            required
+                            autofocus
+                            [disabled]="isLockedOut || isSubmitting"
+                        />
+                        <button
+                            type="button"
+                            mat-icon-button
+                            matSuffix
+                            (click)="hidePassword = !hidePassword"
+                        >
+                            <mat-icon
+                                [svgIcon]="
+                                    hidePassword
+                                        ? 'heroicons_outline:eye-off'
+                                        : 'heroicons_outline:eye'
+                                "
+                            ></mat-icon>
+                        </button>
+                    </mat-form-field>
+                </form>
+            </div>
+
+            <!-- Footer -->
+            <div class="flex items-center justify-end gap-2 px-6 py-5 border-t border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800/60 shrink-0">
+                <button
+                    mat-button
+                    type="button"
+                    mat-dialog-close
+                    [disabled]="isSubmitting"
+                >
+                    Hủy
+                </button>
+                <button
+                    type="button"
+                    mat-flat-button
+                    [color]="'primary'"
+                    (click)="submit()"
+                    [disabled]="isLockedOut || passForm.invalid || isSubmitting"
+                >
+                    @if (!isSubmitting) {
+                        <mat-icon
+                            class="icon-size-4 !text-white"
                             [svgIcon]="
-                                hidePassword
-                                    ? 'heroicons_outline:eye-off'
-                                    : 'heroicons_outline:eye'
+                                data.mode === 'set'
+                                    ? 'feather:shield'
+                                    : 'feather:unlock'
                             "
                         ></mat-icon>
-                    </button>
-                </mat-form-field>
-            </form>
-        </div>
-
-        <div mat-dialog-actions class="p-0 mt-6 flex justify-end gap-2">
-            <button
-                mat-button
-                type="button"
-                mat-dialog-close
-                [disabled]="isSubmitting"
-            >
-                Hủy
-            </button>
-            <button
-                mat-flat-button
-                color="primary"
-                (click)="submit()"
-                [disabled]="isLockedOut || passForm.invalid || isSubmitting"
-            >
-                @if (!isSubmitting) {
-                    <mat-icon
-                        [svgIcon]="
-                            data.mode === 'set'
-                                ? 'feather:shield'
-                                : 'feather:unlock'
-                        "
-                    ></mat-icon>
-                }
-                <span class="ml-2">{{
-                    data.mode === 'set'
-                        ? 'Mã hóa & Lưu bài viết'
-                        : isSubmitting
-                          ? 'Đang giải mã...'
-                          : 'Giải mã bài viết'
-                }}</span>
-            </button>
+                    }
+                    <span class="ml-2">{{
+                        data.mode === 'set'
+                            ? 'Mã hóa & Lưu bài viết'
+                            : isSubmitting
+                              ? 'Đang giải mã...'
+                              : 'Giải mã bài viết'
+                    }}</span>
+                </button>
+            </div>
         </div>
     `,
     changeDetection: ChangeDetectionStrategy.Eager,

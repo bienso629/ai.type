@@ -33,199 +33,215 @@ export interface ImportChromeAppsDialogData {
 @Component({
     selector: 'import-chrome-apps-dialog',
     template: `
-        <!-- Header -->
-        <div class="flex items-center justify-between mb-4">
-            <div class="flex items-center gap-2 text-xl font-bold text-gray-800 dark:text-gray-100 min-w-0">
-                <mat-icon
-                    [svgIcon]="'feather:download-cloud'"
-                    class="text-primary-500 shrink-0"
-                ></mat-icon>
-                <span class="truncate">Import ứng dụng từ Chrome</span>
-            </div>
-            <div class="flex items-center gap-1 -mr-2 shrink-0">
-                <button
-                    mat-icon-button
-                    type="button"
-                    (click)="scanApps()"
-                    [disabled]="loading"
-                    matTooltip="Quét lại danh sách ứng dụng Chrome"
-                >
-                    <mat-icon [svgIcon]="'feather:refresh-cw'" class="icon-size-5"></mat-icon>
-                </button>
-                <button mat-icon-button mat-dialog-close type="button">
-                    <mat-icon [svgIcon]="'heroicons_outline:x'"></mat-icon>
-                </button>
-            </div>
-        </div>
-
-        <!-- Content -->
-        <div mat-dialog-content class="!p-0 !m-0 flex flex-col gap-3">
-            <p class="text-sm text-gray-600 dark:text-gray-400 m-0 leading-relaxed">
-                Chọn các ứng dụng đã tạo trên Chrome để thêm vào Web Tools. Sau khi thêm, bấm biểu tượng chìa khóa trên từng ứng dụng để đồng bộ phiên đăng nhập.
-            </p>
-
-            <!-- Search & Profile filter (strictly same height & bottom-aligned) -->
-            <div class="grid grid-cols-1 sm:grid-cols-12 gap-3 items-end">
-                <mat-form-field
-                    class="w-full fuse-mat-dense fuse-mat-no-subscript"
-                    [ngClass]="profiles.length > 1 ? 'sm:col-span-7' : 'sm:col-span-12'"
-                    appearance="fill"
-                    subscriptSizing="dynamic"
-                >
-                    <mat-label>Tìm ứng dụng</mat-label>
-                    <input
-                        matInput
-                        type="text"
-                        placeholder="Nhập tên, URL hoặc profile..."
-                        [(ngModel)]="searchQuery"
-                    />
-                    @if (searchQuery) {
-                        <button
-                            mat-icon-button
-                            matSuffix
-                            type="button"
-                            (click)="searchQuery = ''"
-                        >
-                            <mat-icon [svgIcon]="'heroicons_outline:x'" class="icon-size-4"></mat-icon>
-                        </button>
-                    } @else {
+        <div class="flex flex-col bg-card rounded-xl overflow-hidden w-full max-h-[90vh]">
+            <!-- Header -->
+            <div class="flex items-center justify-between gap-3 px-6 py-4 border-b border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800/60 shrink-0">
+                <div class="flex items-center gap-3 min-w-0">
+                    <div class="w-9 h-9 rounded-lg bg-primary-100 dark:bg-primary-900/40 flex items-center justify-center shrink-0">
                         <mat-icon
-                            matSuffix
-                            class="icon-size-4 text-gray-400"
-                            [svgIcon]="'feather:search'"
+                            class="icon-size-5 text-primary-600 dark:text-primary-400"
+                            [svgIcon]="'feather:download-cloud'"
                         ></mat-icon>
-                    }
-                </mat-form-field>
+                    </div>
+                    <div class="min-w-0">
+                        <h2 class="text-[18px] font-bold text-gray-900 dark:text-gray-100 m-0 leading-tight truncate">
+                            Import ứng dụng từ Chrome
+                        </h2>
+                    </div>
+                </div>
+                <div class="flex items-center gap-2 shrink-0">
+                    <button
+                        type="button"
+                        mat-icon-button
+                        (click)="scanApps()"
+                        [disabled]="loading"
+                        matTooltip="Quét lại danh sách ứng dụng Chrome"
+                    >
+                        <mat-icon [svgIcon]="'feather:refresh-cw'" class="icon-size-5"></mat-icon>
+                    </button>
+                    <button
+                        type="button"
+                        mat-icon-button
+                        mat-dialog-close
+                        matTooltip="Đóng"
+                    >
+                        <mat-icon [svgIcon]="'feather:x'"></mat-icon>
+                    </button>
+                </div>
+            </div>
 
-                @if (profiles.length > 1) {
+            <!-- Body -->
+            <div class="flex-1 overflow-y-auto p-6 flex flex-col gap-4 min-h-0">
+                <p class="text-[13px] text-gray-600 dark:text-gray-400 m-0 leading-relaxed">
+                    Chọn các ứng dụng đã tạo trên Chrome để thêm vào Web Tools. Sau khi thêm, bấm biểu tượng chìa khóa trên từng ứng dụng để đồng bộ phiên đăng nhập.
+                </p>
+
+                <!-- Search & Profile filter (strictly same height & bottom-aligned) -->
+                <div class="grid grid-cols-1 sm:grid-cols-12 gap-3 items-end">
                     <mat-form-field
-                        class="w-full sm:col-span-5 fuse-mat-dense fuse-mat-no-subscript"
+                        class="w-full fuse-mat-dense fuse-mat-no-subscript"
+                        [ngClass]="profiles.length > 1 ? 'sm:col-span-7' : 'sm:col-span-12'"
                         appearance="fill"
                         subscriptSizing="dynamic"
                     >
-                        <mat-label>Chrome Profile</mat-label>
-                        <mat-select [(ngModel)]="selectedProfile">
-                            <mat-option value="">Tất cả ({{ profiles.length }})</mat-option>
-                            @for (p of profiles; track p.key) {
-                                <mat-option [value]="p.key">{{ p.label }}</mat-option>
-                            }
-                        </mat-select>
-                    </mat-form-field>
-                }
-            </div>
-
-            <!-- Filter toggle & manual shortcut picker -->
-            <div class="flex flex-wrap items-center justify-between gap-2">
-                <mat-checkbox [(ngModel)]="showDefaultApps" color="primary" class="-ml-2">
-                    <span class="text-sm text-gray-600 dark:text-gray-300">
-                        Hiện cả app mặc định Chrome ({{ defaultAppsCount }})
-                    </span>
-                </mat-checkbox>
-
-                <button
-                    mat-button
-                    color="primary"
-                    type="button"
-                    class="-mr-2"
-                    (click)="pickShortcutFile()"
-                    [disabled]="loading"
-                    matTooltip="Chọn thủ công file .desktop (Linux), .lnk (Windows) hoặc .app (macOS)"
-                >
-                    <mat-icon [svgIcon]="'feather:folder'" class="icon-size-4"></mat-icon>
-                    <span class="ml-1.5">Chọn file shortcut</span>
-                </button>
-            </div>
-
-            @if (errorMessage) {
-                <div class="px-4 py-2.5 rounded-md bg-red-50 dark:bg-red-900/20 text-sm text-red-600 dark:text-red-300">
-                    {{ errorMessage }}
-                </div>
-            }
-
-            <!-- Apps List Card -->
-            <div class="rounded-md border border-gray-200 dark:border-gray-700 bg-card overflow-hidden">
-                <div class="max-h-[340px] overflow-y-auto divide-y divide-gray-100 dark:divide-gray-800">
-                    @if (loading) {
-                        <div class="flex items-center justify-center gap-3 py-10 text-gray-500">
-                            <mat-spinner diameter="22"></mat-spinner>
-                            <span class="text-sm">Đang quét ứng dụng từ các profile Chrome...</span>
-                        </div>
-                    } @else if (filteredApps.length === 0) {
-                        <div class="py-10 px-4 text-center text-sm text-gray-500">
-                            Không tìm thấy ứng dụng Chrome nào phù hợp. Bạn có thể bấm "Chọn file shortcut" để chọn trực tiếp từ máy.
-                        </div>
-                    } @else {
-                        @for (app of filteredApps; track app.id) {
-                            <div
-                                class="flex items-center gap-3 px-3 py-2.5 transition-colors"
-                                [ngClass]="{
-                                    'bg-primary-50/50 dark:bg-primary-900/15 cursor-pointer': isSelected(app) && !isAlreadyImported(app),
-                                    'hover:bg-gray-50 dark:hover:bg-hover cursor-pointer': !isSelected(app) && !isAlreadyImported(app),
-                                    'opacity-60 cursor-default': isAlreadyImported(app)
-                                }"
-                                (click)="toggleSelect(app)"
+                        <mat-label>Tìm ứng dụng</mat-label>
+                        <input
+                            matInput
+                            type="text"
+                            placeholder="Nhập tên, URL hoặc profile..."
+                            [(ngModel)]="searchQuery"
+                        />
+                        @if (searchQuery) {
+                            <button
+                                mat-icon-button
+                                matSuffix
+                                type="button"
+                                (click)="searchQuery = ''"
                             >
-                                <mat-checkbox
-                                    [checked]="isSelected(app) || isAlreadyImported(app)"
-                                    [disabled]="isAlreadyImported(app)"
-                                    (click)="$event.stopPropagation()"
-                                    (change)="setSelected(app, $event.checked)"
-                                    color="primary"
-                                ></mat-checkbox>
-
-                                <img
-                                    [src]="getIcon(app)"
-                                    [alt]="app.name"
-                                    class="w-8 h-8 rounded-md object-cover shrink-0"
-                                    onerror="this.src = './assets/images/logo/favicon.svg'"
-                                />
-
-                                <div class="flex-auto min-w-0">
-                                    <div class="flex items-center gap-1.5">
-                                        <span class="font-medium text-sm text-gray-900 dark:text-gray-100 truncate">
-                                            {{ app.name }}
-                                        </span>
-                                        @if (isAlreadyImported(app)) {
-                                            <span class="text-xs text-gray-500 shrink-0">
-                                                · Đã thêm
-                                            </span>
-                                        } @else if (app.hasOsIntegration) {
-                                            <span class="text-xs font-medium text-primary-600 dark:text-primary-400 shrink-0">
-                                                · Đã cài trên máy
-                                            </span>
-                                        }
-                                    </div>
-                                    <div class="text-xs text-gray-500 truncate mt-0.5" dir="ltr">
-                                        {{ app.url || app.appId }}
-                                    </div>
-                                    <div class="text-xs text-primary-600 dark:text-primary-400 truncate mt-0.5">
-                                        {{ app.browserName || 'Google Chrome' }} · {{ formatProfileLabel(app) }}
-                                    </div>
-                                </div>
-                            </div>
+                                <mat-icon [svgIcon]="'feather:x'" class="icon-size-4"></mat-icon>
+                            </button>
+                        } @else {
+                            <mat-icon
+                                matSuffix
+                                class="icon-size-4 text-gray-400"
+                                [svgIcon]="'feather:search'"
+                            ></mat-icon>
                         }
+                    </mat-form-field>
+
+                    @if (profiles.length > 1) {
+                        <mat-form-field
+                            class="w-full sm:col-span-5 fuse-mat-dense fuse-mat-no-subscript"
+                            appearance="fill"
+                            subscriptSizing="dynamic"
+                        >
+                            <mat-label>Chrome Profile</mat-label>
+                            <mat-select [(ngModel)]="selectedProfile">
+                                <mat-option value="">Tất cả ({{ profiles.length }})</mat-option>
+                                @for (p of profiles; track p.key) {
+                                    <mat-option [value]="p.key">{{ p.label }}</mat-option>
+                                }
+                            </mat-select>
+                        </mat-form-field>
                     }
                 </div>
-            </div>
-        </div>
 
-        <!-- Footer -->
-        <div mat-dialog-actions class="!p-0 !mt-5 !min-h-0 flex items-center justify-between gap-2">
-            <span class="text-sm text-gray-500">
-                Đã chọn {{ selectedIds.size }} / {{ filteredApps.length }} ứng dụng
-            </span>
-            <div class="flex items-center gap-2">
-                <button mat-button type="button" mat-dialog-close>Hủy</button>
-                <button
-                    mat-flat-button
-                    color="primary"
-                    type="button"
-                    (click)="submit()"
-                    [disabled]="selectedIds.size === 0"
-                >
-                    <mat-icon [svgIcon]="'feather:plus'" class="icon-size-4"></mat-icon>
-                    <span class="ml-2">Import ({{ selectedIds.size }})</span>
-                </button>
+                <!-- Filter toggle & manual shortcut picker -->
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                    <mat-checkbox [(ngModel)]="showDefaultApps" color="primary" class="-ml-2">
+                        <span class="text-[13px] text-gray-600 dark:text-gray-300">
+                            Hiện cả app mặc định Chrome ({{ defaultAppsCount }})
+                        </span>
+                    </mat-checkbox>
+
+                    <button
+                        mat-button
+                        [color]="'primary'"
+                        type="button"
+                        class="-mr-2"
+                        (click)="pickShortcutFile()"
+                        [disabled]="loading"
+                        matTooltip="Chọn thủ công file .desktop (Linux), .lnk (Windows) hoặc .app (macOS)"
+                    >
+                        <mat-icon [svgIcon]="'feather:folder'" class="icon-size-4"></mat-icon>
+                        <span class="ml-1.5">Chọn file shortcut</span>
+                    </button>
+                </div>
+
+                @if (errorMessage) {
+                    <div class="px-4 py-2.5 rounded-lg bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800/40 text-sm text-red-600 dark:text-red-300">
+                        {{ errorMessage }}
+                    </div>
+                }
+
+                <!-- Apps List Card -->
+                <div class="rounded-lg border border-gray-200 dark:border-gray-700 bg-card overflow-hidden">
+                    <div class="max-h-[340px] overflow-y-auto divide-y divide-gray-100 dark:divide-gray-800">
+                        @if (loading) {
+                            <div class="flex items-center justify-center gap-3 py-10 text-gray-500">
+                                <mat-spinner diameter="22"></mat-spinner>
+                                <span class="text-sm">Đang quét ứng dụng từ các profile Chrome...</span>
+                            </div>
+                        } @else if (filteredApps.length === 0) {
+                            <div class="py-10 px-4 text-center text-sm text-gray-500">
+                                Không tìm thấy ứng dụng Chrome nào phù hợp. Bạn có thể bấm "Chọn file shortcut" để chọn trực tiếp từ máy.
+                            </div>
+                        } @else {
+                            @for (app of filteredApps; track app.id) {
+                                <div
+                                    class="flex items-center gap-3 px-3 py-2.5 transition-colors"
+                                    [ngClass]="{
+                                        'bg-primary-50/50 dark:bg-primary-900/15 cursor-pointer': isSelected(app) && !isAlreadyImported(app),
+                                        'hover:bg-gray-50 dark:hover:bg-hover cursor-pointer': !isSelected(app) && !isAlreadyImported(app),
+                                        'opacity-60 cursor-default': isAlreadyImported(app)
+                                    }"
+                                    (click)="toggleSelect(app)"
+                                >
+                                    <mat-checkbox
+                                        [checked]="isSelected(app) || isAlreadyImported(app)"
+                                        [disabled]="isAlreadyImported(app)"
+                                        (click)="$event.stopPropagation()"
+                                        (change)="setSelected(app, $event.checked)"
+                                        color="primary"
+                                    ></mat-checkbox>
+
+                                    <img
+                                        [src]="getIcon(app)"
+                                        [alt]="app.name"
+                                        class="w-8 h-8 rounded-md object-cover shrink-0"
+                                        onerror="this.src = './assets/images/logo/favicon.svg'"
+                                    />
+
+                                    <div class="flex-auto min-w-0">
+                                        <div class="flex items-center gap-1.5">
+                                            <span class="font-medium text-sm text-gray-900 dark:text-gray-100 truncate">
+                                                {{ app.name }}
+                                            </span>
+                                            @if (isAlreadyImported(app)) {
+                                                <span class="text-xs text-gray-500 shrink-0">
+                                                    · Đã thêm
+                                                </span>
+                                            } @else if (app.hasOsIntegration) {
+                                                <span class="text-xs font-medium text-primary-600 dark:text-primary-400 shrink-0">
+                                                    · Đã cài trên máy
+                                                </span>
+                                            }
+                                        </div>
+                                        <div class="text-xs text-gray-500 truncate mt-0.5" dir="ltr">
+                                            {{ app.url || app.appId }}
+                                        </div>
+                                        <div class="text-xs text-primary-600 dark:text-primary-400 truncate mt-0.5">
+                                            {{ app.browserName || 'Google Chrome' }} · {{ formatProfileLabel(app) }}
+                                        </div>
+                                    </div>
+                                </div>
+                            }
+                        }
+                    </div>
+                </div>
+            </div>
+
+            <!-- Footer -->
+            <div class="flex items-center justify-between gap-3 px-6 py-5 border-t border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800/60 shrink-0">
+                <span class="text-[13px] text-gray-500 dark:text-gray-400 truncate">
+                    Đã chọn {{ selectedIds.size }} / {{ filteredApps.length }} ứng dụng
+                </span>
+                <div class="flex items-center gap-2 shrink-0">
+                    <button mat-button type="button" mat-dialog-close>Hủy</button>
+                    <button
+                        mat-flat-button
+                        [color]="'primary'"
+                        type="button"
+                        (click)="submit()"
+                        [disabled]="selectedIds.size === 0"
+                    >
+                        <mat-icon
+                            class="icon-size-4 !text-white"
+                            [svgIcon]="'feather:plus'"
+                        ></mat-icon>
+                        <span class="ml-2">Import ({{ selectedIds.size }})</span>
+                    </button>
+                </div>
             </div>
         </div>
     `,
