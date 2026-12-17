@@ -1,0 +1,73 @@
+// POST /register
+authenticationController.register = async function (req, res) {
+	const userData = req.body;
+	try {
+		if (!await validateRegistrationPolicy(userData)) {
+			return res.sendStatus(403);
+		}
+
+		user.checkUsernameLength(userData.username);
+
+		if (userData.password !== userData['password-confirm']) {
+			throw new Error('[[user:change-password-error-match]]');
+		}
+
+		user.isPasswordValid(userData.password);
+
+		await plugins.hooks.fire('filter:password.check', { password: userData.password, uid: 0, userData: userData });
+
+		res.locals.processLogin = true; // set it to false in plugin if you wish to just register only
+		await plugins.hooks.fire('filter:register.check', { req: req, res: res, userData: userData });
+
+		const data = await registerAndLoginUser(req, res, userData);
+		if (data) {
+			if (data.uid && req.body?.userLang) {
+				await user.setSetting(data.uid, 'userLang', req.body.userLang);
+			}
+			res.json(data);
+		}
+	} catch (err) {
+		helpers.noScriptErrors(req, res, err.message, 400);
+	}
+};
+
+// POST /register/complete
+authenticationController.registerComplete = async function (req, res) {
+	try {
+		if (
+			req.session.registration?.register === true &&
+			!await validateRegistrationPolicy(req.session.registration)
+		) {
+			delete req.session.registration;
+			return res.sendStatus(403);
+		}
+
+		// For the interstitials that respond, execute the callback with the form body
+		const data = await user.interstitials.get(req, req.session.registration);
+		const callbacks = data.interstitials.reduce((memo, cur) => {
+			if (cur.hasOwnProperty('callback') && typeof cur.callback === 'function') {
+				req.body.files = req.files;
+				if (
+					(cur.callback.constructor && cur.callback.constructor.name === 'AsyncFunction') ||
+					cur.callback.length === 2 // non-async function w/o callback
+				) {
+					memo.push(cur.callback);
+				} else {
+					memo.push(util.promisify(cur.callback));
+				}
+			}
+
+			return memo;
+		}, []);
+
+		const done = function (data) {
+			delete req.session.registration;
+			const relative_path = nconf.get('relative_path');
+			if (data && data.message) {
+				return res.redirect(`${relative_path}/?register=${encodeURIComponent(data.message)}`);
+			}
+
+			if (req.session.returnTo) {
+				res.redirect(relative_path + req.session.returnTo.replace(new RegExp(`^${relative_path}`), ''));
+			} else {
+				res.redirect(`${relative_path}/`);

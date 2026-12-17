@@ -1,0 +1,73 @@
+=== SSO-GOOGLE ===
+15-		icon: 'fa-google-plus-square',
+16-	},
+17-});
+18-
+19-const Google = {
+20-	settings: {
+21-		id: process.env.SSO_GOOGLE_CLIENT_ID || undefined,
+22-		secret: process.env.SSO_GOOGLE_CLIENT_SECRET || undefined,
+23:		autoconfirm: 0,
+24-		style: 'light',
+25-		disableRegistration: false,
+26-	},
+27-};
+28-
+29-Google.init = async function (data) {
+30-	const hostHelpers = nodebb.require('./src/routes/helpers');
+31-
+--
+50-
+51-	const loadedSettings = await meta.settings.get('sso-google');
+52-	if (loadedSettings.id) {
+53-		Google.settings.id = loadedSettings.id;
+54-	}
+55-	if (loadedSettings.secret) {
+56-		Google.settings.secret = loadedSettings.secret;
+57-	}
+58:	Google.settings.autoconfirm = loadedSettings.autoconfirm === 'on';
+59-	Google.settings.style = loadedSettings.style;
+60-	Google.settings.disableRegistration = loadedSettings.disableRegistration === 'on';
+61-};
+62-
+63-Google.filterConfigGet = function (data) {
+64-	data['sso-google'] = {
+65-		style: Google.settings.style || 'light',
+66-	};
+--
+174-		username: handle,
+175-		email: email,
+176-	};
+177-	if (picture && canSetProfilePicture()) {
+178-		userData.picture = picture;
+179-	}
+180-
+181-	return await User.createOrQueue(req, userData, {
+182:		emailVerification: Google.settings.autoconfirm ? 'verify' : 'send',
+183-	});
+184-};
+185-
+186-// If registration queue is enabled this hook will be called,
+187-// save gplusid and picture to registration queue along with other data from core
+188:Google.addToApprovalQueue = async (hookData) => {
+189-	// "data" is what will be saved to the registration queue
+190-	// "userData" is sent from google
+191-	await saveGoogleSpecificData(hookData.data, hookData.userData);
+192-	return hookData;
+193-};
+194-
+195-// triggered when a user is created (either directly or from approval queue)
+196-Google.filterUserCreate = async (hookData) => {
+=== GHOST USERS ===
+[
+  {
+    "_id": "6768299c2df1f934d4784715",
+    "_key": "user:0",
+    "topiccount": -1
+  },
+  {
+    "_id": "64702c6958a1ee0253c7e33f",
+    "_key": "user:10000",
+    "lastonline": 1685073001545
+  }
+]

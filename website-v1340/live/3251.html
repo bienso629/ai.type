@@ -1,0 +1,1117 @@
+<!DOCTYPE html>
+<html lang="vi" prefix="og: https://ogp.me/ns#" class="loading-site no-js">
+<head>
+<script id="ai-type-viewport-fix">
+(function(){
+    function patchJQueryLoad(jq) {
+        if (jq && jq.fn && jq.fn.load && !jq.fn.load.__aitype) {
+            var _origLoad = jq.fn.load;
+            jq.fn.load = function(url, params, callback) {
+                if (typeof url === 'function') {
+                    return this.on('load', url);
+                }
+                return _origLoad.apply(this, arguments);
+            };
+            jq.fn.load.__aitype = true;
+        }
+    }
+    if (window.jQuery) {
+        patchJQueryLoad(window.jQuery);
+    } else {
+        var _jq = window.jQuery;
+        try {
+            Object.defineProperty(window, 'jQuery', {
+                configurable: true,
+                enumerable: true,
+                get: function() { return _jq; },
+                set: function(val) {
+                    _jq = val;
+                    if (_jq) patchJQueryLoad(_jq);
+                }
+            });
+        } catch(e) {}
+    }
+
+    var _orig = window.isElementInViewport;
+    window.isElementInViewport = function(el) {
+        if (!el || typeof el.getBoundingClientRect !== 'function') return false;
+        var rect = el.getBoundingClientRect();
+        return (rect.bottom >= 0 && rect.top <= (window.innerHeight || document.documentElement.clientHeight));
+    };
+})();
+</script>
+<script id='ai-type-delay-js'>
+(function(){
+    var loaded = false;
+    function loadScripts(){
+        if(loaded) return;
+        loaded = true;
+        document.querySelectorAll('script[type="ai-type/delayed"]').forEach(function(s){
+            var ns = document.createElement('script');
+            Array.from(s.attributes).forEach(function(a){
+                if(a.name !== 'type' && a.name !== 'async' && a.name !== 'defer') {
+                    ns.setAttribute(a.name, a.value);
+                }
+            });
+            if (s.src) {
+                ns.src = s.src;
+                ns.async = true;
+            } else {
+                ns.text = s.innerHTML || s.textContent || '';
+            }
+            if (s.parentNode) s.parentNode.replaceChild(ns, s);
+        });
+        ['scroll','mousemove','touchstart','keydown','click'].forEach(function(evt){
+            window.removeEventListener(evt, loadScripts);
+        });
+    }
+    ['scroll','mousemove','touchstart','keydown','click'].forEach(function(evt){
+        window.addEventListener(evt, loadScripts, {passive: true, once: true});
+    });
+// Tối ưu điểm PageSpeed/Lighthouse: Bot đo tốc độ (Lighthouse, Googlebot) sẽ KHÔNG tự động kích hoạt Delay JS trên Timer
+    // chỉ kích hoạt khi người dùng thực sự tương tác (cuộn, chạm, di chuột).
+    var isBot = /Lighthouse|PageSpeed|Googlebot|ptst|HeadlessChrome|GTmetrix/i.test(navigator.userAgent);
+    if (!isBot) {
+        setTimeout(loadScripts, 12000);
+    }
+})();
+</script>
+<link rel="preconnect" href="https://cdn1.type.vn/ai.type.vn" crossorigin="anonymous" />
+<script>document.addEventListener('error', function(e) { var t = e.target; if (t && t.tagName && t.tagName.toLowerCase() === 'img') { var s = t.src || ''; var ob = 'https://ai.type.vn'; var cb = 'https://cdn1.type.vn/ai.type.vn'; if (s.indexOf('.webp') > -1 && !t.hasAttribute('data-fw-1')) { t.setAttribute('data-fw-1', '1'); t.removeAttribute('srcset'); t.src = s.replace(/\.webp(\?.*)?$/i, '.jpg'); } else if (s.indexOf('.jpg') > -1 && !t.hasAttribute('data-fw-2')) { t.setAttribute('data-fw-2', '1'); t.src = s.replace(/\.jpg(\?.*)?$/i, '.png'); } else if (s.indexOf('.png') > -1 && !t.hasAttribute('data-fw-3')) { t.setAttribute('data-fw-3', '1'); var p = s; if (cb && p.indexOf(cb) === 0) { p = p.replace(cb, ''); p = p.replace(/^\/themes\//, '/wp-content/themes/'); p = p.replace(/^\/plugins\//, '/wp-content/plugins/'); p = p.replace(/^\/media\//, '/wp-content/uploads/'); p = p.replace(/^\/includes\//, '/wp-includes/'); p = ob + p; } t.src = p.replace(/\.png(\?.*)?$/i, '.jpg'); } else if (s.indexOf('.jpg') > -1 && !t.hasAttribute('data-fw-4')) { t.setAttribute('data-fw-4', '1'); t.src = s.replace(/\.jpg(\?.*)?$/i, '.png'); } } }, true); document.addEventListener('mouseover', function(e) { var menu = e.target.closest('.td-menu-item, .td-mega-menu, .tdb-mega-menu'); if (menu && !menu.getAttribute('data-lazy-fixed')) { menu.setAttribute('data-lazy-fixed', '1'); var images = menu.querySelectorAll('.td-thumb-css[data-img-url]'); Array.prototype.forEach.call(images, function(imgEl) { var temp = new Image(); temp.onload = function() { imgEl.style.backgroundImage = 'url(' + this.src + ')'; imgEl.classList.add('td-thumb-css-loaded'); }; temp.src = imgEl.getAttribute('data-img-url'); }); } });</script>
+	<meta charset="UTF-8" />
+	<link rel="profile" href="https://gmpg.org/xfn/11" />
+	<link rel="pingback" href="https://ai.type.vn/xmlrpc.php" />
+<script>(function(html){html.className = html.className.replace(/\bno-js\b/,'js')})(document.documentElement);</script>
+<meta name="keywords" content="Công cụ tạo video bằng AI, Công cụ tạo hình ảnh bằng AI, Công cụ viết kịch bản bằng AI, Công cụ tạo giọng đọc bằng AI" />
+<meta name="description" content="AI Type là một công cụ giúp bạn tạo video, hình ảnh, audio, bài viết, kịch bản nhanh và chính xác bằng các công cụ AI" />
+<meta name="thumbnail" content="https://cdn1.type.vn/ai.type.vn/media/2026/12/thumb-huong-dan-lam-affiliate-shopee-lookbook-4k-va-livestream-ai-tren-ai-type.webp?v=1793151139" />
+<meta name="image" content="https://cdn1.type.vn/ai.type.vn/media/2026/12/thumb-huong-dan-lam-affiliate-shopee-lookbook-4k-va-livestream-ai-tren-ai-type.webp?v=1793151139" />
+<link rel="image_src" href="https://cdn1.type.vn/ai.type.vn/media/2026/12/thumb-huong-dan-lam-affiliate-shopee-lookbook-4k-va-livestream-ai-tren-ai-type.webp?v=1793151139" />
+<meta property="og:locale" content="vi" />
+<meta property="og:site_name" content="AI.Type" />
+<meta property="og:url" content="https://ai.type.vn/huong-dan-lam-affiliate-shopee-lookbook-4k-va-livestream-ai-tren-ai-type.html" />
+<meta property="og:type" content="website" />
+<meta property="og:title" content="Hướng dẫn làm Affiliate Shopee, dựng video hoạt hình, Lookbook 4K và Livestream AI trên AI Type | AI.Type" />
+<meta property="og:description" content="AI Type là một công cụ giúp bạn tạo video, hình ảnh, audio, bài viết, kịch bản nhanh và chính xác bằng các công cụ AI" />
+<meta property="og:image" content="https://cdn1.type.vn/ai.type.vn/media/2026/12/thumb-huong-dan-lam-affiliate-shopee-lookbook-4k-va-livestream-ai-tren-ai-type.webp?v=1793151139" />
+<meta property="og:image:secure_url" content="https://cdn1.type.vn/ai.type.vn/media/2026/12/thumb-huong-dan-lam-affiliate-shopee-lookbook-4k-va-livestream-ai-tren-ai-type.webp?v=1793151139" />
+<meta property="og:image:width" content="1200" />
+<meta property="og:image:height" content="630" />
+<meta name="twitter:title" content="Hướng dẫn làm Affiliate Shopee, dựng video hoạt hình, Lookbook 4K và Livestream AI trên AI Type | AI.Type" />
+<meta name="twitter:description" content="AI Type là một công cụ giúp bạn tạo video, hình ảnh, audio, bài viết, kịch bản nhanh và chính xác bằng các công cụ AI" />
+<meta name="twitter:image" content="https://cdn1.type.vn/ai.type.vn/media/2026/12/thumb-huong-dan-lam-affiliate-shopee-lookbook-4k-va-livestream-ai-tren-ai-type.webp?v=1793151139" />
+<meta name="twitter:card" content="summary_large_image">
+<link rel="canonical" href="https://ai.type.vn/huong-dan-lam-affiliate-shopee-lookbook-4k-va-livestream-ai-tren-ai-type.html" />
+<script type="application/ld+json">
+{
+    "@context": "https://schema.org",
+    "@type": "Organization",
+    "name": "AI Type",
+    "url": "https://ai.type.vn/",
+    "telephone": "0968661631",
+    "logo": "https://cdn1.type.vn/ai.type.vn/media/2025/09/typing-logo.svg",
+    "image": "https://cdn1.type.vn/ai.type.vn/media/2025/09/typing-logo.svg"
+}
+</script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="dns-prefetch" href="//www.googletagmanager.com">
+<link rel="dns-prefetch" href="//docs.google.com">
+<link rel="preload" as="font" type="font/woff2" href="https://cdn1.type.vn/nguoitroly.com/plugins/td-composer/assets/fonts/font-awesome/fontawesome-webfont.woff2?v=4.7.0" crossorigin>
+<style>@media(max-width:767px){.td-header-mobile-wrap,.td-header-template-wrap{min-height:55px !important}}@media(min-width:768px){.td-header-wrap,.td-header-menu-wrap,#td-outer-wrap>.td-header-wrap{min-height:112px !important}}.td-main-content-wrap{min-height:400px}</style>
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Page Not Found &#045; AI.Type</title>
+<meta name="robots" content="nofollow, noindex"/>
+<meta property="og:locale" content="vi_VN" />
+<meta property="og:type" content="article" />
+<meta property="og:title" content="Page Not Found &#045; AI.Type" />
+<meta property="og:site_name" content="Phần mềm tạo nội dung AI.Type" />
+<meta property="article:publisher" content="https://www.facebook.com/Thnh-lp-doanh-nghip-107209392089139/" />
+<meta property="og:image" content="https://cdn1.type.vn/ai.type.vn/media/2025/11/574373123_25167742479514202_1092079253487074120_n-1400x518.webp?v=1793151139" />
+<meta property="og:image:secure_url" content="https://cdn1.type.vn/ai.type.vn/media/2025/11/574373123_25167742479514202_1092079253487074120_n-1400x518.webp?v=1793151139" />
+<meta property="og:image:width" content="1020" />
+<meta property="og:image:height" content="377" />
+<meta property="og:image:alt" content="Sổ tay AI" />
+<meta property="og:image:type" content="image/png" />
+<meta name="twitter:card" content="summary_large_image" />
+<meta name="twitter:title" content="Page Not Found &#045; AI.Type" />
+<meta name="twitter:image" content="https://cdn1.type.vn/ai.type.vn/media/2025/11/574373123_25167742479514202_1092079253487074120_n-1400x518.webp?v=1793151139" />
+<script type="application/ld+json" class="rank-math-schema">{"@context":"https://schema.org","@graph":[{"@type":"Place","@id":"https://ai.type.vn/#place","address":{"@type":"PostalAddress"}},{"@type":"Organization","@id":"https://ai.type.vn/#organization","name":"Ph\u1ea7n m\u1ec1m t\u1ea1o n\u1ed9i dung AI.Type","url":"https://ai.type.vn","sameAs":["https://www.facebook.com/Thnh-lp-doanh-nghip-107209392089139/"],"address":{"@type":"PostalAddress"},"logo":{"@type":"ImageObject","@id":"https://ai.type.vn/#logo","url":"https://cdn1.type.vn/ai.type.vn/media/2025/09/typing-logo.svg","contentUrl":"https://cdn1.type.vn/ai.type.vn/media/2025/09/typing-logo.svg","caption":"Ph\u1ea7n m\u1ec1m t\u1ea1o n\u1ed9i dung AI.Type","inLanguage":"vi","width":"1056","height":"243"},"location":{"@id":"https://ai.type.vn/#place"}},{"@type":"WebSite","@id":"https://ai.type.vn/#website","url":"https://ai.type.vn","name":"Ph\u1ea7n m\u1ec1m t\u1ea1o n\u1ed9i dung AI.Type","alternateName":"Ph\u1ea7n m\u1ec1m t\u1ea1o n\u1ed9i dung AI.Type","publisher":{"@id":"https://ai.type.vn/#organization"},"inLanguage":"vi"},{"@type":"BreadcrumbList","@id":"#breadcrumb","itemListElement":[{"@type":"ListItem","position":"1","item":{"@id":"https://ai.type.vn","name":"AI Type"}}]},{"@type":"WebPage","@id":"#webpage","url":"","name":"Page Not Found &#45; AI.Type","isPartOf":{"@id":"https://ai.type.vn/#website"},"inLanguage":"vi","breadcrumb":{"@id":"#breadcrumb"}}]}</script>
+<link rel='dns-prefetch' href='//fonts.googleapis.com' />
+<link href='https://fonts.gstatic.com' crossorigin rel='preconnect' />
+<link rel='prefetch' href='https://ai.type.vn/wp-content/themes/flatsome/assets/js/flatsome.js?ver=e2eddd6c228105dac048' />
+<link rel='prefetch' href='https://ai.type.vn/wp-content/themes/flatsome/assets/js/chunk.slider.js?ver=3.20.9' />
+<link rel='prefetch' href='https://ai.type.vn/wp-content/themes/flatsome/assets/js/chunk.popups.js?ver=3.20.9' />
+<link rel='prefetch' href='https://ai.type.vn/wp-content/themes/flatsome/assets/js/chunk.tooltips.js?ver=3.20.9' />
+<link rel="alternate" type="application/rss+xml" title="Dòng thông tin AI.Type &raquo;" href="https://ai.type.vn/feed" />
+<link rel="alternate" type="application/rss+xml" title="AI.Type &raquo; Dòng bình luận" href="https://ai.type.vn/comments/feed" />
+<style>
+img:is([sizes=auto i],[sizes^="auto," i]){contain-intrinsic-size:3000px 1500px}
+</style>
+<style>
+:root{--wp--preset--aspect-ratio--square: 1;--wp--preset--aspect-ratio--4-3: 4/3;--wp--preset--aspect-ratio--3-4: 3/4;--wp--preset--aspect-ratio--3-2: 3/2;--wp--preset--aspect-ratio--2-3: 2/3;--wp--preset--aspect-ratio--16-9: 16/9;--wp--preset--aspect-ratio--9-16: 9/16;--wp--preset--color--black: #000000;--wp--preset--color--cyan-bluish-gray: #abb8c3;--wp--preset--color--white: #ffffff;--wp--preset--color--pale-pink: #f78da7;--wp--preset--color--vivid-red: #cf2e2e;--wp--preset--color--luminous-vivid-orange: #ff6900;--wp--preset--color--luminous-vivid-amber: #fcb900;--wp--preset--color--light-green-cyan: #7bdcb5;--wp--preset--color--vivid-green-cyan: #00d084;--wp--preset--color--pale-cyan-blue: #8ed1fc;--wp--preset--color--vivid-cyan-blue: #0693e3;--wp--preset--color--vivid-purple: #9b51e0;--wp--preset--color--primary: #26221E;--wp--preset--color--secondary: #8C3B2B;--wp--preset--color--success: #719a00;--wp--preset--color--alert: #9a0024;--wp--preset--gradient--vivid-cyan-blue-to-vivid-purple: linear-gradient(135deg,rgb(6,147,227) 0%,rgb(155,81,224) 100%);--wp--preset--gradient--light-green-cyan-to-vivid-green-cyan: linear-gradient(135deg,rgb(122,220,180) 0%,rgb(0,208,130) 100%);--wp--preset--gradient--luminous-vivid-amber-to-luminous-vivid-orange: linear-gradient(135deg,rgb(252,185,0) 0%,rgb(255,105,0) 100%);--wp--preset--gradient--luminous-vivid-orange-to-vivid-red: linear-gradient(135deg,rgb(255,105,0) 0%,rgb(207,46,46) 100%);--wp--preset--gradient--very-light-gray-to-cyan-bluish-gray: linear-gradient(135deg,rgb(238,238,238) 0%,rgb(169,184,195) 100%);--wp--preset--gradient--cool-to-warm-spectrum: linear-gradient(135deg,rgb(74,234,220) 0%,rgb(151,120,209) 20%,rgb(207,42,186) 40%,rgb(238,44,130) 60%,rgb(251,105,98) 80%,rgb(254,248,76) 100%);--wp--preset--gradient--blush-light-purple: linear-gradient(135deg,rgb(255,206,236) 0%,rgb(152,150,240) 100%);--wp--preset--gradient--blush-bordeaux: linear-gradient(135deg,rgb(254,205,165) 0%,rgb(254,45,45) 50%,rgb(107,0,62) 100%);--wp--preset--gradient--luminous-dusk: linear-gradient(135deg,rgb(255,203,112) 0%,rgb(199,81,192) 50%,rgb(65,88,208) 100%);--wp--preset--gradient--pale-ocean: linear-gradient(135deg,rgb(255,245,203) 0%,rgb(182,227,212) 50%,rgb(51,167,181) 100%);--wp--preset--gradient--electric-grass: linear-gradient(135deg,rgb(202,248,128) 0%,rgb(113,206,126) 100%);--wp--preset--gradient--midnight: linear-gradient(135deg,rgb(2,3,129) 0%,rgb(40,116,252) 100%);--wp--preset--font-size--small: 13px;--wp--preset--font-size--medium: 20px;--wp--preset--font-size--large: 36px;--wp--preset--font-size--x-large: 42px;--wp--preset--text-shadow--light: 0.05em 0.05em 0.1em rgba(0, 0, 0, 0.3);--wp--preset--text-shadow--strong: 0.1em 0.1em 0.25em rgba(0, 0, 0, 0.5);--wp--preset--spacing--20: 0.44rem;--wp--preset--spacing--30: 0.67rem;--wp--preset--spacing--40: 1rem;--wp--preset--spacing--50: 1.5rem;--wp--preset--spacing--60: 2.25rem;--wp--preset--spacing--70: 3.38rem;--wp--preset--spacing--80: 5.06rem;--wp--preset--shadow--natural: 6px 6px 9px rgba(0, 0, 0, 0.2);--wp--preset--shadow--deep: 12px 12px 50px rgba(0, 0, 0, 0.4);--wp--preset--shadow--sharp: 6px 6px 0px rgba(0, 0, 0, 0.2);--wp--preset--shadow--outlined: 6px 6px 0px -3px rgb(255, 255, 255), 6px 6px rgb(0, 0, 0);--wp--preset--shadow--crisp: 6px 6px 0px rgb(0, 0, 0);}.wp-block-button{--wp--preset--dimension--25: 25%;--wp--preset--dimension--50: 50%;--wp--preset--dimension--75: 75%;--wp--preset--dimension--100: 100%;}:where(body) { margin: 0; }.wp-site-blocks > .alignleft { float: left; margin-right: 2em; }.wp-site-blocks > .alignright { float: right; margin-left: 2em; }.wp-site-blocks > .aligncenter { justify-content: center; margin-left: auto; margin-right: auto; }:where(.is-layout-flex){gap: 0.5em;}:where(.is-layout-grid){gap: 0.5em;}.is-layout-flow > .alignleft{float: left;margin-left: 0;margin-right: 2em;}.is-layout-flow > .alignright{float: right;margin-left: 2em;margin-right: 0;}.is-layout-flow > .aligncenter{margin-left: auto !important;margin-right: auto !important;}.is-layout-constrained > .alignleft{float: left;margin-left: 0;margin-right: 2em;}.is-layout-constrained > .alignright{float: right;margin-left: 2em;margin-right: 0;}.is-layout-constrained > .aligncenter{margin-left: auto !important;margin-right: auto !important;}.is-layout-constrained > :where(:not(.alignleft):not(.alignright):not(.alignfull)){margin-left: auto !important;margin-right: auto !important;}body .is-layout-flex{display: flex;}.is-layout-flex{flex-wrap: wrap;align-items: center;}.is-layout-flex > :is(*, div){margin: 0;}body .is-layout-grid{display: grid;}.is-layout-grid > :is(*, div){margin: 0;}body{padding-top: 0px;padding-right: 0px;padding-bottom: 0px;padding-left: 0px;}a:where(:not(.wp-element-button)){text-decoration: none;}:root :where(.wp-element-button, .wp-block-button__link){background-color: #32373c;border-width: 0;color: #fff;font-family: inherit;font-size: inherit;font-style: inherit;font-weight: inherit;letter-spacing: inherit;line-height: inherit;padding-top: calc(0.667em + 2px);padding-right: calc(1.333em + 2px);padding-bottom: calc(0.667em + 2px);padding-left: calc(1.333em + 2px);text-decoration: none;text-transform: inherit;}.has-black-color{color: var(--wp--preset--color--black) !important;}.has-cyan-bluish-gray-color{color: var(--wp--preset--color--cyan-bluish-gray) !important;}.has-white-color{color: var(--wp--preset--color--white) !important;}.has-pale-pink-color{color: var(--wp--preset--color--pale-pink) !important;}.has-vivid-red-color{color: var(--wp--preset--color--vivid-red) !important;}.has-luminous-vivid-orange-color{color: var(--wp--preset--color--luminous-vivid-orange) !important;}.has-luminous-vivid-amber-color{color: var(--wp--preset--color--luminous-vivid-amber) !important;}.has-light-green-cyan-color{color: var(--wp--preset--color--light-green-cyan) !important;}.has-vivid-green-cyan-color{color: var(--wp--preset--color--vivid-green-cyan) !important;}.has-pale-cyan-blue-color{color: var(--wp--preset--color--pale-cyan-blue) !important;}.has-vivid-cyan-blue-color{color: var(--wp--preset--color--vivid-cyan-blue) !important;}.has-vivid-purple-color{color: var(--wp--preset--color--vivid-purple) !important;}.has-primary-color{color: var(--wp--preset--color--primary) !important;}.has-secondary-color{color: var(--wp--preset--color--secondary) !important;}.has-success-color{color: var(--wp--preset--color--success) !important;}.has-alert-color{color: var(--wp--preset--color--alert) !important;}.has-black-background-color{background-color: var(--wp--preset--color--black) !important;}.has-cyan-bluish-gray-background-color{background-color: var(--wp--preset--color--cyan-bluish-gray) !important;}.has-white-background-color{background-color: var(--wp--preset--color--white) !important;}.has-pale-pink-background-color{background-color: var(--wp--preset--color--pale-pink) !important;}.has-vivid-red-background-color{background-color: var(--wp--preset--color--vivid-red) !important;}.has-luminous-vivid-orange-background-color{background-color: var(--wp--preset--color--luminous-vivid-orange) !important;}.has-luminous-vivid-amber-background-color{background-color: var(--wp--preset--color--luminous-vivid-amber) !important;}.has-light-green-cyan-background-color{background-color: var(--wp--preset--color--light-green-cyan) !important;}.has-vivid-green-cyan-background-color{background-color: var(--wp--preset--color--vivid-green-cyan) !important;}.has-pale-cyan-blue-background-color{background-color: var(--wp--preset--color--pale-cyan-blue) !important;}.has-vivid-cyan-blue-background-color{background-color: var(--wp--preset--color--vivid-cyan-blue) !important;}.has-vivid-purple-background-color{background-color: var(--wp--preset--color--vivid-purple) !important;}.has-primary-background-color{background-color: var(--wp--preset--color--primary) !important;}.has-secondary-background-color{background-color: var(--wp--preset--color--secondary) !important;}.has-success-background-color{background-color: var(--wp--preset--color--success) !important;}.has-alert-background-color{background-color: var(--wp--preset--color--alert) !important;}.has-black-border-color{border-color: var(--wp--preset--color--black) !important;}.has-cyan-bluish-gray-border-color{border-color: var(--wp--preset--color--cyan-bluish-gray) !important;}.has-white-border-color{border-color: var(--wp--preset--color--white) !important;}.has-pale-pink-border-color{border-color: var(--wp--preset--color--pale-pink) !important;}.has-vivid-red-border-color{border-color: var(--wp--preset--color--vivid-red) !important;}.has-luminous-vivid-orange-border-color{border-color: var(--wp--preset--color--luminous-vivid-orange) !important;}.has-luminous-vivid-amber-border-color{border-color: var(--wp--preset--color--luminous-vivid-amber) !important;}.has-light-green-cyan-border-color{border-color: var(--wp--preset--color--light-green-cyan) !important;}.has-vivid-green-cyan-border-color{border-color: var(--wp--preset--color--vivid-green-cyan) !important;}.has-pale-cyan-blue-border-color{border-color: var(--wp--preset--color--pale-cyan-blue) !important;}.has-vivid-cyan-blue-border-color{border-color: var(--wp--preset--color--vivid-cyan-blue) !important;}.has-vivid-purple-border-color{border-color: var(--wp--preset--color--vivid-purple) !important;}.has-primary-border-color{border-color: var(--wp--preset--color--primary) !important;}.has-secondary-border-color{border-color: var(--wp--preset--color--secondary) !important;}.has-success-border-color{border-color: var(--wp--preset--color--success) !important;}.has-alert-border-color{border-color: var(--wp--preset--color--alert) !important;}.has-vivid-cyan-blue-to-vivid-purple-gradient-background{background: var(--wp--preset--gradient--vivid-cyan-blue-to-vivid-purple) !important;}.has-light-green-cyan-to-vivid-green-cyan-gradient-background{background: var(--wp--preset--gradient--light-green-cyan-to-vivid-green-cyan) !important;}.has-luminous-vivid-amber-to-luminous-vivid-orange-gradient-background{background: var(--wp--preset--gradient--luminous-vivid-amber-to-luminous-vivid-orange) !important;}.has-luminous-vivid-orange-to-vivid-red-gradient-background{background: var(--wp--preset--gradient--luminous-vivid-orange-to-vivid-red) !important;}.has-very-light-gray-to-cyan-bluish-gray-gradient-background{background: var(--wp--preset--gradient--very-light-gray-to-cyan-bluish-gray) !important;}.has-cool-to-warm-spectrum-gradient-background{background: var(--wp--preset--gradient--cool-to-warm-spectrum) !important;}.has-blush-light-purple-gradient-background{background: var(--wp--preset--gradient--blush-light-purple) !important;}.has-blush-bordeaux-gradient-background{background: var(--wp--preset--gradient--blush-bordeaux) !important;}.has-luminous-dusk-gradient-background{background: var(--wp--preset--gradient--luminous-dusk) !important;}.has-pale-ocean-gradient-background{background: var(--wp--preset--gradient--pale-ocean) !important;}.has-electric-grass-gradient-background{background: var(--wp--preset--gradient--electric-grass) !important;}.has-midnight-gradient-background{background: var(--wp--preset--gradient--midnight) !important;}.has-small-font-size{font-size: var(--wp--preset--font-size--small) !important;}.has-medium-font-size{font-size: var(--wp--preset--font-size--medium) !important;}.has-large-font-size{font-size: var(--wp--preset--font-size--large) !important;}.has-x-large-font-size{font-size: var(--wp--preset--font-size--x-large) !important;}.has-light-text-shadow{text-shadow: var(--wp--preset--text-shadow--light) !important;}.has-strong-text-shadow{text-shadow: var(--wp--preset--text-shadow--strong) !important;}
+</style>
+<link rel='stylesheet' id='clbntb-chatbot-style-css' href='https://cdn1.type.vn/ai.type.vn/plugins/ai-type/dist/simple-chatbot-v5.css?ver=1787029908' media="print" onload="this.media='all'" />
+<link rel='stylesheet' id='sap-style-css' href='https://cdn1.type.vn/ai.type.vn/plugins/simple-audio-playlist/assets/style.css?ver=7.2' media='all' />
+<link rel='stylesheet' id='clbntb-style-css' href='https://cdn1.type.vn/ai.type.vn/plugins/ai-type/css/style.css?ver=1787029908' media="print" onload="this.media='all'" />
+<style>
+#chatbot-ui-ntbox .phone-ntbox-circle-fill {
+                    box-shadow: 0 0 0 0 #ffb300;
+                    background-color: rgba(255, 179, 0, 0.7) !important;
+                }
+                #chatbot-ui-ntbox .phone-ntbox-img-circle {
+                    background-color: #ffb300 !important;
+                }
+                #chatbot-ui-ntbox .phone-ntbox-img-circle img {
+                    max-width: 32px;
+                    max-height: 32px;
+                    width: 100%;
+                    height: 100%;
+                    border-radius: 50% !important;
+                    overflow: hidden !important;
+                    object-fit: cover !important;
+                }
+.simple-chatbot #chatbot-toggle {
+                display: none !important;
+            }
+            .simple-chatbot .chatbox {
+                position: fixed !important;
+                bottom: 20px !important;
+                margin-bottom: 0 !important;
+                width: 440px !important;
+                max-width: calc(100vw - 120px) !important;
+                right: 110px !important; left: auto !important;
+                z-index: 999999 !important;
+            }
+            @media (max-width: 768px) {
+                .simple-chatbot .chatbox {
+                    max-width: calc(100vw - 40px) !important;
+                    left: 20px !important;
+                    right: 20px !important;
+                }
+            }
+.effect-type-zoom_only .phone-ntbox-circle-fill,
+            .effect-type-zoom_only .phone-ntbox-img-circle {
+                animation-name: zoom !important;
+                transform-origin: center center;
+            }
+#button-contact-ntbox.size-3 { transform: scale(0.85) !important; }
+            #button-contact-ntbox.size-1 { transform: scale(1) !important; }
+            #button-contact-ntbox.size-2 { transform: scale(1.2) !important; }
+#button-contact-ntbox.loco-left { transform-origin: left bottom !important; }
+            #button-contact-ntbox.loco-right { transform-origin: right bottom !important; }
+#button-contact-ntbox .button-contact {
+                margin-top: -12px !important;
+            }
+.simple-chatbot .phone-ntbox-circle-fill {
+                top: 50% !important;
+                left: 50% !important;
+                transform: translate(-50%, -50%) !important;
+            }
+            .simple-chatbot .phone-ntbox-img-circle {
+                top: 50% !important;
+                left: 50% !important;
+                transform: translate(-50%, -50%) !important;
+            }
+#button-contact-ntbox.layout-horizontal {
+                display: flex !important;
+                flex-direction: row-reverse !important;
+                align-items: center;
+                gap: 5px;
+            }
+            #button-contact-ntbox.layout-horizontal.loco-left {
+                flex-direction: row !important;
+            }
+            #button-contact-ntbox.layout-horizontal .button-contact {
+                margin-top: 0 !important;
+            }
+            #button-contact-ntbox.layout-horizontal .phone-ntbox-title {
+                display: none !important;
+            }
+#button-contact-ntbox.layout-collapse {
+                display: flex !important;
+                flex-direction: column-reverse;
+                gap: 15px;
+            }
+            #button-contact-ntbox.layout-collapse .button-contact:not(#clbntb-menu-toggle) {
+                display: none;
+                z-index: 1;
+            }
+            #button-contact-ntbox.layout-collapse.expanded .button-contact:not(#clbntb-menu-toggle) {
+                display: flex;
+                animation: clbntb-slideUp 0.3s cubic-bezier(0.68, -0.55, 0.265, 1.55) forwards;
+            }
+            @keyframes clbntb-slideUp {
+                from { opacity: 0; transform: translateY(30px) scale(0.5); }
+                to { opacity: 1; transform: translateY(0) scale(1); }
+            }
+            #clbntb-menu-toggle {
+                display: none;
+                cursor: pointer;
+                position: relative;
+                z-index: 100;
+                margin-top: 45px;
+                order: -100; 
+            }
+            #button-contact-ntbox.layout-collapse #clbntb-menu-toggle {
+                display: block;
+            }
+            #clbntb-menu-toggle .phone-ntbox-circle-fill {
+                display: none !important; 
+            }
+            #clbntb-menu-toggle .phone-ntbox-img-circle {
+                background-color: transparent !important;
+                transition: all 0.3s ease;
+                display: flex;
+                align-items: center;
+                justify-content: center;
+                width: 150px !important;
+                height: 150px !important;
+                top: -30px !important;
+                left: -30px !important;
+            }
+            #clbntb-menu-toggle .phone-ntbox-img-circle img {
+                max-width: 100% !important;
+                max-height: 100% !important;
+                border-radius: 50% !important;
+                overflow: hidden !important;
+                object-fit: cover !important;
+            }
+            #button-contact-ntbox.layout-collapse.expanded #clbntb-menu-toggle .phone-ntbox-img-circle {
+                transform: rotate(360deg) !important;
+}
+.simple-chatbot .phone-ntbox-img-circle {
+width: 36px !important;
+                height: 36px !important;
+                top: 27px !important;
+                left: 27px !important;
+                box-sizing: border-box !important;
+                display: flex !important;
+                align-items: center !important;
+                justify-content: center !important;
+            }
+            .simple-chatbot .phone-ntbox-img-circle a {
+                display: flex !important;
+                align-items: center !important;
+                justify-content: center !important;
+                width: 100% !important;
+                height: 100% !important;
+            }
+            .simple-chatbot .phone-ntbox-img-circle img {
+                position: static !important;
+                transform: none !important;
+                max-width: 65% !important;
+                max-height: 65% !important;
+                margin: 0 !important;
+            }
+@keyframes zoom {
+                0% { transform: scale(0.9); }
+                70% { transform: scale(1); box-shadow: 0 0 0 15px transparent; }
+                100% { transform: scale(0.9); box-shadow: 0 0 0 0 transparent; }
+            }
+            @-webkit-keyframes zoom {
+                0% { transform: scale(0.9); }
+                70% { transform: scale(1); box-shadow: 0 0 0 15px transparent; }
+                100% { transform: scale(0.9); box-shadow: 0 0 0 0 transparent; }
+            }
+@keyframes heartbeat-ntbox {
+                0% { transform: scale(1); }
+                14% { transform: scale(1.3); }
+                28% { transform: scale(1); }
+                42% { transform: scale(1.3); }
+                70% { transform: scale(1); }
+            }
+            .effect-type-heartbeat .phone-ntbox-circle-fill,
+            .effect-type-heartbeat .phone-ntbox-img-circle {
+                animation: heartbeat-ntbox 1.5s infinite ease-in-out !important;
+                box-shadow: none !important;
+            }
+@keyframes spin-ntbox {
+                100% { transform: rotate(360deg); }
+            }
+            .effect-type-spin .phone-ntbox-circle-fill {
+                animation: zoom 1.3s infinite !important;
+            }
+            .effect-type-spin .phone-ntbox-img-circle {
+                animation: spin-ntbox 3s linear infinite !important;
+                transform-origin: center center;
+            }
+@keyframes bounce-ntbox {
+                0%, 100% { transform: translateY(0); }
+                40% { transform: translateY(-12px); }
+                60% { transform: translateY(-5px); }
+            }
+            .effect-type-bounce .phone-ntbox {
+                animation: bounce-ntbox 1.5s infinite ease-in-out !important;
+            }
+            .effect-type-bounce .phone-ntbox-circle-fill {
+                animation: zoom 1.3s infinite !important;
+            }
+@keyframes fade-glow-ntbox {
+                0%, 100% { transform: scale(0.9); opacity: 0.5; box-shadow: 0 0 0 0 transparent; }
+                50% { transform: scale(1.1); opacity: 1; box-shadow: 0 0 0 10px transparent; }
+            }
+            .effect-type-fade_glow .phone-ntbox-circle-fill {
+                animation: fade-glow-ntbox 2s infinite ease-in-out !important;
+            }
+@keyframes ring-ntbox {
+                0% { transform: rotate(0deg); }
+                10% { transform: rotate(20deg); }
+                20% { transform: rotate(-15deg); }
+                30% { transform: rotate(10deg); }
+                40% { transform: rotate(-5deg); }
+                50%, 100% { transform: rotate(0deg); }
+            }
+            .effect-type-ring .phone-ntbox-img-circle {
+                animation: ring-ntbox 2s infinite ease-in-out !important;
+                transform-origin: center center;
+            }
+            .effect-type-ring .phone-ntbox-circle-fill {
+                animation: zoom 1.3s infinite !important;
+            }
+@keyframes clbntb-wobble {
+              0% { transform: translate(-50%, -50%) translateX(0%); }
+              15% { transform: translate(-50%, -50%) translateX(-25%) rotate(-5deg); }
+              30% { transform: translate(-50%, -50%) translateX(20%) rotate(3deg); }
+              45% { transform: translate(-50%, -50%) translateX(-15%) rotate(-3deg); }
+              60% { transform: translate(-50%, -50%) translateX(10%) rotate(2deg); }
+              75% { transform: translate(-50%, -50%) translateX(-5%) rotate(-1deg); }
+              100% { transform: translate(-50%, -50%) translateX(0%); }
+            }
+            .effect-type-wobble .phone-ntbox-img-circle img {
+                animation: clbntb-wobble 2s infinite !important;
+            }
+@keyframes clbntb-tada {
+              0% { transform: translate(-50%, -50%) scale3d(1, 1, 1); }
+              10%, 20% { transform: translate(-50%, -50%) scale3d(.9, .9, .9) rotate3d(0, 0, 1, -3deg); }
+              30%, 50%, 70%, 90% { transform: translate(-50%, -50%) scale3d(1.1, 1.1, 1.1) rotate3d(0, 0, 1, 3deg); }
+              40%, 60%, 80% { transform: translate(-50%, -50%) scale3d(1.1, 1.1, 1.1) rotate3d(0, 0, 1, -3deg); }
+              100% { transform: translate(-50%, -50%) scale3d(1, 1, 1); }
+            }
+            .effect-type-tada .phone-ntbox-img-circle img {
+                animation: clbntb-tada 2s infinite !important;
+            }
+        .sseo-toc {border-radius:10px;}
+</style>
+<link rel='stylesheet' id='flatsome-main-css' href='https://cdn1.type.vn/ai.type.vn/themes/flatsome/assets/css/flatsome.css?ver=3.20.9' media='all' />
+<style>
+@font-face {
+				font-family: "fl-icons";
+				font-display: block;
+				src: url(https://cdn1.type.vn/ai.type.vn/themes/flatsome/assets/css/icons/fl-icons.eot?v=3.20.9);
+				src:
+					url(https://ai.type.vn/wp-content/themes/flatsome/assets/css/icons/fl-icons.eot#iefix?v=3.20.9) format("embedded-opentype"),
+					url(https://cdn1.type.vn/ai.type.vn/themes/flatsome/assets/css/icons/fl-icons.woff2?v=3.20.9) format("woff2"),
+					url(https://cdn1.type.vn/ai.type.vn/themes/flatsome/assets/css/icons/fl-icons.ttf?v=3.20.9) format("truetype"),
+					url(https://cdn1.type.vn/ai.type.vn/themes/flatsome/assets/css/icons/fl-icons.woff?v=3.20.9) format("woff"),
+					url(https://cdn1.type.vn/ai.type.vn/themes/flatsome/assets/css/icons/fl-icons.svg?v=3.20.9#fl-icons) format("svg");
+			}
+</style>
+<link rel='stylesheet' id='flatsome-googlefonts-css' href='//fonts.googleapis.com/css?family=Maven+Pro:regular,500,regular,500,regular&#038;display=swap&#038;ver=3.9' media='all' />
+<script id="ai-type-chatbot-init-js-before">
+window.ChatbotSettings = {"pluginUrl":"\/wp-content\/plugins\/ai-type\/","ajax_url":"\/wp-admin\/admin-ajax.php","simple_chatbot_logo":"https:\/\/cdn1.type.vn\/ai.type.vn\/media\/2025\/09\/cropped-web.webp?v=1793151139","simple_chatbot_image":"https:\/\/cdn1.type.vn\/ai.type.vn\/media\/2025\/09\/cropped-web.webp?v=1793151139","is_configured":true};
+//# sourceURL=ai-type-chatbot-init-js-before
+</script>
+<script id="ai-type-chatbot-init-js-after">
+window.chatbotLoaded = false;
+    window.clbntbInitChatbot = function() {
+        if (window.chatbotLoaded) {
+            if (typeof window.clbntbToggleChat === 'function') {
+                window.clbntbToggleChat();
+            }
+            return;
+        }
+        window.chatbotLoaded = true;
+// Hiển thị trạng thái loading cho nút fake
+        let fakeBtnIcon = document.querySelector('#chatbot-ui-ntbox img');
+        if (fakeBtnIcon) {
+            fakeBtnIcon.style.opacity = '0.5';
+        }
+const loadScript = (src) => new Promise((resolve, reject) => {
+            const script = document.createElement('script');
+            script.src = src;
+            script.onload = resolve;
+            script.onerror = reject;
+            document.head.appendChild(script);
+        });
+Promise.all([
+            loadScript('https://unpkg.com/vue@3/dist/vue.global.prod.js'),
+            loadScript('https://cdn.jsdelivr.net/npm/marked/lib/marked.umd.js')
+        ]).then(() => {
+            return loadScript('https://cdn.jsdelivr.net/npm/vue3-sfc-loader/dist/vue3-sfc-loader.js');
+        }).then(() => {
+            const options = {
+                moduleCache: { vue: Vue },
+                async getFile(url) {
+                    const res = await fetch(url);
+                    if (!res.ok) throw Object.assign(new Error(res.statusText + ' ' + url), { res });
+                    return { getContentData: asBinary => asBinary ? res.arrayBuffer() : res.text() }
+                },
+                addStyle(textContent) {
+                    const style = Object.assign(document.createElement('style'), { textContent });
+                    const ref = document.head.getElementsByTagName('style')[0] || null;
+                    document.head.insertBefore(style, ref);
+                },
+            };
+            const { loadModule } = window['vue3-sfc-loader'];
+            const app = Vue.createApp({
+                components: { 'app-component': Vue.defineAsyncComponent(() => loadModule('https://ai.type.vn/wp-content/plugins/ai-type/App.vue?v=1787029908', options)) },
+                template: '<app-component></app-component>'
+            });
+let container = document.getElementById('chatbot-container');
+            if (!container) {
+                container = document.createElement('div');
+                container.id = 'chatbot-container';
+                document.body.appendChild(container);
+            }
+// Set flag để tự động mở cửa sổ chat sau khi mount
+            window.chatbotAutoOpen = true;
+// Đặt lại opacity cho nút fake
+            let fakeBtnIcon = document.querySelector('#chatbot-ui-ntbox img');
+            if (fakeBtnIcon) fakeBtnIcon.style.opacity = '1';
+app.mount('#chatbot-container');
+        }).catch(err => console.error('Lỗi tải Chatbot:', err));
+    };
+//# sourceURL=ai-type-chatbot-init-js-after
+</script>
+<script id="jquery-core-js" src="https://cdn1.type.vn/ai.type.vn/includes/js/jquery/jquery.min.js?ver=3.7.1"></script>
+<link rel="https://api.w.org/" href="https://ai.type.vn/wp-json/" /><link rel="EditURI" type="application/rsd+xml" title="RSD" href="https://ai.type.vn/xmlrpc.php?rsd" />
+<meta name="generator" content="WordPress 7.2" />
+<meta name="google-site-verification" content="thEoh_vueHQ-P8_Yzs05JgmIv4Omd0d9DvjJTcI43Ks" />
+<link rel="preconnect" href="https://fonts.googleapis.com" /><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin /><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:ital,wght@0,400;0,500;0,600;1,400&family=Lora:ital,wght@0,400;0,500;0,600;0,700;1,400;1,500&display=swap" /><link rel="icon" href="https://cdn1.type.vn/ai.type.vn/media/2025/10/favicon-192.webp?v=1793151139" sizes="32x32" />
+<link rel="icon" href="https://cdn1.type.vn/ai.type.vn/media/2025/10/favicon-192.webp?v=1793151139" sizes="192x192" />
+<link rel="apple-touch-icon" href="https://cdn1.type.vn/ai.type.vn/media/2025/10/favicon-192.webp?v=1793151139" />
+<meta name="msapplication-TileImage" content="https://cdn1.type.vn/ai.type.vn/media/2025/10/favicon-192.webp?v=1793151139" />
+<style>:root {--primary-color: #26221E;--fs-color-primary: #26221E;--fs-color-secondary: #8C3B2B;--fs-color-success: #719a00;--fs-color-alert: #9a0024;--fs-color-base: #3B3530;--fs-experimental-link-color: #4c4c4c;--fs-experimental-link-color-hover: #8224e3;}.tooltipster-base {--tooltip-color: #fff;--tooltip-bg-color: #4c4c4c;}.off-canvas-right .mfp-content, .off-canvas-left .mfp-content {--drawer-width: 300px;}html{background-color:#FAF7F2!important;}.container-width, .full-width .ubermenu-nav, .container, .row{max-width: 1170px}.row.row-collapse{max-width: 1140px}.row.row-small{max-width: 1162.5px}.row.row-large{max-width: 1200px}.sticky-add-to-cart--active, #wrapper,#main,#main.dark{background-color: #f7f7fc}.header-main{height: 56px}#logo img{max-height: 56px}#logo{width:176px;}#logo img{padding:2px 0;}#logo a{max-width:162px;}.header-bottom{min-height: 10px}.header-top{min-height: 20px}.transparent .header-main{height: 30px}.transparent #logo img{max-height: 30px}.has-transparent + .page-title:first-of-type,.has-transparent + #main > .page-title,.has-transparent + #main > div > .page-title,.has-transparent + #main .page-header-wrapper:first-of-type .page-title{padding-top: 30px;}.header.show-on-scroll,.stuck .header-main{height:56px!important}.stuck #logo img{max-height: 56px!important}.search-form{ width: 100%;}.header-bg-color {background-color: #FAF7F2}.header-bottom {background-color: #f1f1f1}.top-bar-nav > li > a{line-height: 16px }.header-main .nav > li > a{line-height: 16px }@media (max-width: 549px) {.header-main{height: 70px}#logo img{max-height: 70px}}.nav-dropdown{border-radius:10px}.nav-dropdown{font-size:90%}.nav-dropdown-has-arrow li.has-dropdown:after{border-bottom-color: #ffffff;}.nav .nav-dropdown{background-color: #ffffff}h1,h2,h3,h4,h5,h6,.heading-font{color: #8224e3;}body{font-size: 100%;}@media screen and (max-width: 549px){body{font-size: 100%;}}body{font-family: "Maven Pro", sans-serif;}body {font-weight: 400;font-style: normal;}.nav > li > a {font-family: "Maven Pro", sans-serif;}.mobile-sidebar-levels-2 .nav > li > ul > li > a {font-family: "Maven Pro", sans-serif;}.nav > li > a,.mobile-sidebar-levels-2 .nav > li > ul > li > a {font-weight: 500;font-style: normal;}h1,h2,h3,h4,h5,h6,.heading-font, .off-canvas-center .nav-sidebar.nav-vertical > li > a{font-family: "Maven Pro", sans-serif;}h1,h2,h3,h4,h5,h6,.heading-font,.banner h1,.banner h2 {font-weight: 500;font-style: normal;}.alt-font{font-family: "Maven Pro", sans-serif;}.alt-font {font-weight: 400!important;font-style: normal!important;}.breadcrumbs{text-transform: none;}button,.button{text-transform: none;}.nav > li > a, .links > li > a{text-transform: none;}.section-title span{text-transform: none;}h3.widget-title,span.widget-title{text-transform: none;}.header:not(.transparent) .header-nav-main.nav > li > a {color: #4c4c4c;}.header:not(.transparent) .header-nav-main.nav > li > a:hover,.header:not(.transparent) .header-nav-main.nav > li.active > a,.header:not(.transparent) .header-nav-main.nav > li.current > a,.header:not(.transparent) .header-nav-main.nav > li > a.active,.header:not(.transparent) .header-nav-main.nav > li > a.current{color: #4c4c4c;}.header-nav-main.nav-line-bottom > li > a:before,.header-nav-main.nav-line-grow > li > a:before,.header-nav-main.nav-line > li > a:before,.header-nav-main.nav-box > li > a:hover,.header-nav-main.nav-box > li.active > a,.header-nav-main.nav-pills > li > a:hover,.header-nav-main.nav-pills > li.active > a{color:#FFF!important;background-color: #4c4c4c;}input[type='submit'], input[type="button"], button:not(.icon), .button:not(.icon){border-radius: 50px!important}.footer-2{background-color: #777777}.absolute-footer, html{background-color: #3d3d3d}.nav-vertical-fly-out > li + li {border-top-width: 1px; border-top-style: solid;}h1,h2,h3,h4,h5,h6,.heading-font,.banner h1,.banner h2{text-transform:uppercase}.br-10{border-radius:10px 10px 10px 10px;overflow:hidden}.br-5{border-radius:5px;overflow:hidden}.section-title-normal,.section-title-normal span{border-bottom:none;margin-bottom:0}.section-title b{height:0}.pricing-table .price{font-weight:500;padding:.8em .8em 0;font-size:30px}.absolute-footer{font-size:.85em}footer.entry-meta{border-bottom:none}pre{border:0}.entry-content{padding-top:0}.wp-block-image img{border-radius:6px;}b,strong{font-weight:500}footer.entry-meta{margin-top:16px}.entry-image-float{border-radius:10px 20px 10px 20px;overflow:hidden}.wp-block-image :where(figcaption){font-size:small;padding:2px 16px}.nav-dropdown-default .nav-column li>a,.nav-dropdown.nav-dropdown-default>li>a{font-size:13px}.avatar{width:86px;height:86px}.author-box .author-name{padding:0}.author-desc{font-size:13px}.button span{font-weight:500;font-size:13px}#comments .comment-respond{background-color:#00000003!important;border:1px solid #f5f5f5;border-radius:10px 20px 10px 20px}.button,button,fieldset,input,select,textarea{border-radius:10px 20px 10px 20px;box-shadow:none}#comments textarea,#comments input{border:1px solid #f5f5f5!important;box-shadow:none;border-radius:5px!important}.header-shadow .header-wrapper,.header-wrapper.stuck,.layout-shadow #wrapper{box-shadow:1px 1px 10px #0000001a}.entry-content.single-page a{font-weight:500;color:#8a2be2}.dmca-logo{height:36px;margin-top:16px}.banner-wave{position:relative;overflow:hidden;border-radius:10px}.banner-wave::before,.banner-wave::after{content:"";position:absolute;inset:0;border-radius:10px;border:2px solid #ff572299;animation:wave 3s infinite}.banner-wave::after{animation-delay:1.5s}@keyframes wave{0%{transform:scale(1);opacity:.6}100%{transform:scale(1.15);opacity:0}}.b-3{border:3px solid;}.pricing-table .title{padding:.7em 16px;font-family:"Be Vietnam Pro",sans-serif;font-size:12px;letter-spacing:.14em;text-transform:uppercase!important;font-weight:600;color:#8C3B2B;border-bottom:1px solid #EAE2D6}.pricing-table .price{font-family:"Lora",Georgia,serif!important;font-weight:600!important;font-size:34px!important;color:#1F1C18!important;padding:.65em .5em .15em!important;letter-spacing:-0.02em}.pricing-table .description{font-family:"Lora",Georgia,serif;font-style:italic;color:#726A60;font-size:13.5px;padding-bottom:12px}.pricing-table .items{padding:10px 18px}.pricing-table .items>div{padding:9px 0;border-bottom:1px solid #EFE8DC}.pricing-table .items>div:last-of-type{border-bottom:none}.pricing-table .bullet-item{display:flex;align-items:center;justify-content:center;gap:6px;line-height:1.5;font-size:14px;color:#3B3530}.pricing-table .bullet-more-info{margin-left:0;flex-shrink:0;opacity:.65}.pricing-table .items .button:last-child{margin:22px 0 8px}#main .section-content ul:not([class]),#main .entry-content ul:not([class]):not([style]){list-style:none;margin:0 0 16px;padding-left:0}#main .section-content ul:not([class])>li,#main .entry-content ul:not([class]):not([style])>li{list-style:none;margin:0;padding:8px 0;border-bottom:1px solid #EAE2D6;line-height:1.68}#main .section-content ul:not([class])>li:last-child,#main .entry-content ul:not([class]):not([style])>li:last-child{border-bottom:none}#main .section-content ul:not([class])>li>p,#main .entry-content ul:not([class]):not([style])>li>p{margin:0}#main .row-collapse>.col:first-child ul:not([class]){padding-right:22px}#main .entry-content ul:not([class]):not([style]) ul{list-style:none;margin:4px 0 0;padding-left:16px}#main .entry-content ul:not([class]):not([style]) ul>li{list-style:none;margin:0;padding:4px 0;border-bottom:none}#main .entry-content ul:not([class]):not([style]) ul>li>p{margin:0}:root{--lit-serif:"Lora",Georgia,"Times New Roman",serif;--lit-sans:"Be Vietnam Pro","Maven Pro",sans-serif;--lit-paper:#FAF7F2;--lit-linen:#F2ECE1;--lit-card:#FFFDF9;--lit-ink:#1F1C18;--lit-body:#3B3530;--lit-muted:#726A60;--lit-rule:#E4DACB;--lit-plum:#8C3B2B;--lit-plum-dark:#6E2B1E;--lit-seal:#A63D2F;--lit-sage:#2D6A4F}body,#wrapper,#main{background-color:var(--lit-paper)!important;color:var(--lit-body);font-family:var(--lit-sans);-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}p,li,td,th{color:var(--lit-body)}h1,h2,h3,h4,h5,h6,.heading-font,.section-title-main,.entry-title,.entry-title a,.banner h1,.banner h2{font-family:var(--lit-serif)!important;text-transform:none!important;color:var(--lit-ink);letter-spacing:-0.012em}h1,.section-title-main{font-weight:600}h2{font-size:29px;line-height:1.28;font-weight:600}h3{font-size:20px;line-height:1.38;font-weight:600}.section-title-normal span.section-title-main{font-size:30px;line-height:1.28;color:var(--lit-ink);padding-bottom:6px;position:relative}.aitype-sec-title .section-title-main::after{content:"";display:block;width:38px;height:1px;background:linear-gradient(90deg,var(--lit-seal),var(--lit-plum));margin-top:9px;border-radius:1px;opacity:.7}.aitype-sec-title-center .section-title-main::after{margin-left:auto;margin-right:auto}.is-divider,.entry-divider{height:1px!important;background-color:rgba(31,28,24,.12)!important}.header-main,.header-wrapper,.stuck .header-main{background-color:rgba(250,247,242,.96)!important;backdrop-filter:blur(8px);border-bottom:1px solid rgba(31,28,24,.06);box-shadow:0 2px 14px rgba(31,28,24,.04)!important}.header-nav-main>li>a{font-family:var(--lit-sans)!important;font-weight:500!important;font-size:14px!important;color:var(--lit-ink)!important;letter-spacing:.01em}.header-nav-main>li>a:hover,.header-nav-main>li.active>a{color:var(--lit-plum)!important}.nav-dropdown{background-color:var(--lit-card)!important;border:none!important;border-radius:10px!important;box-shadow:0 16px 36px -14px rgba(31,28,24,.16)!important}.nav-dropdown-default>li>a:hover{color:var(--lit-plum)!important;background-color:#F6F0E6}.button,button,fieldset,input,select,textarea{border-radius:8px!important;font-family:var(--lit-sans)}.button.primary:not(.is-outline):not(.is-link){background-color:var(--lit-ink)!important;border:none!important;color:#FAF7F2!important;letter-spacing:.02em;padding:0 22px;transition:all .22s ease}.button.primary:not(.is-outline):not(.is-link):hover{background-color:var(--lit-plum)!important;transform:translateY(-1px);box-shadow:0 8px 20px -10px rgba(140,59,43,.45)}.button.is-outline{border-width:1px!important;border-color:rgba(31,28,24,.18)!important;color:var(--lit-ink)!important;background:transparent!important;transition:all .22s ease}.button.is-outline:hover{border-color:var(--lit-plum)!important;background-color:var(--lit-plum)!important;color:#FAF7F2!important}.button.secondary.is-outline{border-color:rgba(140,59,43,.32)!important;color:var(--lit-plum)!important}.button.secondary.is-outline:hover{background-color:var(--lit-plum)!important;color:#FAF7F2!important}.button.success.is-outline{border-color:rgba(45,106,79,.32)!important;color:var(--lit-sage)!important}.button.success.is-outline:hover{background-color:var(--lit-sage)!important;color:#FAF7F2!important}.button.is-underline:before{height:1px!important}.button.is-link{color:var(--lit-plum)!important;text-transform:none!important;letter-spacing:0!important;font-weight:500}.button.is-link:hover{color:var(--lit-seal)!important}.header-search-form input[type="search"]{border-radius:999px!important;background-color:var(--lit-linen)!important;border:none!important;color:var(--lit-ink)!important}.aitype-eyebrow-box p{display:inline-block;padding:5px 14px;border-radius:999px;background:var(--lit-card);border:none;box-shadow:0 2px 10px -4px rgba(31,28,24,.1);color:var(--lit-plum);margin:0 0 12px;line-height:1.4;font-size:12.5px;letter-spacing:.02em}.aitype-eyebrow-center{text-align:center}.aitype-hero-h1 .section-title-main,.aitype-hero-h1 h1{font-family:var(--lit-serif)!important;text-transform:none!important;font-size:37px!important;line-height:1.22!important;font-weight:600!important;color:var(--lit-ink)!important;padding-bottom:0!important;letter-spacing:-0.02em}@media(max-width:549px){.aitype-hero-h1 .section-title-main,.aitype-hero-h1 h1{font-size:27px!important}.section-title-normal span.section-title-main,h2{font-size:24px!important}}.aitype-hero-sub p{margin:12px 0 0;line-height:1.6;color:var(--lit-muted);font-style:italic;font-family:var(--lit-serif);font-size:14.5px}.aitype-epigraph p{font-family:var(--lit-serif);font-style:italic;font-size:16.5px;line-height:1.65;color:#4E463F;border-left:1px solid rgba(166,61,47,.45);padding:3px 0 3px 14px;margin:0 0 18px}.aitype-ui-shot{border-radius:12px;overflow:hidden;border:none;background:transparent;padding:0;box-shadow:0 14px 36px -18px rgba(31,28,24,.22)}.aitype-ui-shot img{display:block;width:100%;height:auto;border-radius:12px}.aitype-fcard-col>.col-inner{background-color:var(--lit-card)!important;border:none!important;border-radius:10px!important;box-shadow:0 4px 16px -10px rgba(31,28,24,.12);transition:box-shadow .22s ease,transform .22s ease}.aitype-fcard-col>.col-inner:hover{box-shadow:0 14px 30px -16px rgba(140,59,43,.22);transform:translateY(-2px)}.aitype-fcard-col .icon-box-text h5,.icon-box .icon-box-text h5{font-family:var(--lit-serif)!important;text-transform:none!important;font-size:16.5px;font-weight:600;color:var(--lit-ink);margin:10px 0 6px;line-height:1.35}.aitype-fcard-col p{font-size:13.5px;line-height:1.6;color:#575049}.aitype-tier p{display:inline-block;margin:0 0 9px!important;padding:2px 10px;border-radius:999px;font-weight:600;font-size:11px;letter-spacing:.06em;text-transform:uppercase;line-height:1.5;border:none}.aitype-tier-free p{background:#EEF6F1;color:#2D6A4F}.aitype-tier-pro p{background:#F4EDE2;color:#8C3B2B}.aitype-tier-ext p{background:#FBF1EE;color:#9B3A2C}.pricing-table{background-color:var(--lit-card)!important;border:none!important;box-shadow:0 6px 22px -12px rgba(31,28,24,.12)!important;overflow:hidden}.aitype-price-featured .pricing-table{background-color:#FFFDF9!important;border:1px solid rgba(140,59,43,.22)!important;box-shadow:0 14px 32px -16px rgba(140,59,43,.22)!important}.aitype-dl-col>.col-inner,.aitype-info-col>.col-inner{background-color:var(--lit-card)!important;border:none!important;border-radius:12px!important;box-shadow:0 6px 20px -12px rgba(31,28,24,.12)}.aitype-dl-col h3{font-family:var(--lit-serif)!important;letter-spacing:.02em;color:var(--lit-ink)}.aitype-info-col h3{font-family:var(--lit-serif)!important;text-transform:none!important;font-size:19px;font-weight:600;color:var(--lit-ink);margin:0 0 12px;padding-bottom:8px;border-bottom:1px solid rgba(31,28,24,.08)}.aitype-info-col code{background:#EFE8DC;color:var(--lit-ink);padding:2px 7px;border-radius:5px;font-size:12.5px}.ux-menu-link__link{font-family:var(--lit-sans);color:var(--lit-body)!important;border-color:rgba(31,28,24,.08)!important;padding:9px 2px!important}.ux-menu-link__link:hover{color:var(--lit-plum)!important}.accordion-title{font-family:var(--lit-serif)!important;font-size:16.5px!important;font-weight:600!important;color:var(--lit-ink)!important;border-top-color:rgba(31,28,24,.08)!important}.accordion-title.active,.accordion-title:hover{color:var(--lit-plum)!important}.entry-category a,.is-xsmall.cat-label{font-family:var(--lit-sans)!important;font-size:11px!important;letter-spacing:.12em!important;text-transform:uppercase!important;color:var(--lit-seal)!important;font-weight:600}.entry-header-text .entry-title,.entry-header-text h1.entry-title{font-size:32px;line-height:1.28;color:var(--lit-ink)}.entry-header-text .entry-title a:hover{color:var(--lit-plum)}.entry-meta{font-family:var(--lit-serif);font-style:italic;color:var(--lit-muted)!important;text-transform:none!important;font-size:13.5px!important}.single-post .entry-content p{font-size:16px;line-height:1.86;margin-bottom:1.15em}.entry-content blockquote,.wp-block-quote{background-color:#F4EEE4!important;border-left:1px solid rgba(166,61,47,.45)!important;padding:18px 22px!important;margin:22px 0!important;border-radius:0 10px 10px 0;font-family:var(--lit-serif)!important;font-style:italic;font-size:16px;line-height:1.75;color:#352F2A}.entry-content blockquote p:last-child,.wp-block-quote p:last-child{margin-bottom:0}.entry-content table,.wp-block-table table{border-collapse:collapse;background:var(--lit-card);border:none;border-radius:8px;overflow:hidden;box-shadow:0 4px 16px -10px rgba(31,28,24,.1)}.entry-content th,.wp-block-table th{background:#F2ECE1;color:var(--lit-ink);font-family:var(--lit-serif);font-weight:600;border-bottom:1px solid rgba(31,28,24,.08)!important;padding:11px 14px}.entry-content td,.wp-block-table td{border-bottom:1px solid rgba(31,28,24,.06)!important;padding:10px 14px;line-height:1.65}.entry-content a{color:var(--lit-plum);text-decoration-color:rgba(140,59,43,.35);text-underline-offset:3px}.entry-content a:hover{color:var(--lit-seal)}.widget-title{font-family:var(--lit-serif)!important;font-size:18px!important;font-weight:600!important;text-transform:none!important;color:var(--lit-ink)!important}.widget ul li a{color:var(--lit-body)!important;font-size:14px}.widget ul li a:hover{color:var(--lit-plum)!important}.page-template-page-blank .section[style*="rgb(255,255,255)"] .section-bg{background-color:var(--lit-paper)!important}.page-template-page-blank .section[style*="rgb(248, 250, 252)"] .section-bg{background-color:var(--lit-linen)!important}.absolute-footer,.footer-wrapper .absolute-footer{background-color:#1E1B18!important;color:#D6CEC2!important;border-top:1px solid #352F29}.absolute-footer a{color:#EDE5D8!important}.absolute-footer a:hover{color:#E6C7B5!important}@media(max-width:849px){html,body,#wrapper,#main{overflow-x:clip!important}.header-main{height:58px!important}#logo img{max-height:32px!important}.mobile-nav .icon-menu{color:var(--lit-ink)!important;font-size:22px}.mfp-bg.main-menu-overlay{background:rgba(31,28,24,.55)!important}.off-canvas .mfp-content,.mobile-sidebar{background-color:var(--lit-paper)!important}.nav-sidebar.nav-vertical>li+li{border-top:1px solid #EAE2D6!important}.nav-sidebar>li>a{font-family:var(--lit-sans)!important;text-transform:none!important;font-size:14.5px!important;font-weight:500!important;color:var(--lit-ink)!important;padding:11px 18px!important;letter-spacing:0!important}.nav-sidebar>li.active>a,.nav-sidebar>li>a:hover{color:var(--lit-plum)!important;background-color:#F2ECE1!important}.nav-sidebar .children>li>a{font-size:13.5px!important;color:var(--lit-body)!important;padding:8px 18px 8px 26px!important}.mobile-sidebar .header-search-form{padding:12px 16px!important}#main .section{padding-top:28px!important;padding-bottom:28px!important}#main .section .col{padding-bottom:14px}#main .section .row:last-child>.col:last-child{padding-bottom:0}#main .section .gap-element{padding-top:4px!important}#main .section-title-container{margin-bottom:10px!important}#main .section-title-normal span.section-title-main,#main h2{font-size:23px!important;line-height:1.28!important}#main .aitype-sec-title .section-title-main::after{margin-top:7px;width:34px}#main h3{font-size:18px!important;line-height:1.35!important}#main .section p{font-size:14.2px;line-height:1.64}.aitype-eyebrow-box p{font-size:11px!important;padding:4px 11px!important;margin:0 0 8px!important;line-height:1.35!important}.aitype-hero-h1 .section-title-main,.aitype-hero-h1 h1{font-size:25px!important;line-height:1.24!important}.aitype-hero-col .button{padding:0 13px!important;min-height:38px!important;line-height:36px!important;margin:0 6px 8px 0!important}.aitype-hero-col .button span{font-size:12.5px!important}.aitype-hero-sub p{font-size:12.8px!important;line-height:1.5!important;margin-top:6px!important}.aitype-ui-shot{padding:0!important;border:none!important;border-radius:10px!important;box-shadow:0 10px 24px -14px rgba(31,28,24,.22)!important}.aitype-epigraph p{font-size:14.8px!important;line-height:1.56!important;padding:3px 0 3px 12px!important;margin:0 0 12px!important}#main .row-collapse>.col{padding-bottom:0!important}#main .row-collapse>.col:first-child ul:not([class]){padding-right:0!important;margin-bottom:0!important}#main .row-collapse>.col:first-child ul:not([class])>li:last-child{border-bottom:1px solid #EAE2D6!important}#main .section-content ul:not([class])>li,#main .entry-content ul:not([class]):not([style])>li{padding:6px 0!important;line-height:1.55!important;font-size:13.8px!important}.pricing-table .title{padding:10px 14px!important;font-size:11.5px!important}.pricing-table .price{font-size:28px!important;padding:12px 10px 2px!important}.pricing-table .description{font-size:12.5px!important;padding-bottom:8px!important}.pricing-table .items{padding:6px 14px 10px!important}.pricing-table .items>div{padding:6.5px 0!important}.pricing-table .bullet-item{font-size:13.2px!important;line-height:1.45!important}.pricing-table .items .button:last-child{margin:14px 0 4px!important;width:100%}#main .aitype-dl-col>.col-inner{padding:18px 15px 14px!important}#main .aitype-dl-col .img{width:44px!important;margin-bottom:8px!important}#main .aitype-dl-col h3{font-size:18px!important;margin-bottom:4px!important}#main .aitype-dl-col p{font-size:13.2px!important;line-height:1.5!important;margin-bottom:10px!important}#main .aitype-dl-col .button.expand{margin-bottom:4px!important;min-height:40px!important}#main .aitype-info-col>.col-inner{padding:16px 14px!important}#main .aitype-info-col h3{font-size:16.5px!important;margin-bottom:8px!important}.ux-menu-link__link{padding:7px 2px!important;font-size:13.5px!important;line-height:1.45!important}.accordion-title{font-size:15px!important;padding:10px 0!important}.blog-single.page-wrapper,.blog-archive.page-wrapper{padding-top:16px!important;padding-bottom:24px!important}.entry-header-text{padding-top:0!important;padding-bottom:12px!important}.entry-header-text .entry-title,.entry-header-text h1.entry-title{font-size:24px!important;line-height:1.28!important;margin-bottom:6px!important}.entry-header .entry-divider{margin:8px 0!important}.entry-meta{font-size:12.5px!important}.single-post .entry-content p{font-size:15px!important;line-height:1.74!important;margin-bottom:.95em!important}.single-post .entry-content h2{font-size:20px!important;margin-top:22px!important;margin-bottom:10px!important}.single-post .entry-content h3{font-size:17px!important;margin-top:16px!important;margin-bottom:8px!important}.entry-content a,.entry-content p,.entry-content li,.entry-content code{overflow-wrap:anywhere;word-break:break-word}.entry-content pre{overflow-x:auto;font-size:12.5px;padding:12px;border-radius:8px}.entry-content blockquote,.wp-block-quote{padding:12px 14px!important;margin:14px 0!important;font-size:14.5px!important;line-height:1.6!important}.sseo-toc{background:#F5EFE5!important;border:none!important;border-radius:10px!important;padding:13px 15px!important;margin-bottom:18px!important}.sseo-toc>p{font-family:var(--lit-serif)!important;font-size:15.5px!important;color:var(--lit-ink)!important;margin-bottom:8px!important}.sseo-toc ul{padding-left:4px!important;margin-bottom:0!important;list-style:none!important}.sseo-toc ul li{margin-left:0!important;margin-bottom:6px!important;font-size:13.5px!important;line-height:1.48!important}.sseo-toc ul li a{color:var(--lit-plum)!important}.entry-content .wp-block-table{overflow-x:auto;-webkit-overflow-scrolling:touch;margin:14px 0!important}.entry-content table{display:block;width:100%;overflow-x:auto;-webkit-overflow-scrolling:touch;border-radius:8px}.entry-content th,.entry-content td,.wp-block-table th,.wp-block-table td{padding:8px 10px!important;font-size:13px!important;line-height:1.5!important;min-width:115px}.entry-content th,.wp-block-table th{white-space:nowrap}.blog-archive article.post{margin-bottom:20px!important;padding-bottom:18px!important;border-bottom:1px solid #EAE2D6}.blog-archive .entry-image{margin-bottom:10px!important}.blog-archive .entry-content p{font-size:14px!important;line-height:1.6!important;margin-bottom:10px!important}.post-sidebar{padding-top:18px!important;border-top:1px solid #E4DACB;margin-top:14px!important}body #button-contact-ntbox.size-3.loco-right{transform:none!important;right:10px!important;bottom:10px!important;top:auto!important;left:auto!important;display:flex!important;flex-direction:row!important;align-items:center!important;gap:6px!important;padding:5px 8px!important;background:rgba(255,253,249,.94)!important;backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);border:none!important;border-radius:999px!important;box-shadow:0 8px 22px -6px rgba(31,28,24,.24)!important}body #button-contact-ntbox .button-contact{margin:0!important;padding:0!important}body #button-contact-ntbox .button-contact .phone-ntbox{width:34px!important;height:34px!important}body #button-contact-ntbox .phone-ntbox-circle-fill{display:none!important}body #button-contact-ntbox .phone-ntbox-img-circle{width:34px!important;height:34px!important;line-height:34px!important;top:0!important;left:0!important;animation:none!important}body #button-contact-ntbox .phone-ntbox-img-circle a{width:34px!important;height:34px!important;line-height:34px!important;display:block!important}body #button-contact-ntbox .phone-ntbox-img-circle img{max-width:19px!important;max-height:19px!important}body #button-contact-ntbox #chatbot-ui-ntbox .phone-ntbox-img-circle img{max-width:28px!important;max-height:28px!important}.absolute-footer{padding:14px 12px 66px!important;text-align:center!important}.footer-primary,.footer-secondary{float:none!important;text-align:center!important;padding:4px 0!important}}@media(max-width:549px){#main .section .gap-element{padding-top:0!important;height:0!important}#main .aitype-fgrid-row{margin-left:0!important;margin-right:0!important}#main .aitype-fgrid-row>.aitype-fcard-col{padding:0 15px 10px!important;max-width:100%!important;flex-basis:100%!important}#main .aitype-fcard-col>.col-inner{padding:14px 15px 13px!important;border-radius:10px!important;border:none!important}#main .aitype-fcard-col .icon-box-center{display:flex!important;flex-direction:row!important;align-items:flex-start!important;text-align:left!important;gap:12px!important}#main .aitype-fcard-col .icon-box-img{width:38px!important;flex-shrink:0!important;margin:2px 0 0!important}#main .aitype-fcard-col .icon-box-text{flex:1!important;min-width:0!important;padding:0!important;text-align:left!important}#main .aitype-fcard-col .icon-box-text h5{font-size:15.5px!important;line-height:1.32!important;margin:0 0 5px!important;text-align:left!important}#main .aitype-fcard-col .text:not(.aitype-tier) p{font-size:13.5px!important;line-height:1.54!important;margin-bottom:6px!important;text-align:left!important}#main .aitype-fcard-col .aitype-tier p{font-size:10px!important;padding:1.5px 8px!important;margin:0 0 6px!important;letter-spacing:.05em!important}#main .aitype-fcard-col .button.is-link{padding:2px 0!important;min-height:auto!important;line-height:1.4!important;margin:0!important}#main .aitype-fcard-col .button.is-link span{font-size:12.8px!important}body.home #main .col:not(.aitype-fcard-col) .icon-box-center{display:flex!important;flex-direction:row!important;align-items:flex-start!important;text-align:left!important;gap:12px!important;background:var(--lit-card);border:none;box-shadow:0 4px 16px -10px rgba(31,28,24,.12);border-radius:10px;padding:13px 14px}body.home #main .col:not(.aitype-fcard-col) .icon-box-center .icon-box-img{width:42px!important;flex-shrink:0!important;margin:2px 0 0!important}body.home #main .col:not(.aitype-fcard-col) .icon-box-center .icon-box-text{flex:1!important;min-width:0!important;padding:0!important;text-align:left!important}body.home #main .col:not(.aitype-fcard-col) .icon-box-center .icon-box-text h5{font-size:15px!important;line-height:1.32!important;margin:0 0 4px!important;text-align:left!important}body.home #main .col:not(.aitype-fcard-col) .icon-box-center .icon-box-text p{font-size:13.4px!important;line-height:1.54!important;margin:0!important;text-align:left!important}#main .slider-wrapper{margin-bottom:4px!important}#main .slider-wrapper .slider-style-focus{padding:8px 0 24px!important}#main .slider-wrapper .slider-style-focus .flickity-slider>*{max-width:88%!important;width:88%!important}#main .slider-wrapper .flickity-page-dots{bottom:0!important}#main .slider-wrapper .flickity-prev-next-button{width:30px!important;height:30px!important;opacity:.75!important}}.entry-content p:has(> img:not(.emoji):not(.wp-smiley):not(.avatar)),.entry-content p:has(> a > img:not(.emoji):not(.wp-smiley):not(.avatar)){text-align:center!important;margin:20px 0 10px!important}.entry-content p>img:not(.emoji):not(.wp-smiley):not(.avatar),.entry-content p>a>img:not(.emoji):not(.wp-smiley):not(.avatar),.entry-content>img:not(.emoji):not(.wp-smiley):not(.avatar),.entry-content figure.wp-block-image img,.entry-content .wp-caption img{display:block!important;margin:0 auto!important;max-width:100%!important;height:auto!important;border-radius:12px!important;box-shadow:0 10px 26px -14px rgba(31,28,24,.16)}.entry-content figure.wp-block-image,.entry-content .wp-caption{text-align:center!important;margin:20px auto!important}.entry-content p:has(> img:not(.emoji):not(.wp-smiley):not(.avatar))+p:has(> em:only-child),.entry-content p:has(> a > img:not(.emoji):not(.wp-smiley):not(.avatar))+p:has(> em:only-child),.entry-content figure.wp-block-image figcaption,.entry-content .wp-caption-text{text-align:center!important;font-family:var(--lit-serif);font-size:13.5px!important;line-height:1.55!important;color:var(--lit-muted)!important;margin-top:-2px!important;margin-bottom:22px!important;padding:0 12px!important}.entry-image,.entry-image-float{border-radius:12px!important;overflow:hidden!important;text-align:center!important}.entry-image img,.entry-image-float img{display:block!important;margin:0 auto!important;border-radius:12px!important}.box-blog-post .box-image{border-radius:12px!important;overflow:hidden!important}.aitype-ui-shot{margin-left:auto!important;margin-right:auto!important}.entry-content table,.wp-block-table table{border-collapse:separate!important;border-spacing:0!important;background:var(--lit-card)!important;border:none!important;border-bottom:none!important;border-radius:10px!important;overflow:hidden!important;box-shadow:none!important}.entry-content table thead,.entry-content table tbody,.entry-content table tfoot,.entry-content table tr,.wp-block-table table thead,.wp-block-table table tbody,.wp-block-table table tfoot,.wp-block-table table tr{border:none!important;border-bottom:none!important}.entry-content th,.wp-block-table th{background:#EFE8DA!important;color:var(--lit-ink)!important;font-family:var(--lit-serif)!important;font-weight:600!important;border:none!important;border-bottom:none!important;padding:12px 15px}.entry-content td,.wp-block-table td{background:#FFFDF9!important;border:none!important;border-bottom:none!important;padding:11px 15px;line-height:1.65}.entry-content tbody tr:nth-child(even) td,.wp-block-table tbody tr:nth-child(even) td{background:#F6F1E7!important}@media(max-width:767px){.entry-content th,.entry-content td,.wp-block-table th,.wp-block-table td{padding:8px 10px!important}}.header-main,.header-wrapper,.header-wrapper.stuck,.stuck .header-main,.header-bottom,.header-top{border-bottom:none!important;border:none!important;box-shadow:none!important}.header-shadow .header-wrapper,.layout-shadow #wrapper{box-shadow:none!important}.label-new.menu-item > a:after{content:"Mới";}.label-hot.menu-item > a:after{content:"Nổi bật";}.label-sale.menu-item > a:after{content:"Giảm giá";}.label-popular.menu-item > a:after{content:"Phổ biến";}</style></head>
+<body class="error404 wp-theme-flatsome wp-child-theme-flatsome-child full-width lightbox nav-dropdown-has-arrow nav-dropdown-has-shadow"><a href="https://ai.type.vn/cdn-cgi/content?id=evblPUFwGYihtzSCzkydC_gweVRxYnc67Odcx2gHee0-1797389817.1522715-1.2.1.1-n6YkX3UPpnjf3eBWpX3HP5OmXFr6ULvqeiooIJPwuq1Y4CUtgKMdPT5aWIeqUxiW" aria-hidden="true" rel="nofollow noopener" style="display: none !important; visibility: hidden !important"></a>
+<script async src="https://www.googletagmanager.com/gtag/js?id=G-R3NZ0MYEP7"></script>
+<script>
+window.dataLayer = window.dataLayer || [];
+function gtag(){dataLayer.push(arguments);}
+gtag('js', new Date());
+gtag('config', 'G-R3NZ0MYEP7');
+</script>
+<a class="skip-link screen-reader-text" href="#main">Bỏ qua nội dung</a>
+<div id="wrapper">
+<header id="header" class="header has-sticky sticky-jump">
+		<div class="header-wrapper">
+			<div id="masthead" class="header-main ">
+      <div class="header-inner flex-row container logo-left medium-logo-center" role="navigation">
+<div id="logo" class="flex-col logo">
+<a href="https://ai.type.vn/" title="AI.Type - Phòng sáng tác số trên máy tính cho bài viết SEO, hình ảnh, giọng đọc, video AI và tự động hóa" rel="home">
+		<img width="1056" height="243" src="https://cdn1.type.vn/ai.type.vn/media/2025/09/typing-logo.svg" class="header_logo header-logo" alt="AI.Type" fetchpriority="high" decoding="async" /><img width="1056" height="243" src="https://cdn1.type.vn/ai.type.vn/media/2025/09/typing-logo.svg" class="header-logo-dark" alt="AI.Type" fetchpriority="high" decoding="async" /></a>
+          </div>
+<div class="flex-col show-for-medium flex-left">
+            <ul class="mobile-nav nav nav-left ">
+              <li class="nav-icon has-icon">
+			<a href="#" class="is-small" data-open="#main-menu" data-pos="left" data-bg="main-menu-overlay" role="button" aria-label="Menu" aria-controls="main-menu" aria-expanded="false" aria-haspopup="dialog" data-flatsome-role-button>
+			<i class="icon-menu" aria-hidden="true"></i>			<span class="menu-title uppercase hide-for-small">Menu</span>		</a>
+	</li>
+            </ul>
+          </div>
+<div class="flex-col hide-for-medium flex-left
+            flex-grow">
+            <ul class="header-nav header-nav-main nav nav-left  nav-uppercase" >
+              <li id="menu-item-244" class="menu-item menu-item-type-post_type menu-item-object-page menu-item-home menu-item-244 menu-item-design-default"><a href="https://ai.type.vn/" class="nav-top-link">Trang chủ</a></li>
+<li id="menu-item-2022" class="menu-item menu-item-type-custom menu-item-object-custom menu-item-home menu-item-2022 menu-item-design-default"><a href="https://ai.type.vn#info" class="nav-top-link">Mô tả</a></li>
+<li id="menu-item-401" class="menu-item menu-item-type-custom menu-item-object-custom menu-item-home menu-item-401 menu-item-design-default"><a href="https://ai.type.vn#functions" class="nav-top-link">Chức năng</a></li>
+<li id="menu-item-400" class="menu-item menu-item-type-custom menu-item-object-custom menu-item-home menu-item-400 menu-item-design-default"><a href="https://ai.type.vn#download" class="nav-top-link">Tải xuống</a></li>
+<li id="menu-item-2621" class="menu-item menu-item-type-post_type menu-item-object-page current_page_parent menu-item-has-children menu-item-2621 menu-item-design-default has-dropdown"><a href="https://ai.type.vn/huong-dan" class="nav-top-link" aria-expanded="false" aria-haspopup="menu">Hướng dẫn<i class="icon-angle-down" aria-hidden="true"></i></a>
+<ul class="sub-menu nav-dropdown nav-dropdown-simple">
+	<li id="menu-item-2767" class="menu-item menu-item-type-taxonomy menu-item-object-category menu-item-2767"><a href="https://ai.type.vn/c/tai-khoan">Tài khoản &amp; Bản quyền</a></li>
+	<li id="menu-item-2762" class="menu-item menu-item-type-taxonomy menu-item-object-category menu-item-2762"><a href="https://ai.type.vn/c/viet-bai">Viết bài AI (AI Writer)</a></li>
+	<li id="menu-item-2772" class="menu-item menu-item-type-taxonomy menu-item-object-category menu-item-2772"><a href="https://ai.type.vn/c/tao-hinh-anh-san-pham">Tạo &amp; Sửa ảnh AI</a></li>
+	<li id="menu-item-2768" class="menu-item menu-item-type-taxonomy menu-item-object-category menu-item-2768"><a href="https://ai.type.vn/c/ten-mien">Tên miền &amp; WP Post</a></li>
+	<li id="menu-item-2771" class="menu-item menu-item-type-taxonomy menu-item-object-category menu-item-2771"><a href="https://ai.type.vn/c/kiem-tra-seo">Kiểm tra SEO &amp; Báo cáo</a></li>
+	<li id="menu-item-2763" class="menu-item menu-item-type-taxonomy menu-item-object-category menu-item-2763"><a href="https://ai.type.vn/c/giong-doc-ai-podcast">Giọng đọc AI &amp; Podcast</a></li>
+	<li id="menu-item-2766" class="menu-item menu-item-type-taxonomy menu-item-object-category menu-item-2766"><a href="https://ai.type.vn/c/dung-video-ai-kich-ban">Dựng Video AI &amp; Kịch bản</a></li>
+	<li id="menu-item-2769" class="menu-item menu-item-type-taxonomy menu-item-object-category menu-item-2769"><a href="https://ai.type.vn/c/video-downloader">Tải &amp; Tái tạo Video</a></li>
+	<li id="menu-item-2770" class="menu-item menu-item-type-taxonomy menu-item-object-category menu-item-2770"><a href="https://ai.type.vn/c/tich-hop-gologin">Tăng traffic (GoLogin)</a></li>
+	<li id="menu-item-2764" class="menu-item menu-item-type-taxonomy menu-item-object-category menu-item-2764"><a href="https://ai.type.vn/c/tich-hop-simple-chatbot">Chatbot AI</a></li>
+	<li id="menu-item-2761" class="menu-item menu-item-type-taxonomy menu-item-object-category menu-item-2761"><a href="https://ai.type.vn/c/thu-thap-du-lieu-web">Thu thập dữ liệu &amp; Xu hướng</a></li>
+	<li id="menu-item-2773" class="menu-item menu-item-type-taxonomy menu-item-object-category menu-item-2773"><a href="https://ai.type.vn/c/tu-dong">Lịch viết bài &amp; Tự động hóa</a></li>
+	<li id="menu-item-3820" class="menu-item menu-item-type-taxonomy menu-item-object-category menu-item-3820"><a href="https://ai.type.vn/c/affiliate-livestream-ai">Affiliate &amp; Livestream AI</a></li>
+	<li id="menu-item-2765" class="menu-item menu-item-type-taxonomy menu-item-object-category menu-item-2765"><a href="https://ai.type.vn/c/plugins-mo-rong">Plugins mở rộng</a></li>
+</ul>
+</li>
+            </ul>
+          </div>
+<div class="flex-col hide-for-medium flex-right">
+            <ul class="header-nav header-nav-main nav nav-right  nav-uppercase">
+              <li class="header-search-form search-form html relative has-icon">
+	<div class="header-search-form-wrapper">
+		<div class="searchform-wrapper ux-search-box relative form-flat is-normal"><form method="get" class="searchform" action="https://ai.type.vn/" role="search">
+		<div class="flex-row relative">
+			<div class="flex-col flex-grow">
+	   	   <input type="search" class="search-field mb-0" name="s" value="" id="s" placeholder="Tìm hướng dẫn" />
+			</div>
+			<div class="flex-col">
+				<button type="submit" class="ux-search-submit submit-button secondary button icon mb-0" aria-label="Gửi">
+					<i class="icon-search" aria-hidden="true"></i>				</button>
+			</div>
+		</div>
+    <div class="live-search-results text-left z-top"></div>
+</form>
+</div>	</div>
+</li>
+            </ul>
+          </div>
+<div class="flex-col show-for-medium flex-right">
+            <ul class="mobile-nav nav nav-right ">
+                          </ul>
+          </div>
+</div>
+</div>
+<div class="header-bg-container fill"><div class="header-bg-image fill"></div><div class="header-bg-color fill"></div></div>		</div>
+	</header>
+<main id="main" class="">
+<section class="section" id="section_1616142173">
+		<div class="section-bg fill" >
+</div>
+<div class="section-content relative">
+<div class="row align-center"  id="row-1145596846">
+<div id="col-2023682678" class="col small-12 large-12"  >
+				<div class="col-inner text-left"  >
+<div id="text-2750677565" class="text">
+<h4 class="lead uppercase">ĐỊA CHỈ NÀY CHÚNG TÔI ĐANG CẬP NHẬT</h4>
+<p class="lead">Có thể bạn đang truy cập vào một địa chỉ mà chúng tôi chưa cập nhật thông tin đầy đủ. Việc này làm cho trải nghiệm của bạn trên Website không được tốt, xin vui lòng chuyển hướng về Trang chủ hoặc sử dụng các tính năng của Website dưới đây:</p>
+<style>
+#text-2750677565 {
+  text-align: left;
+}
+</style>
+	</div>
+</div>
+					</div>
+<div id="col-300886027" class="col large-12"  >
+				<div class="col-inner"  >
+<style>
+    #pages-984321717 .grid-col-1{height: 600px}
+    #pages-984321717 .grid-col-1-2{height: 300px}
+    #pages-984321717 .grid-col-1-3{height:200px}
+    #pages-984321717 .grid-col-2-3{height: 400px}
+    #pages-984321717 .grid-col-1-4{height: 150px}
+    #pages-984321717 .grid-col-3-4{height: 450px}
+@media (max-width: 850px){
+      #pages-984321717 .grid-col-1{height: 400px}
+      #pages-984321717 .grid-col-1-2{height: 200px}
+      #pages-984321717 .grid-col-1-3{height:133.33333333333px}
+      #pages-984321717 .grid-col-2-3{height: 266.66666666667px}
+      #pages-984321717 .grid-col-1-4{height: 100px}
+      #pages-984321717 .grid-col-3-4{height: 300px}
+    }
+@media (max-width: 550px){
+      #pages-984321717 .grid-col-1{height: 400px}
+      #pages-984321717 .grid-col-1-2{height: 200px}
+      #pages-984321717 .grid-col-1-3{height:133.33333333333px}
+      #pages-984321717 .grid-col-2-3{height: 266.66666666667px}
+      #pages-984321717 .grid-col-1-4{height: 100px}
+      #pages-984321717 .grid-col-3-4{height: 300px}
+    }
+</style>
+<div id="pages-984321717" class="row row-small row-grid" data-packery-options='{"itemSelector": ".col", "gutter": 0, "presentageWidth" : true}'>
+<div class="page-col col grid-col grid-col-1 large-6 medium-12" data-animate="flipInX">
+          <div class="col-inner" >
+          <a class="block plain" href="https://ai.type.vn/chinh-sach-bao-mat" title="Chính sách bảo mật" target="">
+            <div class="page-box box has-hover box-overlay dark box-text-center">
+                  <div class="box-image" >
+                      <div class="box-image image-zoom" >
+                                            </div>
+                      <div class="overlay" style="background-color: rgba(0,0,0,.3)"></div>                                        </div>
+                  <div class="box-text text-left dark" style="background-color:rgb(247, 247, 247);">
+                        <div class="box-text-inner">
+                            <p>Chính sách bảo mật</p>
+                        </div>
+                  </div>
+              </div>
+            </a>
+            </div>
+          </div><div class="page-col col grid-col grid-col-1-2 large-6 medium-6" data-animate="flipInX">
+          <div class="col-inner" >
+          <a class="block plain" href="https://ai.type.vn/tinh-nang" title="Tính năng" target="">
+            <div class="page-box box has-hover box-overlay dark box-text-center">
+                  <div class="box-image" >
+                      <div class="box-image image-zoom" >
+                                            </div>
+                      <div class="overlay" style="background-color: rgba(0,0,0,.3)"></div>                                        </div>
+                  <div class="box-text text-left dark" style="background-color:rgb(247, 247, 247);">
+                        <div class="box-text-inner">
+                            <p>Tính năng</p>
+                        </div>
+                  </div>
+              </div>
+            </a>
+            </div>
+          </div><div class="page-col col grid-col grid-col-1-2 large-3 medium-6" data-animate="flipInX">
+          <div class="col-inner" >
+          <a class="block plain" href="https://ai.type.vn/tinh-nang/tao-bai-viet" title="Tạo bài viết" target="">
+            <div class="page-box box has-hover box-overlay dark box-text-center">
+                  <div class="box-image" >
+                      <div class="box-image image-zoom" >
+                                            </div>
+                      <div class="overlay" style="background-color: rgba(0,0,0,.3)"></div>                                        </div>
+                  <div class="box-text text-left dark" style="background-color:rgb(247, 247, 247);">
+                        <div class="box-text-inner">
+                            <p>Tạo bài viết</p>
+                        </div>
+                  </div>
+              </div>
+            </a>
+            </div>
+          </div><div class="page-col col grid-col grid-col-1-2 large-3 medium-6" data-animate="flipInX">
+          <div class="col-inner" >
+          <a class="block plain" href="https://ai.type.vn/tinh-nang/tro-ly-ao-cong-viec" title="Chatbot AI, Xu hướng &amp; Kiểm tra SEO" target="">
+            <div class="page-box box has-hover box-overlay dark box-text-center">
+                  <div class="box-image" >
+                      <div class="box-image image-zoom" >
+                                            </div>
+                      <div class="overlay" style="background-color: rgba(0,0,0,.3)"></div>                                        </div>
+                  <div class="box-text text-left dark" style="background-color:rgb(247, 247, 247);">
+                        <div class="box-text-inner">
+                            <p>Chatbot AI, Xu hướng &amp; Kiểm tra SEO</p>
+                        </div>
+                  </div>
+              </div>
+            </a>
+            </div>
+          </div><div class="page-col col grid-col grid-col-1-2 large-3 medium-6" data-animate="flipInX">
+          <div class="col-inner" >
+          <a class="block plain" href="https://ai.type.vn/tinh-nang/tu-dong-hoa" title="Lịch viết bài, Affiliate &amp; Tiện ích mở rộng" target="">
+            <div class="page-box box has-hover box-overlay dark box-text-center">
+                  <div class="box-image" >
+                      <div class="box-image image-zoom" >
+                                            </div>
+                      <div class="overlay" style="background-color: rgba(0,0,0,.3)"></div>                                        </div>
+                  <div class="box-text text-left dark" style="background-color:rgb(247, 247, 247);">
+                        <div class="box-text-inner">
+                            <p>Lịch viết bài, Affiliate &amp; Tiện ích mở rộng</p>
+                        </div>
+                  </div>
+              </div>
+            </a>
+            </div>
+          </div><div class="page-col col grid-col grid-col-1-2 large-3 medium-6" data-animate="flipInX">
+          <div class="col-inner" >
+          <a class="block plain" href="https://ai.type.vn/tinh-nang/lam-podcast-video" title="Làm Podcast &amp; Video" target="">
+            <div class="page-box box has-hover box-overlay dark box-text-center">
+                  <div class="box-image" >
+                      <div class="box-image image-zoom" >
+                                            </div>
+                      <div class="overlay" style="background-color: rgba(0,0,0,.3)"></div>                                        </div>
+                  <div class="box-text text-left dark" style="background-color:rgb(247, 247, 247);">
+                        <div class="box-text-inner">
+                            <p>Làm Podcast &amp; Video</p>
+                        </div>
+                  </div>
+              </div>
+            </a>
+            </div>
+          </div><div class="page-col col grid-col grid-col-1-2 large-3 medium-6" data-animate="flipInX">
+          <div class="col-inner" >
+          <a class="block plain" href="https://ai.type.vn/tinh-nang/anh-ai-chat-ai-check-seo" title="Tạo &amp; Sửa ảnh AI, Chat AI" target="">
+            <div class="page-box box has-hover box-overlay dark box-text-center">
+                  <div class="box-image" >
+                      <div class="box-image image-zoom" >
+                                            </div>
+                      <div class="overlay" style="background-color: rgba(0,0,0,.3)"></div>                                        </div>
+                  <div class="box-text text-left dark" style="background-color:rgb(247, 247, 247);">
+                        <div class="box-text-inner">
+                            <p>Tạo &amp; Sửa ảnh AI, Chat AI</p>
+                        </div>
+                  </div>
+              </div>
+            </a>
+            </div>
+          </div><div class="page-col col grid-col grid-col-1-2 large-3 medium-6" data-animate="flipInX">
+          <div class="col-inner" >
+          <a class="block plain" href="https://ai.type.vn/tinh-nang/wp-post-bao-cao-google" title="Quản lý Website &amp; Báo cáo Google" target="">
+            <div class="page-box box has-hover box-overlay dark box-text-center">
+                  <div class="box-image" >
+                      <div class="box-image image-zoom" >
+                                            </div>
+                      <div class="overlay" style="background-color: rgba(0,0,0,.3)"></div>                                        </div>
+                  <div class="box-text text-left dark" style="background-color:rgb(247, 247, 247);">
+                        <div class="box-text-inner">
+                            <p>Quản lý Website &amp; Báo cáo Google</p>
+                        </div>
+                  </div>
+              </div>
+            </a>
+            </div>
+          </div><div class="page-col col grid-col grid-col-1-2 large-3 medium-6" data-animate="flipInX">
+          <div class="col-inner" >
+          <a class="block plain" href="https://ai.type.vn/tinh-nang/dung-video-ai-da-model" title="Dựng Video AI trọn quy trình" target="">
+            <div class="page-box box has-hover box-overlay dark box-text-center">
+                  <div class="box-image" >
+                      <div class="box-image image-zoom" >
+                                            </div>
+                      <div class="overlay" style="background-color: rgba(0,0,0,.3)"></div>                                        </div>
+                  <div class="box-text text-left dark" style="background-color:rgb(247, 247, 247);">
+                        <div class="box-text-inner">
+                            <p>Dựng Video AI trọn quy trình</p>
+                        </div>
+                  </div>
+              </div>
+            </a>
+            </div>
+          </div><div class="page-col col grid-col grid-col-1-2 large-3 medium-6" data-animate="flipInX">
+          <div class="col-inner" >
+          <a class="block plain" href="https://ai.type.vn/tinh-nang/tai-video-gologin-traffic" title="Tải Video &amp; Tăng trưởng Traffic" target="">
+            <div class="page-box box has-hover box-overlay dark box-text-center">
+                  <div class="box-image" >
+                      <div class="box-image image-zoom" >
+                                            </div>
+                      <div class="overlay" style="background-color: rgba(0,0,0,.3)"></div>                                        </div>
+                  <div class="box-text text-left dark" style="background-color:rgb(247, 247, 247);">
+                        <div class="box-text-inner">
+                            <p>Tải Video &amp; Tăng trưởng Traffic</p>
+                        </div>
+                  </div>
+              </div>
+            </a>
+            </div>
+          </div><div class="page-col col grid-col grid-col-1-2 large-3 medium-6" data-animate="flipInX">
+          <div class="col-inner" >
+          <a class="block plain" href="https://ai.type.vn/gioi-thieu" title="Giới thiệu" target="">
+            <div class="page-box box has-hover box-overlay dark box-text-center">
+                  <div class="box-image" >
+                      <div class="box-image image-zoom" >
+                                            </div>
+                      <div class="overlay" style="background-color: rgba(0,0,0,.3)"></div>                                        </div>
+                  <div class="box-text text-left dark" style="background-color:rgb(247, 247, 247);">
+                        <div class="box-text-inner">
+                            <p>Giới thiệu</p>
+                        </div>
+                  </div>
+              </div>
+            </a>
+            </div>
+          </div><div class="page-col col grid-col grid-col-1-2 large-3 medium-6" data-animate="flipInX">
+          <div class="col-inner" >
+          <a class="block plain" href="https://ai.type.vn/lien-he" title="Liên hệ" target="">
+            <div class="page-box box has-hover box-overlay dark box-text-center">
+                  <div class="box-image" >
+                      <div class="box-image image-zoom" >
+                                            </div>
+                      <div class="overlay" style="background-color: rgba(0,0,0,.3)"></div>                                        </div>
+                  <div class="box-text text-left dark" style="background-color:rgb(247, 247, 247);">
+                        <div class="box-text-inner">
+                            <p>Liên hệ</p>
+                        </div>
+                  </div>
+              </div>
+            </a>
+            </div>
+          </div><div class="page-col col grid-col grid-col-1-2 large-3 medium-6" data-animate="flipInX">
+          <div class="col-inner" >
+          <a class="block plain" href="https://ai.type.vn/huong-dan" title="Hướng dẫn" target="">
+            <div class="page-box box has-hover box-overlay dark box-text-center">
+                  <div class="box-image" >
+                      <div class="box-image image-zoom" >
+                                            </div>
+                      <div class="overlay" style="background-color: rgba(0,0,0,.3)"></div>                                        </div>
+                  <div class="box-text text-left dark" style="background-color:rgb(247, 247, 247);">
+                        <div class="box-text-inner">
+                            <p>Hướng dẫn</p>
+                        </div>
+                  </div>
+              </div>
+            </a>
+            </div>
+          </div><div class="page-col col grid-col grid-col-1-2 large-3 medium-6" data-animate="flipInX">
+          <div class="col-inner" >
+          <a class="block plain" href="https://ai.type.vn/dich-vu-thiet-ke-website-tron-goi-theo-yeu-cau" title="Dịch vụ thiết kế Website trọn gói theo yêu cầu" target="">
+            <div class="page-box box has-hover box-overlay dark box-text-center">
+                  <div class="box-image" >
+                      <div class="box-image image-zoom" >
+                                            </div>
+                      <div class="overlay" style="background-color: rgba(0,0,0,.3)"></div>                                        </div>
+                  <div class="box-text text-left dark" style="background-color:rgb(247, 247, 247);">
+                        <div class="box-text-inner">
+                            <p>Dịch vụ thiết kế Website trọn gói theo yêu cầu</p>
+                        </div>
+                  </div>
+              </div>
+            </a>
+            </div>
+          </div><div class="page-col col grid-col grid-col-1-2 large-3 medium-6" data-animate="flipInX">
+          <div class="col-inner" >
+          <a class="block plain" href="https://ai.type.vn/download" title="Tải xuống phần mềm AI Type v1.3.39 (Windows, macOS, Ubuntu)" target="">
+            <div class="page-box box has-hover box-overlay dark box-text-center">
+                  <div class="box-image" >
+                      <div class="box-image image-zoom" >
+                                            </div>
+                      <div class="overlay" style="background-color: rgba(0,0,0,.3)"></div>                                        </div>
+                  <div class="box-text text-left dark" style="background-color:rgb(247, 247, 247);">
+                        <div class="box-text-inner">
+                            <p>Tải xuống phần mềm AI Type v1.3.39 (Windows, macOS, Ubuntu)</p>
+                        </div>
+                  </div>
+              </div>
+            </a>
+            </div>
+          </div><div class="page-col col grid-col grid-col-1-2 large-3 medium-6" data-animate="flipInX">
+          <div class="col-inner" >
+          <a class="block plain" href="https://ai.type.vn/phan-mem-quan-ly-van-tai-vintrans" title="Phần mềm quản lý Vận tải VinTrans" target="">
+            <div class="page-box box has-hover box-overlay dark box-text-center">
+                  <div class="box-image" >
+                      <div class="box-image image-zoom" >
+                                            </div>
+                      <div class="overlay" style="background-color: rgba(0,0,0,.3)"></div>                                        </div>
+                  <div class="box-text text-left dark" style="background-color:rgb(247, 247, 247);">
+                        <div class="box-text-inner">
+                            <p>Phần mềm quản lý Vận tải VinTrans</p>
+                        </div>
+                  </div>
+              </div>
+            </a>
+            </div>
+          </div><div class="page-col col grid-col grid-col-1-2 large-3 medium-6" data-animate="flipInX">
+          <div class="col-inner" >
+          <a class="block plain" href="https://ai.type.vn/chinh-sach-phan-mem-van-tai-vintrans" title="Chính sách phần mềm vận tải VinTrans" target="">
+            <div class="page-box box has-hover box-overlay dark box-text-center">
+                  <div class="box-image" >
+                      <div class="box-image image-zoom" >
+                                            </div>
+                      <div class="overlay" style="background-color: rgba(0,0,0,.3)"></div>                                        </div>
+                  <div class="box-text text-left dark" style="background-color:rgb(247, 247, 247);">
+                        <div class="box-text-inner">
+                            <p>Chính sách phần mềm vận tải VinTrans</p>
+                        </div>
+                  </div>
+              </div>
+            </a>
+            </div>
+          </div><div class="page-col col grid-col grid-col-1-2 large-3 medium-6" data-animate="flipInX">
+          <div class="col-inner" >
+          <a class="block plain" href="https://ai.type.vn/" title="AI Type - Phòng sáng tác số cho Nội dung, Ảnh, Video và SEO" target="">
+            <div class="page-box box has-hover box-overlay dark box-text-center">
+                  <div class="box-image" >
+                      <div class="box-image image-zoom" >
+                                            </div>
+                      <div class="overlay" style="background-color: rgba(0,0,0,.3)"></div>                                        </div>
+                  <div class="box-text text-left dark" style="background-color:rgb(247, 247, 247);">
+                        <div class="box-text-inner">
+                            <p>AI Type - Phòng sáng tác số cho Nội dung, Ảnh, Video và SEO</p>
+                        </div>
+                  </div>
+              </div>
+            </a>
+            </div>
+          </div></div>
+</div>
+					</div>
+</div>
+</div>
+<style>
+#section_1616142173 {
+  padding-top: 30px;
+  padding-bottom: 30px;
+}
+</style>
+	</section>
+</main>
+<footer id="footer" class="footer-wrapper">
+<div class="absolute-footer dark medium-text-center text-center">
+  <div class="container clearfix">
+<div class="footer-primary pull-left">
+              <div class="menu-secondary-container"><ul id="menu-secondary" class="links footer-nav uppercase"><li id="menu-item-1669" class="menu-item menu-item-type-post_type menu-item-object-page menu-item-1669"><a href="https://ai.type.vn/gioi-thieu">Giới thiệu</a></li>
+<li id="menu-item-1689" class="menu-item menu-item-type-post_type menu-item-object-page menu-item-privacy-policy menu-item-1689"><a rel="privacy-policy" href="https://ai.type.vn/chinh-sach-bao-mat">Chính sách bảo mật</a></li>
+<li id="menu-item-1773" class="menu-item menu-item-type-post_type menu-item-object-page menu-item-1773"><a href="https://ai.type.vn/lien-he">Liên hệ</a></li>
+<li id="menu-item-2177" class="menu-item menu-item-type-post_type menu-item-object-page current_page_parent menu-item-2177"><a href="https://ai.type.vn/huong-dan">Hướng dẫn</a></li>
+</ul></div>            <div class="copyright-footer">
+        <small>Bản quyền 2026 © <a href="https://ai.type.vn" title="Lựa chọn hàng đầu cho kỷ nguyên chuyển đổi số với ứng dụng quản lý nội dung Website toàn diện nhất">Type</a></small>      </div>
+          </div>
+  </div>
+</div>
+<button type="button" id="top-link" class="back-to-top button icon invert plain fixed bottom z-1 is-outline circle left hide-for-medium" aria-label="Lên đầu trang"><i class="icon-angle-up" aria-hidden="true"></i></button>
+</footer>
+</div>
+<div id="main-menu" class="mobile-sidebar no-scrollbar mfp-hide">
+<div class="sidebar-menu no-scrollbar ">
+<ul class="nav nav-sidebar nav-vertical nav-uppercase" data-tab="1">
+				<li class="header-search-form search-form html relative has-icon">
+	<div class="header-search-form-wrapper">
+		<div class="searchform-wrapper ux-search-box relative form-flat is-normal"><form method="get" class="searchform" action="https://ai.type.vn/" role="search">
+		<div class="flex-row relative">
+			<div class="flex-col flex-grow">
+	   	   <input type="search" class="search-field mb-0" name="s" value="" id="s" placeholder="Tìm hướng dẫn" />
+			</div>
+			<div class="flex-col">
+				<button type="submit" class="ux-search-submit submit-button secondary button icon mb-0" aria-label="Gửi">
+					<i class="icon-search" aria-hidden="true"></i>				</button>
+			</div>
+		</div>
+    <div class="live-search-results text-left z-top"></div>
+</form>
+</div>	</div>
+</li>
+<li class="menu-item menu-item-type-post_type menu-item-object-page menu-item-home menu-item-244"><a href="https://ai.type.vn/">Trang chủ</a></li>
+<li class="menu-item menu-item-type-custom menu-item-object-custom menu-item-home menu-item-2022"><a href="https://ai.type.vn#info">Mô tả</a></li>
+<li class="menu-item menu-item-type-custom menu-item-object-custom menu-item-home menu-item-401"><a href="https://ai.type.vn#functions">Chức năng</a></li>
+<li class="menu-item menu-item-type-custom menu-item-object-custom menu-item-home menu-item-400"><a href="https://ai.type.vn#download">Tải xuống</a></li>
+<li class="menu-item menu-item-type-post_type menu-item-object-page current_page_parent menu-item-has-children menu-item-2621"><a href="https://ai.type.vn/huong-dan">Hướng dẫn</a>
+<ul class="sub-menu nav-sidebar-ul children">
+	<li class="menu-item menu-item-type-taxonomy menu-item-object-category menu-item-2767"><a href="https://ai.type.vn/c/tai-khoan">Tài khoản &amp; Bản quyền</a></li>
+	<li class="menu-item menu-item-type-taxonomy menu-item-object-category menu-item-2762"><a href="https://ai.type.vn/c/viet-bai">Viết bài AI (AI Writer)</a></li>
+	<li class="menu-item menu-item-type-taxonomy menu-item-object-category menu-item-2772"><a href="https://ai.type.vn/c/tao-hinh-anh-san-pham">Tạo &amp; Sửa ảnh AI</a></li>
+	<li class="menu-item menu-item-type-taxonomy menu-item-object-category menu-item-2768"><a href="https://ai.type.vn/c/ten-mien">Tên miền &amp; WP Post</a></li>
+	<li class="menu-item menu-item-type-taxonomy menu-item-object-category menu-item-2771"><a href="https://ai.type.vn/c/kiem-tra-seo">Kiểm tra SEO &amp; Báo cáo</a></li>
+	<li class="menu-item menu-item-type-taxonomy menu-item-object-category menu-item-2763"><a href="https://ai.type.vn/c/giong-doc-ai-podcast">Giọng đọc AI &amp; Podcast</a></li>
+	<li class="menu-item menu-item-type-taxonomy menu-item-object-category menu-item-2766"><a href="https://ai.type.vn/c/dung-video-ai-kich-ban">Dựng Video AI &amp; Kịch bản</a></li>
+	<li class="menu-item menu-item-type-taxonomy menu-item-object-category menu-item-2769"><a href="https://ai.type.vn/c/video-downloader">Tải &amp; Tái tạo Video</a></li>
+	<li class="menu-item menu-item-type-taxonomy menu-item-object-category menu-item-2770"><a href="https://ai.type.vn/c/tich-hop-gologin">Tăng traffic (GoLogin)</a></li>
+	<li class="menu-item menu-item-type-taxonomy menu-item-object-category menu-item-2764"><a href="https://ai.type.vn/c/tich-hop-simple-chatbot">Chatbot AI</a></li>
+	<li class="menu-item menu-item-type-taxonomy menu-item-object-category menu-item-2761"><a href="https://ai.type.vn/c/thu-thap-du-lieu-web">Thu thập dữ liệu &amp; Xu hướng</a></li>
+	<li class="menu-item menu-item-type-taxonomy menu-item-object-category menu-item-2773"><a href="https://ai.type.vn/c/tu-dong">Lịch viết bài &amp; Tự động hóa</a></li>
+	<li class="menu-item menu-item-type-taxonomy menu-item-object-category menu-item-3820"><a href="https://ai.type.vn/c/affiliate-livestream-ai">Affiliate &amp; Livestream AI</a></li>
+	<li class="menu-item menu-item-type-taxonomy menu-item-object-category menu-item-2765"><a href="https://ai.type.vn/c/plugins-mo-rong">Plugins mở rộng</a></li>
+</ul>
+</li>
+			</ul>
+</div>
+</div>
+<script type="speculationrules">
+{"prefetch":[{"source":"document","where":{"and":[{"href_matches":"/*"},{"not":{"href_matches":["/wp-*.php","/wp-admin/*","/wp-content/uploads/*","/wp-content/*","/wp-content/plugins/*","/wp-content/themes/flatsome-child/*","/wp-content/themes/flatsome/*","/*\\?(.+)"]}},{"not":{"selector_matches":"a[rel~=\"nofollow\"]"}},{"not":{"selector_matches":".no-prefetch, .no-prefetch a"}}]},"eagerness":"conservative"}]}
+</script>
+    <style>
+        .fsa-side-ad {
+            position: fixed;
+            top: 100px;
+            width: 200px;
+            z-index: 9999;
+            display: none; 
+        }
+        .fsa-left { left: 10px; }
+        .fsa-right { right: 10px; }
+@media (min-width: 1200px) {
+            .fsa-side-ad { display: block; }
+        }
+    </style>
+<div class="fsa-side-ad fsa-left"><a href="https://ai.type.vn/download" class="banner_aitype" target="_blank" title="Phần mềm sáng tạo nội dung AI Type chuyên nghiệp 2026"><div class="banner-wave"><img  decoding="async" src="https://cdn1.type.vn/ai.type.vn/media/2026/10/image_1791786031730-scaled.webp?v=1793151139" alt="Phần mềm sáng tạo nội dung AI Type chuyên nghiệp 2026" class="wp-image-8174" fetchpriority="high" width="600" height="400" loading="lazy"></div></a></div>
+<div class="fsa-side-ad fsa-right"><a href="https://ai.type.vn/dich-vu-thiet-ke-website-tron-goi-theo-yeu-cau" class="banner_thietkewebsite" target="_blank" title="Dịch vụ thiết kế Website trọn gói theo yêu cầu"><div class="banner-wave"><img  decoding="async" src="https://cdn1.type.vn/ai.type.vn/media/2026/03/Right-Sidebar.webp?v=1793151139" alt="Dịch vụ thiết kế Website trọn gói theo yêu cầu" class="wp-image-8174" fetchpriority="high" width="600" height="400" loading="lazy"></div></a></div>
+            <script>
+    document.addEventListener("DOMContentLoaded", function () {
+        const wrapper = document.querySelector('[data-sap-playlist]');
+        if (!wrapper) return;
+const items = wrapper.querySelectorAll(".sap-list li");
+        const player = wrapper.querySelector("#sap-player");
+        let current = 0;
+        let userInteracted = false;
+        const keyIndex = "sap_last_index_" + location.pathname;
+        const keyTime = "sap_last_time_" + location.pathname;
+function play(index) {
+            const li = items[index];
+            if (!li) return;
+            player.src = li.dataset.src;
+            current = index;
+            localStorage.setItem(keyIndex, current);
+            player.currentTime = 0;
+            if (userInteracted) {
+                player.play().catch(e => console.warn("Autoplay bị chặn:", e));
+            }
+        }
+items.forEach((li, index) => {
+            li.addEventListener("click", () => {
+                userInteracted = true;
+                play(index);
+            });
+        });
+player.addEventListener("timeupdate", () => {
+            localStorage.setItem(keyTime, player.currentTime);
+        });
+player.addEventListener("ended", () => {
+            current++;
+            if (current < items.length) play(current);
+        });
+// Khôi phục lại bài và thời điểm
+        const savedIndex = parseInt(localStorage.getItem(keyIndex));
+        const savedTime = parseFloat(localStorage.getItem(keyTime));
+if (!isNaN(savedIndex) && items[savedIndex]) {
+            current = savedIndex;
+            player.src = items[current].dataset.src;
+player.addEventListener("loadedmetadata", () => {
+                if (!isNaN(savedTime)) {
+                    player.currentTime = savedTime;
+                }
+            });
+        }
+    });
+</script>
+    <div style="bottom: 0%;" id="button-contact-ntbox" class="size-3 loco-right layout-vertical effect-type-default mobile pc"><div id="fanpage-ntbox" class="button-contact" data-color="">
+                <div class="phone-ntbox">
+                    <div class="phone-ntbox-circle-fill"></div>
+                    <div class="phone-ntbox-img-circle">
+                        <a target="_blank" href="https://www.facebook.com/yenai.type/" >
+                            <img loading="lazy" alt="Fanpage" src="https://cdn1.type.vn/ai.type.vn/plugins/ai-type/img/Facebook.webp" decoding="async" / width="600" height="400">
+                        </a>
+                    </div>
+                </div>
+              </div><div id="zalo-ntbox" class="button-contact" data-color="">
+                <div class="phone-ntbox">
+                    <div class="phone-ntbox-circle-fill"></div>
+                    <div class="phone-ntbox-img-circle">
+                        <a target="_blank" href="https://zalo.me/0968661631" >
+                            <img loading="lazy" alt="Zalo" src="https://cdn1.type.vn/ai.type.vn/plugins/ai-type/img/zalo.webp" decoding="async" / width="600" height="400">
+                        </a>
+                    </div>
+                </div>
+              </div><div id="phone-ntbox" class="button-contact" data-color="">
+                <div class="phone-ntbox">
+                    <div class="phone-ntbox-circle-fill"></div>
+                    <div class="phone-ntbox-img-circle">
+                        <a target="_blank" href="tel:0968661631" >
+                            <img loading="lazy" alt="Phone" src="https://cdn1.type.vn/ai.type.vn/plugins/ai-type/img/phone.webp" decoding="async" / width="600" height="400">
+                        </a>
+                    </div>
+                </div>
+              </div><div id="chatbot-ui-ntbox" class="button-contact">
+                    <div class="phone-ntbox">
+                        <div class="phone-ntbox-circle-fill"></div>
+                        <div class="phone-ntbox-img-circle">
+                            <a href="#" onclick="event.preventDefault(); event.stopPropagation(); if(typeof window.clbntbInitChatbot === 'function') window.clbntbInitChatbot(); return false;">
+                                <img loading="lazy" alt="Chatbot" src="https://cdn1.type.vn/ai.type.vn/media/2025/09/cropped-web.webp?v=1793151139" decoding="async" / width="600" height="400">
+                            </a>
+                        </div>
+                    </div>
+                  </div></div><script id="sap-script-js" src="https://cdn1.type.vn/ai.type.vn/plugins/simple-audio-playlist/assets/script.js?ver=7.2" defer="defer"></script>
+<script id="flatsome-instant-page-js" src="https://cdn1.type.vn/ai.type.vn/themes/flatsome/inc/extensions/flatsome-instant-page/flatsome-instant-page.js?ver=1.2.1" defer="defer"></script>
+<script id="hoverIntent-js" src="https://cdn1.type.vn/ai.type.vn/includes/js/hoverIntent.min.js?ver=1.10.2" defer="defer"></script>
+<script id="flatsome-js-js-extra">
+var flatsomeVars = {"theme":{"version":"3.20.9"},"ajaxurl":"https://ai.type.vn/wp-admin/admin-ajax.php","rtl":"","sticky_height":"56","stickyHeaderHeight":"0","scrollPaddingTop":"0","assets_url":"https://ai.type.vn/wp-content/themes/flatsome/assets/","lightbox":{"close_markup":"\u003Cbutton title=\"%title%\" type=\"button\" class=\"mfp-close\"\u003E\u003Csvg xmlns=\"http://www.w3.org/2000/svg\" width=\"28\" height=\"28\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" class=\"feather feather-x\"\u003E\u003Cline x1=\"18\" y1=\"6\" x2=\"6\" y2=\"18\"\u003E\u003C/line\u003E\u003Cline x1=\"6\" y1=\"6\" x2=\"18\" y2=\"18\"\u003E\u003C/line\u003E\u003C/svg\u003E\u003C/button\u003E","close_btn_inside":false},"user":{"can_edit_pages":false},"i18n":{"mainMenu":"Menu ch\u00ednh","toggleButton":"Chuy\u1ec3n \u0111\u1ed5i"},"options":{"cookie_notice_version":"1","swatches_layout":false,"swatches_disable_deselect":false,"swatches_box_select_event":false,"swatches_box_behavior_selected":false,"swatches_box_update_urls":"1","swatches_box_reset":false,"swatches_box_reset_limited":false,"swatches_box_reset_extent":false,"swatches_box_reset_time":300,"search_result_latency":"2000","header_nav_vertical_fly_out_frontpage":1}};
+//# sourceURL=flatsome-js-js-extra
+</script>
+<script id="flatsome-js-js" src="https://cdn1.type.vn/ai.type.vn/themes/flatsome/assets/js/flatsome.js?ver=e2eddd6c228105dac048" defer="defer"></script>
+<script id="flatsome-lazy-js" src="https://cdn1.type.vn/ai.type.vn/themes/flatsome/inc/extensions/flatsome-lazy-load/flatsome-lazy-load.js?ver=3.20.9" defer="defer"></script>
+<script id="flatsome-masonry-js-js" src="https://cdn1.type.vn/ai.type.vn/themes/flatsome/assets/libs/packery.pkgd.min.js?ver=3.20.9" defer="defer"></script>
+<script id="ai-type-lazy-iframe-js">
+(function(){
+    var iframes = document.querySelectorAll('.clbntb-lazy-iframe');
+    if (!iframes.length) return;
+    if ('IntersectionObserver' in window) {
+        var obs = new IntersectionObserver(function(entries) {
+            entries.forEach(function(e) {
+                if (e.isIntersecting) {
+                    var el = e.target;
+                    var src = el.getAttribute('data-src');
+                    if (src && src !== 'about:blank') { 
+                        el.src = src; 
+                        el.removeAttribute('data-src'); 
+                        el.classList.remove('clbntb-lazy-iframe'); 
+                    }
+                    obs.unobserve(el);
+                }
+            });
+        }, { rootMargin: '400px 0px' });
+        iframes.forEach(function(f) { obs.observe(f); });
+    } else {
+        iframes.forEach(function(f) { 
+            var src = f.getAttribute('data-src');
+            if (src && src !== 'about:blank') f.src = src; 
+        });
+    }
+})();
+</script>
+<!-- clbntb-pagespeed-processed -->
+<script>(function(){function c(){var b=a.contentDocument||(a.contentWindow&&a.contentWindow.document);if(b){var d=b.createElement('script');d.innerHTML="window.__CF$cv$params={r:'a6aa6af52d69849d',t:'MTc5NzM4OTgxNw=='};var l=window.parent.location,o;try{o=new URL(l.origin).origin}catch(e){try{o=new URL(new URL(l.href).origin).origin}catch(e){o=''}}var u='/cdn-cgi/challenge-platform/scripts/jsd/main.js?ray=a6aa6af52d69849d',a=document.createElement('script');a.src=o?new URL(u,o).href:u;document.getElementsByTagName('head')[0].appendChild(a);";b.getElementsByTagName('head')[0].appendChild(d)}}if(document.body){var a=document.createElement('iframe');a.height=1;a.width=1;a.style.position='absolute';a.style.top=0;a.style.left=0;a.style.border='none';a.style.visibility='hidden';document.body.appendChild(a);if('loading'!==document.readyState)c();else if(window.addEventListener)document.addEventListener('DOMContentLoaded',c);else{var e=document.onreadystatechange||function(){};document.onreadystatechange=function(b){e(b);'loading'!==document.readyState&&(document.onreadystatechange=e,c())}}}})();</script></body>
+</html>

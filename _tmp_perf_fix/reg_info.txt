@@ -1,0 +1,217 @@
+=== REGISTER.TPL ===
+<div data-widget-area="header">
+	{{{each widgets.header}}}
+	{{widgets.header.html}}
+	{{{end}}}
+</div>
+<div class="auth-wrapper d-flex justify-content-center align-items-center w-100 flex-grow-1 py-4 my-auto">
+	<div class="auth-card-box w-100" style="max-width: 650px;">
+		<div class="register-block p-4 p-md-5 rounded-2 bg-body">
+			<div class="text-center mb-4">
+				<h2 class="tracking-tight fw-bold mb-1">{{tx("global:register")}}</h2>
+				<p class="text-muted small">Tạo tài khoản mới</p>
+			</div>
+
+			<form component="register/local" class="d-flex flex-column gap-3" role="form" action="{config.relative_path}/register" method="post" id="register-form">
+				<div class="mb-2 d-flex flex-column gap-2">
+					<label for="username" class="fw-semibold small">{{tx("register:username")}}</label>
+					<div class="d-flex flex-column">
+						<input class="form-control border-0 rounded-1" type="text" placeholder="{{tx("register:username-placeholder")}}" name="username" id="username" autocorrect="off" autocapitalize="off" autocomplete="nickname" aria-required="true" required />
+						<span class="register-feedback text-xs text-danger mt-1" id="username-notify" aria-live="polite"></span>
+						<span class="form-text text-xs text-muted mt-1">{{tx("register:help.username-restrictions", minimumUsernameLength, maximumUsernameLength)}}</span>
+					</div>
+				</div>
+
+				<div class="mb-2 d-flex flex-column gap-2">
+					<label for="email" class="fw-semibold small">Email</label>
+					<div class="d-flex flex-column">
+						<input class="form-control border-0 rounded-1" type="email" placeholder="Nhập địa chỉ email của bạn" name="email" id="email" autocorrect="off" autocapitalize="off" autocomplete="email" aria-required="true" required />
+						<span class="register-feedback text-xs text-danger mt-1" id="email-notify" aria-live="polite"></span>
+					</div>
+				</div>
+
+				<div class="mb-2 d-flex flex-column gap-2">
+					<label for="password" class="fw-semibold small">{{tx("register:password")}}</label>
+					<div class="d-flex flex-column">
+						<input class="form-control border-0 rounded-1" type="password" placeholder="Nhập mật khẩu" name="password" id="password" autocomplete="new-password" autocapitalize="off" aria-required="true" required />
+						<span class="register-feedback text-xs text-danger mt-1" id="password-notify" aria-live="polite"></span>
+						<span class="form-text text-xs text-muted mt-1">{{tx("register:help.minimum-password-length", minimumPasswordLength)}}</span>
+						<p id="caps-lock-warning" class="text-danger hidden text-xs mb-0 mt-1">
+							<i class="fa fa-exclamation-triangle"></i> {{tx("login:caps-lock-enabled")}}
+						</p>
+					</div>
+				</div>
+
+				<div class="mb-2 d-flex flex-column gap-2">
+					<label for="password-confirm" class="fw-semibold small">{{tx("register:confirm-password")}}</label>
+					<div>
+						<input class="form-control border-0 rounded-1" type="password" placeholder="Xác nhận lại mật khẩu" name="password-confirm" id="password-confirm" autocomplete="new-password" autocapitalize="off" aria-required="true" required />
+						<span class="register-feedback text-xs text-danger mt-1" id="password-confirm-notify" aria-live="polite"></span>
+					</div>
+				</div>
+
+				{{{ each regFormEntry }}}
+				<div class="mb-2 regFormEntry d-flex flex-column gap-2 {./styleName}">
+					<label for="{./inputId}" class="fw-semibold small">{{tx(./label)}}</label>
+					<div>{{./html}}</div>
+				</div>
+				{{{ end }}}
+
+				<button class="btn btn-primary w-100 fw-semibold rounded-1 mt-2" id="register" type="submit">{{tx("register:register-now-button")}}</button>
+
+				<div class="alert alert-danger{{{ if !error }}} hidden{{{ end }}} mt-2" id="register-error-notify" role="alert" aria-atomic="true">
+					<strong>{{tx("error:registration-error")}}</strong>
+					<p class="mb-0">{{tx(error)}}</p>
+				</div>
+
+				<hr class="my-2" />
+
+				<div class="text-center">
+					<span class="text-sm text-muted">{{tx("register:already-have-account")}}</span>
+					<a class="btn btn-link text-decoration-none fw-semibold p-0 ms-1" href="{config.relative_path}/login">{{tx("global:login")}}</a>
+				</div>
+
+				{{{ if osw_logins }}}
+				<button class="btn btn-outline-light text-body btn-sm mt-2" id="ap-register-handle-btn" type="button">
+					<i class="fa fa-share-alt"></i> {{tx("login:manage-social-web-handles")}}
+				</button>
+				{{{ end }}}
+
+				<input id="token" type="hidden" name="token" value="" />
+				<input id="noscript" type="hidden" name="noscript" value="true" />
+				<input type="hidden" name="_csrf" value="{config.csrf_token}" />
+				{{{ if (config.userLang != config.defaultLang) }}}
+				<input type="hidden" name="userLang" value="{config.userLang}" />
+				{{{ end }}}
+			</form>
+
+			{{{ if alternate_logins }}}
+			<div class="alt-register-block mt-4 pt-3 border-top text-center">
+				<label class="text-muted text-xs mb-3">{{tx("register:alternative-registration")}}</label>
+				<ul class="alt-logins list-unstyled d-flex justify-content-center gap-2 mb-0">
+					{{{ each authentication }}}
+					<li class="{./name}">
+						<a class="btn btn-outline-light d-flex align-items-center" rel="nofollow noopener noreferrer" target="_top" href="{config.relative_path}{./url}">
+							{{{ if ./icons.svg }}}
+							{{./icons.svg}}
+							{{{ else }}}
+							<i class="flex-shrink-0 {./icons.normal}" style="color:{./color};"></i>
+							{{{ end }}}
+							{{{ if ./labels.register }}}
+							<div class="ms-2 text-body text-sm">{{tx(./labels.register)}}</div>
+							{{{ end }}}
+						</a>
+					</li>
+					{{{ end }}}
+				</ul>
+			</div>
+			{{{ end }}}
+		</div>
+	</div>
+</div>
+<div data-widget-area="footer">
+	{{{each widgets.footer}}}
+	{{widgets.footer.html}}
+	{{{end}}}
+</div>
+=== APPROVAL.JS ===
+/home/yenai/projects/type/src/controllers/authentication.js-75-		next = `${nconf.get('relative_path')}/`;
+/home/yenai/projects/type/src/controllers/authentication.js-76-	}
+/home/yenai/projects/type/src/controllers/authentication.js-77-	const complete = await plugins.hooks.fire('filter:register.complete', { uid: uid, next: next });
+/home/yenai/projects/type/src/controllers/authentication.js-78-	req.session.returnTo = complete.next;
+/home/yenai/projects/type/src/controllers/authentication.js-79-	return complete;
+/home/yenai/projects/type/src/controllers/authentication.js-80-}
+/home/yenai/projects/type/src/controllers/authentication.js-81-
+/home/yenai/projects/type/src/controllers/authentication.js-82-async function validateRegistrationPolicy(userData) {
+/home/yenai/projects/type/src/controllers/authentication.js:83:	const registrationType = meta.config.registrationType || 'normal';
+/home/yenai/projects/type/src/controllers/authentication.js:84:	if (registrationType === 'disabled') {
+/home/yenai/projects/type/src/controllers/authentication.js-85-		return false;
+/home/yenai/projects/type/src/controllers/authentication.js-86-	}
+/home/yenai/projects/type/src/controllers/authentication.js:87:	if (userData.token || registrationType === 'invite-only' || registrationType === 'admin-invite-only') {
+/home/yenai/projects/type/src/controllers/authentication.js-88-		await user.verifyInvitation(userData);
+/home/yenai/projects/type/src/controllers/authentication.js-89-	}
+/home/yenai/projects/type/src/controllers/authentication.js-90-	return true;
+/home/yenai/projects/type/src/controllers/authentication.js-91-}
+/home/yenai/projects/type/src/controllers/authentication.js-92-
+/home/yenai/projects/type/src/controllers/authentication.js-93-// POST /register
+/home/yenai/projects/type/src/controllers/authentication.js-94-authenticationController.register = async function (req, res) {
+/home/yenai/projects/type/src/controllers/authentication.js-95-	const userData = req.body;
+--
+/home/yenai/projects/type/src/user/approval.js-20-		const result = await plugins.hooks.fire('filter:register.shouldQueue', { req, userData, queue });
+/home/yenai/projects/type/src/user/approval.js-21-
+/home/yenai/projects/type/src/user/approval.js-22-		// prevent picture if reputation required
+/home/yenai/projects/type/src/user/approval.js-23-		if (Object.hasOwn(userData, 'picture') && (!meta.config['reputation:disabled'] && meta.config['min:rep:profile-picture'] > 0)) {
+/home/yenai/projects/type/src/user/approval.js-24-			delete userData.picture;
+/home/yenai/projects/type/src/user/approval.js-25-		}
+/home/yenai/projects/type/src/user/approval.js-26-
+/home/yenai/projects/type/src/user/approval.js-27-		if (result.queue) {
+/home/yenai/projects/type/src/user/approval.js:28:			await User.addToApprovalQueue({ ...userData, ip: req.ip, _opts: JSON.stringify(opts) });
+/home/yenai/projects/type/src/user/approval.js-29-			return { queued: true, message: await getRegistrationQueuedMessage() };
+/home/yenai/projects/type/src/user/approval.js-30-		}
+/home/yenai/projects/type/src/user/approval.js-31-
+/home/yenai/projects/type/src/user/approval.js-32-		const uid = await User.create(userData, opts);
+/home/yenai/projects/type/src/user/approval.js-33-		return { queued: false, uid };
+/home/yenai/projects/type/src/user/approval.js-34-	};
+/home/yenai/projects/type/src/user/approval.js-35-
+/home/yenai/projects/type/src/user/approval.js:36:	User.addToApprovalQueue = async function (userData) {
+/home/yenai/projects/type/src/user/approval.js-37-		userData.username = userData.username.trim();
+/home/yenai/projects/type/src/user/approval.js-38-		userData.userslug = slugify(userData.username);
+/home/yenai/projects/type/src/user/approval.js-39-		await canQueue(userData);
+/home/yenai/projects/type/src/user/approval.js-40-		const hashedPassword = await User.hashPassword(userData.password);
+/home/yenai/projects/type/src/user/approval.js-41-		const data = {
+/home/yenai/projects/type/src/user/approval.js-42-			username: userData.username,
+/home/yenai/projects/type/src/user/approval.js-43-			email: userData.email,
+/home/yenai/projects/type/src/user/approval.js-44-			ip: userData.ip,
+/home/yenai/projects/type/src/user/approval.js-45-			_opts: userData._opts || '{}',
+/home/yenai/projects/type/src/user/approval.js-46-		};
+/home/yenai/projects/type/src/user/approval.js-47-		if (hashedPassword) {
+/home/yenai/projects/type/src/user/approval.js-48-			data.hashedPassword = hashedPassword;
+/home/yenai/projects/type/src/user/approval.js-49-		}
+/home/yenai/projects/type/src/user/approval.js:50:		const results = await plugins.hooks.fire('filter:user.addToApprovalQueue', { data, userData });
+/home/yenai/projects/type/src/user/approval.js-51-		await db.setObject(`registration:queue:name:${userData.username}`, results.data);
+/home/yenai/projects/type/src/user/approval.js-52-		await db.sortedSetAdd('registration:queue', Date.now(), userData.username);
+/home/yenai/projects/type/src/user/approval.js-53-		await sendNotificationToAdmins(userData.username);
+/home/yenai/projects/type/src/user/approval.js-54-	};
+/home/yenai/projects/type/src/user/approval.js-55-
+/home/yenai/projects/type/src/user/approval.js-56-	async function canQueue(userData) {
+/home/yenai/projects/type/src/user/approval.js-57-		await User.isDataValid(userData);
+/home/yenai/projects/type/src/user/approval.js-58-		const usernames = await db.getSortedSetRange('registration:queue', 0, -1);
+--
+/home/yenai/projects/type/src/user/approval.js-79-	}
+/home/yenai/projects/type/src/user/approval.js-80-
+/home/yenai/projects/type/src/user/approval.js-81-	User.acceptRegistration = async function (username) {
+/home/yenai/projects/type/src/user/approval.js-82-		const userData = await db.getObject(`registration:queue:name:${username}`);
+/home/yenai/projects/type/src/user/approval.js-83-		if (!userData) {
+/home/yenai/projects/type/src/user/approval.js-84-			throw new Error('[[error:invalid-data]]');
+/home/yenai/projects/type/src/user/approval.js-85-		}
+/home/yenai/projects/type/src/user/approval.js-86-		const opts = parseCreateOptions(userData);
+/home/yenai/projects/type/src/user/approval.js:87:		opts.emailVerification = opts.emailVerification || meta.config.registrationApprovalEmailVerification;
+/home/yenai/projects/type/src/user/approval.js-88-
+/home/yenai/projects/type/src/user/approval.js-89-		const creation_time = await db.sortedSetScore('registration:queue', username);
+/home/yenai/projects/type/src/user/approval.js-90-		const uid = await User.create(userData, opts);
+/home/yenai/projects/type/src/user/approval.js-91-		if (userData.hashedPassword) {
+/home/yenai/projects/type/src/user/approval.js-92-			await User.setUserFields(uid, {
+/home/yenai/projects/type/src/user/approval.js-93-				password: userData.hashedPassword,
+/home/yenai/projects/type/src/user/approval.js-94-				'password:shaWrapped': 1,
+/home/yenai/projects/type/src/user/approval.js-95-			});
+--
+/home/yenai/projects/type/src/user/approval.js-135-	async function removeFromQueue(username) {
+/home/yenai/projects/type/src/user/approval.js-136-		await Promise.all([
+/home/yenai/projects/type/src/user/approval.js-137-			db.sortedSetRemove('registration:queue', username),
+/home/yenai/projects/type/src/user/approval.js-138-			db.delete(`registration:queue:name:${username}`),
+/home/yenai/projects/type/src/user/approval.js-139-		]);
+/home/yenai/projects/type/src/user/approval.js-140-	}
+/home/yenai/projects/type/src/user/approval.js-141-
+/home/yenai/projects/type/src/user/approval.js-142-	User.shouldQueueUser = async function (ip) {
+/home/yenai/projects/type/src/user/approval.js:143:		const { registrationApprovalType } = meta.config;
+/home/yenai/projects/type/src/user/approval.js:144:		if (registrationApprovalType === 'admin-approval') {
+/home/yenai/projects/type/src/user/approval.js-145-			return true;
+/home/yenai/projects/type/src/user/approval.js:146:		} else if (registrationApprovalType === 'admin-approval-ip') {
+/home/yenai/projects/type/src/user/approval.js-147-			const count = await db.sortedSetCard(`ip:${ip}:uid`);
+/home/yenai/projects/type/src/user/approval.js-148-			return !!count;
+/home/yenai/projects/type/src/user/approval.js-149-		}
+/home/yenai/projects/type/src/user/approval.js-150-		return false;
+/home/yenai/projects/type/src/user/approval.js-151-	};
+/home/yenai/projects/type/src/user/approval.js-152-
+/home/yenai/projects/type/src/user/approval.js-153-	async function getRegistrationQueuedMessage() {
+/home/yenai/projects/type/src/user/approval.js-154-		let message = '[[register:registration-added-to-queue]]';

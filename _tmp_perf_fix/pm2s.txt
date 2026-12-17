@@ -1,0 +1,16 @@
+┌────┬─────────────────────┬─────────────┬─────────┬─────────┬──────────┬────────┬──────┬───────────┬──────────┬──────────┬──────────┬──────────┐
+│ id │ name                │ namespace   │ version │ mode    │ pid      │ uptime │ ↺    │ status    │ cpu      │ mem      │ user     │ watching │
+├────┼─────────────────────┼─────────────┼─────────┼─────────┼──────────┼────────┼──────┼───────────┼──────────┼──────────┼──────────┼──────────┤
+│ 7  │ 100tiktok-linux     │ default     │ N/A     │ fork    │ 2732     │ 12D    │ 0    │ online    │ 0%       │ 1.9mb    │ yenai    │ disabled │
+│ 5  │ ai_agent            │ default     │ N/A     │ fork    │ 2713     │ 12D    │ 0    │ online    │ 0%       │ 1.8mb    │ yenai    │ disabled │
+│ 6  │ colab_agent         │ default     │ N/A     │ fork    │ 2729     │ 12D    │ 0    │ online    │ 0%       │ 1.8mb    │ yenai    │ disabled │
+│ 12 │ s.type.vn           │ default     │ 1.0.0   │ fork    │ 414320   │ 16h    │ 109  │ online    │ 0%       │ 88.8mb   │ yenai    │ disabled │
+│ 0  │ tab1-chatbot        │ default     │ N/A     │ fork    │ 2663     │ 12D    │ 0    │ online    │ 0%       │ 4.8mb    │ yenai    │ disabled │
+│ 1  │ tab2-cdn            │ default     │ 1.1     │ fork    │ 115915   │ 35h    │ 1    │ online    │ 0%       │ 136.5mb  │ yenai    │ disabled │
+│ 4  │ tab3-apiv1          │ default     │ 0.0.0   │ cluster │ 3766380  │ 2D     │ 23   │ online    │ 0%       │ 428.0mb  │ yenai    │ disabled │
+│ 2  │ tab3-n8n            │ default     │ 0.40.4  │ fork    │ 2685     │ 12D    │ 0    │ online    │ 0%       │ 357.5mb  │ yenai    │ disabled │
+│ 8  │ tab6-nodebb         │ default     │ 4.16.9  │ fork    │ 293032   │ 24h    │ 34   │ online    │ 0%       │ 78.6mb   │ yenai    │ disabled │
+│ 3  │ tab7-cloudflared    │ default     │ N/A     │ fork    │ 22403    │ 40h    │ 1    │ online    │ 0%       │ 44.4mb   │ yenai    │ disabled │
+│ 9  │ vinh-xuan-quyen     │ default     │ 0.0.1   │ fork    │ 2792     │ 12D    │ 0    │ online    │ 0%       │ 73.0mb   │ yenai    │ disabled │
+└────┴─────────────────────┴─────────────┴─────────┴─────────┴──────────┴────────┴──────┴───────────┴──────────┴──────────┴──────────┴──────────┘
+-rw-rw-r-- 1 yenai yenai 465210 Dec  7 07:50 /home/yenai/projects/type/build/public/nodebb.min.js

@@ -1,0 +1,52 @@
+/home/yenai/projects/type/src/controllers/index.js-179-			'register_window:spansize': loginStrategies.length ? 'col-md-6' : 'col-md-12',
+/home/yenai/projects/type/src/controllers/index.js-180-			alternate_logins: !!loginStrategies.length,
+/home/yenai/projects/type/src/controllers/index.js-181-			osw_logins: !!meta.config.activitypubEnabled,
+/home/yenai/projects/type/src/controllers/index.js-182-			authentication: loginStrategies,
+/home/yenai/projects/type/src/controllers/index.js-183-
+/home/yenai/projects/type/src/controllers/index.js-184-			minimumUsernameLength: meta.config.minimumUsernameLength,
+/home/yenai/projects/type/src/controllers/index.js-185-			maximumUsernameLength: meta.config.maximumUsernameLength,
+/home/yenai/projects/type/src/controllers/index.js-186-			minimumPasswordLength: meta.config.minimumPasswordLength,
+/home/yenai/projects/type/src/controllers/index.js-187-			minimumPasswordStrength: meta.config.minimumPasswordStrength,
+/home/yenai/projects/type/src/controllers/index.js-188-			breadcrumbs: helpers.buildBreadcrumbs([{
+/home/yenai/projects/type/src/controllers/index.js-189-				text: '[[register:register]]',
+/home/yenai/projects/type/src/controllers/index.js-190-			}]),
+/home/yenai/projects/type/src/controllers/index.js:191:			regFormEntry: [],
+/home/yenai/projects/type/src/controllers/index.js-192-			error: req.flash('error')[0] || errorText,
+/home/yenai/projects/type/src/controllers/index.js-193-			title: '[[pages:register]]',
+/home/yenai/projects/type/src/controllers/index.js-194-		});
+/home/yenai/projects/type/src/controllers/index.js-195-	} catch (err) {
+/home/yenai/projects/type/src/controllers/index.js-196-		next(err);
+/home/yenai/projects/type/src/controllers/index.js-197-	}
+/home/yenai/projects/type/src/controllers/index.js-198-};
+/home/yenai/projects/type/src/controllers/index.js-199-
+/home/yenai/projects/type/src/controllers/index.js-200-// GET /register/complete
+/home/yenai/projects/type/src/controllers/index.js-201-Controllers.registerInterstitial = async function (req, res, next) {
+/home/yenai/projects/type/src/controllers/index.js-202-	if (!req.session.hasOwnProperty('registration')) {
+/home/yenai/projects/type/src/controllers/index.js-203-		return res.redirect(`${nconf.get('relative_path')}/register`);
+--
+/home/yenai/projects/type/src/views/register.tpl-31-								</p>
+/home/yenai/projects/type/src/views/register.tpl-32-							</div>
+/home/yenai/projects/type/src/views/register.tpl-33-						</div>
+/home/yenai/projects/type/src/views/register.tpl-34-
+/home/yenai/projects/type/src/views/register.tpl-35-						<div class="mb-2 d-flex flex-column gap-2">
+/home/yenai/projects/type/src/views/register.tpl-36-							<label for="password-confirm">{{tx("register:confirm-password")}}</label>
+/home/yenai/projects/type/src/views/register.tpl-37-							<div>
+/home/yenai/projects/type/src/views/register.tpl-38-								<input class="form-control" type="password" placeholder="{{tx("register:confirm-password-placeholder")}}" name="password-confirm" id="password-confirm" autocomplete="new-password" autocapitalize="off" aria-required="true" aria-describedby="password-confirm-notify"/>
+/home/yenai/projects/type/src/views/register.tpl-39-								<span class="register-feedback text-xs text-danger" id="password-confirm-notify" aria-live="polite"></span>
+/home/yenai/projects/type/src/views/register.tpl-40-							</div>
+/home/yenai/projects/type/src/views/register.tpl-41-						</div>
+/home/yenai/projects/type/src/views/register.tpl-42-
+/home/yenai/projects/type/src/views/register.tpl:43:						{{{ each regFormEntry }}}
+/home/yenai/projects/type/src/views/register.tpl:44:						<div class="mb-2 regFormEntry d-flex flex-column gap-2 {./styleName}">
+/home/yenai/projects/type/src/views/register.tpl-45-							<label for="{./inputId}">{{tx(./label)}}</label>
+/home/yenai/projects/type/src/views/register.tpl-46-							<div>{{./html}}</div>
+/home/yenai/projects/type/src/views/register.tpl-47-						</div>
+/home/yenai/projects/type/src/views/register.tpl-48-						{{{ end }}}
+/home/yenai/projects/type/src/views/register.tpl-49-
+/home/yenai/projects/type/src/views/register.tpl-50-						<button class="btn btn-primary" id="register" type="submit">{{tx("register:register-now-button")}}</button>
+/home/yenai/projects/type/src/views/register.tpl-51-
+/home/yenai/projects/type/src/views/register.tpl-52-						<div class="alert alert-danger{{{ if !error }}} hidden{{{ end }}}" id="register-error-notify" role="alert" aria-atomic="true">
+/home/yenai/projects/type/src/views/register.tpl-53-							<strong>{{tx("error:registration-error")}}</strong>
+/home/yenai/projects/type/src/views/register.tpl-54-							<p class="mb-0">{{tx(error)}}</p>
+/home/yenai/projects/type/src/views/register.tpl-55-						</div>
+/home/yenai/projects/type/src/views/register.tpl-56-

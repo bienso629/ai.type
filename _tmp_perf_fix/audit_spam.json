@@ -1,0 +1,234 @@
+{
+  "totalUsers": 365,
+  "noEmailTotal": 289,
+  "safeKeepCount": 1,
+  "safeKeep": [
+    {
+      "uid": 15,
+      "username": "Kung Fu Review",
+      "postcount": 2,
+      "topiccount": 1,
+      "rep": 1,
+      "pic": false,
+      "google": false,
+      "admin": false
+    }
+  ],
+  "purgeCandidateCount": 288,
+  "oldestPurge": [
+    {
+      "uid": 14,
+      "username": "Poo Review",
+      "joindate": "2023-05-10T22:37:09.169Z"
+    },
+    {
+      "uid": 40,
+      "username": "ndglenhan 0",
+      "joindate": "2023-10-18T04:00:25.094Z"
+    },
+    {
+      "uid": 42,
+      "username": "duyngolaw",
+      "joindate": "2023-12-22T07:09:29.005Z"
+    },
+    {
+      "uid": 43,
+      "username": "local",
+      "joindate": "2024-01-13T03:04:42.706Z"
+    },
+    {
+      "uid": 47,
+      "username": "phantu9996",
+      "joindate": "2024-03-17T14:57:36.191Z"
+    }
+  ],
+  "newestPurge": [
+    {
+      "uid": 356,
+      "username": "tarahgoldberg",
+      "joindate": "2026-12-07T05:25:51.880Z"
+    },
+    {
+      "uid": 357,
+      "username": "gastonbaldwins",
+      "joindate": "2026-12-07T05:54:03.514Z"
+    },
+    {
+      "uid": 358,
+      "username": "isobelredden6",
+      "joindate": "2026-12-07T10:44:42.162Z"
+    },
+    {
+      "uid": 359,
+      "username": "shauna66d04717",
+      "joindate": "2026-12-07T12:57:48.157Z"
+    },
+    {
+      "uid": 360,
+      "username": "elvindupree540",
+      "joindate": "2026-12-07T13:32:59.892Z"
+    },
+    {
+      "uid": 361,
+      "username": "mariseverson5",
+      "joindate": "2026-12-07T15:28:14.553Z"
+    },
+    {
+      "uid": 362,
+      "username": "jennicambell9",
+      "joindate": "2026-12-07T19:19:38.415Z"
+    },
+    {
+      "uid": 363,
+      "username": "muoihutchings",
+      "joindate": "2026-12-07T21:04:41.575Z"
+    },
+    {
+      "joindate": null
+    },
+    {
+      "joindate": null
+    }
+  ],
+  "confirmsTotal": 574,
+  "expiredConfirms": 565,
+  "activeConfirms": [
+    {
+      "uid": 361,
+      "email": "oximus7777oax8edr20@gmail.com",
+      "expires": "2026-12-08T15:28:14.971Z"
+    },
+    {
+      "uid": 362,
+      "email": "oximus777aqujrbkdwk@gmail.com",
+      "expires": "2026-12-08T19:19:38.836Z"
+    },
+    {
+      "uid": 360,
+      "email": "oximus777lyju8l9c7s@gmail.com",
+      "expires": "2026-12-08T13:33:00.316Z"
+    },
+    {
+      "uid": 358,
+      "email": "oximus777jkqc8gzb9n@gmail.com",
+      "expires": "2026-12-08T10:44:42.578Z"
+    },
+    {
+      "uid": 363,
+      "email": "oximus777eg0zf2uu8d@gmail.com",
+      "expires": "2026-12-08T21:04:41.989Z"
+    },
+    {
+      "uid": 356,
+      "email": "tarahgoldberg-697@pentec.xyz",
+      "expires": "2026-12-08T05:25:52.299Z"
+    },
+    {
+      "uid": 357,
+      "email": "oximus777iaa289m3wq@gmail.com",
+      "expires": "2026-12-08T05:54:03.936Z"
+    },
+    {
+      "uid": 355,
+      "email": "oximus7770op7f14nel@gmail.com",
+      "expires": "2026-12-08T02:51:56.067Z"
+    },
+    {
+      "uid": 359,
+      "email": "shauna.greenleaf@tellix.xyz",
+      "expires": "2026-12-08T12:57:48.572Z"
+    }
+  ],
+  "topDomains": [
+    [
+      "unknown",
+      287
+    ],
+    [
+      "gmail.com",
+      69
+    ],
+    [
+      "gmx.com",
+      26
+    ],
+    [
+      "tellix.xyz",
+      18
+    ],
+    [
+      "marvelo.xyz",
+      17
+    ],
+    [
+      "pentec.xyz",
+      14
+    ],
+    [
+      "myandroidonline.ru",
+      7
+    ],
+    [
+      "ai-development-services.com",
+      5
+    ],
+    [
+      "d.welcometotijuana.com",
+      4
+    ],
+    [
+      "ai-software-development.net",
+      4
+    ],
+    [
+      "a.bestvpsfor.xyz",
+      4
+    ],
+    [
+      "gsasearchengineranker.shop",
+      3
+    ],
+    [
+      "f.gsaserbuilder.store",
+      3
+    ],
+    [
+      "d.theindexer.shop",
+      3
+    ],
+    [
+      "e.enlacesgsa.com",
+      3
+    ],
+    [
+      "blockchain-development-company.lol",
+      3
+    ],
+    [
+      "c.travel-e-store.com",
+      3
+    ],
+    [
+      "d.seoautomationpro.com",
+      3
+    ],
+    [
+      "d.gsaserbuilder.store",
+      3
+    ],
+    [
+      "b.gsavps.xyz",
+      3
+    ]
+  ],
+  "activePlugins": [
+    "nodebb-rewards-essentials",
+    "nodebb-plugin-dbsearch",
+    "nodebb-plugin-adsense",
+    "nodebb-plugin-sso-google",
+    "nodebb-widget-essentials",
+    "nodebb-plugin-markdown",
+    "nodebb-plugin-composer-default",
+    "nodebb-theme-weibo"
+  ]
+}

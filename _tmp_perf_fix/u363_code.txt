@@ -1,0 +1,121 @@
+=== AUTH / USER CREATE EMAIL LOGIC ===
+/home/yenai/projects/type/src/controllers/authentication.js-19-const sockets = require('../socket.io');
+/home/yenai/projects/type/src/controllers/authentication.js-20-
+/home/yenai/projects/type/src/controllers/authentication.js-21-const authenticationController = module.exports;
+/home/yenai/projects/type/src/controllers/authentication.js-22-
+/home/yenai/projects/type/src/controllers/authentication.js-23-async function registerAndLoginUser(req, res, userData) {
+/home/yenai/projects/type/src/controllers/authentication.js-24-	// Never trust a client-supplied uid; only the session's own uid is valid
+/home/yenai/projects/type/src/controllers/authentication.js-25-	if (req.uid) {
+/home/yenai/projects/type/src/controllers/authentication.js-26-		userData.uid = req.uid;
+/home/yenai/projects/type/src/controllers/authentication.js-27-	} else {
+/home/yenai/projects/type/src/controllers/authentication.js-28-		delete userData.uid;
+/home/yenai/projects/type/src/controllers/authentication.js-29-	}
+/home/yenai/projects/type/src/controllers/authentication.js-30-
+/home/yenai/projects/type/src/controllers/authentication.js:31:	if (!userData.hasOwnProperty('email')) {
+/home/yenai/projects/type/src/controllers/authentication.js-32-		userData.updateEmail = true;
+/home/yenai/projects/type/src/controllers/authentication.js-33-	}
+/home/yenai/projects/type/src/controllers/authentication.js-34-
+/home/yenai/projects/type/src/controllers/authentication.js-35-	const data = await user.interstitials.get(req, userData);
+/home/yenai/projects/type/src/controllers/authentication.js-36-
+/home/yenai/projects/type/src/controllers/authentication.js-37-	// If interstitials are found, save registration attempt into session and abort
+/home/yenai/projects/type/src/controllers/authentication.js-38-	const deferRegistration = data.interstitials.length;
+/home/yenai/projects/type/src/controllers/authentication.js-39-	if (deferRegistration) {
+/home/yenai/projects/type/src/controllers/authentication.js-40-		userData.register = true;
+/home/yenai/projects/type/src/controllers/authentication.js-41-		req.session.registration = userData;
+/home/yenai/projects/type/src/controllers/authentication.js-42-		const next = `${nconf.get('relative_path')}/register/complete`;
+/home/yenai/projects/type/src/controllers/authentication.js-43-		if (req.body?.noscript === 'true') {
+--
+/home/yenai/projects/type/src/controllers/authentication.js-55-
+/home/yenai/projects/type/src/controllers/authentication.js-56-	if (res.locals.processLogin) {
+/home/yenai/projects/type/src/controllers/authentication.js-57-		const hasLoginPrivilege = await privileges.global.can('local:login', uid);
+/home/yenai/projects/type/src/controllers/authentication.js-58-		if (hasLoginPrivilege) {
+/home/yenai/projects/type/src/controllers/authentication.js-59-			await authenticationController.doLogin(req, uid);
+/home/yenai/projects/type/src/controllers/authentication.js-60-		}
+/home/yenai/projects/type/src/controllers/authentication.js-61-	}
+/home/yenai/projects/type/src/controllers/authentication.js-62-
+/home/yenai/projects/type/src/controllers/authentication.js-63-	// Distinguish registrations through invites from direct ones
+/home/yenai/projects/type/src/controllers/authentication.js-64-	if (userData.token) {
+/home/yenai/projects/type/src/controllers/authentication.js-65-		// Token has to be verified at this point
+/home/yenai/projects/type/src/controllers/authentication.js-66-		await Promise.all([
+/home/yenai/projects/type/src/controllers/authentication.js:67:			user.confirmIfInviteEmailIsUsed(userData.token, userData.email, uid),
+/home/yenai/projects/type/src/controllers/authentication.js-68-			user.joinGroupsFromInvitation(uid, userData.token),
+/home/yenai/projects/type/src/controllers/authentication.js-69-			user.setInviterUid(uid, userData.token),
+/home/yenai/projects/type/src/controllers/authentication.js-70-		]);
+/home/yenai/projects/type/src/controllers/authentication.js-71-	}
+/home/yenai/projects/type/src/controllers/authentication.js:72:	await user.deleteInvitationKey(userData.email, userData.token);
+/home/yenai/projects/type/src/controllers/authentication.js-73-	let next = req.session.returnTo || `${nconf.get('relative_path')}/`;
+/home/yenai/projects/type/src/controllers/authentication.js-74-	if (req.loggedIn && next === `${nconf.get('relative_path')}/login`) {
+/home/yenai/projects/type/src/controllers/authentication.js-75-		next = `${nconf.get('relative_path')}/`;
+/home/yenai/projects/type/src/controllers/authentication.js-76-	}
+/home/yenai/projects/type/src/controllers/authentication.js-77-	const complete = await plugins.hooks.fire('filter:register.complete', { uid: uid, next: next });
+/home/yenai/projects/type/src/controllers/authentication.js-78-	req.session.returnTo = complete.next;
+/home/yenai/projects/type/src/controllers/authentication.js-79-	return complete;
+/home/yenai/projects/type/src/controllers/authentication.js-80-}
+/home/yenai/projects/type/src/controllers/authentication.js-81-
+/home/yenai/projects/type/src/controllers/authentication.js-82-async function validateRegistrationPolicy(userData) {
+/home/yenai/projects/type/src/controllers/authentication.js-83-	const registrationType = meta.config.registrationType || 'normal';
+/home/yenai/projects/type/src/controllers/authentication.js-84-	if (registrationType === 'disabled') {
+--
+/home/yenai/projects/type/src/controllers/authentication.js-231-// POST /login
+/home/yenai/projects/type/src/controllers/authentication.js-232-authenticationController.login = async (req, res, next) => {
+/home/yenai/projects/type/src/controllers/authentication.js-233-	let { strategy } = await plugins.hooks.fire('filter:login.override', { req, strategy: 'local' });
+/home/yenai/projects/type/src/controllers/authentication.js-234-	if (!passport._strategy(strategy)) {
+/home/yenai/projects/type/src/controllers/authentication.js-235-		winston.error(`[auth/override] Requested login strategy "${strategy}" not found, reverting back to local login strategy.`);
+/home/yenai/projects/type/src/controllers/authentication.js-236-		strategy = 'local';
+/home/yenai/projects/type/src/controllers/authentication.js-237-	}
+/home/yenai/projects/type/src/controllers/authentication.js-238-
+/home/yenai/projects/type/src/controllers/authentication.js-239-	if (plugins.hooks.hasListeners('action:auth.overrideLogin')) {
+/home/yenai/projects/type/src/controllers/authentication.js-240-		return continueLogin(strategy, req, res, next);
+/home/yenai/projects/type/src/controllers/authentication.js-241-	}
+/home/yenai/projects/type/src/controllers/authentication.js-242-
+/home/yenai/projects/type/src/controllers/authentication.js:243:	const loginWith = meta.config.allowLoginWith || 'username-email';
+/home/yenai/projects/type/src/controllers/authentication.js-244-	req.body = req.body || {};
+/home/yenai/projects/type/src/controllers/authentication.js-245-	req.body.username = String(req.body.username).trim();
+/home/yenai/projects/type/src/controllers/authentication.js-246-	const errorHandler = res.locals.noScriptErrors || helpers.noScriptErrors;
+/home/yenai/projects/type/src/controllers/authentication.js-247-	try {
+/home/yenai/projects/type/src/controllers/authentication.js-248-		await plugins.hooks.fire('filter:login.check', { req: req, res: res, userData: req.body });
+/home/yenai/projects/type/src/controllers/authentication.js-249-	} catch (err) {
+/home/yenai/projects/type/src/controllers/authentication.js-250-		return errorHandler(req, res, err.message, 403);
+/home/yenai/projects/type/src/controllers/authentication.js-251-	}
+/home/yenai/projects/type/src/controllers/authentication.js-252-	try {
+/home/yenai/projects/type/src/controllers/authentication.js:253:		const isEmailLogin = loginWith.includes('email') && req.body.username && utils.isEmailValid(req.body.username);
+/home/yenai/projects/type/src/controllers/authentication.js-254-		const isUsernameLogin = loginWith.includes('username') && !validator.isEmail(req.body.username);
+/home/yenai/projects/type/src/controllers/authentication.js-255-		if (isEmailLogin) {
+/home/yenai/projects/type/src/controllers/authentication.js-256-			const username = await user.getUsernameByEmail(req.body.username);
+/home/yenai/projects/type/src/controllers/authentication.js-257-			// if no username, pass in dummy username for login purposes, otherwise oracle 🔮 if returning early here
+/home/yenai/projects/type/src/controllers/authentication.js-258-			req.body.username = (username && username !== '[[global:guest]]') ? username : '__dummy__';
+/home/yenai/projects/type/src/controllers/authentication.js-259-		}
+/home/yenai/projects/type/src/controllers/authentication.js-260-		if (isEmailLogin || isUsernameLogin) {
+/home/yenai/projects/type/src/controllers/authentication.js-261-			continueLogin(strategy, req, res, next);
+/home/yenai/projects/type/src/controllers/authentication.js-262-		} else {
+/home/yenai/projects/type/src/controllers/authentication.js-263-			errorHandler(req, res, `[[error:wrong-login-type-${loginWith}]]`, 400);
+/home/yenai/projects/type/src/controllers/authentication.js-264-		}
+/home/yenai/projects/type/src/controllers/authentication.js-265-	} catch (err) {
+--
+/home/yenai/projects/type/src/user/create.js-4-const winston = require('winston');
+/home/yenai/projects/type/src/user/create.js-5-
+/home/yenai/projects/type/src/user/create.js-6-const db = require('../database');
+/home/yenai/projects/type/src/user/create.js-7-const utils = require('../utils');
+/home/yenai/projects/type/src/user/create.js-8-const slugify = require('../slugify');
+/home/yenai/projects/type/src/user/create.js-9-const plugins = require('../plugins');
+/home/yenai/projects/type/src/user/create.js-10-const groups = require('../groups');
+/home/yenai/projects/type/src/user/create.js-11-const meta = require('../meta');
+/home/yenai/projects/type/src/user/create.js-12-const analytics = require('../analytics');
+/home/yenai/projects/type/src/user/create.js-13-
+/home/yenai/projects/type/src/user/create.js-14-module.exports = function (User) {
+/home/yenai/projects/type/src/user/create.js-15-	User.create = async function (data, opts = {}) {
+/home/yenai/projects/type/src/user/create.js:16:		opts = { emailVerification: 'send', ...opts };
+/home/yenai/projects/type/src/user/create.js-17-		data.username = data.username.trim();
+/home/yenai/projects/type/src/user/create.js-18-		data.userslug = slugify(data.username);
+/home/yenai/projects/type/src/user/create.js:19:		if (data.email !== undefined) {
+/home/yenai/projects/type/src/user/create.js:20:			data.email = String(data.email).trim();
+/home/yenai/projects/type/src/user/create.js-21-		}
+/home/yenai/projects/type/src/user/create.js-22-
+/home/yenai/projects/type/src/user/create.js-23-		await User.isDataValid(data);
+/home/yenai/projects/type/src/user/create.js-24-
+/home/yenai/projects/type/src/user/create.js-25-		await lock(data.username, '[[error:username-taken]]');
+/home/yenai/projects/type/src/user/create.js:26:		if (data.email && data.email !== data.username) {
+/home/yenai/projects/type/src/user/create.js:27:			await lock(data.email, '[[error:email-taken]]');
+/home/yenai/projects/type/src/user/create.js-28-		}
+/home/yenai/projects/type/src/user/create.js-29-
+/home/yenai/projects/type/src/user/create.js-30-		try {

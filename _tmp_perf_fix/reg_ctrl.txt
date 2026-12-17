@@ -1,0 +1,51 @@
+		return setImmediate(next);
+	}
+
+	let errorText;
+	if (req.query.error === 'csrf-invalid') {
+		errorText = '[[error:csrf-invalid]]';
+	}
+	try {
+		if (registrationType === 'invite-only' || registrationType === 'admin-invite-only') {
+			try {
+				await user.verifyInvitation(req.query);
+			} catch (e) {
+				return res.render('400', {
+					error: e.message,
+				});
+			}
+		}
+
+		if (req.headers['x-return-to']) {
+			req.session.returnTo = helpers.normalizeReturnToPath(req.headers['x-return-to']) || '/';
+		}
+
+		const loginStrategies = require('../routes/authentication').getLoginStrategies();
+		res.render('register', {
+			'register_window:spansize': loginStrategies.length ? 'col-md-6' : 'col-md-12',
+			alternate_logins: !!loginStrategies.length,
+			osw_logins: !!meta.config.activitypubEnabled,
+			authentication: loginStrategies,
+
+			minimumUsernameLength: meta.config.minimumUsernameLength,
+			maximumUsernameLength: meta.config.maximumUsernameLength,
+			minimumPasswordLength: meta.config.minimumPasswordLength,
+			minimumPasswordStrength: meta.config.minimumPasswordStrength,
+			breadcrumbs: helpers.buildBreadcrumbs([{
+				text: '[[register:register]]',
+			}]),
+			regFormEntry: [],
+			error: req.flash('error')[0] || errorText,
+			title: '[[pages:register]]',
+		});
+	} catch (err) {
+		next(err);
+	}
+};
+
+// GET /register/complete
+Controllers.registerInterstitial = async function (req, res, next) {
+	if (!req.session.hasOwnProperty('registration')) {
+		return res.redirect(`${nconf.get('relative_path')}/register`);
+	}
+	try {

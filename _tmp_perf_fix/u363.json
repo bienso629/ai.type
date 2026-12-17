@@ -1,0 +1,178 @@
+{
+  "u363": {
+    "_id": "6b171f69cbe28d2177bcf8c9",
+    "_key": "user:363",
+    "acceptTos": 1,
+    "gdpr_consent": 1,
+    "joindate": 1796677481575,
+    "lastonline": 1796677481575,
+    "status": "online",
+    "uid": 363,
+    "username": "muoihutchings",
+    "userslug": "muoihutchings",
+    "password": "$2b$12$7tV9zcBLnC8ZYsSDrJ3Cp.LDAZW01/K6qWSJlolDSJU6gEjEwcT8G",
+    "password:shaWrapped": 1,
+    "rss_token": "5c2ad090-1eec-447e-8c91-708b8e428516"
+  },
+  "u362": {
+    "_id": "6b1706cacbe28d2177bcf832",
+    "_key": "user:362",
+    "acceptTos": 1,
+    "gdpr_consent": 1,
+    "joindate": 1796671178415,
+    "lastonline": 1796671178415,
+    "status": "online",
+    "uid": 362,
+    "username": "jennicambell9",
+    "userslug": "jennicambell9",
+    "password": "$2b$12$F1aE/GQZLpL7I.dMgd/eBeTwgpNyaVsZfTA0KOkMmv9EnVvPzKxrG",
+    "password:shaWrapped": 1,
+    "rss_token": "dc48fcc8-2c12-4028-8cdd-9a681b2fd83f"
+  },
+  "u318": {
+    "uid": 318,
+    "username": "Thu Hà",
+    "email": "thuha1909.work@gmail.com",
+    "confirmed": 1,
+    "joindate": 1796103699629
+  },
+  "u363Confirm": [
+    {
+      "_id": "6b16d08ecbe28d2177bcf6cf",
+      "_key": "confirm:1be8dbea-bcb6-4e32-bb70-0c4d5181658f",
+      "email": "oximus7777oax8edr20@gmail.com",
+      "expires": 1796743694971,
+      "uid": 361
+    },
+    {
+      "_id": "6b1706cacbe28d2177bcf841",
+      "_key": "confirm:2f1ce143-1f81-4823-b95d-674422fd85b1",
+      "email": "oximus777aqujrbkdwk@gmail.com",
+      "expires": 1796757578836,
+      "uid": 362
+    },
+    {
+      "_id": "6b171f69cbe28d2177bcf8d8",
+      "_key": "confirm:b3f069b9-9f4d-4161-b65c-54c63e7a9356",
+      "email": "oximus777eg0zf2uu8d@gmail.com",
+      "expires": 1796763881989,
+      "uid": 363
+    }
+  ],
+  "totalConfirms": 574,
+  "sampleConfirms": [
+    {
+      "_id": "6a865827f53be820685e4503",
+      "_key": "confirm:00567550-a644-494e-90da-6b1b09649909",
+      "email": "jamesgonzalez1169t3yo@gsasearchengineranker.shop",
+      "expires": 1787275687998,
+      "uid": 99
+    },
+    {
+      "_id": "6ac196c43e705dc33aed46d1",
+      "_key": "confirm:00ad48ab-e525-47d1-91db-4e0f46c5585f",
+      "email": "51gh@gmx.com",
+      "expires": 1791158340338,
+      "uid": 129
+    },
+    {
+      "_id": "6b0b7bd0cbe28d2177bc9bd6",
+      "_key": "confirm:0106dd89-b1f0-450e-bdfe-c99b06e70383",
+      "email": "matthewbrown4483230k@e.indexpulse.app",
+      "expires": 1796001104010,
+      "uid": 295
+    },
+    {
+      "_id": "6b101f79cbe28d2177bcc205",
+      "_key": "confirm:022d5642-305e-49b7-950e-ca33fc84e835",
+      "email": "oximus7774lvhyy2ydz@gmail.com",
+      "expires": 1796305145257,
+      "uid": 330
+    },
+    {
+      "_id": "6b06c016cbe28d2177bc7291",
+      "_key": "confirm:03410daa-f518-443e-9616-d121c2d551d4",
+      "email": "janethornung.969@blockchain-development-company.site",
+      "expires": 1795690902047,
+      "uid": 269
+    }
+  ],
+  "uidConfirms": [
+    {
+      "_id": "6b16b590cbe28d2177bcf64d",
+      "_key": "uid:360:ip",
+      "value": "193.93.231.70",
+      "score": 1796650384489
+    },
+    {
+      "_id": "6b16b58ccbe28d2177bcf64b",
+      "_key": "uid:360:notifications:unread",
+      "value": "welcome_360",
+      "score": 1796650379912
+    },
+    {
+      "_id": "6b16b590cbe28d2177bcf64f",
+      "_key": "uid:360:sessions",
+      "value": "R1N0vEnbS_etwDt_M3POrd1MOJrNb30n",
+      "score": 1796650384501
+    },
+    {
+      "_id": "6b16d093cbe28d2177bcf6d5",
+      "value": "193.93.231.70",
+      "_key": "uid:361:ip",
+      "score": 1796657299915
+    },
+    {
+      "_id": "6b16d08fcbe28d2177bcf6d4",
+      "_key": "uid:361:notifications:unread",
+      "value": "welcome_361",
+      "score": 1796657294579
+    },
+    {
+      "_id": "6b16d093cbe28d2177bcf6d7",
+      "value": "BQFKL9Au12DjUzB6YHQkGSp8z3gM1f9b",
+      "_key": "uid:361:sessions",
+      "score": 1796657299927
+    },
+    {
+      "_id": "6b1706cfcbe28d2177bcf849",
+      "_key": "uid:362:ip",
+      "value": "193.93.231.70",
+      "score": 1796671183259
+    },
+    {
+      "_id": "6b1706cacbe28d2177bcf846",
+      "_key": "uid:362:notifications:unread",
+      "value": "welcome_362",
+      "score": 1796671178440
+    },
+    {
+      "_id": "6b1706cfcbe28d2177bcf84b",
+      "value": "et3Kk1gulpNGb3d1ihnq2f3EqhwbpZrK",
+      "_key": "uid:362:sessions",
+      "score": 1796671183270
+    },
+    {
+      "_id": "6b171f6ecbe28d2177bcf8df",
+      "_key": "uid:363:ip",
+      "value": "193.93.231.70",
+      "score": 1796677486228
+    },
+    {
+      "_id": "6b171f6acbe28d2177bcf8de",
+      "value": "welcome_363",
+      "_key": "uid:363:notifications:unread",
+      "score": 1796677481597
+    },
+    {
+      "_id": "6b171f6ecbe28d2177bcf8e1",
+      "value": "gKqhEeaeuwBwJVjGap0K6EB4mbKncd_M",
+      "_key": "uid:363:sessions",
+      "score": 1796677486239
+    }
+  ],
+  "regTpls": [
+    "/home/yenai/projects/type/custom-themes/nodebb-theme-weibo/templates/register.tpl",
+    "/home/yenai/projects/type/custom-themes/nodebb-theme-weibo/templates/registerComplete.tpl"
+  ]
+}

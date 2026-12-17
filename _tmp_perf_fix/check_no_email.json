@@ -1,0 +1,213 @@
+{
+  "nodebbDb": "type",
+  "emailAndRegConfig": {
+    "disableEmailSubscriptions": 0,
+    "email:disableEdit": 1,
+    "email:smtpTransport:pool": 1,
+    "emailConfirmExpiry": 24,
+    "emailConfirmInterval": 10,
+    "emailPrompt": 1,
+    "hideEmail": 1,
+    "includeUnverifiedEmails": 1,
+    "notificationType_new-register": "notification",
+    "registrationApprovalType": "normal",
+    "registrationType": "normal",
+    "removeEmailNotificationImages": 1,
+    "requireEmailAddress": 1,
+    "sendEmailToBanned": 1,
+    "sendValidationEmail": 1,
+    "brand:emailLogo": "https://type.vn/assets/uploads/system/site-logo-x50.png",
+    "brand:emailLogo:height": 50,
+    "brand:emailLogo:width": 50,
+    "email:custom:welcome": "",
+    "email:from": "typevn@gmail.com",
+    "email:from_name": "Thế giới Công nghệ AI",
+    "email:smtpTransport:enabled": 1,
+    "email:smtpTransport:host": "smtp.gmail.com",
+    "email:smtpTransport:pass": "ojbq twxy pwod tggd",
+    "email:smtpTransport:port": 587,
+    "email:smtpTransport:security": "STARTTLS",
+    "email:smtpTransport:service": "Gmail",
+    "email:smtpTransport:user": "typevn@gmail.com",
+    "showemail": 0,
+    "email:custom:verify-email": "",
+    "email:custom:test": "<!DOCTYPE html>\n<html lang=\"en\" xmlns=\"http://www.w3.org/1999/xhtml\" xmlns:v=\"urn:schemas-microsoft-com:vml\" xmlns:o=\"urn:schemas-microsoft-com:office:office\">\n<head>\n    <meta charset=\"utf-8\"> <!-- utf-8 works for most cases -->\n    <meta name=\"viewport\" content=\"width=device-width\"> <!-- Forcing initial-scale shouldn't be necessary -->\n    <meta http-equiv=\"X-UA-Compatible\" content=\"IE=edge\"> <!-- Use the latest (edge) version of IE rendering engine -->\n    <meta name=\"x-apple-disable-message-reformatting\">  <!-- Disable auto-scale in iOS 10 Mail entirely -->\n    <title></title> <!-- The title tag shows in email notifications, like Android 4.4. -->\n\n    <!-- Web Font / @font-face : BEGIN -->\n\t<!-- NOTE: If web fonts are not required, lines 10 - 27 can be safely removed. -->\n\n    <!-- Desktop Outlook chokes on web font references and defaults to Times New Roman, so we force a safe fallback font. -->\n    <!--[if mso]>\n        <style>\n            * {\n                font-family: sans-serif !important;\n            }\n        </style>\n    <![endif]-->\n\n    <!-- All other clients get the webfont reference; some will render the font and others will silently fail to the fallbacks. More on that here: http://stylecampaign.com/blog/2015/02/webfont-support-in-email/ -->\n    <!--[if !mso]><!-->\n        <!-- insert web font reference, eg: <link href='https://fonts.googleapis.com/css?family=Roboto:400,700' rel='stylesheet' type='text/css'> -->\n    <!--<![endif]-->\n\n    <!-- Web Font / @font-face : END -->\n\n\t<!-- CSS Reset -->\n    <style>\n\n        /* What it does: Remove spaces around the email design added by some email clients. */\n        /* Beware: It can remove the padding / margin and add a background color to the compose a reply window. */\n        html,\n        body {\n            margin: 0 auto !important;\n            padding: 0 !important;\n            height: 100% !important;\n            width: 100% !important;\n        }\n\n        /* What it does: Stops email clients resizing small text. */\n        * {\n            -ms-text-size-adjust: 100%;\n            -webkit-text-size-adjust: 100%;\n        }\n\n        /* What it does: Centers email on Android 4.4 */\n        div[style*=\"margin: 16px 0\"] {\n            margin:0 !important;\n        }\n\n        /* What it does: Stops Outlook from adding extra spacing to tables. */\n        table,\n        td {\n            mso-table-lspace: 0pt !important;\n            mso-table-rspace: 0pt !important;\n        }\n\n        /* What it does: Fixes webkit padding issue. Fix for Yahoo mail table alignment bug. Applies table-layout to the first 2 tables then removes for anything nested deeper. */\n        table {\n            border-spacing: 0 !important;\n            border-collapse: collapse !important;\n            table-layout: fixed !important;\n            margin: 0 auto !important;\n        }\n        table table table {\n            table-layout: auto;\n        }\n\n        /* What it does: Uses a better rendering method when resizing images in IE. */\n        img {\n            -ms-interpolation-mode:bicubic;\n        }\n\n        /* What it does: A work-around for email clients meddling in triggered links. */\n        *[x-apple-data-detectors],\t/* iOS */\n        .x-gmail-data-detectors, \t/* Gmail */\n        .x-gmail-data-detectors *,\n        .aBn {\n            border-bottom: 0 !important;\n            cursor: default !important;\n            color: inherit !important;\n            text-decoration: none !important;\n            font-size: inherit !important;\n            font-family: inherit !important;\n            font-weight: inherit !important;\n            line-height: inherit !important;\n        }\n\n        /* What it does: Prevents Gmail from displaying an download button on large, non-linked images. */\n        .a6S {\n\t        display: none !important;\n\t        opacity: 0.01 !important;\n        }\n        /* If the above doesn't work, add a .g-img class to any image in question. */\n        img.g-img + div {\n\t        display:none !important;\n\t   \t}\n\n        /* What it does: Prevents underlining the button text in Windows 10 */\n        .button-link {\n            text-decoration: none !important;\n        }\n\n        /* What it does: Removes right gutter in Gmail iOS app: https://github.com/TedGoas/Cerberus/issues/89  */\n        /* Create one of these media queries for each additional viewport size you'd like to fix */\n        /* Thanks to Eric Lepetit (@ericlepetitsf) for help troubleshooting */\n        @media only screen and (min-device-width: 375px) and (max-device-width: 413px) { /* iPhone 6 and 6+ */\n            .email-container {\n                min-width: 375px !important;\n            }\n        }\n\n    </style>\n\n    <!-- Progressive Enhancements -->\n    <style>\n\n        /* What it does: Hover styles for buttons */\n        .button-td,\n        .button-a {\n            transition: all 100ms ease-in;\n        }\n        .button-td:hover,\n        .button-a:hover {\n            background: #555555 !important;\n            border-color: #555555 !important;\n        }\n\n        /* Media Queries */\n        @media screen and (max-width: 600px) {\n\n            /* What it does: Adjust typography on small screens to improve readability */\n\t\t\t.email-container p {\n\t\t\t\tfont-size: 17px !important;\n\t\t\t\tline-height: 26px !important;\n\t\t\t}\n\n\t\t}\n\n        .notification-body img {\n            max-width: 100%;\n            height: auto;\n        }\n\t</style>\n\n\t<!-- What it does: Makes background images in 72ppi Outlook render at correct size. -->\n\t<!--[if gte mso 9]>\n\t<xml>\n\t\t<o:OfficeDocumentSettings>\n\t\t\t<o:AllowPNG/>\n\t\t\t<o:PixelsPerInch>96</o:PixelsPerInch>\n\t\t</o:OfficeDocumentSettings>\n\t</xml>\n\t<![endif]-->\n\n</head>\n\n<body width=\"100%\" bgcolor=\"#f6f6f6\" style=\"margin: 0; mso-line-height-rule: exactly;\">\n\t<center style=\"width: 100%; background: #f6f6f6; text-align: left;\">\n\n\t\t<!--\n\t\t\tSet the email width. Defined in two places:\n\t\t\t1. max-width for all clients except Desktop Windows Outlook, allowing the email to squish on narrow but never go wider than 600px.\n\t\t\t2. MSO tags for Desktop Windows Outlook enforce a 600px width.\n\t\t-->\n\t\t<div style=\"max-width: 600px; margin: auto;<!-- IF rtl --> text-align: right; direction: rtl;<!-- END -->\" class=\"email-container\">\n\t\t\t<!--[if mso]>\n\t\t\t<table role=\"presentation\" cellspacing=\"0\" cellpadding=\"0\" border=\"0\" width=\"600\" align=\"center\">\n\t\t\t<tr>\n\t\t\t<td>\n\t\t\t<![endif]-->\n\n\t\t\t<!-- Email Header : BEGIN -->\n\t\t\t<table role=\"presentation\" cellspacing=\"0\" cellpadding=\"0\" border=\"0\" align=\"center\" width=\"100%\" style=\"max-width: 600px;\">\n\t\t\t\t<tr>\n\t\t\t\t\t<td style=\"padding: 20px 0; text-align: center\">\n\t\t\t\t\t\t<!-- IF logo.src -->\n\t\t\t\t\t\t<img src=\"https://type.vn/assets/uploads/files/typing-logo.png\" height=\"{logo.height}\" width=\"{logo.width}\" alt=\"{site_title}\" border=\"0\" style=\"height: 50px; width: auto; background: #f6f6f6; font-family: -apple-system,BlinkMacSystemFont,Segoe UI,Helvetica,Arial,sans-serif,Apple Color Emoji,Segoe UI Emoji,Segoe UI Symbol; font-size: 15px; line-height: 20px; color: #333333;\">\n\t\t\t\t\t\t<!-- ELSE -->\n\t\t\t\t\t\t&nbsp;\n\t\t\t\t\t\t<!-- ENDIF logo.src -->\n\t\t\t\t\t</td>\n\t\t\t\t</tr>\n\t\t\t</table>\n\t\t\t<!-- Email Header : END -->\n\n<!-- Email Body : BEGIN -->\n<table role=\"presentation\" cellspacing=\"0\" cellpadding=\"0\" border=\"0\" align=\"center\" width=\"100%\" style=\"max-width: 600px;\">\n\n\t<!-- 1 Column Text : BEGIN -->\n\t<tr>\n\t\t<td bgcolor=\"#ffffff\">\n\t\t\t<table role=\"presentation\" cellspacing=\"0\" cellpadding=\"0\" border=\"0\" width=\"100%\">\n\t\t\t\t<tr>\n\t\t\t\t\t<td style=\"padding: 40px 40px 6px 40px; font-family: -apple-system,BlinkMacSystemFont,Segoe UI,Helvetica,Arial,sans-serif,Apple Color Emoji,Segoe UI Emoji,Segoe UI Symbol; font-size: 15px; line-height: 20px; color: #555555;\">\n\t\t\t\t\t\t<h1 style=\"margin: 0; font-family: -apple-system,BlinkMacSystemFont,Segoe UI,Helvetica,Arial,sans-serif,Apple Color Emoji,Segoe UI Emoji,Segoe UI Symbol; font-size: 24px; line-height: 27px; color: #333333; font-weight: normal;\">[[email:greeting_no_name]]</h1>\n\t\t\t\t\t</td>\n\t\t\t\t</tr>\n\t\t\t\t<tr>\n\t\t\t\t\t<td style=\"padding: 0px 40px; font-family: -apple-system,BlinkMacSystemFont,Segoe UI,Helvetica,Arial,sans-serif,Apple Color Emoji,Segoe UI Emoji,Segoe UI Symbol; font-size: 15px; line-height: 20px; color: #555555;\">\n\t\t\t\t\t\t<h1 style=\"margin: 0 0 10px 0; font-family: -apple-system,BlinkMacSystemFont,Segoe UI,Helvetica,Arial,sans-serif,Apple Color Emoji,Segoe UI Emoji,Segoe UI Symbol; font-size: 18px; line-height: 21px; color: #aaaaaa; font-weight: normal;\">[[email:test.text1]]</h1>\n\t\t\t\t\t</td>\n\t\t\t\t</tr>\n\t\t\t\t<tr>\n\t\t\t\t\t<td style=\"padding: 32px 40px; font-family: -apple-system,BlinkMacSystemFont,Segoe UI,Helvetica,Arial,sans-serif,Apple Color Emoji,Segoe UI Emoji,Segoe UI Symbol; font-size: 15px; line-height: 20px; color: #555555;\">\n\t\t\t\t\t\t<!-- Button : BEGIN -->\n\t\t\t\t\t\t<table role=\"presentation\" cellspacing=\"0\" cellpadding=\"0\" border=\"0\" align=\"center\" style=\"margin: auto;\">\n\t\t\t\t\t\t\t<tr>\n\t\t\t\t\t\t\t\t<td style=\"border-radius: 3px; background: #222222; text-align: center;\" class=\"button-td\">\n\t\t\t\t\t\t\t\t\t<a href=\"{url}\" style=\"background: #222222; border: 15px solid #222222; font-family: -apple-system,BlinkMacSystemFont,Segoe UI,Helvetica,Arial,sans-serif,Apple Color Emoji,Segoe UI Emoji,Segoe UI Symbol; font-size: 13px; line-height: 1.1; text-align: center; text-decoration: none; display: block; border-radius: 3px; font-weight: bold;\" class=\"button-a\">\n\t\t\t\t\t\t\t\t\t\t<span style=\"color:#ffffff;\" class=\"button-link\">[[email:digest.cta, {site_title}]] &rarr;</span>\n\t\t\t\t\t\t\t\t\t</a>\n\t\t\t\t\t\t\t\t</td>\n\t\t\t\t\t\t\t</tr>\n\t\t\t\t\t\t</table>\n\t\t\t\t\t\t<!-- Button : END -->\n\t\t\t\t\t</td>\n\t\t\t\t</tr>\n\t\t\t</table>\n\t\t</td>\n\t</tr>\n\t<!-- 1 Column Text : END -->\n\n</table>\n<!-- Email Body : END -->\n\n\t\t\t<!-- Email Footer : BEGIN -->\n\t\t\t<table role=\"presentation\" cellspacing=\"0\" cellpadding=\"0\" border=\"0\" align=\"center\" width=\"100%\" style=\"max-width: 680px;\">\n\t\t\t\t<tr>\n\t\t\t\t\t<td style=\"padding: 40px 10px;width: 100%;font-size: 12px; font-family: -apple-system,BlinkMacSystemFont,Segoe UI,Helvetica,Arial,sans-serif,Apple Color Emoji,Segoe UI Emoji,Segoe UI Symbol; line-height:18px; text-align: center; color: #888888;\">\n\t\t\t\t\t\t<br><br>\n\t\t\t\t\t\t<!-- IF showUnsubscribe -->\n\t\t\t\t\t\t[[email:notif.post.unsub.info]] <a href=\"{url}/uid/{uid}/settings\">[[email:unsub.cta]]</a>.\n\t\t\t\t\t\t<br />[[email:notif.post.unsub.one-click]] <a href=\"{unsubUrl}\">[[email:unsubscribe]]</a>.\n\t\t\t\t\t\t<!-- ENDIF showUnsubscribe -->\n\t\t\t\t\t\t<br><br>\n\t\t\t\t\t</td>\n\t\t\t\t</tr>\n\t\t\t</table>\n\t\t\t<!-- Email Footer : END -->\n\n\t\t\t<!--[if mso]>\n\t\t\t</td>\n\t\t\t</tr>\n\t\t\t</table>\n\t\t\t<![endif]-->\n\t\t</div>\n\n\t</center>\n</body>\n\n</html>\n",
+    "email:custom:reset_notify": "",
+    "email:custom:reset": "",
+    "email:custom:registration_accepted": "",
+    "email:custom:partials/header": "<!DOCTYPE html>\n<html lang=\"en\" xmlns=\"http://www.w3.org/1999/xhtml\" xmlns:v=\"urn:schemas-microsoft-com:vml\" xmlns:o=\"urn:schemas-microsoft-com:office:office\">\n<head>\n    <meta charset=\"utf-8\"> <!-- utf-8 works for most cases -->\n    <meta name=\"viewport\" content=\"width=device-width\"> <!-- Forcing initial-scale shouldn't be necessary -->\n    <meta http-equiv=\"X-UA-Compatible\" content=\"IE=edge\"> <!-- Use the latest (edge) version of IE rendering engine -->\n    <meta name=\"x-apple-disable-message-reformatting\">  <!-- Disable auto-scale in iOS 10 Mail entirely -->\n    <title></title> <!-- The title tag shows in email notifications, like Android 4.4. -->\n\n    <!-- Web Font / @font-face : BEGIN -->\n\t<!-- NOTE: If web fonts are not required, lines 10 - 27 can be safely removed. -->\n\n    <!-- Desktop Outlook chokes on web font references and defaults to Times New Roman, so we force a safe fallback font. -->\n    <!--[if mso]>\n        <style>\n            * {\n                font-family: sans-serif !important;\n            }\n        </style>\n    <![endif]-->\n\n    <!-- All other clients get the webfont reference; some will render the font and others will silently fail to the fallbacks. More on that here: http://stylecampaign.com/blog/2015/02/webfont-support-in-email/ -->\n    <!--[if !mso]><!-->\n        <!-- insert web font reference, eg: <link href='https://fonts.googleapis.com/css?family=Roboto:400,700' rel='stylesheet' type='text/css'> -->\n    <!--<![endif]-->\n\n    <!-- Web Font / @font-face : END -->\n\n\t<!-- CSS Reset -->\n    <style>\n\n        /* What it does: Remove spaces around the email design added by some email clients. */\n        /* Beware: It can remove the padding / margin and add a background color to the compose a reply window. */\n        html,\n        body {\n            margin: 0 auto !important;\n            padding: 0 !important;\n            height: 100% !important;\n            width: 100% !important;\n        }\n\n        /* What it does: Stops email clients resizing small text. */\n        * {\n            -ms-text-size-adjust: 100%;\n            -webkit-text-size-adjust: 100%;\n        }\n\n        /* What it does: Centers email on Android 4.4 */\n        div[style*=\"margin: 16px 0\"] {\n            margin:0 !important;\n        }\n\n        /* What it does: Stops Outlook from adding extra spacing to tables. */\n        table,\n        td {\n            mso-table-lspace: 0pt !important;\n            mso-table-rspace: 0pt !important;\n        }\n\n        /* What it does: Fixes webkit padding issue. Fix for Yahoo mail table alignment bug. Applies table-layout to the first 2 tables then removes for anything nested deeper. */\n        table {\n            border-spacing: 0 !important;\n            border-collapse: collapse !important;\n            table-layout: fixed !important;\n            margin: 0 auto !important;\n        }\n        table table table {\n            table-layout: auto;\n        }\n\n        /* What it does: Uses a better rendering method when resizing images in IE. */\n        img {\n            -ms-interpolation-mode:bicubic;\n        }\n\n        /* What it does: A work-around for email clients meddling in triggered links. */\n        *[x-apple-data-detectors],\t/* iOS */\n        .x-gmail-data-detectors, \t/* Gmail */\n        .x-gmail-data-detectors *,\n        .aBn {\n            border-bottom: 0 !important;\n            cursor: default !important;\n            color: inherit !important;\n            text-decoration: none !important;\n            font-size: inherit !important;\n            font-family: inherit !important;\n            font-weight: inherit !important;\n            line-height: inherit !important;\n        }\n\n        /* What it does: Prevents Gmail from displaying an download button on large, non-linked images. */\n        .a6S {\n\t        display: none !important;\n\t        opacity: 0.01 !important;\n        }\n        /* If the above doesn't work, add a .g-img class to any image in question. */\n        img.g-img + div {\n\t        display:none !important;\n\t   \t}\n\n        /* What it does: Prevents underlining the button text in Windows 10 */\n        .button-link {\n            text-decoration: none !important;\n        }\n\n        /* What it does: Removes right gutter in Gmail iOS app: https://github.com/TedGoas/Cerberus/issues/89  */\n        /* Create one of these media queries for each additional viewport size you'd like to fix */\n        /* Thanks to Eric Lepetit (@ericlepetitsf) for help troubleshooting */\n        @media only screen and (min-device-width: 375px) and (max-device-width: 413px) { /* iPhone 6 and 6+ */\n            .email-container {\n                min-width: 375px !important;\n            }\n        }\n\n    </style>\n\n    <!-- Progressive Enhancements -->\n    <style>\n\n        /* What it does: Hover styles for buttons */\n        .button-td,\n        .button-a {\n            transition: all 100ms ease-in;\n        }\n        .button-td:hover,\n        .button-a:hover {\n            background: #555555 !important;\n            border-color: #555555 !important;\n        }\n\n        /* Media Queries */\n        @media screen and (max-width: 600px) {\n\n            /* What it does: Adjust typography on small screens to improve readability */\n\t\t\t.email-container p {\n\t\t\t\tfont-size: 17px !important;\n\t\t\t\tline-height: 26px !important;\n\t\t\t}\n\n\t\t}\n\n        .notification-body img {\n            max-width: 100%;\n            height: auto;\n        }\n\t</style>\n\n\t<!-- What it does: Makes background images in 72ppi Outlook render at correct size. -->\n\t<!--[if gte mso 9]>\n\t<xml>\n\t\t<o:OfficeDocumentSettings>\n\t\t\t<o:AllowPNG/>\n\t\t\t<o:PixelsPerInch>96</o:PixelsPerInch>\n\t\t</o:OfficeDocumentSettings>\n\t</xml>\n\t<![endif]-->\n\n</head>\n\n<body width=\"100%\" bgcolor=\"#f6f6f6\" style=\"margin: 0; mso-line-height-rule: exactly;\">\n\t<center style=\"width: 100%; background: #f6f6f6; text-align: left;\">\n\n\t\t<!--\n\t\t\tSet the email width. Defined in two places:\n\t\t\t1. max-width for all clients except Desktop Windows Outlook, allowing the email to squish on narrow but never go wider than 600px.\n\t\t\t2. MSO tags for Desktop Windows Outlook enforce a 600px width.\n\t\t-->\n\t\t<div style=\"max-width: 600px; margin: auto;<!-- IF rtl --> text-align: right; direction: rtl;<!-- END -->\" class=\"email-container\">\n\t\t\t<!--[if mso]>\n\t\t\t<table role=\"presentation\" cellspacing=\"0\" cellpadding=\"0\" border=\"0\" width=\"600\" align=\"center\">\n\t\t\t<tr>\n\t\t\t<td>\n\t\t\t<![endif]-->\n\n\t\t\t<!-- Email Header : BEGIN -->\n\t\t\t<table role=\"presentation\" cellspacing=\"0\" cellpadding=\"0\" border=\"0\" align=\"center\" width=\"100%\" style=\"max-width: 600px;\">\n\t\t\t\t<tr>\n\t\t\t\t\t<td style=\"padding: 20px 0; text-align: center\">\n\t\t\t\t\t\t<!-- IF logo.src -->\n\t\t\t\t\t\t<img src=\"https://type.vn/assets/uploads/files/typing-logo.png\" height=\"{logo.height}\" width=\"{logo.width}\" alt=\"{site_title}\" border=\"0\" style=\"height: 50px; width: auto; background: #f6f6f6; font-family: -apple-system,BlinkMacSystemFont,Segoe UI,Helvetica,Arial,sans-serif,Apple Color Emoji,Segoe UI Emoji,Segoe UI Symbol; font-size: 15px; line-height: 20px; color: #333333;\">\n\t\t\t\t\t\t<!-- ELSE -->\n\t\t\t\t\t\t&nbsp;\n\t\t\t\t\t\t<!-- ENDIF logo.src -->\n\t\t\t\t\t</td>\n\t\t\t\t</tr>\n\t\t\t</table>\n\t\t\t<!-- Email Header : END -->",
+    "email:custom:notification": "",
+    "email:custom:invitation": "",
+    "email:custom:digest": "",
+    "email:custom:banned": "",
+    "email:custom:partials/footer": "",
+    "email:smtpTransport:allow-self-signed": 0,
+    "email:custom:partials\\footer": "",
+    "email:custom:partials\\header": "",
+    "email:custom:partials\\post-queue-body": "",
+    "post-sharing-email": 1,
+    "registrationApprovalEmailVerification": "verify"
+  },
+  "totalUsers": 365,
+  "withEmail": 76,
+  "withoutEmail": 289,
+  "withEmailUnconfirmed": 2,
+  "recentNoEmail": [
+    {
+      "uid": 363,
+      "username": "muoihutchings",
+      "joindate": "2026-12-07T21:04:41.575Z",
+      "postcount": 0,
+      "hasGoogle": false
+    },
+    {
+      "uid": 362,
+      "username": "jennicambell9",
+      "joindate": "2026-12-07T19:19:38.415Z",
+      "postcount": 0,
+      "hasGoogle": false
+    },
+    {
+      "uid": 361,
+      "username": "mariseverson5",
+      "joindate": "2026-12-07T15:28:14.553Z",
+      "postcount": 0,
+      "hasGoogle": false
+    },
+    {
+      "uid": 360,
+      "username": "elvindupree540",
+      "joindate": "2026-12-07T13:32:59.892Z",
+      "postcount": 0,
+      "hasGoogle": false
+    },
+    {
+      "uid": 359,
+      "username": "shauna66d04717",
+      "joindate": "2026-12-07T12:57:48.157Z",
+      "postcount": 0,
+      "hasGoogle": false
+    },
+    {
+      "uid": 358,
+      "username": "isobelredden6",
+      "joindate": "2026-12-07T10:44:42.162Z",
+      "postcount": 0,
+      "hasGoogle": false
+    },
+    {
+      "uid": 357,
+      "username": "gastonbaldwins",
+      "joindate": "2026-12-07T05:54:03.514Z",
+      "postcount": 0,
+      "hasGoogle": false
+    },
+    {
+      "uid": 356,
+      "username": "tarahgoldberg",
+      "joindate": "2026-12-07T05:25:51.880Z",
+      "postcount": 0,
+      "hasGoogle": false
+    },
+    {
+      "uid": 355,
+      "username": "edithbrotherto",
+      "joindate": "2026-12-07T02:51:55.659Z",
+      "postcount": 0,
+      "hasGoogle": false
+    },
+    {
+      "uid": 354,
+      "username": "seleneutley100",
+      "joindate": "2026-12-07T02:00:36.115Z",
+      "postcount": 0,
+      "hasGoogle": false
+    },
+    {
+      "uid": 353,
+      "username": "sungsheean157",
+      "joindate": "2026-12-07T01:55:58.397Z",
+      "postcount": 0,
+      "hasGoogle": false
+    },
+    {
+      "uid": 352,
+      "username": "drusilla14g855",
+      "joindate": "2026-12-06T22:44:20.449Z",
+      "postcount": 0,
+      "hasGoogle": false
+    },
+    {
+      "uid": 351,
+      "username": "fernandodiggle",
+      "joindate": "2026-12-06T20:13:36.531Z",
+      "postcount": 0,
+      "hasGoogle": false
+    },
+    {
+      "uid": 350,
+      "username": "mercedesrazo7",
+      "joindate": "2026-12-06T07:35:05.531Z",
+      "postcount": 0,
+      "hasGoogle": false
+    },
+    {
+      "uid": 349,
+      "username": "carrolstillman",
+      "joindate": "2026-12-06T05:55:35.269Z",
+      "postcount": 0,
+      "hasGoogle": false
+    }
+  ],
+  "recentWithEmail": [
+    {
+      "uid": 318,
+      "username": "Thu Hà",
+      "confirmed": true,
+      "joindate": "2026-12-01T05:41:39.629Z",
+      "hasGoogle": false
+    },
+    {
+      "uid": 230,
+      "username": "lindsaypumpkin",
+      "confirmed": true,
+      "joindate": "2026-11-21T13:13:43.622Z",
+      "hasGoogle": false
+    },
+    {
+      "uid": 162,
+      "username": "truongton.typing",
+      "confirmed": true,
+      "joindate": "2026-11-02T04:54:49.350Z",
+      "hasGoogle": false
+    },
+    {
+      "uid": 158,
+      "username": "nntv05",
+      "confirmed": true,
+      "joindate": "2026-10-24T08:30:46.143Z",
+      "hasGoogle": false
+    },
+    {
+      "uid": 157,
+      "username": "khoiquyen",
+      "confirmed": true,
+      "joindate": "2026-10-24T07:54:47.714Z",
+      "hasGoogle": false
+    }
+  ],
+  "allMongoDbs": [
+    "admin",
+    "chatbot",
+    "config",
+    "contents",
+    "crawlers",
+    "domains",
+    "local",
+    "plugins",
+    "ratelimit",
+    "test",
+    "type",
+    "typing"
+  ]
+}
