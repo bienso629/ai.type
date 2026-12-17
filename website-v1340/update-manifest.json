@@ -1,0 +1,55 @@
+{
+  "version": "1.3.40",
+  "updatedAt": "2026-12-15T13:05:03.999Z",
+  "folderId": "1p228LR7CLBpATu2ZuaG4_qHxQpmP_vvr",
+  "platforms": {
+    "darwin-arm64": {
+      "version": "1.3.40",
+      "fileName": "AI.Type-1.3.40-arm64-mac.zip",
+      "fileId": "1HT6xMxPzdIMeEwjCBkccQ94ShG9AqOzC",
+      "size": 484096180,
+      "sha512": "bULr8SfDbR4doceJ8bkWuPgQPzLHPzDYbs0RPtEa/pnVVfOg7Z3KY3GVRAHHpd/35ARLX8LfEGgKkJXinqrSbg==",
+      "updatedAt": "2026-12-15T12:58:56.128Z"
+    },
+    "darwin-arm64-dmg": {
+      "version": "1.3.40",
+      "fileName": "AI.Type-1.3.40-arm64.dmg",
+      "fileId": "1w3julRrs01mqLSLqJJCsUfuCUjmKNo71",
+      "size": 484647758,
+      "sha512": "p0TJr1tBBpvBySVZgBQZwTfhMOqEf2JkLNYTizzl1B93HLfQMy2ZuJYmaD1hY3tKpC22dgS9ikCbH1CrPQ5IfQ==",
+      "updatedAt": "2026-12-15T12:59:10.116Z"
+    },
+    "win32-store": {
+      "version": "1.3.40",
+      "fileName": "AI.Type-1.3.40-x64-MicrosoftStore.appx",
+      "fileId": "1u4gVfa7wxy30zU1Qcp8NGzR1FIWr-StJ",
+      "size": 563845118,
+      "sha512": "cFNKoB3FO/N8nFJVfmT7Usvq9xg8yYwLhphjkYjCwuGVpiEWl19PPcHxfV1L/UFMoFiLxIySXJdgBoLqlwNewg==",
+      "updatedAt": "2026-12-15T13:04:13.542Z"
+    },
+    "linux-appimage": {
+      "version": "1.3.40",
+      "fileName": "AI.Type-1.3.40.AppImage",
+      "fileId": "1OjHeZceSlBDpTQ4UskQKueU0X6o7WMC4",
+      "size": 585507034,
+      "sha512": "MfQYCBEuVyFKlDx+q6uUXgk6Qi0UuzGUyFX7LFyTJOEVgAPI2R02MAD9fNwOXzzTD/himemUP4ZWEU56O7Elfg==",
+      "updatedAt": "2026-12-15T13:00:56.958Z"
+    },
+    "linux-deb": {
+      "version": "1.3.40",
+      "fileName": "typing_1.3.40_amd64.deb",
+      "fileId": "1OKO18t6tYj1amSG270KXgzY8fhxo2EoO",
+      "size": 504592108,
+      "sha512": "8bfH0CO8EsAUI0uLe4szLXVdI0/cMrTAAAOZIZPzeN5yCfVmVn1tCSyMsZh8j3xs+epcUF+UhZWSCs3HqZ9bmw==",
+      "updatedAt": "2026-12-15T13:01:21.438Z"
+    },
+    "win32": {
+      "version": "1.3.40",
+      "fileName": "AI.Type Setup 1.3.40.exe",
+      "fileId": "1waigskALdfPuZaUlYTSzHLGVocZFK0va",
+      "size": 446766906,
+      "sha512": "cPn6RDktdCfgZpcb/LHMNOXHop4aaQh5Ler2QoGAlyiH8v/3Q5Ik8j7jbbJJZecUwyWNtc4FUODLqhWo0TewCw==",
+      "updatedAt": "2026-12-15T13:05:01.644Z"
+    }
+  }
+}

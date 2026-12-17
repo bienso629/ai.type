@@ -1,0 +1,513 @@
+<!-- wp:flatsome/uxbuilder -->
+[section label="Hero AI Type" bg_color="rgb(250, 247, 242)" padding="48px"]
+
+[row style="normal" v_align="middle" h_align="center" class="aitype-safe-row"]
+
+[col span="6" span__sm="12" class="aitype-hero-col"]
+
+[ux_text font_size="0.86" class="aitype-eyebrow-box"]
+
+<p>Ấn bản mới nhất <strong>v1.3.29</strong> · Windows · macOS · Ubuntu</p>
+[/ux_text]
+[title text="AI Type — Phòng sáng tác số cho con chữ, hình ảnh và thước phim" tag_name="h1" margin_top="6px" margin_bottom="14px" class="aitype-hero-h1"]
+
+[ux_text font_size="1"]
+
+<p>Viết để nghĩ sâu hơn, sáng tạo liền mạch hơn. AI Type gom trọn quy trình viết bài chuẩn SEO, tạo và sửa ảnh AI, giọng đọc tự nhiên, dựng video AI và tự động hóa công việc về một không gian làm việc yên tĩnh ngay trên máy tính cá nhân.</p>
+[/ux_text]
+[button text="Tải miễn phí v1.3.29" color="primary" radius="8" icon="icon-angle-down" link="/download"]
+[button text="Xem bảng giá" color="primary" style="outline" radius="8" link="#download"]
+
+[ux_text font_size="0.88" text_color="#726A60" class="aitype-hero-sub"]
+
+<p>Mở máy là dùng miễn phí không cần nhập khóa bản quyền · Đăng nhập nhanh Google · Tự cập nhật trong ứng dụng</p>
+[/ux_text]
+
+[/col]
+[col span="6" span__sm="12"]
+
+[ux_image id="3608" image_size="large" class="aitype-ui-shot"]
+
+[/col]
+
+[/row]
+
+[/section]
+[section label="Chức năng AI Type" bg_color="rgb(242, 236, 225)" padding="56px"]
+
+[scroll_to title="Chức năng" link="functions" bullet="false"]
+
+[row style="normal" h_align="center" class="aitype-safe-row"]
+
+[col span="12" span__sm="12"]
+
+[title text="Bộ công cụ tích hợp trong AI Type" tag_name="h2" margin_top="0px" margin_bottom="8px" class="aitype-sec-title"]
+
+[ux_text font_size="1" text_align="left"]
+
+<p>Từ trang bản thảo đầu tiên đến thước phim hoàn chỉnh — mọi công cụ được sắp đặt ngăn nắp trong một phần mềm máy tính duy nhất, phân chia rõ ràng giữa ba gói <strong>Miễn phí</strong>, <strong>Tiêu chuẩn</strong> và <strong>Mở rộng</strong>.</p>
+[/ux_text]
+
+[/col]
+
+[/row]
+[row style="small" v_align="equal" h_align="center" class="aitype-safe-row aitype-fgrid-row"]
+
+[col span="3" span__md="6" span__sm="12" bg_color="rgb(255, 253, 249)" bg_radius="10" padding="22px 16px 18px 16px" class="aitype-fcard-col"]
+
+[featured_box img="3951" img_width="60" inline_svg="0" pos="center" title="Viết bài SEO & Xuất bản nhanh" font_size="small"]
+
+[ux_text font_size="0.78" class="aitype-tier aitype-tier-free"]
+
+<p>Miễn phí</p>
+[/ux_text]
+[ux_text font_size="0.92"]
+
+<p>Lên dàn ý, viết bài từ từ khóa hoặc đường dẫn tham khảo, chấm điểm SEO và đăng thẳng lên website WordPress.</p>
+[/ux_text]
+[button text="Xem chi tiết" style="link" size="xsmall" link="/tinh-nang/tao-bai-viet"]
+
+
+[/featured_box]
+
+[/col]
+[col span="3" span__md="6" span__sm="12" bg_color="rgb(255, 253, 249)" bg_radius="10" padding="22px 16px 18px 16px" class="aitype-fcard-col"]
+
+[featured_box img="3952" img_width="60" inline_svg="0" pos="center" title="Tạo & Sửa ảnh AI, Chat AI" font_size="small"]
+
+[ux_text font_size="0.78" class="aitype-tier aitype-tier-free"]
+
+<p>Miễn phí</p>
+[/ux_text]
+[ux_text font_size="0.92"]
+
+<p>Tạo và chỉnh sửa ảnh AI giữ nguyên bố cục gốc, lưu thư viện ảnh riêng và mở Chat AI hỏi đáp ngay trên thanh tiêu đề.</p>
+[/ux_text]
+[button text="Xem chi tiết" style="link" size="xsmall" link="/tinh-nang/anh-ai-chat-ai-check-seo"]
+
+
+[/featured_box]
+
+[/col]
+[col span="3" span__md="6" span__sm="12" bg_color="rgb(255, 253, 249)" bg_radius="10" padding="22px 16px 18px 16px" class="aitype-fcard-col"]
+
+[featured_box img="3953" img_width="60" inline_svg="0" pos="center" title="Quản lý Website & Báo cáo Google" font_size="small"]
+
+[ux_text font_size="0.78" class="aitype-tier aitype-tier-free"]
+
+<p>Miễn phí</p>
+[/ux_text]
+[ux_text font_size="0.92"]
+
+<p>Đồng bộ bài viết WordPress hai chiều, quản lý nhiều tên miền, tra từ điển tiếng Việt và xem báo cáo hiệu suất Google.</p>
+[/ux_text]
+[button text="Xem chi tiết" style="link" size="xsmall" link="/tinh-nang/wp-post-bao-cao-google"]
+
+
+[/featured_box]
+
+[/col]
+[col span="3" span__md="6" span__sm="12" bg_color="rgb(255, 253, 249)" bg_radius="10" padding="22px 16px 18px 16px" class="aitype-fcard-col"]
+
+[featured_box img="3954" img_width="60" inline_svg="0" pos="center" title="Giọng đọc AI & Podcast" font_size="small"]
+
+[ux_text font_size="0.78" class="aitype-tier aitype-tier-pro"]
+
+<p>Tiêu chuẩn</p>
+[/ux_text]
+[ux_text font_size="0.92"]
+
+<p>Chuyển kịch bản thành giọng đọc tiếng Việt tự nhiên, giàu cảm xúc và tùy chỉnh nhịp đọc linh hoạt theo từng phân đoạn.</p>
+[/ux_text]
+[button text="Xem chi tiết" style="link" size="xsmall" link="/tinh-nang/lam-podcast-video"]
+
+
+[/featured_box]
+
+[/col]
+
+[/row]
+[gap height="16px"]
+
+[row style="small" v_align="equal" h_align="center" class="aitype-safe-row aitype-fgrid-row"]
+
+[col span="3" span__md="6" span__sm="12" bg_color="rgb(255, 253, 249)" bg_radius="10" padding="22px 16px 18px 16px" class="aitype-fcard-col"]
+
+[featured_box img="3955" img_width="60" inline_svg="0" pos="center" title="Dựng Video AI trọn quy trình" font_size="small"]
+
+[ux_text font_size="0.78" class="aitype-tier aitype-tier-pro"]
+
+<p>Tiêu chuẩn</p>
+[/ux_text]
+[ux_text font_size="0.92"]
+
+<p>Soạn kịch bản phân cảnh, sắp xếp mạch cảnh trực quan, ghép giọng đọc, nhạc nền và phụ đề để xuất video sắc nét chuẩn HD.</p>
+[/ux_text]
+[button text="Xem chi tiết" style="link" size="xsmall" link="/tinh-nang/dung-video-ai-da-model"]
+
+
+[/featured_box]
+
+[/col]
+[col span="3" span__md="6" span__sm="12" bg_color="rgb(255, 253, 249)" bg_radius="10" padding="22px 16px 18px 16px" class="aitype-fcard-col"]
+
+[featured_box img="3956" img_width="60" inline_svg="0" pos="center" title="Tải Video & Tăng trưởng Traffic" font_size="small"]
+
+[ux_text font_size="0.78" class="aitype-tier aitype-tier-pro"]
+
+<p>Tiêu chuẩn</p>
+[/ux_text]
+[ux_text font_size="0.92"]
+
+<p>Tải video hàng loạt từ YouTube, TikTok, Facebook; chuyển thể thành bài viết SEO, dựng lại video HD và hỗ trợ tăng trưởng truy cập.</p>
+[/ux_text]
+[button text="Xem chi tiết" style="link" size="xsmall" link="/tinh-nang/tai-video-gologin-traffic"]
+
+
+[/featured_box]
+
+[/col]
+[col span="3" span__md="6" span__sm="12" bg_color="rgb(255, 253, 249)" bg_radius="10" padding="22px 16px 18px 16px" class="aitype-fcard-col"]
+
+[featured_box img="3957" img_width="60" inline_svg="0" pos="center" title="Chatbot, Xu hướng & Kiểm tra SEO" font_size="small"]
+
+[ux_text font_size="0.78" class="aitype-tier aitype-tier-ext"]
+
+<p>Mở rộng</p>
+[/ux_text]
+[ux_text font_size="0.92"]
+
+<p>Huấn luyện Chatbot từ tài liệu nội bộ, bắt nhanh xu hướng mạng xã hội, tạo ảnh đa tỉ lệ và kiểm tra SEO liên kết hàng loạt.</p>
+[/ux_text]
+[button text="Xem chi tiết" style="link" size="xsmall" link="/tinh-nang/tro-ly-ao-cong-viec"]
+
+
+[/featured_box]
+
+[/col]
+[col span="3" span__md="6" span__sm="12" bg_color="rgb(255, 253, 249)" bg_radius="10" padding="22px 16px 18px 16px" class="aitype-fcard-col"]
+
+[featured_box img="3958" img_width="60" inline_svg="0" pos="center" title="Lịch đăng, Affiliate & Tiện ích mở rộng" font_size="small"]
+
+[ux_text font_size="0.78" class="aitype-tier aitype-tier-ext"]
+
+<p>Mở rộng</p>
+[/ux_text]
+[ux_text font_size="0.92"]
+
+<p>Lên lịch đăng bài tự động, làm tiếp thị liên kết Shopee, dựng video hoạt hình, ảnh nền 4K, Lookbook và bộ tiện ích vận hành đa kênh.</p>
+[/ux_text]
+[button text="Xem chi tiết" style="link" size="xsmall" link="/tinh-nang/tu-dong-hoa"]
+
+
+[/featured_box]
+
+[/col]
+
+[/row]
+
+[/section]
+[section label="Giao diện thực tế" bg_color="rgb(236, 229, 217)" padding="56px"]
+
+[scroll_to title="Giao diện" link="images" bullet="false"]
+
+[row style="normal" h_align="center" class="aitype-safe-row"]
+
+[col span="12" span__sm="12"]
+
+[title text="Giao diện thực tế AI Type v1.3.29" tag_name="h2" margin_top="0px" margin_bottom="8px" class="aitype-sec-title"]
+
+[ux_text font_size="1" text_align="left"]
+
+<p>Những khung hình chụp trực tiếp từ bàn làm việc AI Type: nơi bản thảo SEO, kịch bản phân cảnh, phòng dựng video trực quan, giọng đọc theo phân đoạn, Chatbot chăm sóc khách hàng và trình sửa ảnh cùng hội tụ gọn gàng.</p>
+[/ux_text]
+
+[/col]
+
+[/row]
+[row width="full-width" style="collapse" v_align="equal"]
+
+[col span__sm="12" divider="0"]
+
+[ux_slider style="focus" slide_width="60%" margin="20px" hide_nav="false" nav_size="normal" nav_style="simple" nav_color="dark" bullets="true" bullet_style="simple"]
+
+[ux_image id="3608" image_size="2048x2048" class="br-10"]
+[ux_image id="3613" image_size="2048x2048" class="br-10"]
+[ux_image id="3612" image_size="2048x2048" class="br-10"]
+[ux_image id="3609" image_size="2048x2048" class="br-10"]
+[ux_image id="3610" image_size="2048x2048" class="br-10"]
+[ux_image id="3606" image_size="2048x2048" class="br-10"]
+
+[/ux_slider]
+
+[/col]
+
+[/row]
+
+[/section]
+[section label="Mô tả AI Type" bg_color="rgb(250, 247, 242)" padding="56px"]
+
+[scroll_to title="Mô tả" link="info" bullet="false"]
+
+[row style="normal" h_align="center" class="aitype-safe-row"]
+
+[col span="12" span__sm="12"]
+
+[title text="Trọn mạch sáng tác ngay trên máy tính của bạn" tag_name="h2" margin_top="0px" margin_bottom="8px" class="aitype-sec-title"]
+
+[ux_text font_size="1" text_align="left"]
+
+<p>Từ tia ý tưởng thoáng qua đến bài viết trọn vẹn, hình ảnh, giọng đọc và thước phim AI hoàn chỉnh — cảm hứng của bạn được giữ trọn vẹn mà không phải mở hàng chục trang web rời rạc.</p>
+[/ux_text]
+
+[/col]
+
+[/row]
+[row style="normal" v_align="middle" h_align="center" class="aitype-safe-row"]
+
+[col span="6" span__sm="12"]
+
+[ux_image id="3613" image_size="large" class="aitype-ui-shot"]
+
+[ux_text font_size="0.86" text_align="center" text_color="#726A60"]
+
+<p><em>Không gian dựng cảnh trực quan kết nối kịch bản, nhân vật, tạo ảnh và dựng video AI theo từng phân cảnh.</em></p>
+[/ux_text]
+
+[/col]
+[col span="6" span__sm="12"]
+
+[ux_text class="aitype-epigraph"]
+
+<p>“Để AI gánh phần nặng nhọc lặp lại, còn người sáng tạo giữ trọn tư duy và cảm xúc câu chuyện.”</p>
+[/ux_text]
+[ux_text font_size="1"]
+
+<p><strong>AI Type v1.3.29</strong> là ứng dụng máy tính gọn nhẹ, lưu giữ bản thảo an toàn ngay trên thiết bị cá nhân và giúp bạn chủ động tối ưu chi phí sáng tạo nội dung mỗi tháng.</p>
+<p><strong>Làm việc liên tục, ít gián đoạn:</strong> Cơ chế 3 lớp AI linh hoạt tự động hỗ trợ nối tiếp nhau, kèm tính năng Chat AI dùng được ngay từ gói Miễn phí.</p>
+<p><strong>Trọn bộ đa phương tiện:</strong> Từ bài viết SEO đăng thẳng lên WordPress đến giọng đọc tự nhiên, dựng video AI sắc nét và quản lý nhiều tài khoản gọn gàng trên cùng một máy.</p>
+<p><strong>An tâm dữ liệu và luôn mới nhất:</strong> Lưu giữ dự án trực tiếp trên máy tính cá nhân, sao lưu chỉ với một chạm và tự động cập nhật phiên bản mới ngay trong ứng dụng.</p>
+[/ux_text]
+[button text="Xem video giới thiệu" color="secondary" style="underline" icon="icon-youtube" icon_pos="left" link="https://www.youtube.com/watch?v=PqmwHobKyAg" target="_blank"]
+
+[/col]
+
+[/row]
+
+[/section]
+[section label="Bảng giá AI Type" bg_color="rgb(242, 236, 225)" padding="56px"]
+
+[scroll_to title="Tải xuống" link="download" bullet="false"]
+
+[row style="normal" h_align="center" class="aitype-safe-row"]
+
+[col span="12" span__sm="12"]
+
+[title text="Bảng giá bản quyền AI Type" tag_name="h2" margin_top="0px" margin_bottom="8px" class="aitype-sec-title"]
+
+[ux_text font_size="1" text_align="left"]
+
+<p>Tải phần mềm và trải nghiệm gói <strong>Miễn phí</strong> ngay mà không cần nhập khóa bản quyền — nâng cấp <strong>Tiêu chuẩn (225.000đ/tháng)</strong> hoặc kích hoạt thêm nhóm tính năng <strong>Mở rộng</strong> theo đúng nhu cầu công việc.</p>
+[/ux_text]
+
+[/col]
+
+[/row]
+[row style="small" v_align="middle" h_align="center" class="aitype-safe-row"]
+
+[col span="4" span__sm="12"]
+
+[ux_price_table title="MIỄN PHÍ" price="0đ" description="Không cần nhập khóa bản quyền" bg_color="rgb(255, 253, 249)" radius="12" depth_hover="0"]
+
+[bullet_item text="Mở máy dùng ngay miễn phí" tooltip="Tải phần mềm, đăng nhập tài khoản type.vn hoặc Google và sử dụng ngay bộ công cụ cốt lõi không cần khóa bản quyền"]
+
+[bullet_item text="Viết bài SEO & Tạo, sửa ảnh AI" tooltip="Đầy đủ trình viết bài chuẩn SEO, xuất bản WordPress và công cụ tạo, chỉnh sửa hình ảnh AI giữ bố cục gốc"]
+
+[bullet_item text="Chat AI, Đồng bộ bài & Báo cáo Google" tooltip="Chat AI trực tiếp trên thanh tiêu đề, đồng bộ bài viết WordPress hai chiều, quản lý tên miền, từ điển và xem báo cáo Google"]
+
+[bullet_item text="Kết nối Google Gemini cá nhân" tooltip="Dễ dàng gắn tài khoản AI cá nhân hoặc bật Mì Tôm AI linh hoạt theo nhu cầu sử dụng"]
+
+[bullet_item text="Lưu trên máy cá nhân & Tự cập nhật" tooltip="Giữ toàn bộ bản thảo an toàn ngay trên máy tính, sao lưu một chạm và tự động cập nhật bản mới trong ứng dụng"]
+
+[button text="Tải miễn phí v1.3.29" radius="8" expand="0" icon="icon-checkmark" link="/download"]
+
+
+[/ux_price_table]
+
+[/col]
+[col span="4" span__sm="12" divider="0" class="aitype-price-featured"]
+
+[ux_price_table title="TIÊU CHUẨN" price="225.000đ" description="1 tháng · Có gói 3, 6, 12 tháng" bg_color="rgb(255, 253, 249)" radius="12" depth_hover="0"]
+
+[bullet_item text="Toàn bộ chức năng gói Miễn phí" tooltip="Bao gồm viết bài SEO, Tạo & Sửa ảnh AI, Chat AI, đồng bộ WordPress, báo cáo Google và lưu trữ trên máy cá nhân"]
+
+[bullet_item text="Giọng đọc AI & Dựng Video trọn quy trình" tooltip="Chuyển văn bản thành giọng đọc tự nhiên, dựng kịch bản phân cảnh, ghép nhạc, phụ đề và xuất video chuẩn HD"]
+
+[bullet_item text="Tải & chuyển thể Video đa nền tảng" tooltip="Tải video hàng loạt từ YouTube, TikTok, Facebook; chuyển thể thành bài viết SEO và dựng lại video mới sắc nét"]
+
+[bullet_item text="Chạy AI liên tục & Trợ lý công việc" tooltip="Hỗ trợ luân phiên nhiều khóa AI giúp làm việc liền mạch cả ngày cùng trợ lý xử lý công việc nhanh ngay trên thanh công cụ"]
+
+[bullet_item text="Tăng trưởng truy cập & Khôi phục 1 chạm" tooltip="Hỗ trợ kịch bản tăng chất lượng truy cập cho website; tự động đồng bộ quyền ngay khi mua gói, gia hạn hoặc đổi máy"]
+
+[button text="Xem cách kích hoạt" color="secondary" style="outline" radius="8" expand="0" icon="icon-checkmark" link="/huong-dan-cach-nhan-key-va-kich-hoat-phan-mem-ai-type.html"]
+
+
+[/ux_price_table]
+
+[/col]
+[col span="4" span__sm="12"]
+
+[ux_price_table title="MỞ RỘNG" price="Theo nhóm" description="Kích hoạt thêm trên nền Tiêu chuẩn" bg_color="rgb(255, 253, 249)" radius="12" depth_hover="0"]
+
+[bullet_item text="Chatbot học tài liệu nội bộ" tooltip="Huấn luyện Chatbot riêng từ tài liệu PDF, Word và nội dung website phục vụ tư vấn bán hàng và chăm sóc khách hàng 24/7"]
+
+[bullet_item text="Kiểm tra SEO, Xu hướng & Dữ liệu" tooltip="Kiểm tra SEO liên kết chuyên sâu hàng loạt, săn chủ đề nóng Facebook/MXH và tổng hợp dữ liệu thị trường tự động"]
+
+[bullet_item text="Lịch đăng bài & Tự động hóa MXH" tooltip="Lên lịch viết và đăng bài định kỳ cho website, kết hợp kịch bản tự động tương tác mạng xã hội đều đặn"]
+
+[bullet_item text="Affiliate Shopee & Livestream AI" tooltip="Đồng bộ sản phẩm Shopee hoa hồng cao, dựng video hoạt hình theo ảnh mẫu, khung nền 4K sắc nét, Lookbook thời trang và Livestream AI"]
+
+[bullet_item text="Tiện ích mở rộng & Phòng dựng 3D" tooltip="Bổ sung bộ tiện ích vận hành đa kênh (quản lý Zalo, trợ lý tự động hóa, tăng tốc xử lý ảnh/video, quản lý kênh TikTok) và dựng phim 3D"]
+
+[button text="Xem chi tiết phân quyền" color="primary" style="outline" radius="8" expand="0" icon="icon-checkmark" link="/he-thong-phan-quyen-nhom-tinh-nang-tren-ai-type.html"]
+
+
+[/ux_price_table]
+
+[/col]
+
+[/row]
+[row style="normal" h_align="center" class="aitype-safe-row"]
+
+[col span="12" span__sm="12"]
+
+[ux_text font_size="0.9" text_align="center" text_color="#726A60"]
+
+<p><em>Kênh thanh toán hợp lệ duy nhất: trực tiếp trên ứng dụng AI Type qua mã VietQR — <strong>Vietcombank 0441000725568 - Nguyễn Quang Yên</strong>.</em></p>
+[/ux_text]
+
+[/col]
+
+[/row]
+
+[/section]
+[section label="Vì sao chọn AI Type" bg_color="rgb(250, 247, 242)" padding="56px"]
+
+[scroll_to title="Sản phẩm" link="sanpham" bullet="false"]
+
+[row style="normal" h_align="center" class="aitype-safe-row"]
+
+[col span="12" span__sm="12"]
+
+[title text="Vì sao người sáng tạo chọn AI Type?" tag_name="h2" margin_top="0px" margin_bottom="8px" class="aitype-sec-title"]
+
+[ux_text font_size="1" text_align="left"]
+
+<p>Sự yên tĩnh cho tư duy, độ bền bỉ cho nhịp xuất bản hằng ngày và quyền làm chủ trọn vẹn kho bản thảo riêng.</p>
+[/ux_text]
+
+[/col]
+
+[/row]
+[row style="small" col_bg_radius="10" v_align="equal" h_align="center" class="aitype-safe-row"]
+
+[col span="3" span__md="6" span__sm="12"]
+
+[featured_box img="1445" img_width="72" pos="center" title="Lưu cục bộ an toàn" font_size="small"]
+
+[ux_text font_size="0.95"]
+
+<p>Bản thảo và dự án lưu trực tiếp ngay trên máy tính cá nhân, tốc độ mở tức thì và sao lưu chủ động một chạm.</p>
+[/ux_text]
+
+[/featured_box]
+
+[/col]
+[col span="3" span__md="6" span__sm="12"]
+
+[featured_box img="1567" img_width="72" pos="center" title="Đa nền tảng & Tự cập nhật" font_size="small"]
+
+[ux_text font_size="0.95"]
+
+<p>Cài đặt gọn nhẹ trên Windows, macOS và Ubuntu; tự động tải phiên bản mới ngay bên trong ứng dụng.</p>
+[/ux_text]
+
+[/featured_box]
+
+[/col]
+[col span="3" span__md="6" span__sm="12"]
+
+[featured_box img="1566" img_width="72" pos="center" title="3 Tầng AI liền mạch" font_size="small"]
+
+[ux_text font_size="0.95"]
+
+<p>Chuyển đổi linh hoạt giữa Mì Tôm AI, Trợ lý công việc và Google Gemini giúp tiến độ sáng tạo không bị đứt quãng.</p>
+[/ux_text]
+
+[/featured_box]
+
+[/col]
+[col span="3" span__md="6" span__sm="12"]
+
+[featured_box img="1565" img_width="72" pos="center" title="Hỗ trợ trực tiếp" font_size="small"]
+
+[ux_text font_size="0.95"]
+
+<p>Đồng hành sát sao qua diễn đàn <strong>type.vn</strong>, Telegram <strong>@AITypeSupport_bot</strong> và email <strong>typevn@gmail.com</strong>.</p>
+[/ux_text]
+
+[/featured_box]
+
+[/col]
+
+[/row]
+
+[/section]
+[section label="Bắt đầu nhanh" bg_color="rgb(242, 236, 225)" padding="52px"]
+
+[row style="normal" h_align="center" class="aitype-safe-row"]
+
+[col span="6" span__sm="12"]
+
+[ux_text text_align="left" text_color="#1F1C18"]
+
+<h3>Mục lục bắt đầu nhanh — AI Type v1.3.29</h3>
+[/ux_text]
+[divider align="left" width="44px" height="2px" color="#A63D2F"]
+
+[ux_menu divider="solid"]
+
+[ux_menu_link text="1. Cài đặt AI Type & tự động cập nhật trong ứng dụng" link="/huong-dan-cai-dat-ai-type-va-tu-dong-cap-nhat.html"]
+[ux_menu_link text="2. Đăng ký tài khoản type.vn & đăng nhập nhanh Google" link="/dang-ky-tai-khoan-ai-type-o-dau.html"]
+[ux_menu_link text="3. Mua gói 225.000đ/tháng, VietQR & Khôi phục tài khoản" link="/huong-dan-cach-nhan-key-va-kich-hoat-phan-mem-ai-type.html"]
+[ux_menu_link text="4. Hệ thống 3 tầng AI: Làm việc mượt mà, không gián đoạn" link="/hieu-dung-3-tang-ai-trong-ai-type-mi-tom-ai-ai-agent-gemini.html"]
+[ux_menu_link text="5. Chế độ Lưu cục bộ & sao lưu dữ liệu an toàn" link="/che-do-luu-cuc-bo-va-dong-bo-may-chu-trong-ai-type.html"]
+[ux_menu_link text="6. Hệ thống phân quyền các nhóm tính năng mở rộng" link="/he-thong-phan-quyen-nhom-tinh-nang-tren-ai-type.html"]
+
+[/ux_menu]
+
+[/col]
+[col span="6" span__sm="12"]
+
+[ux_text text_align="left" text_color="#1F1C18"]
+
+<h3>AI Type dành cho ai?</h3>
+[/ux_text]
+[divider align="left" width="44px" height="2px" color="#8C3B2B"]
+
+[ux_text text_align="left"]
+
+<p><strong>Người cầm bút &amp; Làm SEO:</strong> Rèn chữ, lên dàn ý, chỉnh sửa ảnh minh họa, kiểm tra SEO, theo dõi báo cáo Google và xuất bản bài viết lên WordPress nhanh gọn.</p>
+<p><strong>Nhà sáng tạo Video &amp; Podcast:</strong> Thổi hồn cho kịch bản bằng giọng đọc tự nhiên, dựng video AI đa phong cách và tái tạo video sắc nét để đăng đều đặn lên YouTube, TikTok, Reels.</p>
+<p><strong>Chủ shop &amp; Người làm Affiliate:</strong> Đồng bộ sản phẩm Shopee, dựng video hoạt hình theo ảnh mẫu, Lookbook thời trang bắt mắt và triển khai Livestream AI tối ưu đơn hàng.</p>
+<p><strong>Doanh nghiệp &amp; Đội nhóm:</strong> Huấn luyện Chatbot từ kho tài liệu nội bộ, lên lịch xuất bản bài viết tự động và giữ kín toàn bộ tài sản nội dung trên máy tính riêng.</p>
+<p><em>Lưu ý: AI Type là công cụ đồng hành nâng đỡ tư duy sáng tạo; người dùng chủ động kiểm duyệt nội dung, sao lưu dữ liệu định kỳ và tuân thủ Pháp luật Việt Nam hiện hành.</em></p>
+[/ux_text]
+
+[/col]
+
+[/row]
+
+[/section]
+
+<!-- /wp:flatsome/uxbuilder -->
