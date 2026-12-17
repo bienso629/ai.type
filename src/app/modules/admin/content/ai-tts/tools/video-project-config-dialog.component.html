@@ -1,13 +1,23 @@
-<div class="flex items-center justify-between">
-    <h2 class="text-lg font-semibold">{{ "app.settings" | transloco }}</h2>
-    <div class="flex items-center gap-2">
-        <button mat-icon-button (click)="close()">
-            <mat-icon [svgIcon]="'heroicons_outline:x'"></mat-icon>
+<div class="flex flex-col bg-card rounded-xl overflow-hidden w-full max-h-[90vh]">
+    <!-- Header -->
+    <div class="flex items-center justify-between gap-3 px-6 py-4 border-b border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800/60 shrink-0">
+        <div class="flex items-center gap-3 min-w-0">
+            <div class="w-9 h-9 rounded-lg bg-primary-100 dark:bg-primary-900/40 flex items-center justify-center shrink-0">
+                <mat-icon class="icon-size-5 text-primary-600 dark:text-primary-400" [svgIcon]="'feather:settings'"></mat-icon>
+            </div>
+            <div class="min-w-0">
+                <h2 class="text-[18px] font-bold text-gray-900 dark:text-gray-100 m-0 leading-tight truncate">
+                    {{ "app.settings" | transloco }}
+                </h2>
+            </div>
+        </div>
+        <button type="button" mat-icon-button (click)="close()" matTooltip="Đóng">
+            <mat-icon [svgIcon]="'feather:x'"></mat-icon>
         </button>
     </div>
-</div>
 
-<div class="overflow-y-auto overflow-x-hidden max-h-[80vh]">
+    <!-- Body -->
+    <div class="flex-1 overflow-y-auto overflow-x-hidden p-6 min-h-0">
     <!-- Master Prompt Section -->
     <div class="flex items-center justify-between mt-4 mb-2">
         <div class="flex items-center">
@@ -249,14 +259,16 @@
             </div>
         }
     </div>
-</div>
+    </div>
 
-<mat-dialog-actions align="end" class="p-0 mt-3 mb-0 gap-2 shrink-0">
-    <button
-        mat-flat-button
-        class="bg-gray-100 text-gray-700 hover:bg-gray-200"
-        (click)="close()"
-    >
-        {{ "app.auto_cancel" | transloco }}
-    </button>
-</mat-dialog-actions>
+    <!-- Footer -->
+    <div class="flex items-center justify-end gap-2 px-6 py-5 border-t border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800/60 shrink-0">
+        <button
+            type="button"
+            mat-button
+            (click)="close()"
+        >
+            {{ "app.auto_cancel" | transloco }}
+        </button>
+    </div>
+</div>

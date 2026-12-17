@@ -1976,7 +1976,7 @@ ${content}`;
 
         const promptText = `${rawPrompt} (Nếu có văn bản xuất hiện trong hình ảnh, bắt buộc phải sử dụng Tiếng Việt)`;
 
-        // TẠO HÌNH ẢNH: luôn gọi trực tiếp luồng AI của hệ thống (AI Agent -> Mì Tôm AI -> Gemini API Key), không mở cửa sổ Dreamina popup
+        // TẠO HÌNH ẢNH: luôn gọi trực tiếp luồng AI của hệ thống (AI Agent -> AI Proxy -> Gemini API Key), không mở cửa sổ Dreamina popup
         if (!isVid) {
             this.toastr.info('Đang tiến hành tạo ảnh bằng AI...', 'Tạo hình ảnh');
             if (index > -1) {
@@ -2073,9 +2073,9 @@ ${content}`;
             return;
         }
 
-        // TẠO VIDEO: nếu bật Mì Tôm AI -> dùng Mì Tôm AI thay vì mở Dreamina
+        // TẠO VIDEO: nếu bật AI Proxy -> dùng AI Proxy thay vì mở Dreamina
         if (this._genaiService.isUModelverseEnabled()) {
-            this.toastr.info('Đang tiến hành tạo video qua hệ thống Mì Tôm AI...');
+            this.toastr.info('Đang tiến hành tạo video qua hệ thống AI Proxy...');
             if (index > -1) {
                 this.loadingDreamina[index] = true;
                 this.cd.markForCheck();
@@ -2859,7 +2859,7 @@ ${content}`;
     /**
      * Đọc và chuẩn hóa toàn bộ tệp đang đính kèm trong Prompt công việc
      * (hỗ trợ PDF văn bản, PDF scan/sách ảnh, DOCX, TXT/MD/CSV/JSON/HTML/XML/SRT, hình ảnh và video)
-     * để cả Mì Tôm AI lẫn Gemini API Key đều nhận đủ nội dung tệp.
+     * để cả AI Proxy lẫn Gemini API Key đều nhận đủ nội dung tệp.
      */
     private async collectAttachedFilesPayload(): Promise<{
         textContext: string;
@@ -8904,7 +8904,7 @@ Chỉ trả về JSON thuần túy, bắt đầu từ '{' và kết thúc bằng
         }
         if (this._genaiService.isUModelverseEnabled()) {
             const model = this._genaiService.umodelverseVideoModel || 'doubao-seedance-2-5-260628-global';
-            return `Động cơ: Mì Tôm AI (${model})`;
+            return `Động cơ: AI Proxy (${model})`;
         }
         return 'Động cơ: Google Gemini Veo 3.1';
     }
@@ -9584,7 +9584,7 @@ ${rawCombined.slice(0, 6000)}`;
             this._genaiService.googleAi ||
             (geminiApiKey ? new GoogleGenAI({ apiKey: geminiApiKey }) : null);
         if (!ai) {
-            throw new Error('Chưa bật Mì Tôm AI và thiếu Gemini API Key trong Cài đặt.');
+            throw new Error('Chưa bật AI Proxy và thiếu Gemini API Key trong Cài đặt.');
         }
 
         const videoConfig: any = {

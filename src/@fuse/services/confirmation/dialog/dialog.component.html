@@ -1,86 +1,79 @@
-<div class="relative flex flex-col w-full h-full">
-    <!-- Dismiss button -->
-    @if (data.dismissible) {
-        <div class="absolute top-0 right-0 pt-4 pr-4">
-            <button mat-icon-button [matDialogClose]="undefined">
-                <mat-icon
-                    class="text-secondary"
-                    [svgIcon]="'heroicons_outline:x'"
-                ></mat-icon>
-            </button>
-        </div>
-    }
-
-    <!-- Content -->
-    <div
-        class="flex flex-col sm:flex-row flex-auto items-center sm:items-start p-6"
-    >
-        <!-- Icon -->
-        @if (data.icon.show) {
-            <div
-                class="flex flex-0 items-center justify-center w-10 h-10 sm:mr-4 rounded-full"
-                [ngClass]="{
-                    'text-primary-600 bg-primary-100 dark:text-primary-50 dark:bg-primary-600':
-                        data.icon.color === 'primary',
-                    'text-accent-600 bg-accent-100 dark:text-accent-50 dark:bg-accent-600':
-                        data.icon.color === 'accent',
-                    'text-warn-600 bg-warn-100 dark:text-warn-50 dark:bg-warn-600':
-                        data.icon.color === 'warn',
-                    'text-gray-600 bg-gray-100 dark:text-gray-50 dark:bg-gray-600':
-                        data.icon.color === 'basic',
-                    'text-blue-600 bg-blue-100 dark:text-blue-50 dark:bg-blue-600':
-                        data.icon.color === 'info',
-                    'text-green-500 bg-green-100 dark:text-green-50 dark:bg-green-500':
-                        data.icon.color === 'success',
-                    'text-amber-500 bg-amber-100 dark:text-amber-50 dark:bg-amber-500':
-                        data.icon.color === 'warning',
-                    'text-red-600 bg-red-100 dark:text-red-50 dark:bg-red-600':
-                        data.icon.color === 'error',
-                }"
-            >
-                <mat-icon
-                    class="text-current"
-                    [svgIcon]="data.icon.name"
-                ></mat-icon>
-            </div>
-        }
-
-        @if (data.title || data.message) {
-            <div
-                class="flex flex-col items-center sm:items-start mt-4 sm:mt-0 sm:pr-8 space-y-1 text-center sm:text-left"
-            >
-                <!-- Title -->
+<div class="relative flex flex-col w-full h-full bg-card rounded-xl overflow-hidden">
+    <!-- Header -->
+    <div class="flex items-center justify-between gap-3 px-6 py-4 border-b border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800/60 shrink-0">
+        <div class="flex items-center gap-3 min-w-0">
+            @if (data.icon.show) {
+                <div
+                    class="w-9 h-9 rounded-lg flex items-center justify-center shrink-0"
+                    [ngClass]="{
+                        'text-primary-600 bg-primary-100 dark:text-primary-400 dark:bg-primary-900/40':
+                            data.icon.color === 'primary',
+                        'text-accent-600 bg-accent-100 dark:text-accent-300 dark:bg-accent-900/40':
+                            data.icon.color === 'accent',
+                        'text-red-600 bg-red-100 dark:text-red-400 dark:bg-red-900/40':
+                            data.icon.color === 'warn' || data.icon.color === 'error',
+                        'text-gray-600 bg-gray-100 dark:text-gray-300 dark:bg-gray-700':
+                            data.icon.color === 'basic',
+                        'text-blue-600 bg-blue-100 dark:text-blue-400 dark:bg-blue-900/40':
+                            data.icon.color === 'info',
+                        'text-emerald-600 bg-emerald-100 dark:text-emerald-400 dark:bg-emerald-900/40':
+                            data.icon.color === 'success',
+                        'text-amber-600 bg-amber-100 dark:text-amber-400 dark:bg-amber-900/40':
+                            data.icon.color === 'warning',
+                    }"
+                >
+                    <mat-icon
+                        class="icon-size-5 text-current"
+                        [svgIcon]="data.icon.name"
+                    ></mat-icon>
+                </div>
+            }
+            <div class="min-w-0">
                 @if (data.title) {
-                    <div
-                        class="text-xl leading-6 font-medium"
+                    <h2
+                        class="text-[18px] font-bold text-gray-900 dark:text-gray-100 m-0 leading-tight truncate"
                         [innerHTML]="data.title"
-                    ></div>
-                }
-                <!-- Message -->
-                @if (data.message) {
-                    <div
-                        class="text-secondary"
-                        [innerHTML]="data.message"
-                    ></div>
+                    ></h2>
                 }
             </div>
+        </div>
+        @if (data.dismissible) {
+            <button
+                type="button"
+                mat-icon-button
+                [matDialogClose]="undefined"
+                class="shrink-0"
+            >
+                <mat-icon [svgIcon]="'feather:x'"></mat-icon>
+            </button>
         }
     </div>
+
+    <!-- Content -->
+    @if (data.message) {
+        <div class="flex-1 overflow-y-auto p-6 min-h-0">
+            <div
+                class="text-[14px] leading-relaxed text-gray-600 dark:text-gray-300"
+                [innerHTML]="data.message"
+            ></div>
+        </div>
+    }
 
     <!-- Actions -->
     @if (data.actions.confirm.show || data.actions.cancel.show) {
         <div
-            class="flex items-center justify-center sm:justify-end p-6 space-x-3 bg-gray-50 dark:bg-black dark:bg-opacity-10"
+            class="flex items-center justify-end gap-2 px-6 py-4 border-t border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800/60 shrink-0"
         >
             <!-- Cancel -->
             @if (data.actions.cancel.show) {
-                <button mat-button [matDialogClose]="'cancelled'">
+                <button type="button" mat-button [matDialogClose]="'cancelled'">
                     {{ data.actions.cancel.label }}
                 </button>
             }
             <!-- Confirm -->
             @if (data.actions.confirm.show) {
                 <button
+                    type="button"
                     mat-flat-button
                     [color]="data.actions.confirm.color"
                     [matDialogClose]="'confirmed'"

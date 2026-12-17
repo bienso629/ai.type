@@ -16,76 +16,90 @@ import { auditTime, Subject, Subscription, takeUntil } from 'rxjs';
 
 @Component({
     selector: 'bigdata-logs-dialog',
-    template: `<div
-            class="text-xl font-normal text-gray-500 tracking-tight flex items-stretch"
-        >
-            <mat-icon
-                class="self-center mr-2 icon-size-5"
-                [svgIcon]="'feather:clock'"
-            ></mat-icon>
-            <mat-label class="self-center">Xem logs</mat-label>
-        </div>
-
-        <div mat-dialog-content class="mt-4 p-0">
-            <div class="log-view w-full h-full min-h-100 relative">
-                <ngx-datatable
-                    #table
-                    id="logsTable"
-                    class="border rounded material fullscreen shadow-none"
-                    [virtualization]="true"
-                    [headerHeight]="50"
-                    [columnMode]="ColumnMode.force"
-                    [footerHeight]="50"
-                    [rowHeight]="50"
-                    [scrollbarV]="true"
-                    [rows]="logs"
-                    [rowIdentity]="rowIdentity"
-                >
-                    <ngx-datatable-column
-                        name="URL"
-                        [sortable]="false"
-                        [canAutoResize]="true"
-                        [draggable]="false"
-                        [resizeable]="false"
-                    >
-                        <ng-template let-row="row" ngx-datatable-cell-template>
-                            <p class="truncate hover:text-clip">
-                                {{ row.url || 'Chưa có link' }}
-                            </p>
-                        </ng-template>
-                    </ngx-datatable-column>
-
-                    <ngx-datatable-column
-                        name="Status"
-                        [width]="100"
-                        [sortable]="false"
-                        [canAutoResize]="false"
-                        [draggable]="false"
-                        [resizeable]="false"
-                    >
-                        <ng-template let-row="row" ngx-datatable-cell-template>
-                            <p class="truncate hover:text-clip">
-                                {{ row.status || 'Chưa xác định' }}
-                            </p>
-                        </ng-template>
-                    </ngx-datatable-column>
-                </ngx-datatable>
+    template: `<div class="flex flex-col bg-card rounded-xl overflow-hidden w-full max-h-[90vh]">
+            <!-- Header -->
+            <div class="flex items-center justify-between gap-3 px-6 py-4 border-b border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800/60 shrink-0">
+                <div class="flex items-center gap-3 min-w-0">
+                    <div class="w-9 h-9 rounded-lg bg-primary-100 dark:bg-primary-900/40 flex items-center justify-center shrink-0">
+                        <mat-icon
+                            class="icon-size-5 text-primary-600 dark:text-primary-400"
+                            [svgIcon]="'feather:clock'"
+                        ></mat-icon>
+                    </div>
+                    <div class="min-w-0">
+                        <h2 class="text-[18px] font-bold text-gray-900 dark:text-gray-100 m-0 leading-tight truncate">
+                            Xem logs
+                        </h2>
+                    </div>
+                </div>
+                <button type="button" mat-icon-button (click)="onNoClick()" matTooltip="Đóng">
+                    <mat-icon [svgIcon]="'feather:x'"></mat-icon>
+                </button>
             </div>
-        </div>
 
-        <div mat-dialog-actions class="p-0 mt-4">
-            <button
-                mat-flat-button
-                (click)="stop()"
-                color="primary"
-                class="float-right"
-            >
-                Tắt chương trình
-            </button>
+            <!-- Body -->
+            <div class="flex-1 overflow-y-auto p-6 min-h-0">
+                <div class="log-view w-full h-full min-h-100 relative">
+                    <ngx-datatable
+                        #table
+                        id="logsTable"
+                        class="border rounded-lg material fullscreen shadow-none"
+                        [virtualization]="true"
+                        [headerHeight]="50"
+                        [columnMode]="ColumnMode.force"
+                        [footerHeight]="50"
+                        [rowHeight]="50"
+                        [scrollbarV]="true"
+                        [rows]="logs"
+                        [rowIdentity]="rowIdentity"
+                    >
+                        <ngx-datatable-column
+                            name="URL"
+                            [sortable]="false"
+                            [canAutoResize]="true"
+                            [draggable]="false"
+                            [resizeable]="false"
+                        >
+                            <ng-template let-row="row" ngx-datatable-cell-template>
+                                <p class="truncate hover:text-clip">
+                                    {{ row.url || 'Chưa có link' }}
+                                </p>
+                            </ng-template>
+                        </ngx-datatable-column>
 
-            <button mat-button (click)="onNoClick()" class="float-right">
-                Đóng cửa sổ
-            </button>
+                        <ngx-datatable-column
+                            name="Status"
+                            [width]="100"
+                            [sortable]="false"
+                            [canAutoResize]="false"
+                            [draggable]="false"
+                            [resizeable]="false"
+                        >
+                            <ng-template let-row="row" ngx-datatable-cell-template>
+                                <p class="truncate hover:text-clip">
+                                    {{ row.status || 'Chưa xác định' }}
+                                </p>
+                            </ng-template>
+                        </ngx-datatable-column>
+                    </ngx-datatable>
+                </div>
+            </div>
+
+            <!-- Footer -->
+            <div class="flex items-center justify-end gap-2 px-6 py-5 border-t border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800/60 shrink-0">
+                <button type="button" mat-button (click)="onNoClick()">
+                    Đóng
+                </button>
+                <button
+                    type="button"
+                    mat-flat-button
+                    (click)="stop()"
+                    [color]="'primary'"
+                >
+                    <mat-icon class="icon-size-4 !text-white" [svgIcon]="'feather:square'"></mat-icon>
+                    <span class="ml-2">Tắt chương trình</span>
+                </button>
+            </div>
         </div>`,
     changeDetection: ChangeDetectionStrategy.Eager,
     standalone: false,

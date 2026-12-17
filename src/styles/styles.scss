@@ -315,9 +315,10 @@ hr {
 
 .mat-mdc-dialog-container .mdc-dialog__surface,
 .mat-dialog-container .mdc-dialog__surface {
-    border-radius: 6px !important;
+    padding: 0 !important;
+    border-radius: 12px !important;
     border: none !important;
-    box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.1), 0 0 0 4px rgba(0, 0, 0, 0.04), 0 11px 15px -7px rgba(0, 0, 0, 0.2), 0 24px 38px 3px rgba(0, 0, 0, 0.14), 0 9px 46px 8px rgba(0, 0, 0, 0.12) !important;
+    box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.08), 0 0 0 4px rgba(0, 0, 0, 0.03), 0 11px 15px -7px rgba(0, 0, 0, 0.2), 0 24px 38px 3px rgba(0, 0, 0, 0.14), 0 9px 46px 8px rgba(0, 0, 0, 0.12) !important;
 }
 
 .dark .mat-mdc-dialog-container .mdc-dialog__surface,
@@ -895,11 +896,51 @@ hr {
 
 /* styles.css (global) */
 .cdk-overlay-pane .mat-mdc-dialog-container.dlg-stacked .mdc-dialog__surface {
-    box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.1), 0 12px 32px rgba(0, 0, 0, .28);
-    border-radius: 16px;
+    box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.08), 0 12px 32px rgba(0, 0, 0, .24);
+    border-radius: 12px !important;
 }
 .dark .cdk-overlay-pane .mat-mdc-dialog-container.dlg-stacked .mdc-dialog__surface {
     box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.1), 0 12px 32px rgba(0, 0, 0, .5);
+    border-radius: 12px !important;
+}
+
+/* Perfect Dialog Standard — Material Directive Defaults (matches docs/Perfect Dialog.png) */
+.mat-mdc-dialog-container:not(.dark-theme-dialog):not(.dark-broadcast-dialog):not(.custom-timeline-container) {
+    .mat-mdc-dialog-title {
+        margin: 0 !important;
+        padding: 16px 24px !important;
+        border-bottom: 1px solid #e2e8f0;
+        background-color: #f8fafc;
+        font-size: 18px !important;
+        font-weight: 700 !important;
+        line-height: 1.3 !important;
+    }
+
+    .mat-mdc-dialog-content {
+        margin: 0 !important;
+        padding: 24px !important;
+    }
+
+    .mat-mdc-dialog-actions {
+        margin: 0 !important;
+        padding: 20px 24px !important;
+        min-height: unset !important;
+        border-top: 1px solid #e2e8f0;
+        background-color: #f8fafc;
+        gap: 8px;
+    }
+}
+
+.dark .mat-mdc-dialog-container:not(.dark-theme-dialog):not(.dark-broadcast-dialog):not(.custom-timeline-container) {
+    .mat-mdc-dialog-title {
+        border-bottom-color: #334155;
+        background-color: rgba(30, 41, 59, 0.6);
+    }
+
+    .mat-mdc-dialog-actions {
+        border-top-color: #334155;
+        background-color: rgba(30, 41, 59, 0.6);
+    }
 }
 
 .audio-player-wrapper,
@@ -1574,9 +1615,12 @@ mat-icon {
     border-bottom-width: 2px !important;
 }
 
-.mat-mdc-button,
-.mdc-button {
-    background-color: #f3f3f3 !important;
+.mat-mdc-button {
+    border: none !important;
+    border-radius: 4px !important;
+    background: transparent !important;
+    background-color: transparent !important;
+    box-shadow: none !important;
 }
 
 .mat-mdc-tab-group .mat-mdc-tab-header .mat-mdc-tab-label-container {
@@ -2290,7 +2334,7 @@ timeline-calendar .date-marker {
     background: transparent !important;
     background-color: transparent !important;
     overflow: hidden !important;
-    border-radius: 16px !important;
+    border-radius: 12px !important;
 
     .mat-mdc-dialog-container,
     .mat-dialog-container,
@@ -2300,7 +2344,7 @@ timeline-calendar .date-marker {
         padding: 0 !important;
         background: transparent !important;
         background-color: transparent !important;
-        border-radius: 16px !important;
+        border-radius: 12px !important;
         overflow: hidden !important;
         box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.75) !important;
         border: none !important;

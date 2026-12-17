@@ -1,38 +1,36 @@
 <div
-    class="flex flex-col h-full max-h-[90vh] overflow-hidden bg-[#18181b] text-neutral-200 select-none rounded-2xl border border-neutral-700/80 shadow-2xl"
+    class="flex flex-col h-full max-h-[90vh] overflow-hidden bg-[#18181b] text-neutral-200 select-none rounded-xl border border-neutral-700/80 shadow-2xl"
 >
     <!-- Header -->
     <div
-        class="flex items-center justify-between px-5 py-3.5 bg-[#121214] border-b border-neutral-800 shrink-0"
+        class="flex items-center justify-between gap-3 px-6 py-4 bg-[#121214] border-b border-neutral-800 shrink-0"
     >
-        <div class="flex items-center gap-2.5">
+        <div class="flex items-center gap-3 min-w-0">
             <div
-                class="w-8 h-8 rounded-md bg-indigo-950/80 border border-indigo-500/50 flex items-center justify-center"
+                class="w-9 h-9 rounded-lg bg-primary-900/40 border border-primary-500/30 flex items-center justify-center shrink-0"
             >
-                <mat-icon class="icon-size-4.5 text-indigo-400">crop</mat-icon>
+                <mat-icon class="icon-size-5 text-primary-400">crop</mat-icon>
             </div>
-            <div>
-                <h2 class="text-sm font-bold text-white tracking-wide">
+            <div class="min-w-0">
+                <h2 class="text-[18px] font-bold text-white m-0 leading-tight truncate">
                     Cắt Khung Hình Video (Crop Video Frame)
                 </h2>
-                <p class="text-[11px] text-neutral-400">
-                    Điều chỉnh vùng khung hình chữ nhật bạn muốn giữ lại cho
-                    video
+                <p class="text-[13px] text-neutral-400 m-0 mt-0.5 truncate">
+                    Điều chỉnh vùng khung hình chữ nhật bạn muốn giữ lại cho video
                 </p>
             </div>
         </div>
 
-        <div class="flex items-center gap-2">
-            <!-- Nút Đóng -->
-            <button
-                mat-icon-button
-                (click)="cancel()"
-                [disabled]="isProcessing"
-                class="text-neutral-400 hover:text-white"
-            >
-                <mat-icon>close</mat-icon>
-            </button>
-        </div>
+        <button
+            type="button"
+            mat-icon-button
+            (click)="cancel()"
+            [disabled]="isProcessing"
+            class="text-neutral-400 hover:text-white shrink-0"
+            matTooltip="Đóng"
+        >
+            <mat-icon [svgIcon]="'feather:x'"></mat-icon>
+        </button>
     </div>
 
     <!-- Main Workspace -->
@@ -480,47 +478,43 @@
             </div>
 
             <!-- Lưu ý hướng dẫn -->
-            <p class="text-[11px] text-neutral-400 leading-relaxed">
-                💡 <b class="text-neutral-300">Mẹo:</b> Kéo rê các góc hoặc các
+            <p class="text-[12px] text-neutral-400 leading-relaxed m-0">
+                <b class="text-neutral-300">Mẹo:</b> Kéo rê các góc hoặc các
                 cạnh của khung viền màu xanh trên màn hình để thay đổi kích
                 thước vùng crop, hoặc nắm giữ ở giữa để di chuyển vị trí.
             </p>
-
-            <div class="flex-1"></div>
-
-            <!-- Nút Hành Động -->
-            <div
-                class="pt-3 border-t border-neutral-800 flex items-center justify-end gap-2"
-            >
-                <button
-                    mat-button
-                    (click)="cancel()"
-                    [disabled]="isProcessing"
-                    class="text-neutral-400 hover:text-white"
-                >
-                    Hủy bỏ
-                </button>
-                <button
-                    mat-flat-button
-                    color="primary"
-                    (click)="applyCrop()"
-                    [disabled]="isProcessing || !isVideoLoaded"
-                    class="!bg-indigo-600 hover:!bg-indigo-500 text-white font-medium flex items-center gap-1.5 px-4 shadow-lg shadow-indigo-600/30"
-                >
-                    @if (!isProcessing) {
-                        <mat-icon class="icon-size-4">check</mat-icon>
-                    }
-                    @if (isProcessing) {
-                        <mat-spinner
-                            diameter="16"
-                            class="!text-white"
-                        ></mat-spinner>
-                    }
-                    <span>{{
-                        isProcessing ? "Đang Crop..." : "Áp dụng"
-                    }}</span>
-                </button>
-            </div>
         </div>
+    </div>
+
+    <!-- Footer -->
+    <div
+        class="flex items-center justify-end gap-2 px-6 py-5 border-t border-neutral-800 bg-[#121214] shrink-0"
+    >
+        <button
+            type="button"
+            mat-button
+            (click)="cancel()"
+            [disabled]="isProcessing"
+            class="text-neutral-400 hover:text-white"
+        >
+            Hủy
+        </button>
+        <button
+            type="button"
+            mat-flat-button
+            [color]="'primary'"
+            (click)="applyCrop()"
+            [disabled]="isProcessing || !isVideoLoaded"
+        >
+            @if (!isProcessing) {
+                <mat-icon class="icon-size-4 !text-white" [svgIcon]="'feather:check'"></mat-icon>
+            }
+            @if (isProcessing) {
+                <mat-icon class="icon-size-4 !text-white animate-spin" [svgIcon]="'feather:loader'"></mat-icon>
+            }
+            <span class="ml-2">{{
+                isProcessing ? "Đang Crop..." : "Áp dụng"
+            }}</span>
+        </button>
     </div>
 </div>

@@ -25,60 +25,37 @@ import { MatDialogRef } from '@angular/material/dialog';
 
 @Component({
     selector: 'images-data-dialog',
-    template: `<div
-        class="absolute inset-0 flex flex-col min-w-0 overflow-hidden"
-    >
+    template: `<div class="flex flex-col bg-card rounded-xl overflow-hidden w-full h-full max-h-[90vh]">
         <!-- Header -->
-        <div
-            class="flex flex-col sm:flex-row flex-0 sm:items-center sm:justify-between p-4 pb-4 sm:pt-4 sm:pb-4 sm:px-10 bg-gray-50 dark:bg-transparent border-b"
-        >
-            <div class="flex-1 min-w-0">
-                <!-- Breadcrumbs -->
-                <div class="hidden sm:flex flex-wrap items-center font-medium">
-                    <div class="flex items-center whitespace-nowrap">
-                        <a
-                            class="text-base text-primary-500"
-                            [routerLink]="['/dashboard']"
-                            >ai.type</a
-                        >
-                    </div>
-                    <div class="flex items-center ml-1 whitespace-nowrap">
-                        <mat-icon
-                            class="icon-size-4 text-secondary"
-                            style="margin-top: 2px;"
-                            [svgIcon]="'heroicons_solid:chevron-right'"
-                        ></mat-icon>
-                        <span class="ml-1 text-base text-secondary">{{
-                            'app.your_image_library' | transloco
-                        }}</span>
-                    </div>
+        <div class="flex items-center justify-between gap-3 px-6 py-4 border-b border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800/60 shrink-0">
+            <div class="flex items-center gap-3 min-w-0">
+                <div class="w-9 h-9 rounded-lg bg-primary-100 dark:bg-primary-900/40 flex items-center justify-center shrink-0">
+                    <mat-icon
+                        class="icon-size-5 text-primary-600 dark:text-primary-400"
+                        [svgIcon]="'feather:image'"
+                    ></mat-icon>
                 </div>
-                <!-- Title -->
-                <!-- <div class="mt-2">
-          <p class="tracking-tight leading-7 text-base text-gray-400 sm:leading-10 truncate">
-            cung cấp tự động tạo hình ảnh nhanh và chuẩn xác.
-          </p>
-        </div> -->
+                <div class="min-w-0">
+                    <h2 class="text-[18px] font-bold text-gray-900 dark:text-gray-100 m-0 leading-tight truncate">
+                        {{ 'app.your_image_library' | transloco }}
+                    </h2>
+                </div>
             </div>
-
-            <!-- Actions -->
-            <div class="flex shrink-0 items-center mt-0 sm:ml-4">
-                <button
-                    mat-icon-button
-                    matTooltip="Đóng"
-                    (click)="dialogRef.close()"
-                >
-                    <mat-icon>close</mat-icon>
-                </button>
-            </div>
+            <button
+                type="button"
+                mat-icon-button
+                matTooltip="Đóng"
+                (click)="dialogRef.close()"
+            >
+                <mat-icon [svgIcon]="'feather:x'"></mat-icon>
+            </button>
         </div>
 
-        <!-- Main -->
+        <!-- Body -->
         <div
-            class="flex-auto overflow-y-auto bg-transparent relative p-2"
+            class="flex-1 overflow-y-auto p-6 min-h-0 relative"
             cdkScrollable
         >
-            <!-- CONTENT GOES HERE -->
             <div class="flex flex-wrap w-full">
                 @for (img of imageUrls; track img) {
                     <div
@@ -91,7 +68,7 @@ import { MatDialogRef } from '@angular/material/dialog';
                         @if (img.toLowerCase().endsWith('.mp4')) {
                             <video
                                 [src]="'file:///' + img"
-                                class="thumb w-full object-cover rounded-2xl"
+                                class="thumb w-full object-cover rounded-xl"
                                 controls
                                 muted
                                 loop
@@ -100,7 +77,7 @@ import { MatDialogRef } from '@angular/material/dialog';
                             <img
                                 [src]="'file:///' + img"
                                 loading="lazy"
-                                class="thumb w-full object-cover rounded-2xl"
+                                class="thumb w-full object-cover rounded-xl"
                             />
                             <div class="thumb-actions">
                                 <a
@@ -109,7 +86,7 @@ import { MatDialogRef } from '@angular/material/dialog';
                                     class="rounded-full icon-size-6 hover:bg-white hover:bg-opacity-50"
                                 >
                                     <mat-icon
-                                        class="icon-size-4 text-blue-600"
+                                        class="icon-size-4 text-primary-600"
                                         [svgIcon]="'feather:arrow-down'"
                                     ></mat-icon>
                                 </a>
@@ -121,15 +98,13 @@ import { MatDialogRef } from '@angular/material/dialog';
         </div>
 
         <!-- Footer -->
-        <div
-            class="flex items-center justify-between p-3 px-6 bg-gray-50 border-t shrink-0"
-        >
-            <span class="text-xs text-secondary"
-                >{{ imageUrls?.length || 0 }} mục</span
-            >
+        <div class="flex items-center justify-between gap-3 px-6 py-5 border-t border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800/60 shrink-0">
+            <span class="text-[13px] text-gray-500 dark:text-gray-400">
+                {{ imageUrls?.length || 0 }} mục
+            </span>
             <button
-                mat-flat-button
-                class="bg-gray-200 text-gray-700 hover:bg-gray-300"
+                type="button"
+                mat-button
                 (click)="dialogRef.close()"
             >
                 Đóng

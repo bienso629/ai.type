@@ -26,110 +26,128 @@ import { getSettings } from 'app/_services/user-settings.service';
 
 @Component({
     selector: 'gemini-matrix-dialog',
-    template: `<div class="flex items-center justify-between mb-4">
-            <div class="text-2xl font-bold text-gray-800 tracking-tight">
-                Tạo bài viết theo nhiều phong cách
+    template: `<div class="flex flex-col bg-card rounded-xl overflow-hidden w-full max-h-[90vh]">
+            <!-- Header -->
+            <div class="flex items-center justify-between gap-3 px-6 py-4 border-b border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800/60 shrink-0">
+                <div class="flex items-center gap-3 min-w-0">
+                    <div class="w-9 h-9 rounded-lg bg-primary-100 dark:bg-primary-900/40 flex items-center justify-center shrink-0">
+                        <mat-icon
+                            class="icon-size-5 text-primary-600 dark:text-primary-400"
+                            [svgIcon]="'feather:layers'"
+                        ></mat-icon>
+                    </div>
+                    <div class="min-w-0">
+                        <h2 class="text-[18px] font-bold text-gray-900 dark:text-gray-100 m-0 leading-tight truncate">
+                            Tạo bài viết theo nhiều phong cách
+                        </h2>
+                    </div>
+                </div>
+                <button type="button" mat-icon-button mat-dialog-close matTooltip="Đóng">
+                    <mat-icon [svgIcon]="'feather:x'"></mat-icon>
+                </button>
             </div>
-            <button mat-icon-button mat-dialog-close type="button">
-                <mat-icon [svgIcon]="'heroicons_outline:x'"></mat-icon>
-            </button>
-        </div>
 
-        <div mat-dialog-content class="mt-4 p-0 overflow-hidden">
-            <mat-label class="my-2 text-base font-semibold">
-                Chọn phong cách viết của bài
-            </mat-label>
+            <!-- Body -->
+            <div class="flex-1 overflow-y-auto p-6 flex flex-col gap-4 min-h-0">
+                <div class="flex flex-col gap-2">
+                    <span class="text-[14px] font-semibold text-gray-700 dark:text-gray-200">
+                        Chọn phong cách viết của bài
+                    </span>
 
-            <mat-selection-list
-                #stylelist
-                class="max-h-80 p-0 my-2 overflow-auto"
-            >
-                @for (style of styles; track style) {
-                    <mat-list-option
-                        [disableRipple]="false"
-                        class="mb-2 last:mb-0 p-3 rounded-lg cursor-pointer bg-gray-50"
-                        [value]="style"
+                    <mat-selection-list
+                        #stylelist
+                        class="max-h-72 p-0 overflow-auto"
                     >
-                        @if (style['avatar']) {
-                            <div
-                                class="w-13 h-13 m-0 my-auto mr-3 rounded-md"
-                                [ngStyle]="{
-                                    'background-image':
-                                        'url(' + style['avatar'] + ')',
-                                    'background-size': 'cover',
-                                    'background-repeat': 'no-repeat',
-                                    'background-position': 'center',
-                                }"
-                                matListItemIcon
-                            ></div>
+                        @for (style of styles; track style) {
+                            <mat-list-option
+                                [disableRipple]="false"
+                                class="mb-2 last:mb-0 p-3 rounded-lg cursor-pointer bg-gray-50 dark:bg-gray-800/60 border border-gray-200 dark:border-gray-700"
+                                [value]="style"
+                            >
+                                @if (style['avatar']) {
+                                    <div
+                                        class="w-12 h-12 m-0 my-auto mr-3 rounded-md"
+                                        [ngStyle]="{
+                                            'background-image':
+                                                'url(' + style['avatar'] + ')',
+                                            'background-size': 'cover',
+                                            'background-repeat': 'no-repeat',
+                                            'background-position': 'center',
+                                        }"
+                                        matListItemIcon
+                                    ></div>
+                                }
+                                <div>
+                                    <p class="font-semibold text-[14px] text-gray-800 dark:text-gray-100 m-0">{{ style.name }}</p>
+                                    <p class="text-[13px] text-secondary line-clamp-1 m-0 mt-0.5">
+                                        {{ style.desc }}
+                                    </p>
+                                </div>
+                            </mat-list-option>
                         }
-                        <div>
-                            <p class="font-semibold">{{ style.name }}</p>
-                            <p class="text-base line-clamp-1">
-                                {{ style.desc }}
-                            </p>
-                        </div>
-                    </mat-list-option>
-                }
-            </mat-selection-list>
+                    </mat-selection-list>
+                </div>
 
-            <div class="w-full mt-3">
-                <mat-form-field
-                    class="w-full custom-textarea fuse-mat-dense fuse-mat-emphasized-affix p-0"
-                    [subscriptSizing]="'dynamic'"
-                >
-                    <mat-label>Bạn muốn viết nội dung như thế nào?</mat-label>
-                    <textarea
-                        class="max-h-50 min-h-20 px-2"
-                        [(ngModel)]="prompt"
-                        [placeholder]="'Prompt'"
-                        type="text"
-                        required
-                        matInput
-                        cdkTextareaAutosize
-                    ></textarea>
-                </mat-form-field>
+                <div class="w-full">
+                    <mat-form-field
+                        class="w-full custom-textarea fuse-mat-dense fuse-mat-emphasized-affix p-0"
+                        [subscriptSizing]="'dynamic'"
+                    >
+                        <mat-label>Bạn muốn viết nội dung như thế nào?</mat-label>
+                        <textarea
+                            class="max-h-50 min-h-20 px-2"
+                            [(ngModel)]="prompt"
+                            [placeholder]="'Prompt'"
+                            type="text"
+                            required
+                            matInput
+                            cdkTextareaAutosize
+                        ></textarea>
+                    </mat-form-field>
+                </div>
+
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-4 w-full">
+                    <mat-form-field
+                        class="w-full fuse-mat-dense fuse-mat-emphasized-affix"
+                        [subscriptSizing]="'dynamic'"
+                    >
+                        <mat-label>Domain tham chiếu (option)</mat-label>
+                        <mat-icon
+                            class="icon-size-4"
+                            [svgIcon]="'feather:globe'"
+                            matPrefix
+                        ></mat-icon>
+                        <input [(ngModel)]="cdomain" type="text" matInput />
+                    </mat-form-field>
+
+                    <mat-form-field
+                        class="w-full fuse-mat-dense fuse-mat-emphasized-affix"
+                        [subscriptSizing]="'dynamic'"
+                    >
+                        <mat-label>Tiêu đề tham chiếu (option)</mat-label>
+                        <mat-icon
+                            class="icon-size-4"
+                            [svgIcon]="'feather:type'"
+                            matPrefix
+                        ></mat-icon>
+                        <input [(ngModel)]="tdomain" type="text" matInput />
+                    </mat-form-field>
+                </div>
             </div>
 
-            <div class="w-full mt-2">
-                <mat-form-field
-                    class="w-1/2 fuse-mat-dense fuse-mat-emphasized-affix"
-                    [subscriptSizing]="'dynamic'"
-                >
-                    <mat-label>Domain tham chiếu (option)</mat-label>
+            <!-- Footer -->
+            <div class="flex items-center justify-end gap-2 px-6 py-5 border-t border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800/60 shrink-0">
+                <button type="button" mat-button mat-dialog-close>
+                    Hủy
+                </button>
+                <button type="button" mat-flat-button (click)="send()" [color]="'primary'">
                     <mat-icon
-                        class="icon-size-4"
-                        [svgIcon]="'feather:globe'"
-                        matPrefix
+                        class="icon-size-4 !text-white"
+                        svgIcon="feather:edit-3"
                     ></mat-icon>
-                    <input [(ngModel)]="cdomain" type="text" matInput />
-                </mat-form-field>
+                    <span class="ml-2">Viết nhanh</span>
+                </button>
             </div>
-
-            <div class="w-full mt-3">
-                <mat-form-field
-                    class="w-1/2 fuse-mat-dense fuse-mat-emphasized-affix"
-                    [subscriptSizing]="'dynamic'"
-                >
-                    <mat-label>Tiêu đề tham chiếu (option)</mat-label>
-                    <mat-icon
-                        class="icon-size-4"
-                        [svgIcon]="'feather:type'"
-                        matPrefix
-                    ></mat-icon>
-                    <input [(ngModel)]="tdomain" type="text" matInput />
-                </mat-form-field>
-            </div>
-        </div>
-
-        <div mat-dialog-actions class="p-0 mt-6 flex justify-end gap-2">
-            <button mat-flat-button (click)="send()" color="primary" class="">
-                <mat-icon
-                    class="icon-size-4 text-white"
-                    svgIcon="feather:edit-3"
-                ></mat-icon>
-                <mat-label class="">Viết nhanh</mat-label>
-            </button>
         </div>`,
     providers: [WordpressService, BlogService],
     changeDetection: ChangeDetectionStrategy.Eager,

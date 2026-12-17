@@ -757,37 +757,32 @@ export class SettingsActiveComponent implements OnInit, OnDestroy {
 @Component({
     selector: 'momo-qr-dialog',
     template: `
-        <div class="flex flex-col">
+        <div class="flex flex-col bg-card rounded-xl overflow-hidden w-full max-h-[90vh]">
             <!-- Header -->
-            <div class="flex items-center justify-between pb-3 border-b">
-                <div class="flex items-center">
+            <div class="flex items-center justify-between gap-3 px-6 py-4 border-b border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800/60 shrink-0">
+                <div class="flex items-center gap-3 min-w-0">
                     <div
-                        class="flex items-center justify-center w-10 h-10 rounded-full text-emerald-700 bg-emerald-100 mr-3 shrink-0"
+                        class="w-9 h-9 rounded-lg bg-primary-100 dark:bg-primary-900/40 flex items-center justify-center shrink-0"
                     >
                         <mat-icon
-                            class="text-current"
+                            class="icon-size-5 text-primary-600 dark:text-primary-400"
                             [svgIcon]="'heroicons_outline:qrcode'"
                         ></mat-icon>
                     </div>
-                    <div>
-                        <h2 class="m-0 text-xl font-semibold leading-tight">
+                    <div class="min-w-0">
+                        <h2 class="text-[18px] font-bold text-gray-900 dark:text-gray-100 m-0 leading-tight truncate">
                             Chuyển khoản trực tiếp {{ bankConfig.bankName }}
                         </h2>
-                        <div class="text-sm text-secondary mt-0.5">
-                            VietQR chuẩn NAPAS 247 tạo nội bộ · Xác nhận trực tiếp qua SMS ngân hàng
-                        </div>
                     </div>
                 </div>
-                <button mat-icon-button [matDialogClose]="undefined" aria-label="Đóng">
-                    <mat-icon
-                        class="text-secondary"
-                        [svgIcon]="'heroicons_outline:x'"
-                    ></mat-icon>
+                <button type="button" mat-icon-button [matDialogClose]="undefined" matTooltip="Đóng" aria-label="Đóng">
+                    <mat-icon [svgIcon]="'feather:x'"></mat-icon>
                 </button>
             </div>
 
             <!-- Content Horizontal Layout -->
-            <div class="flex flex-col sm:flex-row gap-6 mt-5">
+            <div class="flex-1 overflow-y-auto p-6 min-h-0">
+                <div class="flex flex-col sm:flex-row gap-6">
                 <!-- Left Side: Gói & Thông tin chuyển khoản -->
                 <div class="flex flex-col w-full sm:w-1/2 space-y-4">
                     <mat-form-field
@@ -934,6 +929,12 @@ export class SettingsActiveComponent implements OnInit, OnDestroy {
                         <span>Đang tự động chờ xác nhận giao dịch...</span>
                     </div>
                 </div>
+                </div>
+            </div>
+
+            <!-- Footer -->
+            <div class="flex items-center justify-end gap-2 px-6 py-5 border-t border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800/60 shrink-0">
+                <button type="button" mat-button [matDialogClose]="undefined">Đóng</button>
             </div>
         </div>
     `,

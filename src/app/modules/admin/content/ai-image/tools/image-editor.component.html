@@ -1,15 +1,23 @@
 <div
-    class="flex flex-col h-full max-h-screen overflow-hidden bg-gray-100 select-none"
+    class="flex flex-col h-full max-h-screen overflow-hidden bg-gray-100 dark:bg-gray-900 select-none rounded-xl"
 >
     <div
-        class="flex items-center justify-between px-6 bg-white shrink-0 z-20 border-b border-gray-200 dark:border-gray-700"
+        class="flex items-center justify-between gap-3 px-6 py-3 border-b border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800/60 shrink-0 z-20"
     >
-        <h2 class="text-lg font-medium text-gray-800">
-            {{ "app.edit_image" | transloco }}
-        </h2>
+        <div class="flex items-center gap-3 min-w-0">
+            <div class="w-9 h-9 rounded-lg bg-primary-100 dark:bg-primary-900/40 flex items-center justify-center shrink-0">
+                <mat-icon
+                    class="icon-size-5 text-primary-600 dark:text-primary-400"
+                    [svgIcon]="'feather:image'"
+                ></mat-icon>
+            </div>
+            <h2 class="text-[18px] font-bold text-gray-900 dark:text-gray-100 m-0 leading-tight truncate">
+                {{ "app.edit_image" | transloco }}
+            </h2>
+        </div>
 
         @if (!isCropping) {
-            <div class="flex items-center gap-2 p-2 py-3">
+            <div class="flex items-center gap-2 py-1">
                 <button
                     mat-icon-button
                     (click)="toggleGrid()"

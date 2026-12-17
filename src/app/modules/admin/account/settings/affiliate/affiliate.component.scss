@@ -126,45 +126,8 @@
 }
 
 .tiktok-attach-dialog {
-    display: flex;
-    flex-direction: column;
-    max-height: 88vh;
-    background: #ffffff;
-    overflow: hidden;
-
     img {
         border: none !important;
         outline: none;
-    }
-
-    &__header {
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        gap: 12px;
-        padding: 16px 20px;
-        border-bottom: 1px solid #e2e8f0;
-        background: #f8fafc;
-        flex-shrink: 0;
-    }
-
-    &__body {
-        flex: 1 1 auto;
-        overflow-y: auto;
-        padding: 18px 20px;
-        display: flex;
-        flex-direction: column;
-        gap: 14px;
-    }
-
-    &__footer {
-        display: flex;
-        align-items: center;
-        justify-content: flex-end;
-        gap: 10px;
-        padding: 14px 20px;
-        border-top: 1px solid #e2e8f0;
-        background: #f8fafc;
-        flex-shrink: 0;
     }
 }

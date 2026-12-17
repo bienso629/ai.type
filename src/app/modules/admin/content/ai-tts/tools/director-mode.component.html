@@ -1,20 +1,23 @@
-<!-- Header -->
-<div class="flex items-center justify-between mb-4">
-        <div class="flex gap-4 items-center">
-            <h2 class="text-lg font-semibold m-0">
-                {{ 'app.camera_angle_lighting_settings' | transloco }}
-            </h2>
+<div class="flex flex-col bg-card rounded-xl overflow-hidden w-full max-h-[90vh]">
+    <!-- Header -->
+    <div class="flex items-center justify-between gap-3 px-6 py-4 border-b border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800/60 shrink-0">
+        <div class="flex items-center gap-3 min-w-0">
+            <div class="w-9 h-9 rounded-lg bg-primary-100 dark:bg-primary-900/40 flex items-center justify-center shrink-0">
+                <mat-icon class="icon-size-5 text-primary-600 dark:text-primary-400">movie_filter</mat-icon>
+            </div>
+            <div class="min-w-0">
+                <h2 class="text-[18px] font-bold text-gray-900 dark:text-gray-100 m-0 leading-tight truncate">
+                    {{ 'app.camera_angle_lighting_settings' | transloco }}
+                </h2>
+            </div>
         </div>
-        <div class="flex items-center gap-2">
-            <button mat-icon-button (click)="dialogRef.close()">
-                <mat-icon [svgIcon]="'heroicons_outline:x'"></mat-icon>
-            </button>
-        </div>
+        <button type="button" mat-icon-button (click)="dialogRef.close()" matTooltip="Đóng">
+            <mat-icon [svgIcon]="'feather:x'"></mat-icon>
+        </button>
     </div>
 
     <!-- Content body -->
-    <mat-dialog-content class="flex-1 bg-white overflow-y-auto max-h-[75vh] !p-0 scrollbar-hide"
-        style="-ms-overflow-style: none; scrollbar-width: none;">
+    <div class="flex-1 overflow-y-auto p-6 min-h-0">
 
         <!-- Tab Camera -->
         <div class="grid grid-cols-1 gap-2">
@@ -252,11 +255,14 @@
 
 
 
-    </mat-dialog-content>
+    </div>
 
-<!-- Footer Actions -->
-<mat-dialog-actions align="end" class="p-0 mt-4 mb-0 gap-2">
-    <button mat-flat-button color="primary" (click)="apply()">{{ data.targetName === 'Apply to
-        Master Prompt' ? 'Áp dụng vào Master Prompt' : (data.targetName
-        === 'Apply to Scene Prompt' ? 'Áp dụng vào Phân cảnh' : 'Áp dụng') }}</button>
-</mat-dialog-actions>
+    <!-- Footer Actions -->
+    <div class="flex items-center justify-end gap-2 px-6 py-5 border-t border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800/60 shrink-0">
+        <button type="button" mat-button (click)="dialogRef.close()">Hủy</button>
+        <button type="button" mat-flat-button [color]="'primary'" (click)="apply()">
+            <mat-icon class="icon-size-4 !text-white" [svgIcon]="'feather:check'"></mat-icon>
+            <span class="ml-2">{{ data.targetName === 'Apply to Master Prompt' ? 'Áp dụng vào Master Prompt' : (data.targetName === 'Apply to Scene Prompt' ? 'Áp dụng vào Phân cảnh' : 'Áp dụng') }}</span>
+        </button>
+    </div>
+</div>

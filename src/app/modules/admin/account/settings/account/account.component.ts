@@ -80,7 +80,7 @@ export class SettingsAccountComponent implements OnInit {
 
     /**
      * Chọn nhà cung cấp AI (chỉ được dùng 1 trong 2):
-     * false = Cấu hình của AI (Gemini), true = Cấu hình AI nâng cao (Mì Tôm AI)
+     * false = Cấu hình của AI (Gemini), true = Cấu hình AI nâng cao (AI Proxy)
      */
     selectAiProvider(useMitom: boolean): void {
         const ctrl = this.accountForm?.get('enableUmodelverse');

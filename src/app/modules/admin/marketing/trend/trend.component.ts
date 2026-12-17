@@ -1332,7 +1332,7 @@ export class AIFacePostComponent
             this.isAnalyzing = false; // Tắt loading
             this.cd.markForCheck();
         } else {
-            this.toastr.warning('Dịch vụ AI chưa sẵn sàng. Vui lòng bật AI Agent, Mì Tôm AI hoặc cấu hình API Key trong Cài đặt.');
+            this.toastr.warning('Dịch vụ AI chưa sẵn sàng. Vui lòng bật AI Agent, AI Proxy hoặc cấu hình API Key trong Cài đặt.');
         }
     }
 
@@ -2869,7 +2869,7 @@ export class AIFacePostComponent
 
         // 2. Đính kèm video (nếu có video cục bộ):
         // - AI Agent cục bộ / Google Gemini API: đính kèm thẳng tệp video MP4 (nếu <= 12MB); nếu lớn hơn thì trích 4 khung hình.
-        // - Mì Tôm AI (OpenAI/Anthropic proxy không nhận raw video/mp4): tự trích 4 khung hình đại diện từ video làm ảnh tham chiếu.
+        // - AI Proxy (OpenAI/Anthropic proxy không nhận raw video/mp4): tự trích 4 khung hình đại diện từ video làm ảnh tham chiếu.
         const localVideo = this.getPreviewLocalVideo();
         if (localVideo) {
             const supportsDirectVideo =

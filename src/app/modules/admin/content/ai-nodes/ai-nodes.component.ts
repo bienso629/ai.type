@@ -575,48 +575,46 @@ export class AINodesComponent implements OnInit, OnDestroy {
 
 @Component({
     selector: 'node-details-dialog',
-    template: `<div class="flex flex-col max-h-[calc(90vh-48px)] overflow-hidden">
+    template: `<div class="flex flex-col bg-card rounded-xl overflow-hidden w-full max-h-[90vh]">
         <!-- Header -->
-        <div class="shrink-0 pb-2">
-            <div class="flex items-center justify-between mb-3">
-                <div class="flex items-center gap-2 text-xl font-bold text-gray-800 dark:text-gray-100">
+        <div class="flex items-center justify-between gap-3 px-6 py-4 border-b border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800/60 shrink-0">
+            <div class="flex items-center gap-3 min-w-0">
+                <div class="w-9 h-9 rounded-lg bg-primary-100 dark:bg-primary-900/40 flex items-center justify-center shrink-0">
                     <mat-icon
                         [svgIcon]="'feather:info'"
-                        class="text-indigo-500 icon-size-6"
+                        class="icon-size-5 text-primary-600 dark:text-primary-400"
                     ></mat-icon>
-                    <span>Chi tiết Node</span>
                 </div>
-                <button
-                    type="button"
-                    mat-icon-button
-                    [mat-dialog-close]
-                    class="bg-gray-100 dark:bg-gray-800 text-gray-500 hover:text-gray-700 hover:bg-gray-200 dark:hover:bg-gray-700 dark:text-gray-400"
-                >
-                    <mat-icon
-                        class="icon-size-5"
-                        [svgIcon]="'heroicons_outline:x'"
-                    ></mat-icon>
-                </button>
+                <div class="min-w-0">
+                    <h2 class="text-[18px] font-bold text-gray-900 dark:text-gray-100 m-0 leading-tight truncate">
+                        Chi tiết Node
+                    </h2>
+                </div>
             </div>
-            <p class="text-sm text-gray-500 dark:text-gray-400 mb-4 leading-relaxed">
-                Thông tin chi tiết cấu hình và dữ liệu phản hồi của Node.
-            </p>
+            <button
+                type="button"
+                mat-icon-button
+                [mat-dialog-close]
+                matTooltip="Đóng"
+            >
+                <mat-icon [svgIcon]="'feather:x'"></mat-icon>
+            </button>
         </div>
 
-        <!-- Content -->
-        <div class="flex-auto overflow-y-auto min-h-0">
-            <div class="rounded-xl border border-slate-100 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/50 p-4 shadow-inner">
-                <pre class="font-mono text-sm text-slate-700 dark:text-slate-300 overflow-x-auto whitespace-pre-wrap break-all leading-relaxed select-all" style="max-height: 45vh;">{{ data | json }}</pre>
+        <!-- Body -->
+        <div class="flex-1 overflow-y-auto p-6 min-h-0">
+            <div class="rounded-lg border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-900/50 p-4">
+                <pre class="font-mono text-[13px] text-slate-700 dark:text-slate-300 overflow-x-auto whitespace-pre-wrap break-all leading-relaxed select-all m-0" style="max-height: 45vh;">{{ data | json }}</pre>
             </div>
         </div>
 
         <!-- Footer -->
-        <div class="shrink-0 flex items-center justify-end gap-3 mt-6">
+        <div class="flex items-center justify-end gap-2 px-6 py-5 border-t border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800/60 shrink-0">
             <button
+                type="button"
                 mat-flat-button
                 [color]="'primary'"
                 [mat-dialog-close]
-                class="px-6"
             >
                 Đóng cửa sổ
             </button>

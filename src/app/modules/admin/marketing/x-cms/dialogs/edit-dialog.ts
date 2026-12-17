@@ -19,135 +19,150 @@ import { Subject, takeUntil } from 'rxjs';
 
 @Component({
     selector: 'customer-edit-dialog',
-    template: `<div
-            class="text-xl font-normal text-gray-500 tracking-tight flex items-stretch"
-        >
-            <mat-icon
-                class="self-center mr-2 icon-size-5"
-                [svgIcon]="'feather:link'"
-            ></mat-icon>
-            <mat-label class="self-center"
-                >Chỉnh sửa thông tin Khách hàng</mat-label
-            >
-        </div>
+    template: `<div class="flex flex-col bg-card rounded-xl overflow-hidden w-full max-h-[90vh]">
+            <!-- Header -->
+            <div class="flex items-center justify-between gap-3 px-6 py-4 border-b border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800/60 shrink-0">
+                <div class="flex items-center gap-3 min-w-0">
+                    <div class="w-9 h-9 rounded-lg bg-primary-100 dark:bg-primary-900/40 flex items-center justify-center shrink-0">
+                        <mat-icon
+                            class="icon-size-5 text-primary-600 dark:text-primary-400"
+                            [svgIcon]="'feather:user'"
+                        ></mat-icon>
+                    </div>
+                    <div class="min-w-0">
+                        <h2 class="text-[18px] font-bold text-gray-900 dark:text-gray-100 m-0 leading-tight truncate">
+                            Chỉnh sửa thông tin Khách hàng
+                        </h2>
+                    </div>
+                </div>
+                <button type="button" mat-icon-button (click)="onNoClick()" matTooltip="Đóng">
+                    <mat-icon [svgIcon]="'feather:x'"></mat-icon>
+                </button>
+            </div>
 
-        <div mat-dialog-content class="mt-4 p-0">
-            <form [formGroup]="editForm">
-                <mat-form-field
-                    class="w-full mt-2 mb-3 fuse-mat-dense fuse-mat-emphasized-affix"
-                    [subscriptSizing]="'dynamic'"
-                >
-                    <mat-label>Họ và tên</mat-label>
-                    <input
-                        [formControlName]="'full_name'"
-                        placeholder="Nguyễn Văn A"
-                        type="text"
-                        required
-                        matInput
-                    />
-                </mat-form-field>
+            <!-- Body -->
+            <div class="flex-1 overflow-y-auto p-6 min-h-0">
+                <form [formGroup]="editForm" class="flex flex-col gap-3">
+                    <mat-form-field
+                        class="w-full fuse-mat-dense fuse-mat-emphasized-affix"
+                        [subscriptSizing]="'dynamic'"
+                    >
+                        <mat-label>Họ và tên</mat-label>
+                        <input
+                            [formControlName]="'full_name'"
+                            placeholder="Nguyễn Văn A"
+                            type="text"
+                            required
+                            matInput
+                        />
+                    </mat-form-field>
 
-                <mat-form-field
-                    class="w-full mt-2 mb-3 fuse-mat-dense fuse-mat-emphasized-affix"
-                    [subscriptSizing]="'dynamic'"
-                >
-                    <mat-label>E-mail</mat-label>
-                    <input
-                        [formControlName]="'email'"
-                        placeholder="tencuaban@yourdomain.com"
-                        type="text"
-                        matInput
-                    />
-                </mat-form-field>
+                    <mat-form-field
+                        class="w-full fuse-mat-dense fuse-mat-emphasized-affix"
+                        [subscriptSizing]="'dynamic'"
+                    >
+                        <mat-label>E-mail</mat-label>
+                        <input
+                            [formControlName]="'email'"
+                            placeholder="tencuaban@yourdomain.com"
+                            type="text"
+                            matInput
+                        />
+                    </mat-form-field>
 
-                <mat-form-field
-                    class="w-full mt-2 mb-3 fuse-mat-dense fuse-mat-emphasized-affix"
-                    [subscriptSizing]="'dynamic'"
-                >
-                    <mat-label>Ảnh đại diện</mat-label>
-                    <input
-                        [formControlName]="'avatar'"
-                        placeholder="Đường dẫn"
-                        type="text"
-                        matInput
-                    />
-                </mat-form-field>
+                    <mat-form-field
+                        class="w-full fuse-mat-dense fuse-mat-emphasized-affix"
+                        [subscriptSizing]="'dynamic'"
+                    >
+                        <mat-label>Ảnh đại diện</mat-label>
+                        <input
+                            [formControlName]="'avatar'"
+                            placeholder="Đường dẫn"
+                            type="text"
+                            matInput
+                        />
+                    </mat-form-field>
 
-                <mat-form-field
-                    class="w-full mt-2 mb-3 fuse-mat-dense fuse-mat-emphasized-affix"
-                    [subscriptSizing]="'dynamic'"
-                >
-                    <mat-label>Địa chỉ</mat-label>
-                    <input
-                        [formControlName]="'address'"
-                        placeholder="412 Cộng Hoà, P. Tân Bình, TP.Hồ Chí Minh"
-                        type="text"
-                        matInput
-                    />
-                </mat-form-field>
+                    <mat-form-field
+                        class="w-full fuse-mat-dense fuse-mat-emphasized-affix"
+                        [subscriptSizing]="'dynamic'"
+                    >
+                        <mat-label>Địa chỉ</mat-label>
+                        <input
+                            [formControlName]="'address'"
+                            placeholder="412 Cộng Hoà, P. Tân Bình, TP.Hồ Chí Minh"
+                            type="text"
+                            matInput
+                        />
+                    </mat-form-field>
 
-                <mat-form-field
-                    class="w-full mt-2 mb-3 fuse-mat-dense fuse-mat-emphasized-affix"
-                    [subscriptSizing]="'dynamic'"
-                >
-                    <mat-label>Sinh nhật</mat-label>
-                    <input
-                        [formControlName]="'birthday'"
-                        placeholder="12/12/1995"
-                        type="text"
-                        matInput
-                    />
-                </mat-form-field>
+                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <mat-form-field
+                            class="w-full fuse-mat-dense fuse-mat-emphasized-affix"
+                            [subscriptSizing]="'dynamic'"
+                        >
+                            <mat-label>Sinh nhật</mat-label>
+                            <input
+                                [formControlName]="'birthday'"
+                                placeholder="12/12/1995"
+                                type="text"
+                                matInput
+                            />
+                        </mat-form-field>
 
-                <mat-form-field
-                    class="w-full mt-2 mb-3 fuse-mat-dense fuse-mat-emphasized-affix"
-                    [subscriptSizing]="'dynamic'"
-                >
-                    <mat-label>Giới tính</mat-label>
-                    <input
-                        [formControlName]="'gender'"
-                        placeholder="Nam"
-                        type="text"
-                        matInput
-                    />
-                </mat-form-field>
+                        <mat-form-field
+                            class="w-full fuse-mat-dense fuse-mat-emphasized-affix"
+                            [subscriptSizing]="'dynamic'"
+                        >
+                            <mat-label>Giới tính</mat-label>
+                            <input
+                                [formControlName]="'gender'"
+                                placeholder="Nam"
+                                type="text"
+                                matInput
+                            />
+                        </mat-form-field>
+                    </div>
 
-                <mat-form-field
-                    class="w-full mt-2 mb-3 fuse-mat-dense fuse-mat-emphasized-affix"
-                    [subscriptSizing]="'dynamic'"
-                >
-                    <mat-label>Công việc</mat-label>
-                    <input
-                        [formControlName]="'job'"
-                        placeholder="Nhân viên văn phòng"
-                        type="text"
-                        matInput
-                    />
-                </mat-form-field>
+                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <mat-form-field
+                            class="w-full fuse-mat-dense fuse-mat-emphasized-affix"
+                            [subscriptSizing]="'dynamic'"
+                        >
+                            <mat-label>Công việc</mat-label>
+                            <input
+                                [formControlName]="'job'"
+                                placeholder="Nhân viên văn phòng"
+                                type="text"
+                                matInput
+                            />
+                        </mat-form-field>
 
-                <mat-form-field
-                    class="w-full mt-2 mb-3 fuse-mat-dense fuse-mat-emphasized-affix"
-                    [subscriptSizing]="'dynamic'"
-                >
-                    <mat-label>Trạng thái</mat-label>
-                    <input
-                        [formControlName]="'status'"
-                        placeholder="Hoạt động"
-                        type="text"
-                        required
-                        matInput
-                    />
-                </mat-form-field>
-            </form>
-        </div>
+                        <mat-form-field
+                            class="w-full fuse-mat-dense fuse-mat-emphasized-affix"
+                            [subscriptSizing]="'dynamic'"
+                        >
+                            <mat-label>Trạng thái</mat-label>
+                            <input
+                                [formControlName]="'status'"
+                                placeholder="Hoạt động"
+                                type="text"
+                                required
+                                matInput
+                            />
+                        </mat-form-field>
+                    </div>
+                </form>
+            </div>
 
-        <div mat-dialog-actions class="p-0 mt-4 flex justify-start gap-2">
-            <button mat-flat-button (click)="save()" color="primary" class="">
-                Cập nhật
-            </button>
-            <button mat-button (click)="onNoClick()" class="">
-                Đóng cửa sổ
-            </button>
+            <!-- Footer -->
+            <div class="flex items-center justify-end gap-2 px-6 py-5 border-t border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800/60 shrink-0">
+                <button type="button" mat-button (click)="onNoClick()">Hủy</button>
+                <button type="button" mat-flat-button (click)="save()" [color]="'primary'">
+                    <mat-icon class="icon-size-4 !text-white" [svgIcon]="'feather:check'"></mat-icon>
+                    <span class="ml-2">Cập nhật</span>
+                </button>
+            </div>
         </div>`,
     changeDetection: ChangeDetectionStrategy.Eager,
     standalone: false,

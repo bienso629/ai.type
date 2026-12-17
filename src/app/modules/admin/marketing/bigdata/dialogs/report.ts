@@ -67,75 +67,78 @@ import type { ApexOptions } from 'apexcharts';
             }
         `,
     ],
-    template: `<div
-            class="text-lg font-semibold text-gray-700 tracking-tight flex items-center justify-between pb-3 border-b shrink-0"
-        >
-            <div class="flex items-center">
-                <mat-icon
-                    class="mr-2 text-indigo-600 icon-size-5"
-                    [svgIcon]="'feather:pie-chart'"
-                ></mat-icon>
-                <span>Báo cáo tổng quát</span>
+    template: `<div class="flex flex-col bg-card rounded-xl overflow-hidden w-full h-full max-h-[90vh]">
+            <!-- Header -->
+            <div class="flex items-center justify-between gap-3 px-6 py-4 border-b border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800/60 shrink-0">
+                <div class="flex items-center gap-3 min-w-0">
+                    <div class="w-9 h-9 rounded-lg bg-primary-100 dark:bg-primary-900/40 flex items-center justify-center shrink-0">
+                        <mat-icon
+                            class="icon-size-5 text-primary-600 dark:text-primary-400"
+                            [svgIcon]="'feather:pie-chart'"
+                        ></mat-icon>
+                    </div>
+                    <div class="min-w-0">
+                        <h2 class="text-[18px] font-bold text-gray-900 dark:text-gray-100 m-0 leading-tight truncate">
+                            Báo cáo tổng quát
+                        </h2>
+                    </div>
+                </div>
+                <button type="button" mat-icon-button (click)="onNoClick()" matTooltip="Đóng">
+                    <mat-icon [svgIcon]="'feather:x'"></mat-icon>
+                </button>
             </div>
-            <button mat-icon-button (click)="onNoClick()">
-                <mat-icon [svgIcon]="'heroicons_outline:x'"></mat-icon>
-            </button>
-        </div>
 
-        <div mat-dialog-content class="overflow-hidden content my-2">
-            <!--The content below is only a placeholder and can be replaced.-->
-            <!-- template -->
-            <div class="grid-wrapper">
-                <mat-grid-list cols="4" rowHeight="fit" gutterSize="20px">
-                    <mat-grid-tile [colspan]="2" [rowspan]="1">
-                        <div id="pie">
-                            @if (chartOptionsStatus; as pie) {
-                                <apx-chart
-                                    [chart]="pie.chart"
-                                    [labels]="pie.labels"
-                                    [series]="pie.series"
-                                    [legend]="pie.legend"
-                                    [dataLabels]="pie.dataLabels"
-                                    [tooltip]="pie.tooltip"
-                                    [stroke]="pie.stroke"
-                                    [colors]="pie.colors"
-                                    [responsive]="pie.responsive"
-                                ></apx-chart>
-                            }
-                        </div>
-                    </mat-grid-tile>
+            <!-- Body -->
+            <div class="overflow-hidden content p-6 flex-1 min-h-0">
+                <div class="grid-wrapper">
+                    <mat-grid-list cols="4" rowHeight="fit" gutterSize="20px">
+                        <mat-grid-tile [colspan]="2" [rowspan]="1">
+                            <div id="pie">
+                                @if (chartOptionsStatus; as pie) {
+                                    <apx-chart
+                                        [chart]="pie.chart"
+                                        [labels]="pie.labels"
+                                        [series]="pie.series"
+                                        [legend]="pie.legend"
+                                        [dataLabels]="pie.dataLabels"
+                                        [tooltip]="pie.tooltip"
+                                        [stroke]="pie.stroke"
+                                        [colors]="pie.colors"
+                                        [responsive]="pie.responsive"
+                                    ></apx-chart>
+                                }
+                            </div>
+                        </mat-grid-tile>
 
-                    <mat-grid-tile [colspan]="2" [rowspan]="1">
-                        <div id="chart">
-                            @if (chartOptions; as opts) {
-                                <apx-chart
-                                    #chart
-                                    [series]="opts.series"
-                                    [chart]="opts.chart"
-                                    [plotOptions]="opts.plotOptions"
-                                    [dataLabels]="opts.dataLabels"
-                                    [xaxis]="opts.xaxis"
-                                    [yaxis]="opts.yaxis"
-                                    [grid]="opts.grid"
-                                    [tooltip]="opts.tooltip"
-                                    [legend]="opts.legend"
-                                    [noData]="opts.noData"
-                                ></apx-chart>
-                            }
-                        </div>
-                    </mat-grid-tile>
-                </mat-grid-list>
+                        <mat-grid-tile [colspan]="2" [rowspan]="1">
+                            <div id="chart">
+                                @if (chartOptions; as opts) {
+                                    <apx-chart
+                                        #chart
+                                        [series]="opts.series"
+                                        [chart]="opts.chart"
+                                        [plotOptions]="opts.plotOptions"
+                                        [dataLabels]="opts.dataLabels"
+                                        [xaxis]="opts.xaxis"
+                                        [yaxis]="opts.yaxis"
+                                        [grid]="opts.grid"
+                                        [tooltip]="opts.tooltip"
+                                        [legend]="opts.legend"
+                                        [noData]="opts.noData"
+                                    ></apx-chart>
+                                }
+                            </div>
+                        </mat-grid-tile>
+                    </mat-grid-list>
+                </div>
             </div>
-        </div>
 
-        <div class="flex items-center justify-end pt-3 border-t shrink-0">
-            <button
-                mat-flat-button
-                class="bg-gray-100 text-gray-700 hover:bg-gray-200"
-                (click)="onNoClick()"
-            >
-                Đóng
-            </button>
+            <!-- Footer -->
+            <div class="flex items-center justify-end gap-2 px-6 py-5 border-t border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800/60 shrink-0">
+                <button type="button" mat-button (click)="onNoClick()">
+                    Đóng
+                </button>
+            </div>
         </div>`,
     changeDetection: ChangeDetectionStrategy.Eager,
     standalone: false,

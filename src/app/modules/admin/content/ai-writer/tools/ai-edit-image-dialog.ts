@@ -29,19 +29,23 @@ export interface AiEditImageDialogData {
     changeDetection: ChangeDetectionStrategy.OnPush,
     template: `
         <div
-            class="flex flex-col bg-card text-default rounded-lg overflow-hidden"
-            style="width: min(820px, 94vw); max-height: 88vh;"
+            class="flex flex-col bg-card text-default rounded-xl overflow-hidden w-full max-h-[90vh]"
+            style="width: min(820px, 94vw);"
         >
             <!-- Header -->
-            <div class="flex items-center justify-between gap-3 px-4 py-3 border-b bg-gray-50 dark:bg-gray-900/60 shrink-0">
-                <div class="flex items-center gap-2 min-w-0">
-                    <mat-icon class="icon-size-5 text-primary shrink-0" [svgIcon]="'heroicons_outline:sparkles'"></mat-icon>
-                    <h2 class="text-lg font-bold m-0 truncate">Sửa hình ảnh bằng AI</h2>
-                    @if (usedProviderLabel || activeProviderLabel) {
-                        <span class="px-2 py-0.5 text-xs font-medium rounded-full bg-gray-200/80 text-secondary dark:bg-gray-800 truncate max-w-[260px]">
-                            {{ usedProviderLabel || activeProviderLabel }}
-                        </span>
-                    }
+            <div class="flex items-center justify-between gap-3 px-6 py-4 border-b border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800/60 shrink-0">
+                <div class="flex items-center gap-3 min-w-0">
+                    <div class="w-9 h-9 rounded-lg bg-primary-100 dark:bg-primary-900/40 flex items-center justify-center shrink-0">
+                        <mat-icon class="icon-size-5 text-primary-600 dark:text-primary-400" [svgIcon]="'heroicons_outline:sparkles'"></mat-icon>
+                    </div>
+                    <div class="min-w-0">
+                        <h2 class="text-[18px] font-bold text-gray-900 dark:text-gray-100 m-0 leading-tight truncate">Sửa hình ảnh bằng AI</h2>
+                        @if (usedProviderLabel || activeProviderLabel) {
+                            <p class="text-[13px] text-secondary m-0 mt-0.5 truncate">
+                                {{ usedProviderLabel || activeProviderLabel }}
+                            </p>
+                        }
+                    </div>
                 </div>
                 <button
                     type="button"
@@ -55,7 +59,7 @@ export interface AiEditImageDialogData {
             </div>
 
             <!-- Body -->
-            <div class="flex-1 min-h-0 overflow-y-auto p-4 flex flex-col gap-3 bg-default">
+            <div class="flex-1 min-h-0 overflow-y-auto p-6 flex flex-col gap-4">
                 <!-- So sánh Ảnh gốc & Ảnh sau khi sửa -->
                 <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div class="flex flex-col gap-1">
@@ -151,7 +155,7 @@ export interface AiEditImageDialogData {
             </div>
 
             <!-- Footer gọn 1 thanh ngang duy nhất -->
-            <div class="px-4 py-3 border-t bg-gray-50 dark:bg-gray-900/60 flex items-center justify-between gap-2 shrink-0">
+            <div class="px-6 py-5 border-t border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800/60 flex items-center justify-between gap-3 shrink-0">
                 <!-- Ảnh tham khảo phụ (tùy chọn) -->
                 <div class="flex items-center gap-1 shrink-0">
                     <button
@@ -254,8 +258,7 @@ export interface AiEditImageDialogData {
                     } @else {
                         <button
                             type="button"
-                            mat-flat-button
-                            class="!px-4 !bg-gray-200 hover:!bg-gray-300 !text-gray-800 dark:!bg-gray-700 dark:hover:!bg-gray-600 dark:!text-gray-100 whitespace-nowrap"
+                            mat-button
                             [disabled]="isEditing || isApplying"
                             (click)="close()"
                         >
@@ -264,7 +267,6 @@ export interface AiEditImageDialogData {
                         <button
                             type="button"
                             mat-flat-button
-                            class="!px-4 disabled:opacity-65 whitespace-nowrap"
                             [color]="'primary'"
                             [disabled]="isEditing || isApplying || !editPrompt.trim()"
                             (click)="runAiEdit()"
@@ -274,7 +276,7 @@ export interface AiEditImageDialogData {
                                 [class.animate-spin]="isEditing"
                                 [svgIcon]="isEditing ? 'feather:loader' : 'heroicons_outline:sparkles'"
                             ></mat-icon>
-                            <span class="ml-1.5">{{ isEditing ? 'Đang sửa...' : 'Sửa ảnh' }}</span>
+                            <span class="ml-2">{{ isEditing ? 'Đang sửa...' : 'Sửa ảnh' }}</span>
                         </button>
                     }
                 </div>

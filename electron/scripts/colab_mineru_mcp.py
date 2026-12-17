@@ -64,12 +64,14 @@ VOICES_DIR = "/content/voices"
 OUTPUT_DIR = "/content/tts_output"
 MOCAP_WORK_DIR = "/tmp/mocap_work"
 MOCAP_MODELS_DIR = "/content/mocap_models"
+PROP3D_WORK_DIR = "/tmp/prop3d_work"
 WAN_ANIMATE_WORK_DIR = "/tmp/wan_animate_work"
 WAN_ANIMATE_CACHE_DIR = "/content/wan_animate_cache"
 os.makedirs(VOICES_DIR, exist_ok=True)
 os.makedirs(OUTPUT_DIR, exist_ok=True)
 os.makedirs(MOCAP_WORK_DIR, exist_ok=True)
 os.makedirs(MOCAP_MODELS_DIR, exist_ok=True)
+os.makedirs(PROP3D_WORK_DIR, exist_ok=True)
 os.makedirs(WAN_ANIMATE_WORK_DIR, exist_ok=True)
 os.makedirs(WAN_ANIMATE_CACHE_DIR, exist_ok=True)
 
@@ -157,6 +159,12 @@ MODEL_CATALOG = [
         "id": "mocap_3d",
         "name": "3D MoCap SMPL",
         "description": "Trích xuất chuyển động 3D SMPL (NLF Tensor Core)",
+        "persistent_vram": False,
+    },
+    {
+        "id": "prop_3d",
+        "name": "AI Dựng Đồ Vật 3D GLB",
+        "description": "Dựng mô hình đồ vật 3D .glb từ ảnh hoặc video tham chiếu (Depth-Anything + Visual Hull)",
         "persistent_vram": False,
     },
     {
@@ -492,6 +500,34 @@ class MocapImageRequest(BaseModel):
     mocap_script_base64: str
 
 
+class Prop3dImageItem(BaseModel):
+    data_base64: str
+    filename: Optional[str] = "ref.png"
+    view_tag: Optional[str] = "auto"
+
+
+class Prop3dLibFileItem(BaseModel):
+    rel_path: str
+    data_base64: str
+
+
+class Prop3dAsyncRequest(BaseModel):
+    images: Optional[List[Prop3dImageItem]] = []
+    video_base64: Optional[str] = None
+    video_filename: Optional[str] = "ref.mp4"
+    prop_script_base64: str
+    ai3d_libs_files: Optional[List[Prop3dLibFileItem]] = []
+    prompt: Optional[str] = ""
+    mode: Optional[str] = "auto"
+    ai_model: Optional[str] = "auto"
+    resolution: Optional[int] = 0
+    max_frames: Optional[int] = 14
+    allow_network: Optional[bool] = True
+    builder_code: Optional[str] = None
+    metallic: Optional[float] = None
+    roughness: Optional[float] = None
+
+
 class WanAnimateAsyncRequest(BaseModel):
     image_base64: str
     image_filename: Optional[str] = "ref.png"
@@ -516,6 +552,7 @@ def status():
         "active_gpu_task": dict(active_gpu_task),
         "omnivoice_loaded": omnivoice_model is not None,
         "mocap_3d_ready": True,
+        "prop_3d_ready": True,
         "wan_animate_ready": True,
         "models_api_ready": True,
         "models": list_managed_models(),
@@ -526,6 +563,7 @@ def status():
             {"name": "omnivoice_tts", "description": "Tao giong doc AI OmniVoice GPU"},
             {"name": "mocap_video_3d", "description": "Trich xuat chuyen dong 3D SMPL tu video tren GPU Colab (Tensor Core)"},
             {"name": "mocap_image_3d", "description": "Trich xuat tu the 3D SMPL tu anh tham chieu tren GPU Colab"},
+            {"name": "prop_3d_generate", "description": "Dung mo hinh do vat 3D GLB tu anh hoac video tham chieu tren GPU Colab"},
             {"name": "wan_animate_3d", "description": "Dap da thit nhan vat 1:1 theo khung xuong DWPose 3D bang Wan 2.2 Animate tren GPU Colab"}
         ]
     }
@@ -803,6 +841,262 @@ def get_mocap_result(task_id: str):
     if not os.path.exists(out_json):
         raise HTTPException(status_code=404, detail="Ket qua 3D MoCap khong ton tai")
     return FileResponse(out_json, media_type="application/json", filename=f"{task_id}.json")
+
+
+def ensure_prop3d_deps():
+    """Dam bao thu vien AI 3D (diffusers, transformers, timm, trimesh, skimage, rembg) san sang tren Colab GPU."""
+    reqs = [
+        ("diffusers", "diffusers>=0.31"),
+        ("transformers", "transformers>=4.46"),
+        ("accelerate", "accelerate>=0.34"),
+        ("einops", "einops>=0.7"),
+        ("omegaconf", "omegaconf>=2.3"),
+        ("timm", "timm>=0.9"),
+        ("trimesh", "trimesh>=4.0"),
+        ("skimage", "scikit-image>=0.24"),
+        ("xatlas", "xatlas>=0.0.9"),
+        ("fast_simplification", "fast-simplification>=0.1.9"),
+        ("safetensors", "safetensors>=0.4"),
+        ("yaml", "pyyaml>=6.0"),
+        ("rembg", "rembg>=2.0.60"),
+        ("onnxruntime", "onnxruntime>=1.18"),
+    ]
+    missing = []
+    for mod_name, pip_spec in reqs:
+        try:
+            __import__(mod_name)
+        except ImportError:
+            missing.append(pip_spec)
+    if missing:
+        print(f"[Prop 3D Setup] Dang cai dat {len(missing)} goi AI 3D...")
+        subprocess.run([sys.executable, "-m", "pip", "install", "-q", *missing], check=True)
+
+
+def run_prop_3d_task(task_id: str, req: Prop3dAsyncRequest):
+    tmp_files: List[str] = []
+    out_glb = os.path.join(PROP3D_WORK_DIR, f"{task_id}_out.glb")
+    libs_dir = os.path.join(PROP3D_WORK_DIR, "ai3d_libs")
+    gpu_label = get_device_info()
+    acquired_gpu = False
+    try:
+        tasks_db[task_id] = {
+            "status": "processing",
+            "progress": 4,
+            "stage": "Đang kiểm tra thư viện AI 3D trên Colab GPU...",
+            "gpu": gpu_label,
+        }
+        ensure_mocap_deps()
+        ensure_prop3d_deps()
+
+        if req.ai3d_libs_files:
+            os.makedirs(libs_dir, exist_ok=True)
+            for item in req.ai3d_libs_files:
+                rel_clean = os.path.normpath(str(item.rel_path or "")).lstrip("/\\")
+                if not rel_clean or rel_clean.startswith(".."):
+                    continue
+                dest_p = os.path.join(libs_dir, rel_clean)
+                os.makedirs(os.path.dirname(dest_p), exist_ok=True)
+                with open(dest_p, "wb") as lf:
+                    lf.write(base64.b64decode(item.data_base64))
+
+        script_file = os.path.join(PROP3D_WORK_DIR, f"{task_id}_prop3d.py")
+        with open(script_file, "wb") as fs:
+            fs.write(base64.b64decode(req.prop_script_base64))
+        tmp_files.append(script_file)
+
+        img_paths: List[str] = []
+        view_tags: List[str] = []
+        for idx, item in enumerate(req.images or []):
+            if not item or not item.data_base64:
+                continue
+            ext = os.path.splitext(item.filename or "ref.png")[1] or ".png"
+            ip = os.path.join(PROP3D_WORK_DIR, f"{task_id}_img_{idx}{ext}")
+            with open(ip, "wb") as fi:
+                fi.write(base64.b64decode(item.data_base64))
+            img_paths.append(ip)
+            view_tags.append(str(item.view_tag or "auto"))
+            tmp_files.append(ip)
+
+        vid_paths: List[str] = []
+        if req.video_base64:
+            vext = os.path.splitext(req.video_filename or "ref.mp4")[1] or ".mp4"
+            vp = os.path.join(PROP3D_WORK_DIR, f"{task_id}_vid{vext}")
+            with open(vp, "wb") as fv:
+                fv.write(base64.b64decode(req.video_base64))
+            vid_paths.append(vp)
+            tmp_files.append(vp)
+
+        gpu_task_lock.acquire()
+        acquired_gpu = True
+        active_gpu_task["model_id"] = "prop_3d"
+        active_gpu_task["task_id"] = task_id
+        _set_model_state("prop_3d", status="busy", detail=f"Đang dựng mô hình 3D GLB ({task_id})...", error="", active_delta=1)
+
+        if tasks_db.get(task_id, {}).get("status") == "cancelled":
+            return
+
+        cmd = [sys.executable, script_file, "--out", out_glb, "--device", "cuda"]
+        if os.path.isdir(libs_dir):
+            cmd.extend(["--ai3d-libs", libs_dir])
+        if img_paths:
+            cmd.append("--images")
+            cmd.extend(img_paths)
+            cmd.append("--view-tags")
+            cmd.extend(view_tags)
+        if vid_paths:
+            cmd.append("--video")
+            cmd.extend(vid_paths)
+        if req.prompt:
+            cmd.extend(["--prompt", req.prompt])
+        if req.mode:
+            cmd.extend(["--mode", str(req.mode)])
+        if req.ai_model:
+            cmd.extend(["--ai-model", str(req.ai_model)])
+        if req.resolution and req.resolution > 0:
+            cmd.extend(["--resolution", str(int(req.resolution))])
+        if req.max_frames and req.max_frames > 0:
+            cmd.extend(["--max-frames", str(int(req.max_frames))])
+        if req.allow_network:
+            cmd.append("--allow-network")
+        if req.metallic is not None:
+            cmd.extend(["--metallic", str(float(req.metallic))])
+        if req.roughness is not None:
+            cmd.extend(["--roughness", str(float(req.roughness))])
+        if req.builder_code and str(req.builder_code).strip():
+            builder_file = os.path.join(PROP3D_WORK_DIR, f"{task_id}_builder.py")
+            with open(builder_file, "w", encoding="utf-8") as bf:
+                bf.write(str(req.builder_code))
+            tmp_files.append(builder_file)
+            cmd.extend(["--exec-builder", builder_file])
+
+        env = os.environ.copy()
+        env["PYTHONIOENCODING"] = "utf-8"
+        env["PYTHONUNBUFFERED"] = "1"
+        if os.path.isdir(libs_dir):
+            env["AITYPE_AI3D_LIBS_DIR"] = libs_dir
+        proc = subprocess.Popen(
+            cmd,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            env=env,
+        )
+        with mocap_procs_lock:
+            mocap_procs[task_id] = proc
+
+        err_lines: List[str] = []
+
+        def _drain_stderr():
+            try:
+                assert proc.stderr is not None
+                for ln in proc.stderr:
+                    err_lines.append(ln)
+                    if len(err_lines) > 80:
+                        err_lines.pop(0)
+            except Exception:
+                pass
+
+        stderr_thread = threading.Thread(target=_drain_stderr, daemon=True)
+        stderr_thread.start()
+
+        last_err_msg = ""
+        assert proc.stdout is not None
+        for raw_line in proc.stdout:
+            if tasks_db.get(task_id, {}).get("status") == "cancelled":
+                try:
+                    proc.terminate()
+                except Exception:
+                    pass
+                break
+            line = raw_line.strip()
+            if not line.startswith("{"):
+                continue
+            try:
+                msg = json.loads(line)
+                mtype = msg.get("type")
+                if mtype == "progress":
+                    tasks_db[task_id] = {
+                        "status": "processing",
+                        "progress": int(msg.get("percent", 0)),
+                        "stage": str(msg.get("stage", "")),
+                        "done": int(msg.get("done", 0)),
+                        "total": int(msg.get("total", 0)),
+                        "gpu": gpu_label,
+                    }
+                elif mtype == "error":
+                    last_err_msg = str(msg.get("error", ""))
+            except Exception:
+                pass
+
+        retcode = proc.wait()
+        stderr_thread.join(timeout=2)
+        with mocap_procs_lock:
+            mocap_procs.pop(task_id, None)
+
+        if tasks_db.get(task_id, {}).get("status") == "cancelled":
+            return
+
+        if retcode != 0 or not os.path.exists(out_glb):
+            err_tail = last_err_msg or "".join(err_lines)[-600:].strip() or f"Mã lỗi {retcode}"
+            tasks_db[task_id] = {
+                "status": "error",
+                "message": f"Colab GPU dựng 3D thất bại: {err_tail}",
+                "gpu": gpu_label,
+            }
+            return
+
+        tasks_db[task_id] = {
+            "status": "done",
+            "progress": 100,
+            "stage": "Hoàn tất dựng mô hình đồ vật 3D GLB trên Colab GPU!",
+            "result_url": f"/prop_3d_result/{task_id}",
+            "gpu": gpu_label,
+        }
+    except Exception as e:
+        import traceback
+        traceback.print_exc()
+        tasks_db[task_id] = {"status": "error", "message": str(e), "gpu": gpu_label}
+    finally:
+        with mocap_procs_lock:
+            mocap_procs.pop(task_id, None)
+        if acquired_gpu:
+            active_gpu_task["model_id"] = None
+            active_gpu_task["task_id"] = None
+            _set_model_state("prop_3d", status="ready", detail="Sẵn sàng chạy · Đã giải phóng VRAM sau tác vụ", active_delta=-1)
+            clear_cuda_cache()
+            try:
+                gpu_task_lock.release()
+            except Exception:
+                pass
+        for tmp_p in tmp_files:
+            try:
+                if tmp_p and os.path.exists(tmp_p):
+                    os.remove(tmp_p)
+            except Exception:
+                pass
+
+
+@app.post("/prop_3d_generate_async")
+def prop_3d_generate_async(req: Prop3dAsyncRequest):
+    task_id = f"prop3d_{int(time.time()*1000)}_{os.urandom(3).hex()}"
+    tasks_db[task_id] = {
+        "status": "pending",
+        "progress": 2,
+        "stage": "Đã nhận tư liệu trên Colab GPU, đang khởi động dựng 3D...",
+        "gpu": get_device_info(),
+    }
+    threading.Thread(target=run_prop_3d_task, args=(task_id, req), daemon=True).start()
+    return {"task_id": task_id, "status": "started", "gpu": get_device_info()}
+
+
+@app.get("/prop_3d_result/{task_id}")
+def get_prop_3d_result(task_id: str):
+    out_glb = os.path.join(PROP3D_WORK_DIR, f"{task_id}_out.glb")
+    if not os.path.exists(out_glb):
+        raise HTTPException(status_code=404, detail="Tep GLB ket qua khong ton tai")
+    return FileResponse(out_glb, media_type="model/gltf-binary", filename=f"{task_id}.glb")
 
 
 def run_wan_animate_task(task_id: str, req: WanAnimateAsyncRequest):

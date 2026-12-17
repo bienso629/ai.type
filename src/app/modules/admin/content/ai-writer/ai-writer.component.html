@@ -7856,41 +7856,71 @@
 
 <ng-template #generateImageDialog>
     <div
-        class="flex flex-col h-full bg-card rounded-lg overflow-hidden"
-        style="max-width: 600px; min-width: 400px"
+        class="flex flex-col bg-card rounded-xl overflow-hidden w-full max-h-[90vh]"
     >
+        <!-- Header -->
         <div
-            class="flex items-center justify-between p-6 bg-gray-50 border-b shrink-0"
+            class="flex items-center justify-between gap-3 px-6 py-4 border-b border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800/60 shrink-0"
         >
-            <h2 class="text-xl font-semibold m-0 text-gray-800">
-                Tạo hình ảnh bằng AI
-            </h2>
-            <button
-                mat-icon-button
-                mat-dialog-close
-                [disabled]="isGeneratingImage"
-            >
-                <mat-icon [svgIcon]="'feather:x'"></mat-icon>
-            </button>
-        </div>
-        <div class="p-6 overflow-y-auto">
-            <mat-form-field appearance="outline" class="w-full">
-                <mat-label
-                    >Prompt tùy chỉnh / ý tưởng tạo ảnh (tùy chọn)</mat-label
+            <div class="flex items-center gap-3 min-w-0">
+                <div
+                    class="w-9 h-9 rounded-lg bg-primary-100 dark:bg-primary-900/40 flex items-center justify-center shrink-0"
                 >
-                <textarea
-                    matInput
-                    [(ngModel)]="customImagePrompt"
-                    rows="4"
-                    placeholder="Nhập chi tiết bối cảnh, nhân vật, màu sắc hoặc phong cách hình ảnh mong muốn..."
+                    <mat-icon
+                        class="icon-size-5 text-primary-600 dark:text-primary-400"
+                        [svgIcon]="'heroicons_outline:sparkles'"
+                    ></mat-icon>
+                </div>
+                <div class="min-w-0">
+                    <h2
+                        class="text-[18px] font-bold text-gray-900 dark:text-gray-100 m-0 leading-tight truncate"
+                    >
+                        Tạo hình ảnh bằng AI
+                    </h2>
+                </div>
+            </div>
+            <div class="flex items-center gap-3 shrink-0">
+                <button
+                    type="button"
+                    mat-icon-button
+                    mat-dialog-close
+                    matTooltip="Đóng"
                     [disabled]="isGeneratingImage"
-                ></textarea>
-            </mat-form-field>
+                >
+                    <mat-icon [svgIcon]="'feather:x'"></mat-icon>
+                </button>
+            </div>
         </div>
+
+        <!-- Body -->
+        <div class="flex-1 overflow-y-auto p-6 flex flex-col gap-4 min-h-0">
+            <div class="flex flex-col gap-1.5">
+                <span
+                    class="text-[14px] font-semibold text-gray-700 dark:text-gray-200"
+                >
+                    Prompt tùy chỉnh / ý tưởng tạo ảnh (tùy chọn)
+                </span>
+                <mat-form-field
+                    appearance="outline"
+                    class="w-full"
+                    [subscriptSizing]="'dynamic'"
+                >
+                    <textarea
+                        matInput
+                        [(ngModel)]="customImagePrompt"
+                        rows="4"
+                        placeholder="Nhập chi tiết bối cảnh, nhân vật, màu sắc hoặc phong cách hình ảnh mong muốn..."
+                        [disabled]="isGeneratingImage"
+                    ></textarea>
+                </mat-form-field>
+            </div>
+        </div>
+
+        <!-- Footer -->
         <div
-            class="flex items-center justify-between p-6 border-t bg-gray-50 shrink-0"
+            class="flex items-center justify-between gap-3 px-6 py-5 border-t border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800/60 shrink-0"
         >
-            <div class="flex items-center gap-2">
+            <div class="flex items-center gap-2 min-w-0">
                 <button
                     mat-icon-button
                     color="primary"
@@ -7912,7 +7942,7 @@
                     class="hidden"
                 />
                 @if (!referenceImageBase64) {
-                    <span class="text-sm text-gray-400"
+                    <span class="text-[13px] text-secondary truncate"
                         >Đính kèm ảnh tham khảo</span
                     >
                 }
@@ -7920,7 +7950,7 @@
                     <div class="relative inline-block ml-1">
                         <img
                             [src]="referenceImageBase64"
-                            class="w-10 h-10 rounded object-cover border-0"
+                            class="w-10 h-10 rounded object-cover border border-gray-200 dark:border-gray-700"
                         />
                         @if (!isGeneratingImage) {
                             <button
@@ -7939,76 +7969,110 @@
                 }
             </div>
 
-            <button
-                mat-flat-button
-                color="primary"
-                [disabled]="isGeneratingImage"
-                (click)="confirmGenerateImage()"
-            >
-                @if (!isGeneratingImage) {
-                    <mat-icon
-                        class="icon-size-5"
-                        [svgIcon]="'feather:check'"
-                    ></mat-icon>
-                }
-                @if (isGeneratingImage) {
-                    <mat-icon
-                        class="icon-size-5 animate-spin"
-                        [svgIcon]="'feather:refresh-cw'"
-                    ></mat-icon>
-                }
-                <mat-label class="ml-2">{{
-                    isGeneratingImage ? "Đang tạo..." : "Xác nhận"
-                }}</mat-label>
-            </button>
+            <div class="flex items-center gap-2 shrink-0">
+                <button
+                    type="button"
+                    mat-button
+                    mat-dialog-close
+                    [disabled]="isGeneratingImage"
+                >
+                    Hủy
+                </button>
+                <button
+                    type="button"
+                    mat-flat-button
+                    [color]="'primary'"
+                    [disabled]="isGeneratingImage"
+                    (click)="confirmGenerateImage()"
+                >
+                    @if (!isGeneratingImage) {
+                        <mat-icon
+                            class="icon-size-4 !text-white"
+                            [svgIcon]="'feather:check'"
+                        ></mat-icon>
+                    }
+                    @if (isGeneratingImage) {
+                        <mat-icon
+                            class="icon-size-4 !text-white animate-spin"
+                            [svgIcon]="'feather:refresh-cw'"
+                        ></mat-icon>
+                    }
+                    <span class="ml-2">{{
+                        isGeneratingImage ? "Đang tạo..." : "Xác nhận"
+                    }}</span>
+                </button>
+            </div>
         </div>
     </div>
 </ng-template>
 
 <ng-template #refreshOutlineDialog>
     <div
-        class="flex flex-col h-full bg-card rounded-lg overflow-hidden"
-        style="max-width: 600px; min-width: 400px"
+        class="flex flex-col bg-card rounded-xl overflow-hidden w-full max-h-[90vh]"
     >
+        <!-- Header -->
         <div
-            class="flex items-center justify-between p-6 bg-gray-50 border-b shrink-0"
+            class="flex items-center justify-between gap-3 px-6 py-4 border-b border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800/60 shrink-0"
         >
-            <div>
-                <h2 class="text-xl font-semibold m-0 text-gray-800">
-                    Làm mới lại Dàn ý bằng AI
-                </h2>
-                <p class="text-xs text-gray-500 mt-1 mb-0">
-                    Hệ thống sẽ tạo một phiên bản mới của Dàn ý để bạn dễ dàng
-                    quản lý và chuyển đổi giữa các bản.
-                </p>
-            </div>
-            <button
-                mat-icon-button
-                mat-dialog-close
-                [disabled]="isRefreshingOutline"
-            >
-                <mat-icon [svgIcon]="'feather:x'"></mat-icon>
-            </button>
-        </div>
-        <div class="p-6 overflow-y-auto">
-            <mat-form-field appearance="outline" class="w-full">
-                <mat-label
-                    >Prompt tùy chỉnh / ý tưởng làm mới dàn ý (tùy
-                    chọn)</mat-label
+            <div class="flex items-center gap-3 min-w-0">
+                <div
+                    class="w-9 h-9 rounded-lg bg-primary-100 dark:bg-primary-900/40 flex items-center justify-center shrink-0"
                 >
-                <textarea
-                    matInput
-                    [(ngModel)]="customRefreshOutlinePrompt"
-                    rows="4"
-                    placeholder="Nhập chi tiết yêu cầu, định hướng nội dung hoặc thay đổi dàn ý mong muốn..."
+                    <mat-icon
+                        class="icon-size-5 text-primary-600 dark:text-primary-400"
+                        [svgIcon]="'feather:refresh-cw'"
+                    ></mat-icon>
+                </div>
+                <div class="min-w-0">
+                    <h2
+                        class="text-[18px] font-bold text-gray-900 dark:text-gray-100 m-0 leading-tight truncate"
+                    >
+                        Làm mới lại Dàn ý bằng AI
+                    </h2>
+                </div>
+            </div>
+            <div class="flex items-center gap-3 shrink-0">
+                <button
+                    type="button"
+                    mat-icon-button
+                    mat-dialog-close
+                    matTooltip="Đóng"
                     [disabled]="isRefreshingOutline"
-                ></textarea>
-            </mat-form-field>
+                >
+                    <mat-icon [svgIcon]="'feather:x'"></mat-icon>
+                </button>
+            </div>
         </div>
+
+        <!-- Body -->
+        <div class="flex-1 overflow-y-auto p-6 flex flex-col gap-4 min-h-0">
+            <div class="flex flex-col gap-1.5">
+                <span
+                    class="text-[14px] font-semibold text-gray-700 dark:text-gray-200"
+                >
+                    Prompt tùy chỉnh / ý tưởng làm mới dàn ý (tùy chọn)
+                </span>
+                <mat-form-field
+                    appearance="outline"
+                    class="w-full"
+                    [subscriptSizing]="'dynamic'"
+                >
+                    <textarea
+                        matInput
+                        [(ngModel)]="customRefreshOutlinePrompt"
+                        rows="4"
+                        placeholder="Nhập chi tiết yêu cầu, định hướng nội dung hoặc thay đổi dàn ý mong muốn..."
+                        [disabled]="isRefreshingOutline"
+                    ></textarea>
+                </mat-form-field>
+            </div>
+        </div>
+
+        <!-- Footer -->
         <div
-            class="flex items-center justify-between p-6 border-t bg-gray-50 shrink-0"
+            class="flex items-center justify-between gap-3 px-6 py-5 border-t border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800/60 shrink-0"
         >
-            <div class="flex items-center gap-2">
+            <div class="flex items-center gap-2 min-w-0">
                 <button
                     mat-icon-button
                     color="primary"
@@ -8030,7 +8094,7 @@
                     class="hidden"
                 />
                 @if (!referenceOutlineImageBase64) {
-                    <span class="text-sm text-gray-400"
+                    <span class="text-[13px] text-secondary truncate"
                         >Đính kèm ảnh tham khảo</span
                     >
                 }
@@ -8038,7 +8102,7 @@
                     <div class="relative inline-block ml-1">
                         <img
                             [src]="referenceOutlineImageBase64"
-                            class="w-10 h-10 rounded object-cover border-0"
+                            class="w-10 h-10 rounded object-cover border border-gray-200 dark:border-gray-700"
                         />
                         @if (!isRefreshingOutline) {
                             <button
@@ -8057,76 +8121,110 @@
                 }
             </div>
 
-            <button
-                mat-flat-button
-                class="!bg-teal-600 !text-white"
-                [disabled]="isRefreshingOutline"
-                (click)="confirmRefreshOutline()"
-            >
-                @if (!isRefreshingOutline) {
-                    <mat-icon
-                        class="icon-size-5"
-                        [svgIcon]="'feather:check'"
-                    ></mat-icon>
-                }
-                @if (isRefreshingOutline) {
-                    <mat-icon
-                        class="icon-size-5 animate-spin"
-                        [svgIcon]="'feather:refresh-cw'"
-                    ></mat-icon>
-                }
-                <mat-label class="ml-2">{{
-                    isRefreshingOutline ? "Đang làm mới..." : "Xác nhận"
-                }}</mat-label>
-            </button>
+            <div class="flex items-center gap-2 shrink-0">
+                <button
+                    type="button"
+                    mat-button
+                    mat-dialog-close
+                    [disabled]="isRefreshingOutline"
+                >
+                    Hủy
+                </button>
+                <button
+                    type="button"
+                    mat-flat-button
+                    [color]="'primary'"
+                    [disabled]="isRefreshingOutline"
+                    (click)="confirmRefreshOutline()"
+                >
+                    @if (!isRefreshingOutline) {
+                        <mat-icon
+                            class="icon-size-4 !text-white"
+                            [svgIcon]="'feather:check'"
+                        ></mat-icon>
+                    }
+                    @if (isRefreshingOutline) {
+                        <mat-icon
+                            class="icon-size-4 !text-white animate-spin"
+                            [svgIcon]="'feather:refresh-cw'"
+                        ></mat-icon>
+                    }
+                    <span class="ml-2">{{
+                        isRefreshingOutline ? "Đang làm mới..." : "Xác nhận"
+                    }}</span>
+                </button>
+            </div>
         </div>
     </div>
 </ng-template>
 
 <ng-template #nextChapterDialog>
     <div
-        class="flex flex-col h-full bg-card rounded-lg overflow-hidden"
-        style="max-width: 600px; min-width: 400px"
+        class="flex flex-col bg-card rounded-xl overflow-hidden w-full max-h-[90vh]"
     >
+        <!-- Header -->
         <div
-            class="flex items-center justify-between p-6 bg-gray-50 border-b shrink-0"
+            class="flex items-center justify-between gap-3 px-6 py-4 border-b border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800/60 shrink-0"
         >
-            <div>
-                <h2 class="text-xl font-semibold m-0 text-gray-800">
-                    Gợi ý phát triển chương tiếp theo
-                </h2>
-                <p class="text-xs text-gray-500 mt-1 mb-0">
-                    AI sẽ đọc lại toàn bộ các chương trước trong Collection và
-                    định hướng theo ý tưởng của bạn.
-                </p>
-            </div>
-            <button
-                mat-icon-button
-                mat-dialog-close
-                [disabled]="isGeneratingNextChapter"
-            >
-                <mat-icon [svgIcon]="'feather:x'"></mat-icon>
-            </button>
-        </div>
-        <div class="p-6 overflow-y-auto">
-            <mat-form-field appearance="outline" class="w-full">
-                <mat-label
-                    >Gợi ý prompt / định hướng cốt truyện cho chương mới (tùy
-                    chọn)</mat-label
+            <div class="flex items-center gap-3 min-w-0">
+                <div
+                    class="w-9 h-9 rounded-lg bg-primary-100 dark:bg-primary-900/40 flex items-center justify-center shrink-0"
                 >
-                <textarea
-                    matInput
-                    [(ngModel)]="customNextChapterPrompt"
-                    rows="5"
-                    placeholder="Ví dụ: Nhân vật chính gặp phải biến cố bất ngờ tại hang động, xuất hiện nhân vật phản diện mới, phong cách viết gay cấn và hồi hộp hơn..."
+                    <mat-icon
+                        class="icon-size-5 text-primary-600 dark:text-primary-400"
+                        [svgIcon]="'feather:corner-down-right'"
+                    ></mat-icon>
+                </div>
+                <div class="min-w-0">
+                    <h2
+                        class="text-[18px] font-bold text-gray-900 dark:text-gray-100 m-0 leading-tight truncate"
+                    >
+                        Gợi ý phát triển chương tiếp theo
+                    </h2>
+                </div>
+            </div>
+            <div class="flex items-center gap-3 shrink-0">
+                <button
+                    type="button"
+                    mat-icon-button
+                    mat-dialog-close
+                    matTooltip="Đóng"
                     [disabled]="isGeneratingNextChapter"
-                ></textarea>
-            </mat-form-field>
+                >
+                    <mat-icon [svgIcon]="'feather:x'"></mat-icon>
+                </button>
+            </div>
         </div>
+
+        <!-- Body -->
+        <div class="flex-1 overflow-y-auto p-6 flex flex-col gap-4 min-h-0">
+            <div class="flex flex-col gap-1.5">
+                <span
+                    class="text-[14px] font-semibold text-gray-700 dark:text-gray-200"
+                >
+                    Gợi ý prompt / định hướng cốt truyện cho chương mới (tùy chọn)
+                </span>
+                <mat-form-field
+                    appearance="outline"
+                    class="w-full"
+                    [subscriptSizing]="'dynamic'"
+                >
+                    <textarea
+                        matInput
+                        [(ngModel)]="customNextChapterPrompt"
+                        rows="5"
+                        placeholder="Ví dụ: Nhân vật chính gặp phải biến cố bất ngờ tại hang động, xuất hiện nhân vật phản diện mới, phong cách viết gay cấn và hồi hộp hơn..."
+                        [disabled]="isGeneratingNextChapter"
+                    ></textarea>
+                </mat-form-field>
+            </div>
+        </div>
+
+        <!-- Footer -->
         <div
-            class="flex items-center justify-between p-6 border-t bg-gray-50 shrink-0"
+            class="flex items-center justify-between gap-3 px-6 py-5 border-t border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800/60 shrink-0"
         >
-            <div class="flex items-center gap-2">
+            <div class="flex items-center gap-2 min-w-0">
                 <button
                     mat-icon-button
                     color="primary"
@@ -8148,7 +8246,7 @@
                     class="hidden"
                 />
                 @if (!referenceNextChapterImageBase64) {
-                    <span class="text-sm text-gray-400"
+                    <span class="text-[13px] text-secondary truncate"
                         >Đính kèm ảnh tham khảo</span
                     >
                 }
@@ -8156,7 +8254,7 @@
                     <div class="relative inline-block ml-1">
                         <img
                             [src]="referenceNextChapterImageBase64"
-                            class="w-10 h-10 rounded object-cover border-0"
+                            class="w-10 h-10 rounded object-cover border border-gray-200 dark:border-gray-700"
                         />
                         @if (!isGeneratingNextChapter) {
                             <button
@@ -8175,30 +8273,41 @@
                 }
             </div>
 
-            <button
-                mat-flat-button
-                color="primary"
-                [disabled]="isGeneratingNextChapter"
-                (click)="confirmNextChapter()"
-            >
-                @if (!isGeneratingNextChapter) {
-                    <mat-icon
-                        class="icon-size-5"
-                        [svgIcon]="'feather:arrow-right'"
-                    ></mat-icon>
-                }
-                @if (isGeneratingNextChapter) {
-                    <mat-icon
-                        class="icon-size-5 animate-spin"
-                        [svgIcon]="'feather:refresh-cw'"
-                    ></mat-icon>
-                }
-                <mat-label class="ml-2">{{
-                    isGeneratingNextChapter
-                        ? "Đang sáng tạo..."
-                        : "Tạo chương mới"
-                }}</mat-label>
-            </button>
+            <div class="flex items-center gap-2 shrink-0">
+                <button
+                    type="button"
+                    mat-button
+                    mat-dialog-close
+                    [disabled]="isGeneratingNextChapter"
+                >
+                    Hủy
+                </button>
+                <button
+                    type="button"
+                    mat-flat-button
+                    [color]="'primary'"
+                    [disabled]="isGeneratingNextChapter"
+                    (click)="confirmNextChapter()"
+                >
+                    @if (!isGeneratingNextChapter) {
+                        <mat-icon
+                            class="icon-size-4 !text-white"
+                            [svgIcon]="'feather:arrow-right'"
+                        ></mat-icon>
+                    }
+                    @if (isGeneratingNextChapter) {
+                        <mat-icon
+                            class="icon-size-4 !text-white animate-spin"
+                            [svgIcon]="'feather:refresh-cw'"
+                        ></mat-icon>
+                    }
+                    <span class="ml-2">{{
+                        isGeneratingNextChapter
+                            ? "Đang sáng tạo..."
+                            : "Tạo chương mới"
+                    }}</span>
+                </button>
+            </div>
         </div>
     </div>
 </ng-template>
@@ -8219,9 +8328,6 @@
                     <h2 class="text-[18px] font-bold text-gray-900 dark:text-gray-100 m-0 leading-tight truncate">
                         Tạo video hàng loạt ({{ bulkVideoViewMode === 'progress' ? bulkVideoItems.length : bulkVideoTargets.length }} đoạn văn)
                     </h2>
-                    <p class="text-[13px] text-secondary m-0 mt-0.5 truncate">
-                        {{ getBulkVideoEngineLabel() }}
-                    </p>
                 </div>
             </div>
             <div class="flex items-center gap-3 shrink-0">
@@ -8233,8 +8339,8 @@
                         (change)="setBulkVideoEngine($event.checked ? 'google_flow' : 'default')"
                         [matTooltip]="
                             isBulkVideoGoogleFlow
-                                ? 'Đang bật Google Flow trên Web Tools (mỗi bài viết 1 dự án riêng có tên trên Flow). Tắt để quay về Mì Tôm AI / Google Gemini Veo 3.1.'
-                                : 'Bật để dùng Google Flow trên Web Tools tạo video hàng loạt (tắt = Mì Tôm AI / Google Gemini Veo 3.1).'
+                                ? 'Đang bật Google Flow trên Web Tools (mỗi bài viết 1 dự án riêng có tên trên Flow). Tắt để quay về AI Proxy / Google Gemini Veo 3.1.'
+                                : 'Bật để dùng Google Flow trên Web Tools tạo video hàng loạt (tắt = AI Proxy / Google Gemini Veo 3.1).'
                         "
                     >
                         <span class="text-[13px] font-semibold whitespace-nowrap">Google Flow</span>
@@ -8252,7 +8358,7 @@
         </div>
 
         <!-- Body -->
-        <div class="flex-1 overflow-y-auto px-6 py-5 flex flex-col gap-4 min-h-0">
+        <div class="flex-1 overflow-y-auto p-6 flex flex-col gap-4 min-h-0">
             @if (bulkVideoViewMode === 'config') {
                 <!-- Tỷ lệ khung hình -->
                 <div class="flex flex-col gap-2">
@@ -8597,7 +8703,7 @@
         </div>
 
         <!-- Footer -->
-        <div class="flex items-center justify-between gap-3 p-6 border-t border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800/60 shrink-0">
+        <div class="flex items-center justify-between gap-3 px-6 py-5 border-t border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800/60 shrink-0">
             <div class="text-[13px] text-gray-500 dark:text-gray-400 truncate">
                 @if (bulkVideoViewMode === 'config') {
                     {{ bulkVideoTargets.length }} video · {{ bulkVideoAspectRatio }} · {{ bulkVideoResolution.toUpperCase() }} · {{ bulkVideoDuration === 0 ? 'Tự động' : bulkVideoDuration + 's' }}
@@ -8610,10 +8716,10 @@
                 @if (bulkVideoViewMode === 'config') {
                     <button
                         type="button"
-                        mat-stroked-button
+                        mat-button
                         mat-dialog-close
                     >
-                        <mat-label>Hủy</mat-label>
+                        Hủy
                     </button>
                     <button
                         type="button"
@@ -8641,7 +8747,7 @@
                         [disabled]="bulkVideoCancelRequested"
                         (click)="cancelBulkVideoGeneration()"
                     >
-                        <mat-icon class="icon-size-4" [svgIcon]="'feather:square'"></mat-icon>
+                        <mat-icon class="icon-size-4 !text-white" [svgIcon]="'feather:square'"></mat-icon>
                         <span class="ml-1.5">{{ bulkVideoCancelRequested ? 'Đang dừng...' : 'Dừng' }}</span>
                     </button>
                 } @else {
@@ -8669,11 +8775,11 @@
                             [color]="'primary'"
                             (click)="openQuickBulkVideoResultInEditor()"
                         >
-                            <mat-icon class="icon-size-4" [svgIcon]="'feather:film'"></mat-icon>
+                            <mat-icon class="icon-size-4 !text-white" [svgIcon]="'feather:film'"></mat-icon>
                             <span class="ml-1.5">Mở Dựng video</span>
                         </button>
                     }
-                    <button type="button" mat-flat-button color="primary" mat-dialog-close>
+                    <button type="button" mat-flat-button [color]="'primary'" mat-dialog-close>
                         Đóng
                     </button>
                 }

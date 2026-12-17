@@ -59,6 +59,7 @@ export class ProfileComponent implements AfterViewInit, OnDestroy {
   /** Input ẩn nhận file .js chứa mã lệnh PlayCanvas chạy trực tiếp trên canvas */
   @ViewChild('scriptFileInput') scriptFileInput!: ElementRef<HTMLInputElement>;
   @ViewChild('propGlbFileInput') propGlbFileInput!: ElementRef<HTMLInputElement>;
+  @ViewChild('addPropMediaInput') addPropMediaInput?: ElementRef<HTMLInputElement>;
   @ViewChild('promptFileInput') promptFileInput!: ElementRef<HTMLInputElement>;
   @ViewChild('poseRefFileInput') poseRefFileInput?: ElementRef<HTMLInputElement>;
   @ViewChild('promptInputArea') promptInputArea?: ElementRef<HTMLTextAreaElement>;
@@ -1862,7 +1863,41 @@ export class ProfileComponent implements AfterViewInit, OnDestroy {
   }
 
   // =========================================================================
-  // STUDIO TẠO VIDEO AI TỪ CẢNH 3D (ĐA ĐỒ VẬT + HIỆU ỨNG FX + ẢNH MẪU -> MÌ TÔM AI)
+  // STUDIO DỰNG ĐỒ VẬT 3D GLB TỪ ẢNH HOẶC VIDEO THAM CHIẾU (PYTHON / COLAB GPU)
+  // =========================================================================
+  isAddPropStudioOpen = false;
+  addPropName = '';
+  addPropPrompt = '';
+  addPropImages: Array<{
+    name: string;
+    dataUrl: string;
+    base64: string;
+    mimeType: string;
+    viewAngle: 'auto' | 'front' | 'left' | 'back' | 'right';
+  }> = [];
+  addPropVideo: {
+    file: File;
+    name: string;
+    path: string;
+    duration: number;
+    thumbs: string[];
+  } | null = null;
+  addPropMode: 'auto' | 'multiview' | 'relief' = 'auto';
+  addPropAiProvider: 'auto' | 'ai_agent' | 'mitom' | 'google_studio' = 'auto';
+  addPropAiModel: 'auto' | 'hunyuan' | 'triposr' = 'auto';
+  addPropComputeMode: 'auto' | 'local' | 'colab' = 'auto';
+  addPropUseAiViews = true;
+  addPropAutoInsert = true;
+  addPropProviderCaps = { aiAgent: false, aiAgentEngine: 'auto', aiAgentModel: '', mitom: false, googleStudio: false };
+  addPropGenerating = false;
+  addPropProgressPercent = 0;
+  addPropStatusText = '';
+  addPropDragOver = false;
+  private _unsubProp3dProgress: (() => void) | null = null;
+  private _addPropRunSeq = 0;
+
+  // =========================================================================
+  // STUDIO TẠO VIDEO AI TỪ CẢNH 3D (ĐA ĐỒ VẬT + HIỆU ỨNG FX + ẢNH MẪU -> AI PROXY)
   // =========================================================================
   isAiVideo3dOpen = false;
   isCameraZoomLocked = false;
@@ -1885,7 +1920,7 @@ export class ProfileComponent implements AfterViewInit, OnDestroy {
   aiVideo3dGenerating = false;
   aiVideo3dStatusText = '';
   aiVideo3dCaptureSec = 0;
-  /** Động cơ render Video 3D: 'mitom' = Mì Tôm AI (Seedance / Kling, mặc định); 'wan_colab' = Colab GPU Wan 2.2 (tùy chọn phụ) */
+  /** Động cơ render Video 3D: 'mitom' = AI Proxy (Seedance / Kling, mặc định); 'wan_colab' = Colab GPU Wan 2.2 (tùy chọn phụ) */
   aiVideo3dEngine: 'mitom' | 'wan_colab' = 'mitom';
   private _aiVideo3dEngineExplicit = false;
   /** Chế độ tốc độ Colab GPU: 'fast_1_3b' (1.3B Control + Self-Forcing ~30s/đoạn T4), 'turbo_14b' (Wan 2.2 14B + LightX2V 4 bước), 'quality_14b' (14B 12 bước) */
@@ -1989,7 +2024,7 @@ export class ProfileComponent implements AfterViewInit, OnDestroy {
     return this.genaiService.umodelverseVideoModel || 'doubao-seedance-2-0';
   }
 
-  /** Kiểm tra model video đang cấu hình trong Mì Tôm AI có hỗ trợ native reference_video hay không */
+  /** Kiểm tra model video đang cấu hình trong AI Proxy có hỗ trợ native reference_video hay không */
   get aiVideo3dConfiguredSupportsRefVideo(): boolean {
     const m = this.aiVideo3dConfiguredModel.toLowerCase();
     return (
@@ -2092,6 +2127,7 @@ export class ProfileComponent implements AfterViewInit, OnDestroy {
   openAiVideo3dStudio(): void {
     this.isLightingStudioOpen = false;
     this.isTextureStudioOpen = false;
+    this.isAddPropStudioOpen = false;
     this.refreshAiVideo3dSceneSummary();
     // Chỉ tự gợi ý thời lượng theo clip 3D nếu cảnh này chưa có cấu hình/video đã lưu trước đó
     const hasCustomSetup =
@@ -4301,7 +4337,7 @@ OUTPUT ONLY THE FINAL PROMPT PARAGRAPH.`;
   }
 
   /**
-   * Combo 3 + 2 (KHÔNG cần AI API Mì Tôm / Seedance):
+   * Combo 3 + 2 (KHÔNG cần AI API AI Proxy / Seedance):
    * PlayCanvas xuất trực tiếp khung xương 2D DWPose/OpenPose 100% chuẩn từ bộ xương 3D -> gửi cùng ảnh nhân vật
    * lên Google Colab GPU chạy Wan 2.2 Animate 14B để đắp da thịt 1:1 chuẩn từng khớp tay, chân, đầu và toàn thân.
    */
@@ -4424,7 +4460,7 @@ OUTPUT ONLY THE FINAL PROMPT PARAGRAPH.`;
   /**
    * Tạo Video từ cảnh 3D: tự điều phối theo động cơ đang chọn
    * - 'wan_colab': Combo 3 + 2 (DWPose 3D -> Wan 2.2 Animate trên Colab GPU, KHÔNG cần AI API)
-   * - 'mitom': Mì Tôm AI (Seedance / Kling)
+   * - 'mitom': AI Proxy (Seedance / Kling)
    */
   async generateAiVideoFrom3dMotion(): Promise<void> {
     if (this.aiVideo3dEngine === 'wan_colab') {
@@ -4433,7 +4469,7 @@ OUTPUT ONLY THE FINAL PROMPT PARAGRAPH.`;
     if (this.aiVideo3dGenerating || this.aiVideo3dCapturing) return;
 
     if (!this.genaiService.isUModelverseEnabled()) {
-      this.toastr.warning('Vui lòng bật Mì Tôm AI và cấu hình API Key + Model Video trong Cài đặt trước.', 'Mì Tôm AI');
+      this.toastr.warning('Vui lòng bật AI Proxy và cấu hình API Key + Model Video trong Cài đặt trước.', 'AI Proxy');
       return;
     }
     if (this.aiVideo3dRefImages.length === 0 && !(this.aiVideo3dConfiguredSupportsRefVideo && (this.aiVideo3dPrompt || '').trim().length > 0)) {
@@ -4468,14 +4504,14 @@ OUTPUT ONLY THE FINAL PROMPT PARAGRAPH.`;
         await this.generateDetailedAiVideo3dPromptWithVision(false);
       }
 
-      // Luôn sử dụng đúng model video đã cấu hình sẵn trong Mì Tôm AI
+      // Luôn sử dụng đúng model video đã cấu hình sẵn trong AI Proxy
       const targetModel = this.aiVideo3dConfiguredModel;
       const isMotionModel = this.aiVideo3dConfiguredSupportsRefVideo;
       const sceneSummary = this._aiVideo3dCapturedSummary || this.refreshAiVideo3dSceneSummary();
       const visibleProps = sceneSummary.props;
       const activeFxNames = sceneSummary.fxNames;
 
-      this.aiVideo3dStatusText = `Đang gửi sang Mì Tôm AI (${targetModel}) — quá trình render video thường mất 1-3 phút...`;
+      this.aiVideo3dStatusText = `Đang gửi sang AI Proxy (${targetModel}) — quá trình render video thường mất 1-3 phút...`;
       this.cdr.markForCheck();
 
       // 2. Đóng gói danh sách tham chiếu: Ảnh mẫu (CHARACTER_REFERENCE) + Video 3D (REFERENCE_VIDEO)
@@ -4694,7 +4730,7 @@ OUTPUT ONLY THE FINAL PROMPT PARAGRAPH.`;
       }
 
       this.toastr.info(
-        `Đã gửi cảnh 3D (${visibleProps.length} đồ vật${activeFxNames.length ? ' + ' + activeFxNames.length + ' FX' : ''}) + ${this.aiVideo3dRefImages.length} ảnh mẫu tới Mì Tôm AI (${targetModel})...`,
+        `Đã gửi cảnh 3D (${visibleProps.length} đồ vật${activeFxNames.length ? ' + ' + activeFxNames.length + ' FX' : ''}) + ${this.aiVideo3dRefImages.length} ảnh mẫu tới AI Proxy (${targetModel})...`,
         'AI Video 3D',
         { timeOut: 6000 }
       );
@@ -4718,7 +4754,7 @@ OUTPUT ONLY THE FINAL PROMPT PARAGRAPH.`;
       );
 
       if (!resultBase64 && !outMeta.url) {
-        throw new Error('Mì Tôm AI không trả về dữ liệu video đầu ra.');
+        throw new Error('AI Proxy không trả về dữ liệu video đầu ra.');
       }
 
       // 3. Lưu video MP4 đầu ra xuống đĩa & phát xem trước ngay trong panel
@@ -4772,7 +4808,7 @@ OUTPUT ONLY THE FINAL PROMPT PARAGRAPH.`;
       this.scheduleSaveAiVideo3dState(true);
 
       this.aiVideo3dStatusText = '';
-      this.toastr.success('Mì Tôm AI đã tạo Video từ cảnh 3D thành công!', 'AI Video 3D');
+      this.toastr.success('AI Proxy đã tạo Video từ cảnh 3D thành công!', 'AI Video 3D');
     } catch (err: any) {
       console.error('[Profile] generateAiVideoFrom3dMotion error:', err);
       this.aiVideo3dStatusText = '';
@@ -4821,6 +4857,7 @@ OUTPUT ONLY THE FINAL PROMPT PARAGRAPH.`;
     if (this.isLightingStudioOpen) {
       this.isTextureStudioOpen = false;
       this.isAiVideo3dOpen = false;
+      this.isAddPropStudioOpen = false;
       this.lightingConfig = this.sceneService.getStudioLighting();
     }
     this.cdr.markForCheck();
@@ -4949,6 +4986,7 @@ OUTPUT ONLY THE FINAL PROMPT PARAGRAPH.`;
     this.isGlbTimelineOpen = false;
     this.isLightingStudioOpen = false;
     this.isAiVideo3dOpen = false;
+    this.isAddPropStudioOpen = false;
     this.texStudioPropId = pid;
     const prop = this.roomProps?.find((p) => p && p.id === pid);
     this.texStudioPropName = prop?.name || pid;
@@ -8553,6 +8591,10 @@ ${currentClipJson}
       try { this._unsubMocapProgress(); } catch (_) {}
       this._unsubMocapProgress = null;
     }
+    if (this._unsubProp3dProgress) {
+      try { this._unsubProp3dProgress(); } catch (_) {}
+      this._unsubProp3dProgress = null;
+    }
     const wasRunning = this.isDesigningAiMotion;
     this.isDesigningAiMotion = false;
     this.aiMotionProgressPercent = 0;
@@ -8570,7 +8612,7 @@ ${currentClipJson}
       return raw;
     }
     if (/503|UNAVAILABLE|overloaded|high demand/i.test(raw)) {
-      return 'Máy chủ AI (Gemini) đang quá tải (HTTP 503). Vui lòng thử lại sau ít giây hoặc bật Mì Tôm AI / AI Agent.';
+      return 'Máy chủ AI (Gemini) đang quá tải (HTTP 503). Vui lòng thử lại sau ít giây hoặc bật AI Proxy / AI Agent.';
     }
     if (/429|RESOURCE_EXHAUSTED|quota|hạn mức/i.test(raw)) {
       return 'API Key đã chạm giới hạn hạn mức (HTTP 429). Vui lòng chờ hoặc thêm API Key khác.';
@@ -9006,29 +9048,951 @@ ${hasExtractedVideoClip ? `- **QUY TẮC BẮT BUỘC BẢO TOÀN ĐỘNG TÁC V
     }
   }
 
-  /** Trigger thêm đồ vật mới */
+  /** Trigger thêm đồ vật mới: mở Studio dựng mô hình 3D GLB từ ảnh hoặc video */
   triggerAddProp(): void {
-    const newProp = {
-      id: 'prop_' + Date.now(),
-      name: 'Đồ vật mới ' + (this.roomProps.length + 1),
-      category: 'furniture',
-      color: '#06b6d4',
-      position: { x: 0, y: 1.2, z: 0 },
-      rotation: { x: 0, y: 0, z: 0 },
-      scale: { x: 0.4, y: 0.4, z: 0.4 },
-      visible: true,
-      events: [],
-      subDevices: []
-    };
-    this.roomProps.unshift(newProp);
-    if (this.profile) {
-      (this.profile as any).props = this.roomProps;
+    this.openAddPropStudio();
+  }
+
+  openAddPropStudio(): void {
+    this.isLightingStudioOpen = false;
+    this.isTextureStudioOpen = false;
+    this.isAiVideo3dOpen = false;
+    this.isGlbTimelineOpen = false;
+    this.isAddPropStudioOpen = true;
+    void this._refreshAddPropProviderCaps();
+    if (this.canUseColabGpu) {
+      this.refreshColabGpuStatus();
     }
-    this.profileDataService.saveProps(this.roomProps).subscribe();
-    this.sceneService.syncProps(this.roomProps);
-    this.onSearchChange();
     this.cdr.markForCheck();
-    this.toastr.success(`Đã thêm đồ vật mới "${newProp.name}"!`, 'Thêm đồ vật');
+  }
+
+  closeAddPropStudio(): void {
+    if (this.addPropGenerating) {
+      this.cancelAddPropGeneration();
+    }
+    this.isAddPropStudioOpen = false;
+    this.cdr.markForCheck();
+  }
+
+  triggerAddPropMediaPicker(): void {
+    this.addPropMediaInput?.nativeElement?.click();
+  }
+
+  onAddPropMediaSelected(event: Event): void {
+    const input = event.target as HTMLInputElement;
+    const files = Array.from(input.files || []);
+    input.value = '';
+    if (files.length > 0) {
+      void this._consumeAddPropFiles(files);
+    }
+  }
+
+  onAddPropDragOver(event: DragEvent): void {
+    event.preventDefault();
+    event.stopPropagation();
+    if (!this.addPropDragOver) {
+      this.addPropDragOver = true;
+      this.cdr.markForCheck();
+    }
+  }
+
+  onAddPropDragLeave(event: DragEvent): void {
+    event.preventDefault();
+    event.stopPropagation();
+    if (this.addPropDragOver) {
+      this.addPropDragOver = false;
+      this.cdr.markForCheck();
+    }
+  }
+
+  onAddPropDrop(event: DragEvent): void {
+    event.preventDefault();
+    event.stopPropagation();
+    this.addPropDragOver = false;
+    const files = Array.from(event.dataTransfer?.files || []);
+    if (files.length > 0) {
+      void this._consumeAddPropFiles(files);
+    }
+    this.cdr.markForCheck();
+  }
+
+  onAddPropPaste(event: ClipboardEvent): void {
+    const items = event.clipboardData?.items;
+    if (!items) return;
+    const pasted: File[] = [];
+    for (let i = 0; i < items.length; i++) {
+      const it = items[i];
+      if (it.type.startsWith('image/') || it.type.startsWith('video/')) {
+        const f = it.getAsFile();
+        if (f) pasted.push(f);
+      }
+    }
+    if (pasted.length > 0) {
+      event.preventDefault();
+      void this._consumeAddPropFiles(pasted);
+    }
+  }
+
+  removeAddPropImage(index: number, event?: Event): void {
+    event?.stopPropagation();
+    if (index >= 0 && index < this.addPropImages.length) {
+      this.addPropImages.splice(index, 1);
+      this.cdr.markForCheck();
+    }
+  }
+
+  private _inferViewAngleFromName(name: string): 'auto' | 'front' | 'left' | 'back' | 'right' {
+    const low = String(name || '').toLowerCase();
+    if (/(^|[_\-\s])(front|truoc|trước|mat_truoc)([_\-\s.]|$)/.test(low)) return 'front';
+    if (/(^|[_\-\s])(back|rear|sau|mat_sau)([_\-\s.]|$)/.test(low)) return 'back';
+    if (/(^|[_\-\s])(left|trai|trái)([_\-\s.]|$)/.test(low)) return 'left';
+    if (/(^|[_\-\s])(right|phai|phải)([_\-\s.]|$)/.test(low)) return 'right';
+    return 'auto';
+  }
+
+  cycleAddPropImageAngle(index: number, event?: Event): void {
+    event?.stopPropagation();
+    const img = this.addPropImages[index];
+    if (!img) return;
+    const order: Array<'auto' | 'front' | 'left' | 'back' | 'right'> = ['auto', 'front', 'left', 'back', 'right'];
+    const curIdx = order.indexOf(img.viewAngle || 'auto');
+    img.viewAngle = order[(curIdx + 1) % order.length];
+    this.cdr.markForCheck();
+  }
+
+  getAddPropAngleLabel(angle?: string): string {
+    switch (angle) {
+      case 'front': return 'Trước';
+      case 'left':  return 'Trái';
+      case 'back':  return 'Sau';
+      case 'right': return 'Phải';
+      default:      return 'Tự động';
+    }
+  }
+
+  clearAddPropVideo(event?: Event): void {
+    event?.stopPropagation();
+    this.addPropVideo = null;
+    this.cdr.markForCheck();
+  }
+
+  private async _consumeAddPropFiles(files: File[]): Promise<void> {
+    let addedImg = 0;
+    for (const file of files) {
+      const isVideo = file.type.startsWith('video/') || /\.(mp4|webm|mov|mkv|avi)$/i.test(file.name);
+      const isImage = file.type.startsWith('image/') || /\.(png|jpe?g|webp|bmp)$/i.test(file.name);
+
+      if (isImage) {
+        try {
+          const dataUrl = await new Promise<string>((resolve, reject) => {
+            const reader = new FileReader();
+            reader.onload = (e: any) => resolve(String(e.target?.result || ''));
+            reader.onerror = () => reject(new Error('Không đọc được tệp ảnh.'));
+            reader.readAsDataURL(file);
+          });
+          if (!dataUrl) continue;
+          const mimeType = file.type || 'image/png';
+          const base64 = dataUrl.replace(/^data:[^;]+;base64,/, '');
+          const guessedAngle = this._inferViewAngleFromName(file.name || '');
+          this.addPropImages.push({
+            name: file.name || 'image.png',
+            dataUrl,
+            base64,
+            mimeType,
+            viewAngle: guessedAngle
+          });
+          if (!this.addPropName.trim()) {
+            this.addPropName = (file.name || '').replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ').trim();
+          }
+          addedImg++;
+        } catch (err: any) {
+          this.toastr.error(err?.message || `Không đọc được ảnh "${file.name}".`, 'Thêm đồ vật 3D');
+        }
+      } else if (isVideo) {
+        try {
+          this.addPropStatusText = `Đang đọc khung hình từ video "${file.name}"...`;
+          this.cdr.markForCheck();
+          const extracted = await this.extractKeyFramesFromVideoFile(file, 10);
+          const thumbs = (extracted?.frames || []).slice(0, 6).map((f) => f.dataUrl);
+          this.addPropVideo = {
+            file,
+            name: file.name,
+            path: String((file as any)?.path || ''),
+            duration: extracted?.duration || 0,
+            thumbs
+          };
+          if (!this.addPropName.trim()) {
+            this.addPropName = (file.name || '').replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ').trim();
+          }
+          this.addPropStatusText = '';
+          this.toastr.success(
+            `Đã gắn video "${file.name}" (${extracted?.duration || 0}s). AI sẽ tự trích xuất góc quay 3D!`,
+            'Thêm đồ vật 3D'
+          );
+        } catch (err: any) {
+          this.addPropStatusText = '';
+          this.toastr.error(err?.message || `Không đọc được video "${file.name}".`, 'Thêm đồ vật 3D');
+        }
+      } else {
+        this.toastr.warning(`Bỏ qua tệp "${file.name}": chỉ hỗ trợ ảnh (PNG/JPG/WebP) hoặc video (MP4/WebM/MOV).`, 'Thêm đồ vật 3D');
+      }
+    }
+
+    if (addedImg > 0) {
+      this.cdr.markForCheck();
+    }
+    this.cdr.markForCheck();
+  }
+
+  private _fileToBase64Body(file: File): Promise<string> {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => {
+        const res = String(reader.result || '');
+        const idx = res.indexOf(',');
+        resolve(idx >= 0 ? res.slice(idx + 1) : res);
+      };
+      reader.onerror = () => reject(new Error(`Không đọc được dữ liệu tệp "${file.name}".`));
+      reader.readAsDataURL(file);
+    });
+  }
+
+  private async _refreshAddPropProviderCaps(): Promise<void> {
+    try {
+      const agentCfg = await this.genaiService.getAiAgentRuntimeConfig();
+      this.addPropProviderCaps = {
+        aiAgent: agentCfg.enabled,
+        aiAgentEngine: agentCfg.cliEngine,
+        aiAgentModel: agentCfg.cliModel,
+        mitom: this.genaiService.isUModelverseEnabled(),
+        googleStudio: this.genaiService.hasGoogleStudioKey()
+      };
+      this.cdr.markForCheck();
+    } catch (_) {}
+  }
+
+  get addPropAiProviderStatusText(): string {
+    const caps = this.addPropProviderCaps;
+    if (this.addPropAiProvider === 'ai_agent') {
+      return caps.aiAgent
+        ? `AI Agent Plugin đang bật (${caps.aiAgentEngine.toUpperCase()}): tự đọc ảnh, viết mã CAD hoặc vẽ đa góc.`
+        : 'AI Agent Plugin chưa bật trong Cài đặt -> Plugins (hoặc chưa cài CLI).';
+    }
+    if (this.addPropAiProvider === 'mitom') {
+      return caps.mitom
+        ? 'AI Proxy đã sẵn sàng: phân tích kiến trúc, sinh mã CAD 3D & vẽ góc thiếu.'
+        : 'AI Proxy chưa bật hoặc thiếu URL/Key trong Cài đặt.';
+    }
+    if (this.addPropAiProvider === 'google_studio') {
+      return caps.googleStudio
+        ? 'Google Studio đã sẵn sàng: Gemini Vision + Code 3D & vẽ góc turnaround.'
+        : 'Google Studio chưa có API Key trong Cài đặt.';
+    }
+    const ready: string[] = [];
+    if (caps.aiAgent) ready.push('AI Agent Plugin');
+    if (caps.mitom) ready.push('AI Proxy');
+    if (caps.googleStudio) ready.push('Google Studio');
+    return ready.length > 0
+      ? `Tự động dùng AI mạnh nhất đang sẵn sàng: ${ready[0]} (kèm ${ready.length > 1 ? 'dự phòng + ' : ''}lớp hình học 3D).`
+      : 'Chưa bật AI nào trên cloud — đang dùng bộ dựng 3D cục bộ từ ảnh/video.';
+  }
+
+  private _extractFirstJsonObject(raw: string): any | null {
+    const cleaned = String(raw || '')
+      .replace(/^```(?:json)?\s*/i, '')
+      .replace(/```$/i, '')
+      .trim();
+    const match = cleaned.match(/\{[\s\S]*\}/);
+    if (!match) return null;
+    try {
+      return JSON.parse(match[0]);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  private _providerDisplayName(provider: 'ai_agent' | 'mitom' | 'google_studio'): string {
+    if (provider === 'ai_agent') return 'AI Agent Plugin';
+    if (provider === 'mitom') return 'AI Proxy';
+    return 'Google Studio';
+  }
+
+  private async _planProp3dWithCloudAi(
+    provider: 'mitom' | 'google_studio',
+    promptText: string,
+    imagesPayload: Array<{ name: string; base64: string; mimeType: string; viewAngle?: 'auto' | 'front' | 'left' | 'back' | 'right' }>,
+    mode: 'auto' | 'multiview' | 'relief',
+    hasVideo: boolean
+  ): Promise<{
+    strategy: 'parametric_python' | 'multiview_neural';
+    viewTags: string[];
+    missingViews: Array<'front' | 'left' | 'back' | 'right'>;
+    enhancedDescription: string;
+    metallicFactor: number;
+    roughnessFactor: number;
+    pythonCode: string;
+  } | null> {
+    try {
+      const parts: any[] = [];
+      for (let i = 0; i < imagesPayload.length; i++) {
+        parts.push({ text: `Image ${i} (filename: "${imagesPayload[i].name}", current_tag: "${imagesPayload[i].viewAngle || 'auto'}"):` });
+        parts.push({ inlineData: { data: imagesPayload[i].base64, mimeType: imagesPayload[i].mimeType } });
+      }
+      const allowParametric = !hasVideo && mode !== 'multiview' && mode !== 'relief';
+      parts.push({
+        text: `You are a Principal 3D Technical Architect & Python CAD Engineer building a clean glTF 2.0 (.glb) 3D asset.
+User prompt: "${promptText || '(based on attached media)'}"
+Requested mode: "${mode}", images_count: ${imagesPayload.length}, has_video: ${hasVideo}.
+
+Analyze the request and respond STRICTLY with ONE raw JSON object (no markdown fences, no commentary) with this schema:
+{
+  "strategy": "parametric_python" or "multiview_neural",
+  "viewTags": ["front"|"left"|"back"|"right", ... matching the ${imagesPayload.length} input images in exact order],
+  "missingViews": [subset of ["front","left","back","right"] not covered by input images and helpful for 360 neural mesh],
+  "enhancedDescription": "Concise visual description of object geometry, colors, and surface materials for 3D reconstruction",
+  "material": { "metallicFactor": 0.0..1.0, "roughnessFactor": 0.08..0.95 },
+  "pythonCode": ""
+}
+
+DECISION RULES:
+1. "strategy":
+   - Choose "parametric_python" ONLY when allowParametric=${allowParametric} AND either:
+     (a) images_count == 0 (text-to-3D object that can be built cleanly with geometric CAD parts), OR
+     (b) the subject is predominantly architectural, furniture, room prop, clean hard-surface weapon/tool/device, electronics, shelf, table, chair, lamp, vehicle body, or stylized geometric prop where crisp parametric trimesh assemblies look sharper than organic marching cubes.
+   - Choose "multiview_neural" for human/anime characters, animals, plushies, faces, hair, sculpted clothing, organic plants, or detailed painted artwork from images/video.
+2. "pythonCode" (REQUIRED if strategy == "parametric_python", else empty string ""):
+   - Write complete, runnable Python defining \`def build_prop_mesh():\` returning a \`trimesh.Scene\`.
+   - Use ONLY \`numpy as np\`, \`math\`, \`trimesh\` primitives: \`trimesh.creation.box\`, \`cylinder\`, \`icosphere\`, \`uv_sphere\`, \`capsule\`, \`cone\`, \`annulus\`, \`revolve\`, or \`trimesh.Trimesh(vertices, faces)\`. Do NOT use \`extrude_polygon\` (shapely is optional).
+   - Coordinate frame: +Y up, base seated cleanly on floor Y = 0, facing +Z. Combine rich multi-part sub-meshes with realistic \`trimesh.visual.material.PBRMaterial(baseColorFactor=[r,g,b,1.0], metallicFactor=..., roughnessFactor=...)\` or vertex colors \`mesh.visual.vertex_colors = [r,g,b,255]\`, add every part via \`scene.add_geometry(part, node_name=...)\`, and return \`scene\`.`
+      });
+
+      const resp: any = await this.genaiService.generateContent({
+        model: 'gemini-3.8-flash',
+        contents: [{ role: 'user', parts }],
+        config: {
+          strictProvider: provider,
+          responseMimeType: 'application/json',
+          temperature: 0.25
+        } as any
+      });
+      const rawTxt = String(resp?.candidates?.[0]?.content?.parts?.[0]?.text || '').trim();
+      const parsed = this._extractFirstJsonObject(rawTxt);
+      if (!parsed || typeof parsed !== 'object') return null;
+
+      const validTags = new Set(['front', 'left', 'back', 'right']);
+      const viewTags = Array.isArray(parsed.viewTags)
+        ? parsed.viewTags.map((t: any) => {
+            const s = String(t || '').toLowerCase().trim();
+            return validTags.has(s) ? s : 'auto';
+          })
+        : [];
+      const missingViews = Array.isArray(parsed.missingViews)
+        ? parsed.missingViews
+            .map((t: any) => String(t || '').toLowerCase().trim())
+            .filter((t: string): t is 'front' | 'left' | 'back' | 'right' => validTags.has(t))
+        : [];
+      const pythonCode = String(parsed.pythonCode || '')
+        .replace(/^```(?:python)?\s*/i, '')
+        .replace(/```$/i, '')
+        .trim();
+      const strategy = (parsed.strategy === 'parametric_python' && pythonCode.includes('def build_prop_mesh'))
+        ? 'parametric_python'
+        : 'multiview_neural';
+      const metRaw = Number(parsed?.material?.metallicFactor);
+      const rghRaw = Number(parsed?.material?.roughnessFactor);
+
+      return {
+        strategy,
+        viewTags,
+        missingViews,
+        enhancedDescription: String(parsed.enhancedDescription || promptText || '').trim(),
+        metallicFactor: Number.isFinite(metRaw) ? Math.max(0, Math.min(1, metRaw)) : -1,
+        roughnessFactor: Number.isFinite(rghRaw) ? Math.max(0.05, Math.min(1, rghRaw)) : -1,
+        pythonCode
+      };
+    } catch (_) {
+      return null;
+    }
+  }
+
+  private async _repairProp3dPythonCodeWithCloudAi(
+    provider: 'mitom' | 'google_studio',
+    prevCode: string,
+    errorMessage: string,
+    promptText: string
+  ): Promise<string> {
+    try {
+      const resp: any = await this.genaiService.generateContent({
+        model: 'gemini-3.8-flash',
+        contents: [{
+          role: 'user',
+          parts: [{
+            text: `Fix this Python 3D trimesh script for prop "${promptText}".
+Execution failed with error:
+${errorMessage}
+
+Broken code:
+\`\`\`python
+${prevCode}
+\`\`\`
+
+Reply strictly with corrected runnable Python code defining \`def build_prop_mesh():\` returning a non-empty \`trimesh.Scene\`. Use ONLY \`numpy\`, \`math\`, and basic \`trimesh.creation\` primitives (\`box\`, \`cylinder\`, \`icosphere\`, \`uv_sphere\`, \`capsule\`, \`cone\`, \`annulus\`). Output code only, no markdown commentary.`
+          }]
+        }],
+        config: {
+          strictProvider: provider,
+          temperature: 0.15
+        } as any
+      });
+      const rawTxt = String(resp?.candidates?.[0]?.content?.parts?.[0]?.text || '')
+        .replace(/^```(?:python)?\s*/i, '')
+        .replace(/```$/i, '')
+        .trim();
+      return rawTxt.includes('def build_prop_mesh') ? rawTxt : '';
+    } catch (_) {
+      return '';
+    }
+  }
+
+  private async _synthesizeOrthographicViewsWithAi(
+    provider: 'mitom' | 'google_studio',
+    promptText: string,
+    seedImages: Array<{ name: string; base64: string; mimeType: string; viewAngle?: 'auto' | 'front' | 'left' | 'back' | 'right' }>,
+    missingHints?: Array<'front' | 'left' | 'back' | 'right'>
+  ): Promise<Array<{ name: string; base64: string; mimeType: string; viewAngle?: 'auto' | 'front' | 'left' | 'back' | 'right' }>> {
+    const out: Array<{ name: string; base64: string; mimeType: string; viewAngle?: 'auto' | 'front' | 'left' | 'back' | 'right' }> = [];
+    const desc = (promptText || this.addPropName || '3D prop object').trim();
+    const provName = this._providerDisplayName(provider);
+    const imgModel = provider === 'google_studio'
+      ? 'gemini-3.1-flash-image-preview'
+      : (this.genaiService.umodelverseImageModel || 'gemini-3.1-flash-image-preview');
+
+    const viewDescMap: Record<'front' | 'left' | 'back' | 'right', string> = {
+      front: 'EXACT FRONT ORTHOGRAPHIC 0-DEGREE FULL-BODY VIEW facing straight at camera',
+      left: 'EXACT LEFT 90-DEGREE SIDE PROFILE VIEW facing to the left',
+      back: 'EXACT BACK 180-DEGREE REAR VIEW facing directly away from camera',
+      right: 'EXACT RIGHT 90-DEGREE SIDE PROFILE VIEW facing to the right'
+    };
+
+    const generateView = async (
+      tag: 'front' | 'back' | 'left' | 'right',
+      refList: Array<{ base64: string; mimeType: string }>
+    ) => {
+      const viewAngleDesc = viewDescMap[tag];
+      const parts: any[] = [];
+      for (const r of refList.slice(0, 3)) {
+        parts.push({ inlineData: { data: r.base64, mimeType: r.mimeType } });
+      }
+      parts.push({
+        text: `GENERATE A HIGH-RESOLUTION ORTHOGRAPHIC 3D PRODUCT ASSET REFERENCE RENDER (${viewAngleDesc}) FOR: "${desc}".
+STRICT RULES:
+1. Solid uniform flat light-neutral studio background (#EBECEE), completely centered single full-height isolated object/character with ~10% margin, ZERO floor shadow, ZERO reflections, ZERO extra text, ZERO dark cartoon outlines or black borders.
+2. Strictly match exact proportions, head-to-body ratio, pose, clothing colors, skin tone, lighting brightness, and exposure of the reference image(s).
+3. Crisp, sharp photographic 3D PBR render texture detail (clear eyes, facial features, fabric weave, seams) with even flat diffused studio lighting for seamless 2K UV texture baking.`
+      });
+
+      const resp: any = await this.genaiService.generateContent({
+        model: imgModel,
+        contents: [{ role: 'user', parts }],
+        config: {
+          strictProvider: provider,
+          responseModalities: ['TEXT', 'IMAGE'],
+          imageConfig: { aspectRatio: '1:1', imageSize: '2K' },
+          isImageEdit: refList.length > 0,
+          skipSimilarityCheck: true,
+          allowImageToImageFallback: true
+        } as any
+      });
+
+      const respParts = resp?.candidates?.[0]?.content?.parts || [];
+      for (const p of respParts) {
+        const inline = p?.inlineData || (p as any)?.image;
+        if (inline?.data) {
+          return {
+            name: `ai_${tag}.png`,
+            base64: String(inline.data),
+            mimeType: inline.mimeType || 'image/png',
+            viewAngle: tag
+          };
+        }
+      }
+      return null;
+    };
+
+    if (seedImages.length === 0) {
+      this.addPropStatusText = `[${provName}] Đang vẽ ảnh góc chuẩn mặt trước...`;
+      this.addPropProgressPercent = 12;
+      this.cdr.markForCheck();
+      const front = await generateView('front', []);
+      if (!front) throw new Error(`${provName} không trả về ảnh góc trước cho đồ vật.`);
+      out.push(front);
+
+      this.addPropStatusText = `[${provName}] Đang vẽ thêm góc trái, mặt sau & phải (360°) để dựng 3D chuẩn xác...`;
+      this.addPropProgressPercent = 22;
+      this.cdr.markForCheck();
+      const [left, back, right] = await Promise.all([
+        generateView('left', [front]).catch(() => null),
+        generateView('back', [front]).catch(() => null),
+        generateView('right', [front]).catch(() => null)
+      ]);
+      if (left) out.push(left);
+      if (back) out.push(back);
+      if (right) out.push(right);
+      return out;
+    }
+
+    const first = {
+      ...seedImages[0],
+      viewAngle: (seedImages[0].viewAngle && seedImages[0].viewAngle !== 'auto') ? seedImages[0].viewAngle : 'front' as const
+    };
+    out.push(first);
+    for (let i = 1; i < seedImages.length; i++) {
+      out.push(seedImages[i]);
+    }
+
+    const present = new Set(out.map((it) => it.viewAngle).filter((a) => a && a !== 'auto'));
+    const allOrder: Array<'front' | 'left' | 'back' | 'right'> = ['front', 'left', 'back', 'right'];
+    const needed = (missingHints && missingHints.length > 0 ? missingHints : allOrder)
+      .filter((t) => !present.has(t))
+      .slice(0, 3);
+
+    if (needed.length > 0) {
+      this.addPropStatusText = `[${provName}] Đang vẽ bổ sung ${needed.length} góc còn thiếu (${needed.join(', ')})...`;
+      this.addPropProgressPercent = Math.max(this.addPropProgressPercent, 18);
+      this.cdr.markForCheck();
+      const generated = await Promise.all(needed.map((tag) => generateView(tag, out).catch(() => null)));
+      for (const g of generated) {
+        if (g) out.push(g);
+      }
+    }
+    return out;
+  }
+
+  /** Tự động nhận diện góc chụp (front / left / back / right) cho các ảnh còn gắn nhãn 'auto' bằng Cloud AI đã chọn */
+  private async _autoClassifyMultiViewAnglesWithAi(
+    provider: 'mitom' | 'google_studio',
+    imagesPayload: Array<{ name: string; base64: string; mimeType: string; viewAngle?: 'auto' | 'front' | 'left' | 'back' | 'right' }>
+  ): Promise<void> {
+    if (imagesPayload.length < 2) return;
+    if (!imagesPayload.some((it) => !it.viewAngle || it.viewAngle === 'auto')) return;
+    try {
+      const parts: any[] = [];
+      for (let i = 0; i < imagesPayload.length; i++) {
+        parts.push({ text: `Image ${i}: (filename: ${imagesPayload[i].name})` });
+        parts.push({ inlineData: { data: imagesPayload[i].base64, mimeType: imagesPayload[i].mimeType } });
+      }
+      parts.push({
+        text: `Identify the camera viewing direction of each image relative to the object/character.
+Valid labels ONLY: "front" (facing viewer), "back" (facing away / rear view), "left" (subject turned facing left or seen from left side 90deg), "right" (subject turned facing right or seen from right side 90deg).
+Reply STRICTLY as a JSON array of ${imagesPayload.length} lowercase strings matching image indices 0..${imagesPayload.length - 1}, e.g. ["left","front","right","back"]. No markdown, no extra text.`
+      });
+
+      const resp: any = await this.genaiService.generateContent({
+        model: 'gemini-3.8-flash',
+        contents: [{ role: 'user', parts }],
+        config: { strictProvider: provider } as any
+      });
+      const rawTxt = String(resp?.candidates?.[0]?.content?.parts?.[0]?.text || '').trim();
+      const m = rawTxt.match(/\[[\s\S]*\]/);
+      if (!m) return;
+      const parsed = JSON.parse(m[0]);
+      if (!Array.isArray(parsed)) return;
+      const valid = new Set(['front', 'left', 'back', 'right']);
+      for (let i = 0; i < Math.min(imagesPayload.length, parsed.length); i++) {
+        const cur = imagesPayload[i];
+        const tag = String(parsed[i] || '').toLowerCase().trim();
+        if ((!cur.viewAngle || cur.viewAngle === 'auto') && valid.has(tag)) {
+          cur.viewAngle = tag as any;
+          if (this.addPropImages[i]) {
+            this.addPropImages[i].viewAngle = tag as any;
+          }
+        }
+      }
+      this.cdr.markForCheck();
+    } catch (_) {
+      // Nếu lỗi phân loại góc, Python vẫn tự suy luận bằng heuristic
+    }
+  }
+
+  cancelAddPropGeneration(): void {
+    this._addPropRunSeq++;
+    try {
+      (window as any).electron?.cancelProp3d?.();
+    } catch (_) {}
+    if (this._unsubProp3dProgress) {
+      try { this._unsubProp3dProgress(); } catch (_) {}
+      this._unsubProp3dProgress = null;
+    }
+    this.addPropGenerating = false;
+    this.addPropStatusText = 'Đã hủy dựng mô hình 3D.';
+    this.addPropProgressPercent = 0;
+    this.cdr.markForCheck();
+  }
+
+  async generateAndAddProp3d(): Promise<void> {
+    if (this.addPropGenerating) return;
+
+    const electron = (window as any).electron;
+    if (!electron?.generateProp3d) {
+      this.toastr.error('API dựng đồ vật 3D Python chưa sẵn sàng trong bản Electron hiện tại.', 'Thêm đồ vật 3D');
+      return;
+    }
+
+    const hasMedia = this.addPropImages.length > 0 || !!this.addPropVideo;
+    const promptTrim = this.addPropPrompt.trim();
+    if (!hasMedia && !promptTrim) {
+      this.toastr.warning('Vui lòng đính kèm ít nhất 1 ảnh, 1 video hoặc nhập mô tả đồ vật.', 'Thêm đồ vật 3D');
+      return;
+    }
+
+    const agentCfg = await this.genaiService.getAiAgentRuntimeConfig();
+    const mitomOk = this.genaiService.isUModelverseEnabled();
+    const googleOk = this.genaiService.hasGoogleStudioKey();
+
+    if (this.addPropAiProvider === 'ai_agent' && !agentCfg.enabled) {
+      this.toastr.error('AI Agent Plugin chưa được bật trong Cài đặt -> Plugins.', 'Thêm đồ vật 3D');
+      return;
+    }
+    if (this.addPropAiProvider === 'mitom' && !mitomOk) {
+      this.toastr.error('AI Proxy chưa được bật hoặc chưa cấu hình URL / API Key trong Cài đặt.', 'Thêm đồ vật 3D');
+      return;
+    }
+    if (this.addPropAiProvider === 'google_studio' && !googleOk) {
+      this.toastr.error('Google Studio chưa có API Key trong Cài đặt.', 'Thêm đồ vật 3D');
+      return;
+    }
+
+    const runSeq = ++this._addPropRunSeq;
+    this.addPropGenerating = true;
+    this.addPropProgressPercent = 4;
+    this.addPropStatusText = 'Đang chuẩn bị dữ liệu đầu vào...';
+    this.cdr.markForCheck();
+
+    if (this._unsubProp3dProgress) {
+      try { this._unsubProp3dProgress(); } catch (_) {}
+      this._unsubProp3dProgress = null;
+    }
+    if (typeof electron.onProp3dProgress === 'function') {
+      this._unsubProp3dProgress = electron.onProp3dProgress((msg: any) => {
+        if (runSeq !== this._addPropRunSeq || !msg) return;
+        const pct = Number(msg.percent);
+        if (Number.isFinite(pct)) {
+          this.addPropProgressPercent = Math.max(this.addPropProgressPercent, Math.min(99, pct));
+        }
+        if (msg.stage) {
+          this.addPropStatusText = String(msg.stage);
+        }
+        this.cdr.markForCheck();
+      });
+    }
+
+    try {
+      const derivedName =
+        this.addPropName.trim() ||
+        (promptTrim ? promptTrim.slice(0, 36).trim() : '') ||
+        (this.addPropVideo?.name ? this.addPropVideo.name.replace(/\.[^.]+$/, '') : '') ||
+        'Đồ vật 3D ' + (this.roomProps.length + 1);
+
+      let imagesPayload: Array<{
+        name: string;
+        base64: string;
+        mimeType: string;
+        viewAngle?: 'auto' | 'front' | 'left' | 'back' | 'right';
+      }> = this.addPropImages.map((img) => ({
+        name: img.name,
+        base64: img.base64,
+        mimeType: img.mimeType,
+        viewAngle: img.viewAngle || 'auto'
+      }));
+
+      let videoPath = '';
+      let videoBase64 = '';
+      let videoName = '';
+      if (this.addPropVideo) {
+        videoName = this.addPropVideo.name;
+        if (this.addPropVideo.path) {
+          videoPath = this.addPropVideo.path;
+        } else {
+          this.addPropStatusText = `Đang đọc video "${videoName}" để gửi sang AI 3D...`;
+          this.cdr.markForCheck();
+          videoBase64 = await this._fileToBase64Body(this.addPropVideo.file);
+          if (runSeq !== this._addPropRunSeq) return;
+        }
+      }
+
+      let res: any = null;
+      const shouldTryAiAgentFirst =
+        this.addPropAiProvider === 'ai_agent' ||
+        (this.addPropAiProvider === 'auto' && agentCfg.enabled && this.addPropComputeMode !== 'colab');
+
+      // 1) Tầng AI Agent Plugin (AGY CLI / Claude CLI trực tiếp đọc ảnh, viết CAD Python hoặc điều phối đa góc)
+      if (shouldTryAiAgentFirst) {
+        this.addPropStatusText = 'Đang khởi chạy AI Agent Plugin (AGY / Claude CLI) thiết kế 3D...';
+        this.addPropProgressPercent = 10;
+        this.cdr.markForCheck();
+
+        const agentRes = await electron.generateProp3d({
+          username: this.username,
+          name: derivedName,
+          prompt: promptTrim,
+          mode: this.addPropMode,
+          aiModel: this.addPropAiModel,
+          aiProvider: 'ai_agent',
+          cliEngine: agentCfg.cliEngine,
+          cliModel: agentCfg.cliModel,
+          computeMode: this.addPropComputeMode,
+          maxFrames: 14,
+          images: imagesPayload,
+          videoPath,
+          videoBase64,
+          videoName
+        });
+
+        if (runSeq !== this._addPropRunSeq || agentRes?.cancelled) return;
+        if (agentRes?.success && agentRes?.data?.glbPath) {
+          res = agentRes;
+        } else if (this.addPropAiProvider === 'ai_agent') {
+          throw new Error(agentRes?.error || 'AI Agent Plugin chưa dựng được mô hình 3D GLB.');
+        } else {
+          this.addPropStatusText = 'AI Agent cục bộ chưa khả dụng, tự động chuyển sang AI Cloud tiếp theo...';
+          this.cdr.markForCheck();
+        }
+      }
+
+      // 2) Tầng Cloud AI (AI Proxy / Google Studio) + Python CAD / Multi-View Neural
+      if (!res) {
+        let cloudProvider: 'mitom' | 'google_studio' | null = null;
+        if (this.addPropAiProvider === 'mitom') {
+          cloudProvider = 'mitom';
+        } else if (this.addPropAiProvider === 'google_studio') {
+          cloudProvider = 'google_studio';
+        } else if (this.addPropAiProvider === 'auto') {
+          cloudProvider = mitomOk ? 'mitom' : (googleOk ? 'google_studio' : null);
+        }
+
+        if (!hasMedia && !cloudProvider) {
+          throw new Error('Để tạo đồ vật 3D chỉ từ mô tả chữ, vui lòng bật AI Agent Plugin, AI Proxy hoặc Google Studio trong Cài đặt.');
+        }
+
+        let effectivePrompt = promptTrim;
+        let metallicFactor = -1;
+        let roughnessFactor = -1;
+        let missingHints: Array<'front' | 'left' | 'back' | 'right'> = [];
+
+        if (cloudProvider) {
+          const provLabel = this._providerDisplayName(cloudProvider);
+          this.addPropStatusText = `[${provLabel}] Đang phân tích kiến trúc 3D & lập kế hoạch dựng hình...`;
+          this.addPropProgressPercent = Math.max(this.addPropProgressPercent, 8);
+          this.cdr.markForCheck();
+
+          const plan = await this._planProp3dWithCloudAi(
+            cloudProvider,
+            promptTrim || derivedName,
+            imagesPayload,
+            this.addPropMode,
+            !!this.addPropVideo
+          );
+          if (runSeq !== this._addPropRunSeq) return;
+
+          if (plan) {
+            effectivePrompt = plan.enhancedDescription || effectivePrompt;
+            metallicFactor = plan.metallicFactor;
+            roughnessFactor = plan.roughnessFactor;
+            missingHints = plan.missingViews;
+
+            // Áp nhãn góc nhìn từ AI nếu người dùng đang để 'auto'
+            const validTags = new Set(['front', 'left', 'back', 'right']);
+            for (let i = 0; i < Math.min(imagesPayload.length, plan.viewTags.length); i++) {
+              const t = plan.viewTags[i];
+              if ((!imagesPayload[i].viewAngle || imagesPayload[i].viewAngle === 'auto') && validTags.has(t)) {
+                imagesPayload[i].viewAngle = t as any;
+                if (this.addPropImages[i]) this.addPropImages[i].viewAngle = t as any;
+              }
+            }
+            this.cdr.markForCheck();
+
+            // Nhánh 2A: Mã Python CAD tham số do AI Proxy / Google Studio viết
+            if (plan.strategy === 'parametric_python' && plan.pythonCode) {
+              this.addPropStatusText = `[${provLabel}] Đang chạy mã Python CAD/Parametric để dựng lưới 3D sắc nét...`;
+              this.addPropProgressPercent = Math.max(this.addPropProgressPercent, 25);
+              this.cdr.markForCheck();
+
+              let cadRes = await electron.generateProp3d({
+                username: this.username,
+                name: derivedName,
+                prompt: effectivePrompt,
+                mode: this.addPropMode,
+                aiModel: 'auto',
+                aiProvider: cloudProvider,
+                builderCode: plan.pythonCode,
+                metallicFactor,
+                roughnessFactor,
+                computeMode: this.addPropComputeMode,
+                maxFrames: 14,
+                images: imagesPayload
+              });
+
+              if (runSeq !== this._addPropRunSeq || cadRes?.cancelled) return;
+
+              if (!cadRes?.success && cadRes?.error) {
+                this.addPropStatusText = `[${provLabel}] Đang tự sửa lỗi mã Python CAD và chạy lại...`;
+                this.cdr.markForCheck();
+                const repairedCode = await this._repairProp3dPythonCodeWithCloudAi(
+                  cloudProvider,
+                  plan.pythonCode,
+                  String(cadRes.error),
+                  effectivePrompt || derivedName
+                );
+                if (runSeq !== this._addPropRunSeq) return;
+                if (repairedCode) {
+                  cadRes = await electron.generateProp3d({
+                    username: this.username,
+                    name: derivedName,
+                    prompt: effectivePrompt,
+                    mode: this.addPropMode,
+                    aiModel: 'auto',
+                    aiProvider: cloudProvider,
+                    builderCode: repairedCode,
+                    metallicFactor,
+                    roughnessFactor,
+                    computeMode: this.addPropComputeMode,
+                    maxFrames: 14,
+                    images: imagesPayload
+                  });
+                  if (runSeq !== this._addPropRunSeq || cadRes?.cancelled) return;
+                }
+              }
+
+              if (cadRes?.success && cadRes?.data?.glbPath) {
+                res = cadRes;
+              } else {
+                this.addPropStatusText = `[${provLabel}] Chuyển sang dựng lưới đa góc chuyên sâu (Hunyuan3D)...`;
+                this.cdr.markForCheck();
+              }
+            }
+          }
+        }
+
+        // Nhánh 2B: Vẽ bổ sung góc nhìn còn thiếu bằng AI Proxy / Google Studio -> dựng lưới Neural 3D
+        if (!res) {
+          if (cloudProvider && imagesPayload.length >= 2 && imagesPayload.some((it) => !it.viewAngle || it.viewAngle === 'auto')) {
+            this.addPropStatusText = `[${this._providerDisplayName(cloudProvider)}] Đang chuẩn hóa góc nhìn Trước/Trái/Sau/Phải...`;
+            this.addPropProgressPercent = Math.max(this.addPropProgressPercent, 20);
+            this.cdr.markForCheck();
+            await this._autoClassifyMultiViewAnglesWithAi(cloudProvider, imagesPayload);
+            if (runSeq !== this._addPropRunSeq) return;
+          }
+
+          const shouldSynthesize =
+            !!cloudProvider &&
+            !this.addPropVideo &&
+            this.addPropMode !== 'relief' &&
+            (!hasMedia || (this.addPropUseAiViews && imagesPayload.length < 4));
+
+          if (shouldSynthesize && cloudProvider) {
+            imagesPayload = await this._synthesizeOrthographicViewsWithAi(
+              cloudProvider,
+              effectivePrompt || derivedName,
+              imagesPayload,
+              missingHints
+            );
+            if (runSeq !== this._addPropRunSeq) return;
+          }
+
+          this.addPropStatusText = cloudProvider
+            ? `[${this._providerDisplayName(cloudProvider)}] Đang dựng khối 3D & phủ UV Texture đa góc...`
+            : 'Đang dựng mô hình 3D cục bộ (Hunyuan3D / TripoSR)...';
+          this.addPropProgressPercent = Math.max(this.addPropProgressPercent, 30);
+          this.cdr.markForCheck();
+
+          res = await electron.generateProp3d({
+            username: this.username,
+            name: derivedName,
+            prompt: effectivePrompt,
+            mode: this.addPropMode,
+            aiModel: this.addPropAiModel,
+            aiProvider: cloudProvider || 'auto',
+            metallicFactor,
+            roughnessFactor,
+            computeMode: this.addPropComputeMode,
+            maxFrames: 14,
+            images: imagesPayload,
+            videoPath,
+            videoBase64,
+            videoName
+          });
+        }
+      }
+
+      if (runSeq !== this._addPropRunSeq) return;
+      if (res?.cancelled) return;
+      if (!res?.success || !res?.data?.glbPath) {
+        throw new Error(res?.error || 'Không dựng được file mô hình 3D GLB.');
+      }
+
+      const saved = res.data;
+      const newProp: any = {
+        id: saved.id,
+        name: derivedName,
+        type: 'model',
+        glbPath: saved.glbPath,
+        visible: false,
+        shape: 'model',
+        addedAt: saved.addedAt
+      };
+      this.roomProps.unshift(newProp);
+      if (this.profile) {
+        (this.profile as any).props = this.roomProps;
+      }
+
+      this.addPropStatusText = 'Đang tạo ảnh đại diện 3D cho danh sách đồ vật...';
+      this.addPropProgressPercent = 97;
+      this.cdr.markForCheck();
+
+      try {
+        const blobUrl = await this.profileDataService.readGlbAsObjectUrl(saved.glbPath).toPromise();
+        if (blobUrl) {
+          const thumbUrl = await this.sceneService.generateGlbThumbnail(blobUrl);
+          if (thumbUrl) newProp.thumbnail = thumbUrl;
+          URL.revokeObjectURL(blobUrl);
+        }
+      } catch (_) {}
+
+      this.profileDataService.saveProps(this.roomProps).subscribe();
+
+      if (this.addPropAutoInsert) {
+        await this.insertPropToScene(newProp);
+        this.selectedPropId = newProp.id;
+      }
+
+      this.onSearchChange();
+      this.addPropProgressPercent = 100;
+      const triCount = res?.meta?.triangleCount ? ` (${Number(res.meta.triangleCount).toLocaleString()} tam giác)` : '';
+      this.toastr.success(`Đã dựng xong đồ vật 3D "${derivedName}"${triCount}!`, 'Thêm đồ vật 3D');
+
+      // Dọn form và đóng panel sau khi hoàn tất
+      this.addPropName = '';
+      this.addPropPrompt = '';
+      this.addPropImages = [];
+      this.addPropVideo = null;
+      this.addPropStatusText = '';
+      this.addPropProgressPercent = 0;
+      this.isAddPropStudioOpen = false;
+    } catch (err: any) {
+      if (runSeq !== this._addPropRunSeq) return;
+      const msg = err?.message || 'Không dựng được mô hình 3D GLB.';
+      this.addPropStatusText = msg;
+      this.toastr.error(msg, 'Lỗi dựng 3D GLB', { timeOut: 6500 });
+    } finally {
+      if (this._unsubProp3dProgress) {
+        try { this._unsubProp3dProgress(); } catch (_) {}
+        this._unsubProp3dProgress = null;
+      }
+      if (runSeq === this._addPropRunSeq) {
+        this.addPropGenerating = false;
+        this.cdr.markForCheck();
+      }
+    }
   }
 
   /** Mở dialog chọn file ảnh đính kèm cho prompt */
@@ -11351,6 +12315,10 @@ ${JSON.stringify({
     if (this._unsubMocapProgress) {
       try { this._unsubMocapProgress(); } catch (_) {}
       this._unsubMocapProgress = null;
+    }
+    if (this._unsubProp3dProgress) {
+      try { this._unsubProp3dProgress(); } catch (_) {}
+      this._unsubProp3dProgress = null;
     }
     this._destroy$.next();
     this._destroy$.complete();

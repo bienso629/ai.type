@@ -154,34 +154,29 @@ export const PERSONA_LIBRARY = [
 
 @Component({
     selector: 'edit-account-dialog',
-    template: ` <div class="flex flex-col overflow-hidden">
+    template: ` <div class="flex flex-col bg-card rounded-xl overflow-hidden w-full max-h-[90vh]">
         <!-- Header -->
-        <div class="shrink-0 pb-1">
-            <div class="flex items-center justify-between mb-2">
-                <div
-                    class="flex items-center gap-2 text-lg font-bold text-gray-800 dark:text-gray-100"
-                >
+        <div class="flex items-center justify-between gap-3 px-6 py-4 border-b border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800/60 shrink-0">
+            <div class="flex items-center gap-3 min-w-0">
+                <div class="w-9 h-9 rounded-lg bg-primary-100 dark:bg-primary-900/40 flex items-center justify-center shrink-0">
                     <mat-icon
                         [svgIcon]="'feather:user-check'"
-                        class="text-purple-600 icon-size-5"
+                        class="icon-size-5 text-primary-600 dark:text-primary-400"
                     ></mat-icon>
-                    <span>Cấu hình Profile & Nhân cách</span>
                 </div>
-                <button type="button" mat-icon-button (click)="onNoClick()">
-                    <mat-icon [svgIcon]="'feather:x'"></mat-icon>
-                </button>
+                <div class="min-w-0">
+                    <h2 class="text-[18px] font-bold text-gray-900 dark:text-gray-100 m-0 leading-tight truncate">
+                        Cấu hình Profile &amp; Nhân cách
+                    </h2>
+                </div>
             </div>
-
-            <p
-                class="text-sm text-gray-500 dark:text-gray-400 mb-4 leading-relaxed"
-            >
-                Vui lòng điền đầy đủ thông tin profile để hệ thống có thể kết
-                nối và tự động.
-            </p>
+            <button type="button" mat-icon-button (click)="onNoClick()" matTooltip="Đóng">
+                <mat-icon [svgIcon]="'feather:x'"></mat-icon>
+            </button>
         </div>
 
         <!-- Form -->
-        <div class="flex flex-col gap-3">
+        <div class="flex-1 overflow-y-auto p-6 flex flex-col gap-4 min-h-0">
             <form [formGroup]="editForm" class="flex flex-col gap-3">
                 <mat-form-field
                     class="w-full fuse-mat-dense fuse-mat-emphasized-affix"
@@ -269,20 +264,20 @@ export const PERSONA_LIBRARY = [
         </div>
 
         <!-- Footer -->
-        <div class="shrink-0 flex items-center justify-end gap-3 mt-5 pt-2">
+        <div class="flex items-center justify-end gap-2 px-6 py-5 border-t border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800/60 shrink-0">
             <button
+                type="button"
                 mat-button
                 (click)="onNoClick()"
-                class="text-gray-600 dark:text-gray-300 font-medium"
             >
                 Hủy
             </button>
-            <button mat-flat-button [color]="'primary'" (click)="save()">
+            <button type="button" mat-flat-button [color]="'primary'" (click)="save()">
                 <mat-icon
-                    class="icon-size-4"
+                    class="icon-size-4 !text-white"
                     [svgIcon]="'feather:check'"
                 ></mat-icon>
-                <mat-label class="ml-2">Lưu lại</mat-label>
+                <span class="ml-2">Lưu lại</span>
             </button>
         </div>
     </div>`,

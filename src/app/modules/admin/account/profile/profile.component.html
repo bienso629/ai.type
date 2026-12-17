@@ -878,13 +878,13 @@
 
             <!-- Floating Scene Toolbar (Top-Right) -->
             <div class="scene-floating-toolbar">
-                <!-- 0a. AI Video from 3D Motion (Mì Tôm AI) -->
+                <!-- 0a. AI Video from 3D Motion (AI Proxy) -->
                 <button
                     mat-icon-button
                     (click)="toggleAiVideo3dStudio()"
                     class="scene-toolbar-btn"
                     [class.scene-toolbar-btn--active]="isAiVideo3dOpen"
-                    matTooltip="Tạo Video AI từ chuyển động nhân vật 3D (Mì Tôm AI)"
+                    matTooltip="Tạo Video AI từ chuyển động nhân vật 3D (AI Proxy)"
                 >
                     <mat-icon>movie_filter</mat-icon>
                 </button>
@@ -1213,7 +1213,7 @@
                 </div>
             }
 
-            <!-- STUDIO TẠO VIDEO AI TỪ CHUYỂN ĐỘNG 3D (MÌ TÔM AI) -->
+            <!-- STUDIO TẠO VIDEO AI TỪ CHUYỂN ĐỘNG 3D (AI PROXY) -->
             @if (isAiVideo3dOpen) {
                 <div
                     class="prop-texture-studio studio-lighting-panel ai-video-3d-panel"
@@ -1227,7 +1227,7 @@
                             <div class="min-w-0">
                                 <div class="prop-texture-studio__title">Tạo Video AI từ 3D</div>
                                 <div class="prop-texture-studio__sub" [title]="aiVideo3dConfiguredModel">
-                                    Mì Tôm AI &middot; {{ aiVideo3dConfiguredModel }}
+                                    AI Proxy &middot; {{ aiVideo3dConfiguredModel }}
                                 </div>
                                 @if (activeDesignPresetName) {
                                     <div class="ai-video-3d__preset-tag" [title]="'Dữ liệu video & đường máy đang tự lưu theo mẫu: ' + activeDesignPresetName">
@@ -1251,7 +1251,7 @@
                     </div>
 
                     <div class="prop-texture-studio__body">
-                        <!-- Chọn động cơ render: Wan 2.2 Animate 1:1 (Colab GPU + DWPose 3D, không cần AI API) hoặc Mì Tôm AI -->
+                        <!-- Chọn động cơ render: Wan 2.2 Animate 1:1 (Colab GPU + DWPose 3D, không cần AI API) hoặc AI Proxy -->
                         <div class="prop-texture-studio__sec">
                             <div class="prop-texture-studio__sec-head">
                                 <span>Động cơ đắp da thịt Video</span>
@@ -1271,10 +1271,10 @@
                                     type="button"
                                     class="prop-texture-studio__uv-pill"
                                     [class.prop-texture-studio__uv-pill--active]="!canUseColabGpu || aiVideo3dEngine === 'mitom'"
-                                    title="Render nhanh qua Mì Tôm AI (Seedance 2.0/2.5 · Kling Motion Control)"
+                                    title="Render nhanh qua AI Proxy (Seedance 2.0/2.5 · Kling Motion Control)"
                                     (click)="setAiVideo3dEngine('mitom')"
                                 >
-                                    Mì Tôm AI
+                                    AI Proxy
                                 </button>
                                 @if (canUseColabGpu) {
                                     <button
@@ -1330,13 +1330,13 @@
                                     </div>
                                 } @else {
                                     <div class="ai-video-3d__warn">
-                                        Chưa kết nối Colab GPU. Bấm <strong>Bật Colab GPU</strong> ở trên (hoặc bật trong Cài đặt &gt; Plugins) — không cần API Mì Tôm AI.
+                                        Chưa kết nối Colab GPU. Bấm <strong>Bật Colab GPU</strong> ở trên (hoặc bật trong Cài đặt &gt; Plugins) — không cần API AI Proxy.
                                     </div>
                                 }
                             } @else {
                                 @if (!aiVideo3dMitomEnabled) {
                                     <div class="ai-video-3d__warn">
-                                        Mì Tôm AI chưa được bật trong Cài đặt. Vui lòng bật proxy Mì Tôm AI và chọn Model Video trước khi tạo.
+                                        AI Proxy chưa được bật trong Cài đặt. Vui lòng bật proxy AI Proxy và chọn Model Video trước khi tạo.
                                     </div>
                                 } @else {
                                     <div class="ai-video-3d__model-bar">
@@ -1345,7 +1345,7 @@
                                     </div>
                                     @if (!aiVideo3dConfiguredSupportsRefVideo) {
                                         <div class="ai-video-3d__warn">
-                                            Model {{ aiVideo3dConfiguredModel }} không hỗ trợ video tham chiếu (reference_video). Nên chọn Seedance 2.0/2.5 hoặc Kling Motion Control trong Cài đặt Mì Tôm AI để bám chuyển động 3D.
+                                            Model {{ aiVideo3dConfiguredModel }} không hỗ trợ video tham chiếu (reference_video). Nên chọn Seedance 2.0/2.5 hoặc Kling Motion Control trong Cài đặt AI Proxy để bám chuyển động 3D.
                                         </div>
                                     }
                                 }
@@ -1678,7 +1678,7 @@
                                 <div class="ai-video-3d__hint">
                                     {{ aiVideo3dCaptureStyle === 'mocap_suit'
                                         ? 'Tự phủ mốc MoCap 3D phân màu Phải (đỏ/cam) — Trái (xanh dương/cyan), mắt mũi 3D & vạch ngực trước/lưng sau khi ghi để Kling / Seedance bám khớp chuẩn nhất.'
-                                        : 'Ghi đồng bộ tất cả đồ vật 3D, bóng đổ và hiệu ứng FX (tuyết rơi, hạt...) thành video dẫn hướng cho Mì Tôm AI.' }}
+                                        : 'Ghi đồng bộ tất cả đồ vật 3D, bóng đổ và hiệu ứng FX (tuyết rơi, hạt...) thành video dẫn hướng cho AI Proxy.' }}
                                 </div>
                             }
 
@@ -2073,7 +2073,7 @@
                                 (click)="generateAiVideoFrom3dMotion()"
                             >
                                 <mat-icon>{{ aiVideo3dGenerating ? 'hourglass_top' : 'auto_awesome' }}</mat-icon>
-                                <span class="ml-2">{{ aiVideo3dGenerating ? 'Mì Tôm AI đang tạo Video...' : 'Tạo Video AI từ 3D' }}</span>
+                                <span class="ml-2">{{ aiVideo3dGenerating ? 'AI Proxy đang tạo Video...' : 'Tạo Video AI từ 3D' }}</span>
                             </button>
                         }
                     </div>
@@ -2753,6 +2753,315 @@
                             <mat-icon>save</mat-icon>
                             <span class="ml-2">{{ texStudioSaving ? 'Đang lưu...' : 'Lưu Texture & Màu sắc' }}</span>
                         </button>
+                    </div>
+                </div>
+            }
+
+            <!-- STUDIO DỰNG ĐỒ VẬT 3D GLB TỪ ẢNH HOẶC VIDEO THAM CHIẾU -->
+            <input
+                #addPropMediaInput
+                type="file"
+                accept="image/*,video/*,.mp4,.webm,.mov,.mkv,.avi"
+                multiple
+                class="hidden"
+                (change)="onAddPropMediaSelected($event)"
+            />
+
+            @if (isAddPropStudioOpen) {
+                <div
+                    class="prop-texture-studio add-prop-studio"
+                    (mousedown)="$event.stopPropagation()"
+                    (wheel)="$event.stopPropagation()"
+                    (paste)="onAddPropPaste($event)"
+                >
+                    <div class="prop-texture-studio__head">
+                        <div class="prop-texture-studio__title-wrap">
+                            <mat-icon>view_in_ar</mat-icon>
+                            <div class="min-w-0">
+                                <div class="prop-texture-studio__title">Thêm đồ vật 3D (AI &rarr; GLB)</div>
+                                <div class="prop-texture-studio__sub">Attach ảnh hoặc video tham chiếu</div>
+                            </div>
+                        </div>
+                        <button
+                            type="button"
+                            class="prop-texture-studio__close"
+                            title="Đóng"
+                            (click)="closeAddPropStudio()"
+                        >
+                            <mat-icon>close</mat-icon>
+                        </button>
+                    </div>
+
+                    <div class="prop-texture-studio__body">
+                        <!-- 1. Tên đồ vật -->
+                        <div class="prop-texture-studio__sec">
+                            <div class="prop-texture-studio__sec-head">
+                                <span>Tên đồ vật</span>
+                            </div>
+                            <input
+                                type="text"
+                                [(ngModel)]="addPropName"
+                                class="prop-texture-studio__hex-input"
+                                placeholder="VD: Ly cà phê, Ghế xoay, Tượng gấu..."
+                            />
+                        </div>
+
+                        <!-- 2. Đính kèm Ảnh hoặc Video tham chiếu -->
+                        <div class="prop-texture-studio__sec">
+                            <div class="prop-texture-studio__sec-head">
+                                <span>Ảnh / Video tham chiếu</span>
+                                @if (addPropImages.length > 0 || addPropVideo) {
+                                    <button
+                                        type="button"
+                                        class="prop-texture-studio__link-btn"
+                                        (click)="addPropImages = []; clearAddPropVideo()"
+                                    >
+                                        Xóa hết
+                                    </button>
+                                }
+                            </div>
+
+                            <div
+                                class="prop-texture-studio__dropzone add-prop-studio__dropzone"
+                                [class.add-prop-studio__dropzone--dragover]="addPropDragOver"
+                                (click)="triggerAddPropMediaPicker()"
+                                (dragover)="onAddPropDragOver($event)"
+                                (dragleave)="onAddPropDragLeave($event)"
+                                (drop)="onAddPropDrop($event)"
+                            >
+                                <mat-icon class="prop-texture-studio__drop-icon">add_photo_alternate</mat-icon>
+                                <div class="prop-texture-studio__drop-text">
+                                    <strong>Chọn / kéo thả ảnh hoặc video</strong>
+                                    <div>Hỗ trợ 1 ảnh, nhiều góc ảnh, video xoay 360&deg; hoặc Ctrl+V</div>
+                                </div>
+                            </div>
+
+                            @if (addPropImages.length > 0) {
+                                <div class="add-prop-studio__media-grid">
+                                    @for (img of addPropImages; track $index) {
+                                        <div class="add-prop-studio__media-card" [title]="img.name">
+                                            <img [src]="img.dataUrl" [alt]="img.name" />
+                                            <button
+                                                type="button"
+                                                class="add-prop-studio__media-angle"
+                                                [class.add-prop-studio__media-angle--set]="img.viewAngle && img.viewAngle !== 'auto'"
+                                                title="Bấm để đổi góc chụp (Trước / Trái / Sau / Phải)"
+                                                (click)="cycleAddPropImageAngle($index, $event)"
+                                            >
+                                                {{ $index + 1 }} · {{ getAddPropAngleLabel(img.viewAngle) }}
+                                            </button>
+                                            <button
+                                                type="button"
+                                                class="add-prop-studio__media-del"
+                                                title="Gỡ ảnh này"
+                                                (click)="removeAddPropImage($index, $event)"
+                                            >
+                                                <mat-icon>close</mat-icon>
+                                            </button>
+                                        </div>
+                                    }
+                                </div>
+                            }
+
+                            @if (addPropVideo) {
+                                <div class="add-prop-studio__video-card">
+                                    <div class="add-prop-studio__video-head">
+                                        <div class="add-prop-studio__video-meta">
+                                            <mat-icon>movie</mat-icon>
+                                            <span class="truncate" [title]="addPropVideo.name">{{ addPropVideo.name }}</span>
+                                            <span class="add-prop-studio__video-dur">{{ addPropVideo.duration }}s</span>
+                                        </div>
+                                        <button
+                                            type="button"
+                                            class="add-prop-studio__media-del add-prop-studio__media-del--inline"
+                                            title="Gỡ video"
+                                            (click)="clearAddPropVideo($event)"
+                                        >
+                                            <mat-icon>close</mat-icon>
+                                        </button>
+                                    </div>
+                                    @if (addPropVideo.thumbs.length > 0) {
+                                        <div class="add-prop-studio__video-thumbs">
+                                            @for (th of addPropVideo.thumbs; track $index) {
+                                                <img [src]="th" alt="Keyframe" />
+                                            }
+                                        </div>
+                                    }
+                                </div>
+                            }
+                        </div>
+
+                        <!-- 3. Mô tả bổ sung & chế độ AI -->
+                        <div class="prop-texture-studio__sec">
+                            <div class="prop-texture-studio__sec-head">
+                                <span>Mô tả &amp; Tùy chọn dựng 3D</span>
+                            </div>
+                            <textarea
+                                rows="2"
+                                [(ngModel)]="addPropPrompt"
+                                class="prop-texture-studio__prompt"
+                                placeholder="Mô tả thêm hình dáng, chất liệu hoặc để trống nếu đã có ảnh/video..."
+                            ></textarea>
+
+                            <div class="prop-texture-studio__uv-mode prop-texture-studio__uv-mode--2col mt-2">
+                                <button
+                                    type="button"
+                                    class="prop-texture-studio__uv-pill"
+                                    [class.prop-texture-studio__uv-pill--active]="addPropAiProvider === 'auto'"
+                                    (click)="addPropAiProvider = 'auto'"
+                                    title="Tự động chọn AI mạnh nhất đang bật (AI Agent Plugin -> AI Proxy -> Google Studio) kết hợp dựng khối 3D"
+                                >
+                                    AI Tự động
+                                </button>
+                                <button
+                                    type="button"
+                                    class="prop-texture-studio__uv-pill"
+                                    [class.prop-texture-studio__uv-pill--active]="addPropAiProvider === 'ai_agent'"
+                                    (click)="addPropAiProvider = 'ai_agent'"
+                                    title="Dùng AI Agent Plugin (AGY / Claude CLI) trực tiếp phân tích ảnh, viết mã Python CAD 3D hoặc điều phối đa góc"
+                                >
+                                    AI Agent Plugin
+                                </button>
+                                <button
+                                    type="button"
+                                    class="prop-texture-studio__uv-pill"
+                                    [class.prop-texture-studio__uv-pill--active]="addPropAiProvider === 'mitom'"
+                                    (click)="addPropAiProvider = 'mitom'"
+                                    title="Dùng AI Proxy phân tích kiến trúc 3D / viết mã CAD hoặc vẽ thêm góc thiếu -> dựng lưới GLB"
+                                >
+                                    AI Proxy
+                                </button>
+                                <button
+                                    type="button"
+                                    class="prop-texture-studio__uv-pill"
+                                    [class.prop-texture-studio__uv-pill--active]="addPropAiProvider === 'google_studio'"
+                                    (click)="addPropAiProvider = 'google_studio'"
+                                    title="Dùng Google Gemini Studio Vision & Code 3D / Gemini Image đa góc -> dựng lưới GLB"
+                                >
+                                    Google Studio
+                                </button>
+                            </div>
+                            @if (addPropAiProviderStatusText) {
+                                <div class="prop-texture-studio__ai-status">{{ addPropAiProviderStatusText }}</div>
+                            }
+
+                            <div class="prop-texture-studio__uv-mode mt-2">
+                                <button
+                                    type="button"
+                                    class="prop-texture-studio__uv-pill"
+                                    [class.prop-texture-studio__uv-pill--active]="addPropMode === 'auto'"
+                                    (click)="addPropMode = 'auto'"
+                                    title="Tự chọn theo số ảnh hoặc video đính kèm"
+                                >
+                                    Tự động
+                                </button>
+                                <button
+                                    type="button"
+                                    class="prop-texture-studio__uv-pill"
+                                    [class.prop-texture-studio__uv-pill--active]="addPropMode === 'multiview'"
+                                    (click)="addPropMode = 'multiview'"
+                                    title="Tạo khối 3D từ nhiều góc ảnh hoặc video xoay"
+                                >
+                                    Đa góc / Video
+                                </button>
+                                <button
+                                    type="button"
+                                    class="prop-texture-studio__uv-pill"
+                                    [class.prop-texture-studio__uv-pill--active]="addPropMode === 'relief'"
+                                    (click)="addPropMode = 'relief'"
+                                    title="Tập trung tái tạo chi tiết từ góc ảnh chính"
+                                >
+                                    1 Ảnh chính
+                                </button>
+                            </div>
+
+                            @if (canUseColabGpu) {
+                                <div class="prop-texture-studio__uv-mode mt-2">
+                                    <button
+                                        type="button"
+                                        class="prop-texture-studio__uv-pill"
+                                        [class.prop-texture-studio__uv-pill--active]="addPropComputeMode === 'auto'"
+                                        (click)="addPropComputeMode = 'auto'"
+                                    >
+                                        Ưu tiên GPU
+                                    </button>
+                                    <button
+                                        type="button"
+                                        class="prop-texture-studio__uv-pill"
+                                        [class.prop-texture-studio__uv-pill--active]="addPropComputeMode === 'local'"
+                                        (click)="addPropComputeMode = 'local'"
+                                    >
+                                        Cục bộ Python
+                                    </button>
+                                    <button
+                                        type="button"
+                                        class="prop-texture-studio__uv-pill"
+                                        [class.prop-texture-studio__uv-pill--active]="addPropComputeMode === 'colab'"
+                                        (click)="addPropComputeMode = 'colab'"
+                                    >
+                                        Colab GPU
+                                    </button>
+                                </div>
+                            }
+
+                            <div class="prop-texture-studio__checks mt-2">
+                                @if (!addPropVideo && addPropImages.length < 4) {
+                                    <label class="prop-texture-studio__check" title="Tự động vẽ thêm các góc nhìn còn thiếu bằng AI đã chọn">
+                                        <input type="checkbox" [(ngModel)]="addPropUseAiViews" />
+                                        <span>AI tự vẽ thêm góc thiếu</span>
+                                    </label>
+                                }
+                                <label class="prop-texture-studio__check" title="Tự động đặt đồ vật vào phòng 3D ngay sau khi tạo xong">
+                                    <input type="checkbox" [(ngModel)]="addPropAutoInsert" />
+                                    <span>Tự động đặt vào phòng 3D</span>
+                                </label>
+                            </div>
+                        </div>
+
+                        @if (addPropGenerating || addPropStatusText) {
+                            <div class="add-prop-studio__progress-box">
+                                <div class="add-prop-studio__progress-head">
+                                    <span>{{ addPropStatusText || 'Đang xử lý...' }}</span>
+                                    @if (addPropProgressPercent > 0) {
+                                        <strong>{{ addPropProgressPercent }}%</strong>
+                                    }
+                                </div>
+                                @if (addPropGenerating) {
+                                    <div class="add-prop-studio__progress-track">
+                                        <div
+                                            class="add-prop-studio__progress-fill"
+                                            [style.width.%]="addPropProgressPercent"
+                                        ></div>
+                                    </div>
+                                }
+                            </div>
+                        }
+                    </div>
+
+                    <div class="prop-texture-studio__foot">
+                        @if (addPropGenerating) {
+                            <button
+                                type="button"
+                                mat-flat-button
+                                class="add-prop-studio__btn-cancel w-full"
+                                (click)="cancelAddPropGeneration()"
+                            >
+                                <mat-icon>stop_circle</mat-icon>
+                                <span class="ml-2">Hủy dựng 3D</span>
+                            </button>
+                        } @else {
+                            <button
+                                type="button"
+                                mat-flat-button
+                                color="primary"
+                                class="prop-texture-studio__btn-save w-full"
+                                [disabled]="addPropImages.length === 0 && !addPropVideo && !addPropPrompt.trim()"
+                                (click)="generateAndAddProp3d()"
+                            >
+                                <mat-icon>auto_fix_high</mat-icon>
+                                <span class="ml-2">Dựng mô hình 3D (.GLB)</span>
+                            </button>
+                        }
                     </div>
                 </div>
             }

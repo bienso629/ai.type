@@ -764,7 +764,7 @@
 
                     </mat-expansion-panel>
 
-                    <!-- Panel 2: Cấu hình AI nâng cao (Mì Tôm AI) -->
+                    <!-- Panel 2: Cấu hình AI nâng cao (AI Proxy) -->
                     <mat-expansion-panel
                         [expanded]="accountForm.get('enableUmodelverse').value"
                         (opened)="selectAiProvider(true)"
@@ -1111,132 +1111,148 @@
 
     <!-- Dialog đặt / nhập mật khẩu bảo vệ file cấu hình -->
     <ng-template #configSecurityDialog>
-        <div class="p-2">
-            <div class="flex items-center gap-3 mb-3">
-                <div
-                    class="flex items-center justify-center w-10 h-10 rounded-full bg-teal-100 text-teal-600 dark:bg-teal-900/30 dark:text-teal-400 shrink-0"
+        <div class="flex flex-col bg-card rounded-xl overflow-hidden w-full max-h-[90vh]">
+            <!-- Header -->
+            <div class="flex items-center justify-between gap-3 px-6 py-4 border-b border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800/60 shrink-0">
+                <div class="flex items-center gap-3 min-w-0">
+                    <div class="w-9 h-9 rounded-lg bg-primary-100 dark:bg-primary-900/40 flex items-center justify-center shrink-0">
+                        <mat-icon
+                            class="icon-size-5 text-primary-600 dark:text-primary-400"
+                            [svgIcon]="'feather:lock'"
+                        ></mat-icon>
+                    </div>
+                    <div class="min-w-0">
+                        <h2 class="text-[18px] font-bold text-gray-900 dark:text-gray-100 m-0 leading-tight truncate">
+                            @if (configDialogMode === "export") {
+                                Bảo mật file Xuất cấu hình
+                            } @else {
+                                Mở khóa file Cấu hình Tài khoản
+                            }
+                        </h2>
+                    </div>
+                </div>
+                <button
+                    type="button"
+                    mat-icon-button
+                    [disabled]="isProcessingConfigCrypto"
+                    (click)="closeConfigSecurityDialog()"
+                    matTooltip="Đóng"
                 >
-                    <mat-icon
-                        class="icon-size-5"
-                        [svgIcon]="'feather:lock'"
-                    ></mat-icon>
-                </div>
-                <div class="text-lg font-semibold leading-snug">
-                    @if (configDialogMode === "export") {
-                        Bảo mật file Xuất cấu hình
-                    } @else {
-                        Mở khóa file Cấu hình Tài khoản
-                    }
-                </div>
+                    <mat-icon [svgIcon]="'feather:x'"></mat-icon>
+                </button>
             </div>
 
-            <p class="text-sm text-secondary leading-relaxed mb-4">
-                @if (configDialogMode === "export") {
-                    Đặt mật khẩu riêng để khóa bảo vệ file cấu hình trước khi mang sang máy khác. Nếu để trống, file vẫn được bảo vệ mặc định bởi ứng dụng.
-                } @else {
-                    File cấu hình này đang được khóa bằng mật khẩu riêng. Nhập đúng mật khẩu đã đặt lúc xuất file để mở khóa và nạp vào máy.
-                }
-            </p>
+            <!-- Body -->
+            <div class="flex-1 overflow-y-auto p-6 flex flex-col gap-4 min-h-0">
+                <p class="text-[13px] text-secondary leading-relaxed m-0">
+                    @if (configDialogMode === "export") {
+                        Đặt mật khẩu riêng để khóa bảo vệ file cấu hình trước khi mang sang máy khác. Nếu để trống, file vẫn được bảo vệ mặc định bởi ứng dụng.
+                    } @else {
+                        File cấu hình này đang được khóa bằng mật khẩu riêng. Nhập đúng mật khẩu đã đặt lúc xuất file để mở khóa và nạp vào máy.
+                    }
+                </p>
 
-            <div class="flex flex-col gap-3">
-                <mat-form-field
-                    class="w-full fuse-mat-dense fuse-mat-emphasized-affix"
-                    [subscriptSizing]="'dynamic'"
-                >
-                    <mat-label>
-                        @if (configDialogMode === "export") {
-                            Mật khẩu bảo vệ file (khuyên dùng)
-                        } @else {
-                            Mật khẩu giải mã file cấu hình
-                        }
-                    </mat-label>
-                    <mat-icon
-                        class="icon-size-4"
-                        [svgIcon]="'heroicons_outline:key'"
-                        matPrefix
-                    ></mat-icon>
-                    <input
-                        matInput
-                        autocomplete="new-password"
-                        [type]="showConfigDialogPassword ? 'text' : 'password'"
-                        [value]="configDialogPassword"
-                        (input)="
-                            configDialogPassword = $any($event.target).value;
-                            configDialogError = ''
-                        "
-                        (keydown.enter)="
-                            $event.preventDefault();
-                            confirmConfigSecurityDialog()
-                        "
-                        placeholder="{{
-                            configDialogMode === 'export'
-                                ? 'Nhập mật khẩu hoặc để trống...'
-                                : 'Nhập mật khẩu giải mã...'
-                        }}"
-                    />
-                    <button
-                        mat-icon-button
-                        type="button"
-                        matSuffix
-                        (click)="
-                            showConfigDialogPassword = !showConfigDialogPassword
-                        "
-                    >
-                        <mat-icon class="icon-size-4">{{
-                            showConfigDialogPassword
-                                ? "visibility_off"
-                                : "visibility"
-                        }}</mat-icon>
-                    </button>
-                </mat-form-field>
-
-                @if (
-                    configDialogMode === "export" &&
-                    configDialogPassword.length > 0
-                ) {
+                <div class="flex flex-col gap-3">
                     <mat-form-field
                         class="w-full fuse-mat-dense fuse-mat-emphasized-affix"
                         [subscriptSizing]="'dynamic'"
                     >
-                        <mat-label>Nhập lại mật khẩu xác nhận</mat-label>
+                        <mat-label>
+                            @if (configDialogMode === "export") {
+                                Mật khẩu bảo vệ file (khuyên dùng)
+                            } @else {
+                                Mật khẩu giải mã file cấu hình
+                            }
+                        </mat-label>
                         <mat-icon
                             class="icon-size-4"
-                            [svgIcon]="'feather:check-circle'"
+                            [svgIcon]="'heroicons_outline:key'"
                             matPrefix
                         ></mat-icon>
                         <input
                             matInput
                             autocomplete="new-password"
-                            [type]="
-                                showConfigDialogPassword ? 'text' : 'password'
-                            "
-                            [value]="configDialogConfirmPassword"
+                            [type]="showConfigDialogPassword ? 'text' : 'password'"
+                            [value]="configDialogPassword"
                             (input)="
-                                configDialogConfirmPassword =
-                                    $any($event.target).value;
+                                configDialogPassword = $any($event.target).value;
                                 configDialogError = ''
                             "
                             (keydown.enter)="
                                 $event.preventDefault();
                                 confirmConfigSecurityDialog()
                             "
-                            placeholder="Nhập lại mật khẩu..."
+                            placeholder="{{
+                                configDialogMode === 'export'
+                                    ? 'Nhập mật khẩu hoặc để trống...'
+                                    : 'Nhập mật khẩu giải mã...'
+                            }}"
                         />
+                        <button
+                            mat-icon-button
+                            type="button"
+                            matSuffix
+                            (click)="
+                                showConfigDialogPassword = !showConfigDialogPassword
+                            "
+                        >
+                            <mat-icon class="icon-size-4">{{
+                                showConfigDialogPassword
+                                    ? "visibility_off"
+                                    : "visibility"
+                            }}</mat-icon>
+                        </button>
                     </mat-form-field>
-                }
 
-                @if (configDialogError) {
-                    <div
-                        class="text-sm text-red-600 dark:text-red-400 font-medium"
-                    >
-                        {{ configDialogError }}
-                    </div>
-                }
+                    @if (
+                        configDialogMode === "export" &&
+                        configDialogPassword.length > 0
+                    ) {
+                        <mat-form-field
+                            class="w-full fuse-mat-dense fuse-mat-emphasized-affix"
+                            [subscriptSizing]="'dynamic'"
+                        >
+                            <mat-label>Nhập lại mật khẩu xác nhận</mat-label>
+                            <mat-icon
+                                class="icon-size-4"
+                                [svgIcon]="'feather:check-circle'"
+                                matPrefix
+                            ></mat-icon>
+                            <input
+                                matInput
+                                autocomplete="new-password"
+                                [type]="
+                                    showConfigDialogPassword ? 'text' : 'password'
+                                "
+                                [value]="configDialogConfirmPassword"
+                                (input)="
+                                    configDialogConfirmPassword =
+                                        $any($event.target).value;
+                                    configDialogError = ''
+                                "
+                                (keydown.enter)="
+                                    $event.preventDefault();
+                                    confirmConfigSecurityDialog()
+                                "
+                                placeholder="Nhập lại mật khẩu..."
+                            />
+                        </mat-form-field>
+                    }
+
+                    @if (configDialogError) {
+                        <div
+                            class="text-[13px] text-red-600 dark:text-red-400 font-medium"
+                        >
+                            {{ configDialogError }}
+                        </div>
+                    }
+                </div>
             </div>
 
-            <div class="flex items-center justify-end gap-2 mt-6">
+            <!-- Footer -->
+            <div class="flex items-center justify-end gap-2 px-6 py-5 border-t border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800/60 shrink-0">
                 <button
-                    mat-stroked-button
+                    mat-button
                     type="button"
                     [disabled]="isProcessingConfigCrypto"
                     (click)="closeConfigSecurityDialog()"
@@ -1250,11 +1266,17 @@
                     [disabled]="isProcessingConfigCrypto"
                     (click)="confirmConfigSecurityDialog()"
                 >
-                    @if (configDialogMode === "export") {
-                        Mã hóa & Xuất file
-                    } @else {
-                        Giải mã & Nhập cấu hình
-                    }
+                    <mat-icon
+                        class="icon-size-4 !text-white"
+                        [svgIcon]="configDialogMode === 'export' ? 'feather:lock' : 'feather:unlock'"
+                    ></mat-icon>
+                    <span class="ml-2">
+                        @if (configDialogMode === "export") {
+                            Mã hóa &amp; Xuất file
+                        } @else {
+                            Giải mã &amp; Nhập cấu hình
+                        }
+                    </span>
                 </button>
             </div>
         </div>

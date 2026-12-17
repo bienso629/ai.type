@@ -1243,7 +1243,7 @@ export class ChatGPTLayoutComponent implements OnInit, OnDestroy {
                     this.scrollToBottom();
                 }
             } else {
-                this.toastr.warning('Dịch vụ AI chưa sẵn sàng. Vui lòng bật AI Agent, Mì Tôm AI hoặc cấu hình API Key trong Cài đặt.');
+                this.toastr.warning('Dịch vụ AI chưa sẵn sàng. Vui lòng bật AI Agent, AI Proxy hoặc cấu hình API Key trong Cài đặt.');
             }
         } else {
             this.toastr.warning('Xin lỗi! Bạn chưa có prompt.');

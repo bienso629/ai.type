@@ -1,26 +1,21 @@
-<div class="affiliate-livestream-dialog flex flex-col max-h-[90vh] overflow-hidden">
+<div class="affiliate-livestream-dialog flex flex-col bg-card rounded-xl overflow-hidden w-full max-h-[90vh]">
     <!-- Header -->
-    <div class="flex items-center justify-between gap-3 px-6 py-4 border-b shrink-0">
+    <div class="flex items-center justify-between gap-3 px-6 py-4 border-b border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800/60 shrink-0">
         <div class="flex items-center gap-3 min-w-0">
-            <mat-icon
-                class="icon-size-5 text-primary shrink-0"
-                [svgIcon]="isSilentFashionMode ? 'feather:camera' : 'feather:radio'"
-            ></mat-icon>
+            <div class="w-9 h-9 rounded-lg bg-primary-100 dark:bg-primary-900/40 flex items-center justify-center shrink-0">
+                <mat-icon
+                    class="icon-size-5 text-primary-600 dark:text-primary-400"
+                    [svgIcon]="isSilentFashionMode ? 'feather:camera' : 'feather:radio'"
+                ></mat-icon>
+            </div>
             <div class="min-w-0">
-                <h2 class="text-2xl font-bold leading-tight m-0">
+                <h2 class="text-[18px] font-bold text-gray-900 dark:text-gray-100 leading-tight m-0 truncate">
                     @if (isSilentFashionMode) {
                         {{ isDemo ? 'Tạo video Người mẫu Thời trang không thoại (Demo)' : 'Tạo video Người mẫu Thời trang không thoại' }}
                     } @else {
                         {{ isDemo ? 'Tạo kịch bản Livestream (Demo)' : 'Tạo kịch bản Livestream sản phẩm Affiliate' }}
                     }
                 </h2>
-                <div class="text-lg text-secondary leading-snug mt-0.5">
-                    @if (isSilentFashionMode) {
-                        Dựng thước phim người mẫu thời trang đi lại tự nhiên, hoàn toàn không có lời thoại
-                    } @else {
-                        Mô tả công việc và thời lượng phát để tạo kịch bản chi tiết, sau đó kiểm thử trực tiếp trên Livestream Studio
-                    }
-                </div>
             </div>
         </div>
         <button
@@ -30,12 +25,12 @@
             [disabled]="isGeneratingScript"
             matTooltip="Đóng"
         >
-            <mat-icon class="icon-size-5" [svgIcon]="'feather:x'"></mat-icon>
+            <mat-icon [svgIcon]="'feather:x'"></mat-icon>
         </button>
     </div>
 
     <!-- Scrollable Body -->
-    <div class="flex-1 overflow-y-auto px-6 py-5 space-y-6">
+    <div class="flex-1 overflow-y-auto p-6 space-y-6 min-h-0">
         <!-- Thẻ thông tin sản phẩm đang chọn & toàn bộ hình ảnh sản phẩm -->
         @if (isDemo) {
             <div class="p-4 rounded-lg bg-gray-50 dark:bg-gray-800/60 border space-y-3">
@@ -1039,7 +1034,7 @@
                             [checked]="useTts"
                             (change)="onUseTtsChange($event.checked)"
                             [disabled]="!isElectronEnv || isGeneratingScript || isGeneratingBackdrop || isPreparingPreview"
-                            matTooltip="Bật để dùng TTS chuyển đổi lời thoại thành giọng đọc khi kiểm thử hoặc dựng video bằng Mì Tôm AI; tắt để giữ nguyên giọng gốc AI"
+                            matTooltip="Bật để dùng TTS chuyển đổi lời thoại thành giọng đọc khi kiểm thử hoặc dựng video bằng AI Proxy; tắt để giữ nguyên giọng gốc AI"
                         >
                             <span class="text-lg font-medium select-none whitespace-nowrap">Giọng đọc TTS</span>
                         </mat-slide-toggle>
@@ -2018,16 +2013,16 @@
                                                                       scene.subtitles.length +
                                                                       ' phần) và gắn ngay vào chương trình khi từng video xong (tự bỏ qua phần đã có video, cảnh báo riêng nếu phần nào lỗi)'
                                                                     : !isMitomAiEnabled
-                                                                      ? 'Chưa cấu hình Mì Tôm AI (Base URL + API Key) trong Cài đặt tài khoản — bấm để xem hướng dẫn hoặc bật công tắc Google Flow'
+                                                                      ? 'Chưa cấu hình AI Proxy (Base URL + API Key) trong Cài đặt tài khoản — bấm để xem hướng dẫn hoặc bật công tắc Google Flow'
                                                                       : isSilentFashionMode
-                                                                        ? 'Dùng Mì Tôm AI (' +
+                                                                        ? 'Dùng AI Proxy (' +
                                                                           mitomVideoModelLabel +
                                                                           ') dựng video người mẫu thời trang đi lại tự nhiên KHÔNG THOẠI (' +
                                                                           scene.subtitles.length +
                                                                           ' nhịp chuyển động · ' +
                                                                           getSceneDurationSec(scene) +
                                                                           's)'
-                                                                        : 'Dùng Mì Tôm AI (' +
+                                                                        : 'Dùng AI Proxy (' +
                                                                           mitomVideoModelLabel +
                                                                           ') dựng video nhân vật đọc toàn bộ ' +
                                                                           scene.subtitles.length +
@@ -2092,8 +2087,8 @@
     </div>
 
     <!-- Footer Actions -->
-    <div class="flex flex-wrap items-center justify-between gap-3 px-6 py-4 border-t shrink-0 bg-gray-50/70 dark:bg-gray-900/50">
-        <div class="text-lg text-secondary">
+    <div class="flex flex-wrap items-center justify-between gap-3 px-6 py-5 border-t border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800/60 shrink-0">
+        <div class="text-[13px] text-gray-500 dark:text-gray-400">
             @if (scenes.length > 0) {
                 @if (isSilentFashionMode) {
                     Sẵn sàng mở <strong>trình xem trước Lookbook</strong> ở chế độ <strong>không thoại</strong>.
@@ -2108,10 +2103,10 @@
                 }
             }
         </div>
-        <div class="flex items-center gap-3">
+        <div class="flex items-center gap-2 shrink-0">
             <button
                 type="button"
-                mat-stroked-button
+                mat-button
                 (click)="close()"
                 [disabled]="isGeneratingScript"
             >
@@ -2124,7 +2119,7 @@
                 (click)="startPreviewTest()"
                 [disabled]="isGeneratingScript || isGeneratingBackdrop || isPreparingPreview || isAnySceneVideoGenerating"
             >
-                <mat-icon class="icon-size-4" [svgIcon]="'feather:play-circle'"></mat-icon>
+                <mat-icon class="icon-size-4 !text-white" [svgIcon]="'feather:play-circle'"></mat-icon>
                 <span class="ml-2">
                     {{ isPreparingPreview ? 'Đang mở Kiểm thử...' : 'Kiểm thử' }}
                 </span>
@@ -2139,16 +2134,18 @@
             (click)="closeSubtitleProductPicker()"
         >
             <div
-                class="w-full max-w-2xl max-h-[85vh] rounded-xl bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-700 shadow-2xl flex flex-col overflow-hidden"
+                class="w-full max-w-2xl max-h-[85vh] rounded-xl bg-card border border-gray-200 dark:border-gray-700 shadow-2xl flex flex-col overflow-hidden"
                 (click)="$event.stopPropagation()"
             >
-                <div class="flex items-center justify-between gap-3 px-5 py-3.5 border-b border-gray-200 dark:border-gray-800 shrink-0">
-                    <div class="min-w-0">
-                        <div class="text-xl font-semibold truncate">
-                            {{ isSilentFashionMode ? 'Chọn ảnh trang phục / sản phẩm nổi bật' : 'Chọn ảnh sản phẩm nhân vật cầm lên' }}
+                <div class="flex items-center justify-between gap-3 px-6 py-4 border-b border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800/60 shrink-0">
+                    <div class="flex items-center gap-3 min-w-0">
+                        <div class="w-9 h-9 rounded-lg bg-primary-100 dark:bg-primary-900/40 flex items-center justify-center shrink-0">
+                            <mat-icon class="icon-size-5 text-primary-600 dark:text-primary-400" [svgIcon]="'feather:image'"></mat-icon>
                         </div>
-                        <div class="text-base text-secondary truncate">
-                            Cảnh {{ picker.sceneIndex + 1 }} · {{ isSilentFashionMode ? 'Nhịp' : 'Câu' }} {{ picker.subIndex + 1 }} — dùng trực tiếp tên file ảnh khi sao chép Prompt / dựng video
+                        <div class="min-w-0">
+                            <h2 class="text-[18px] font-bold text-gray-900 dark:text-gray-100 m-0 leading-tight truncate">
+                                {{ isSilentFashionMode ? 'Chọn ảnh trang phục / sản phẩm nổi bật' : 'Chọn ảnh sản phẩm nhân vật cầm lên' }}
+                            </h2>
                         </div>
                     </div>
                     <button
@@ -2157,11 +2154,11 @@
                         (click)="closeSubtitleProductPicker()"
                         matTooltip="Đóng"
                     >
-                        <mat-icon class="icon-size-5" [svgIcon]="'feather:x'"></mat-icon>
+                        <mat-icon [svgIcon]="'feather:x'"></mat-icon>
                     </button>
                 </div>
 
-                <div class="p-5 overflow-y-auto space-y-4 flex-1">
+                <div class="p-6 overflow-y-auto space-y-4 flex-1 min-h-0">
                     <div class="space-y-2">
                         <div class="flex items-center gap-2">
                             <input
@@ -2240,7 +2237,7 @@
                     </div>
                 </div>
 
-                <div class="flex flex-wrap items-center justify-between gap-2 px-5 py-3 border-t border-gray-200 dark:border-gray-800 bg-gray-50/70 dark:bg-gray-950/40 shrink-0">
+                <div class="flex flex-wrap items-center justify-between gap-2 px-6 py-5 border-t border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800/60 shrink-0">
                     <div>
                         @if (picker.sub?.heldProductImageUrl) {
                             <button
@@ -2254,7 +2251,7 @@
                     </div>
                     <button
                         type="button"
-                        mat-stroked-button
+                        mat-button
                         (click)="closeSubtitleProductPicker()"
                     >
                         Đóng

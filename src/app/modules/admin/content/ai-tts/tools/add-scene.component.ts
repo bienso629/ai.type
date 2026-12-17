@@ -35,20 +35,27 @@ import { getSettings } from 'app/_services/user-settings.service';
         MatSelectModule,
     ],
     template: `
-        <div class="min-w-[480px] bg-white rounded-lg">
-            <div class="flex items-center justify-between mb-4">
-                <h2 class="text-lg font-semibold m-0">
-                    Thêm Scene mới thủ công
-                </h2>
-                <div class="flex items-center gap-2">
-                    <button mat-icon-button (click)="onCancel()">
-                        <mat-icon [svgIcon]="'heroicons_outline:x'"></mat-icon>
-                    </button>
+        <div class="flex flex-col bg-card rounded-xl overflow-hidden w-full max-h-[90vh] min-w-[480px]">
+            <!-- Header -->
+            <div class="flex items-center justify-between gap-3 px-6 py-4 border-b border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800/60 shrink-0">
+                <div class="flex items-center gap-3 min-w-0">
+                    <div class="w-9 h-9 rounded-lg bg-primary-100 dark:bg-primary-900/40 flex items-center justify-center shrink-0">
+                        <mat-icon class="icon-size-5 text-primary-600 dark:text-primary-400" [svgIcon]="'feather:film'"></mat-icon>
+                    </div>
+                    <div class="min-w-0">
+                        <h2 class="text-[18px] font-bold text-gray-900 dark:text-gray-100 m-0 leading-tight truncate">
+                            Thêm Scene mới thủ công
+                        </h2>
+                    </div>
                 </div>
+                <button type="button" mat-icon-button (click)="onCancel()" matTooltip="Đóng">
+                    <mat-icon [svgIcon]="'feather:x'"></mat-icon>
+                </button>
             </div>
 
-            <div class="flex flex-col gap-1 pt-2">
-                <mat-form-field appearance="outline" class="w-full">
+            <!-- Body -->
+            <div class="flex-1 overflow-y-auto p-6 flex flex-col gap-4 min-h-0">
+                <mat-form-field class="w-full fuse-mat-dense fuse-mat-emphasized-affix" [subscriptSizing]="'dynamic'">
                     <mat-label>Chọn câu thoại có sẵn</mat-label>
                     <mat-select
                         [(ngModel)]="data.selectedClip"
@@ -73,50 +80,44 @@ import { getSettings } from 'app/_services/user-settings.service';
                     </mat-select>
                 </mat-form-field>
 
-                <div class="relative w-full">
-                    <div class="flex items-center mb-2">
-                        <mat-label class="text-sm font-medium text-gray-700"
-                            >Prompt (Mô tả hình ảnh bằng tiếng Anh)</mat-label
-                        >
+                <div class="flex flex-col gap-2 w-full">
+                    <div class="flex items-center justify-between gap-2">
+                        <span class="text-[14px] font-semibold text-gray-700 dark:text-gray-200">
+                            Prompt (Mô tả hình ảnh bằng tiếng Anh)
+                        </span>
                         @if (isGenerating) {
-                            <div class="flex items-center ml-3 text-primary">
-                                <mat-spinner
-                                    diameter="16"
-                                    class="mr-1 inline-block"
-                                ></mat-spinner>
-                                <span class="text-xs font-medium"
-                                    >Đang tạo...</span
-                                >
+                            <div class="flex items-center text-primary gap-1.5">
+                                <mat-spinner diameter="16"></mat-spinner>
+                                <span class="text-[12px] font-medium">Đang tạo...</span>
                             </div>
                         }
                     </div>
-                    <mat-form-field appearance="outline" class="w-full">
+                    <mat-form-field class="w-full custom-textarea fuse-mat-dense fuse-mat-emphasized-affix" [subscriptSizing]="'dynamic'">
                         <textarea
                             matInput
                             [(ngModel)]="data.prompt"
                             rows="4"
                             required
+                            class="px-2"
                             placeholder="Hệ thống sẽ tự động tạo Prompt dựa trên Câu thoại và Nội dung truyện (Master Prompt)..."
                         ></textarea>
-                        <mat-hint
-                            >Mô tả càng chi tiết, AI tạo ảnh càng đẹp.</mat-hint
-                        >
+                        <mat-hint>Mô tả càng chi tiết, AI tạo ảnh càng đẹp.</mat-hint>
                     </mat-form-field>
                 </div>
             </div>
 
-            <div
-                mat-dialog-actions
-                class="flex justify-end gap-1 mt-8 p-0 pt-4 border-t border-gray-100"
-            >
+            <!-- Footer -->
+            <div class="flex items-center justify-end gap-2 px-6 py-5 border-t border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800/60 shrink-0">
+                <button type="button" mat-button (click)="onCancel()">Hủy</button>
                 <button
+                    type="button"
                     mat-flat-button
-                    color="primary"
+                    [color]="'primary'"
                     [mat-dialog-close]="data"
                     [disabled]="!data.selectedClip || !data.prompt?.trim()"
                 >
-                    <mat-icon class="icon-size-5">add</mat-icon>
-                    <mat-label class="ml-2">Thêm vào Timeline</mat-label>
+                    <mat-icon class="icon-size-4 !text-white" [svgIcon]="'feather:plus'"></mat-icon>
+                    <span class="ml-2">Thêm vào Timeline</span>
                 </button>
             </div>
         </div>
@@ -126,7 +127,6 @@ import { getSettings } from 'app/_services/user-settings.service';
         `
             :host {
                 display: block;
-                background: white;
             }
             mat-form-field {
                 width: 100%;

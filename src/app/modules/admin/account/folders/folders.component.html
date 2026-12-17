@@ -1030,35 +1030,20 @@
 
 <!-- DIALOG KẾT QUẢ TẠO PROMPT & TẠO VIDEO NHANH BẰNG AI AGENT -->
 <ng-template #promptGeneratorDialog>
-    <div class="ws-prompt-dialog">
-        <div class="ws-prompt-dialog__header">
-            <div class="ws-prompt-dialog__title-wrap">
-                <mat-icon class="ws-prompt-dialog__icon">auto_awesome</mat-icon>
-                <div>
-                    <h2 class="ws-prompt-dialog__title">
+    <div class="ws-prompt-dialog flex flex-col bg-card rounded-xl overflow-hidden w-full max-h-[90vh]">
+        <div class="flex items-center justify-between gap-3 px-6 py-4 border-b border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800/60 shrink-0">
+            <div class="flex items-center gap-3 min-w-0">
+                <div class="w-9 h-9 rounded-lg bg-primary-100 dark:bg-primary-900/40 flex items-center justify-center shrink-0">
+                    <mat-icon class="icon-size-5 text-primary-600 dark:text-primary-400">auto_awesome</mat-icon>
+                </div>
+                <div class="min-w-0">
+                    <h2 class="text-[18px] font-bold text-gray-900 dark:text-gray-100 m-0 leading-tight truncate">
                         AI Agent tạo prompt video ({{ promptDurationMin }}s – {{ promptDurationMax }}s · {{ promptAspectRatio }})
                     </h2>
-                    <div class="ws-prompt-dialog__sub">
-                        @if (isGeneratingPrompts) {
-                            Đang kiểm tra từng thư mục và tệp nội dung bên trong ({{ completedPromptCount }}/{{ promptResults.length }})...
-                        } @else if (isGeneratingQuickVideos) {
-                            @if (isGoogleFlowQuickVideo) {
-                                Đang tạo video nhanh bằng Google Flow (Web Tools) — {{ completedQuickVideoCount }}/{{ completedPromptCount }}...
-                            } @else {
-                                Đang tạo video nhanh bằng Mì Tôm AI ({{ activeVideoModelLabel }}) — {{ completedQuickVideoCount }}/{{ completedPromptCount }}...
-                            }
-                        } @else {
-                            @if (isGoogleFlowQuickVideo) {
-                                Hoàn tất {{ completedPromptCount }}/{{ promptResults.length }} mục · Nguồn ảnh phác họa &amp; video: Google Flow (Web Tools)
-                            } @else {
-                                Hoàn tất {{ completedPromptCount }}/{{ promptResults.length }} mục · Model video: {{ activeVideoModelLabel }}
-                            }
-                        }
-                    </div>
                 </div>
             </div>
 
-            <div class="ws-prompt-dialog__header-actions">
+            <div class="flex items-center gap-3 shrink-0">
                 @if (isElectronEnv) {
                     <mat-slide-toggle
                         [color]="'primary'"
@@ -1067,11 +1052,11 @@
                         (change)="setQuickVideoEngine($event.checked ? 'google_flow' : 'default')"
                         [matTooltip]="
                             isGoogleFlowQuickVideo
-                                ? 'Đang bật Google Flow trên Web Tools cho cả Ảnh phác họa và Tạo video nhanh (mỗi thư mục 1 dự án riêng có tên trên Flow). Tắt để quay về API mặc định / Mì Tôm AI.'
-                                : 'Bật để dùng Google Flow trên Web Tools tạo Ảnh phác họa và Tạo video nhanh (tắt = API mặc định / Mì Tôm AI).'
+                                ? 'Đang bật Google Flow trên Web Tools cho cả Ảnh phác họa và Tạo video nhanh (mỗi thư mục 1 dự án riêng có tên trên Flow). Tắt để quay về API mặc định / AI Proxy.'
+                                : 'Bật để dùng Google Flow trên Web Tools tạo Ảnh phác họa và Tạo video nhanh (tắt = API mặc định / AI Proxy).'
                         "
                     >
-                        <span class="text-sm font-medium whitespace-nowrap">Google Flow</span>
+                        <span class="text-[13px] font-semibold whitespace-nowrap">Google Flow</span>
                     </mat-slide-toggle>
                 }
                 <button
@@ -1085,7 +1070,7 @@
             </div>
         </div>
 
-        <div class="ws-prompt-dialog__body">
+        <div class="ws-prompt-dialog__body flex-1 overflow-y-auto p-6 flex flex-col gap-4 min-h-0">
             @for (job of promptResults; track job.id) {
                 <div class="ws-prompt-card" [class.ws-prompt-card--error]="job.status === 'error'">
                     <div class="ws-prompt-card__head">
@@ -1302,38 +1287,40 @@
             }
         </div>
 
-        <div class="ws-prompt-dialog__footer">
-            @if (isGeneratingPrompts) {
-                <button
-                    type="button"
-                    mat-flat-button
-                    [color]="'warn'"
-                    class="!bg-red-600 hover:!bg-red-700 !text-white"
-                    (click)="stopPromptGeneration()"
-                >
-                    <mat-icon class="icon-size-4 !text-white" [svgIcon]="'feather:square'"></mat-icon>
-                    <mat-label class="ml-2">Dừng lại</mat-label>
-                </button>
-            } @else if (isGeneratingQuickVideos) {
-                <button
-                    type="button"
-                    mat-flat-button
-                    [color]="'warn'"
-                    class="!bg-red-600 hover:!bg-red-700 !text-white"
-                    (click)="stopQuickVideoGeneration()"
-                >
-                    <mat-icon class="icon-size-4 !text-white" [svgIcon]="'feather:square'"></mat-icon>
-                    <mat-label class="ml-2">Dừng tạo video</mat-label>
-                </button>
-            }
+        <div class="flex items-center justify-between gap-3 px-6 py-5 border-t border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800/60 shrink-0">
+            <div class="flex items-center gap-2">
+                @if (isGeneratingPrompts) {
+                    <button
+                        type="button"
+                        mat-flat-button
+                        [color]="'warn'"
+                        class="!bg-red-600 hover:!bg-red-700 !text-white"
+                        (click)="stopPromptGeneration()"
+                    >
+                        <mat-icon class="icon-size-4 !text-white" [svgIcon]="'feather:square'"></mat-icon>
+                        <span class="ml-2">Dừng lại</span>
+                    </button>
+                } @else if (isGeneratingQuickVideos) {
+                    <button
+                        type="button"
+                        mat-flat-button
+                        [color]="'warn'"
+                        class="!bg-red-600 hover:!bg-red-700 !text-white"
+                        (click)="stopQuickVideoGeneration()"
+                    >
+                        <mat-icon class="icon-size-4 !text-white" [svgIcon]="'feather:square'"></mat-icon>
+                        <span class="ml-2">Dừng tạo video</span>
+                    </button>
+                }
+            </div>
 
-            <div class="ws-prompt-dialog__footer-right">
+            <div class="flex items-center gap-2 shrink-0">
                 <button
                     type="button"
-                    mat-stroked-button
+                    mat-button
                     (click)="closePromptDialog()"
                 >
-                    <mat-label>Đóng</mat-label>
+                    Đóng
                 </button>
                 @if (pendingQuickVideoCount > 0 || isGeneratingQuickVideos) {
                     <button
@@ -1343,14 +1330,14 @@
                         [disabled]="isGeneratingPrompts || isGeneratingQuickVideos || isAnySketchGenerating"
                         (click)="generateQuickVideosForAllPrompts()"
                     >
-                        <mat-icon class="icon-size-4" [svgIcon]="'feather:film'"></mat-icon>
-                        <mat-label class="ml-2">
+                        <mat-icon class="icon-size-4 !text-white" [svgIcon]="'feather:film'"></mat-icon>
+                        <span class="ml-2">
                             {{
                                 isGeneratingQuickVideos
                                     ? (isGoogleFlowQuickVideo ? 'Đang tạo video (Flow)...' : 'Đang tạo video...')
                                     : (isGoogleFlowQuickVideo ? 'Tạo video nhanh (Flow)' : 'Tạo video nhanh')
                             }}
-                        </mat-label>
+                        </span>
                     </button>
                 }
             </div>
@@ -1360,25 +1347,16 @@
 
 <!-- DIALOG TÙY CHỈNH YÊU CẦU TẠO PROMPT LẦN ĐẦU (KHI CHƯA CÓ prompt_video.txt) -->
 <ng-template #promptCustomizeDialog>
-    <div class="ws-prompt-dialog ws-prompt-custom-dialog">
-        <div class="ws-prompt-dialog__header">
-            <div class="ws-prompt-dialog__title-wrap">
-                <mat-icon class="ws-prompt-dialog__icon">tune</mat-icon>
-                <div>
-                    <h2 class="ws-prompt-dialog__title">
+    <div class="ws-prompt-dialog ws-prompt-custom-dialog flex flex-col bg-card rounded-xl overflow-hidden w-full max-h-[90vh]">
+        <div class="flex items-center justify-between gap-3 px-6 py-4 border-b border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800/60 shrink-0">
+            <div class="flex items-center gap-3 min-w-0">
+                <div class="w-9 h-9 rounded-lg bg-primary-100 dark:bg-primary-900/40 flex items-center justify-center shrink-0">
+                    <mat-icon class="icon-size-5 text-primary-600 dark:text-primary-400">tune</mat-icon>
+                </div>
+                <div class="min-w-0">
+                    <h2 class="text-[18px] font-bold text-gray-900 dark:text-gray-100 m-0 leading-tight truncate">
                         {{ promptCustomizeEditOnly ? 'Chỉnh sửa yêu cầu tạo prompt mặc định' : 'Tùy chỉnh tạo prompt video' }}
                     </h2>
-                    <div class="ws-prompt-dialog__sub">
-                        @if (promptCustomizeEditOnly) {
-                            Lưu dưới máy để tự động áp dụng cho các lần bấm "Tạo prompt" tiếp theo (để trống nếu muốn hỏi lại mỗi lần).
-                        } @else if (promptPendingMissingNames.length === promptPendingTotalCount) {
-                            Chưa có tệp prompt_video.txt cho {{ promptPendingMissingNames.length }} mục:
-                            <strong>{{ promptPendingMissingNames.slice(0, 3).join(', ') }}</strong>@if (promptPendingMissingNames.length > 3) { và {{ promptPendingMissingNames.length - 3 }} mục khác}
-                        } @else {
-                            {{ promptPendingMissingNames.length }}/{{ promptPendingTotalCount }} mục chưa có prompt_video.txt:
-                            <strong>{{ promptPendingMissingNames.slice(0, 3).join(', ') }}</strong>@if (promptPendingMissingNames.length > 3) { và {{ promptPendingMissingNames.length - 3 }} mục khác}
-                        }
-                    </div>
                 </div>
             </div>
 
@@ -1392,7 +1370,7 @@
             </button>
         </div>
 
-        <div class="ws-prompt-dialog__body ws-prompt-custom-dialog__body">
+        <div class="ws-prompt-dialog__body ws-prompt-custom-dialog__body flex-1 overflow-y-auto p-6 flex flex-col gap-4 min-h-0">
             <!-- Chọn chế độ: AI sinh theo yêu cầu hoặc tự viết thủ công (ẩn tab thủ công khi đang chỉnh sửa cài đặt mặc định) -->
             @if (!promptCustomizeEditOnly) {
                 <div class="ws-prompt-custom__modes">
@@ -1534,35 +1512,33 @@
             </div>
         </div>
 
-        <div class="ws-prompt-dialog__footer">
-            <div class="ws-prompt-dialog__footer-right">
-                <button
-                    type="button"
-                    mat-stroked-button
-                    (click)="closePromptCustomizeDialog()"
-                >
-                    <mat-label>Hủy</mat-label>
-                </button>
-                <button
-                    type="button"
-                    mat-flat-button
-                    [color]="'primary'"
-                    [disabled]="!promptCustomizeEditOnly && promptCustomizeMode === 'manual' && !promptManualContent.trim()"
-                    (click)="confirmPromptCustomizeAndRun()"
-                >
-                    <mat-icon
-                        class="icon-size-4 !text-white"
-                        [svgIcon]="promptCustomizeEditOnly || promptCustomizeMode === 'manual' ? 'feather:check' : 'feather:zap'"
-                    ></mat-icon>
-                    <mat-label class="ml-2">
-                        {{
-                            promptCustomizeEditOnly
-                                ? 'Lưu yêu cầu'
-                                : (promptCustomizeMode === 'manual' ? 'Lưu prompt & tiếp tục' : 'Bắt đầu tạo prompt')
-                        }}
-                    </mat-label>
-                </button>
-            </div>
+        <div class="flex items-center justify-end gap-2 px-6 py-5 border-t border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800/60 shrink-0">
+            <button
+                type="button"
+                mat-button
+                (click)="closePromptCustomizeDialog()"
+            >
+                Hủy
+            </button>
+            <button
+                type="button"
+                mat-flat-button
+                [color]="'primary'"
+                [disabled]="!promptCustomizeEditOnly && promptCustomizeMode === 'manual' && !promptManualContent.trim()"
+                (click)="confirmPromptCustomizeAndRun()"
+            >
+                <mat-icon
+                    class="icon-size-4 !text-white"
+                    [svgIcon]="promptCustomizeEditOnly || promptCustomizeMode === 'manual' ? 'feather:check' : 'feather:zap'"
+                ></mat-icon>
+                <span class="ml-2">
+                    {{
+                        promptCustomizeEditOnly
+                            ? 'Lưu yêu cầu'
+                            : (promptCustomizeMode === 'manual' ? 'Lưu prompt & tiếp tục' : 'Bắt đầu tạo prompt')
+                    }}
+                </span>
+            </button>
         </div>
     </div>
 </ng-template>

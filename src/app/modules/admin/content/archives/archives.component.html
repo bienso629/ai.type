@@ -808,21 +808,29 @@
 
 <ng-template #bulkEditDialog>
     <div
-        class="flex flex-col h-full bg-card rounded-lg overflow-hidden"
+        class="flex flex-col bg-card rounded-xl overflow-hidden w-full max-h-[90vh]"
         style="max-width: 600px; min-width: 400px"
     >
-        <div
-            class="flex items-center justify-between p-6 bg-gray-50 border-b shrink-0"
-        >
-            <h2 class="text-xl font-semibold m-0 text-gray-800">
-                Sửa dàn ý hàng loạt ({{ selected.length }} bài)
-            </h2>
-            <button mat-icon-button mat-dialog-close>
+        <!-- Header -->
+        <div class="flex items-center justify-between gap-3 px-6 py-4 border-b border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800/60 shrink-0">
+            <div class="flex items-center gap-3 min-w-0">
+                <div class="w-9 h-9 rounded-lg bg-primary-100 dark:bg-primary-900/40 flex items-center justify-center shrink-0">
+                    <mat-icon class="icon-size-5 text-primary-600 dark:text-primary-400" [svgIcon]="'feather:edit-3'"></mat-icon>
+                </div>
+                <div class="min-w-0">
+                    <h2 class="text-[18px] font-bold text-gray-900 dark:text-gray-100 m-0 leading-tight truncate">
+                        Sửa dàn ý hàng loạt ({{ selected.length }} bài)
+                    </h2>
+                </div>
+            </div>
+            <button type="button" mat-icon-button mat-dialog-close matTooltip="Đóng">
                 <mat-icon [svgIcon]="'feather:x'"></mat-icon>
             </button>
         </div>
-        <div class="p-6 overflow-y-auto">
-            <mat-form-field appearance="outline" class="w-full">
+
+        <!-- Body -->
+        <div class="flex-1 overflow-y-auto p-6 min-h-0">
+            <mat-form-field appearance="outline" class="w-full" [subscriptSizing]="'dynamic'">
                 <mat-label>Prompt chỉnh sửa dàn ý</mat-label>
                 <textarea
                     matInput
@@ -833,9 +841,9 @@
                 ></textarea>
             </mat-form-field>
         </div>
-        <div
-            class="flex items-center justify-between p-6 border-t bg-gray-50 shrink-0"
-        >
+
+        <!-- Footer -->
+        <div class="flex items-center justify-between gap-3 px-6 py-5 border-t border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800/60 shrink-0">
             <div class="flex items-center gap-2">
                 <button
                     mat-icon-button
@@ -858,7 +866,7 @@
                     class="hidden"
                 />
                 @if (!bulkEditImageBase64) {
-                    <span class="text-sm text-gray-400">Đính kèm ảnh</span>
+                    <span class="text-[13px] text-gray-500 dark:text-gray-400">Đính kèm ảnh</span>
                 }
                 @if (bulkEditImageBase64) {
                     <div class="relative inline-block ml-1">
@@ -883,60 +891,61 @@
                 }
             </div>
 
-            <button
-                mat-flat-button
-                color="primary"
-                [disabled]="!bulkEditPrompt && !bulkEditImageBase64"
-                (click)="confirmBulkEdit()"
-            >
-                <mat-icon
-                    class="icon-size-5"
-                    [svgIcon]="'feather:check'"
-                ></mat-icon>
-                <mat-label class="ml-2">Xác nhận</mat-label>
-            </button>
+            <div class="flex items-center gap-2 shrink-0">
+                <button type="button" mat-button mat-dialog-close>Hủy</button>
+                <button
+                    type="button"
+                    mat-flat-button
+                    [color]="'primary'"
+                    [disabled]="!bulkEditPrompt && !bulkEditImageBase64"
+                    (click)="confirmBulkEdit()"
+                >
+                    <mat-icon
+                        class="icon-size-4 !text-white"
+                        [svgIcon]="'feather:check'"
+                    ></mat-icon>
+                    <span class="ml-2">Xác nhận</span>
+                </button>
+            </div>
         </div>
     </div>
 </ng-template>
 
-<!-- Dialog mời viết cùng (Collaborators) chuẩn style app Fuse Material -->
+<!-- Dialog mời viết cùng (Collaborators) chuẩn Perfect Dialog -->
 <ng-template #inviteDialog>
-    <div class="flex flex-col bg-card rounded-xl overflow-hidden w-full">
+    <div class="flex flex-col bg-card rounded-xl overflow-hidden w-full max-h-[90vh]">
         <!-- Dialog Header -->
-        <div class="flex items-center justify-between px-6 py-4 border-b bg-gray-50 dark:bg-gray-800/60 shrink-0">
-            <div class="flex items-center gap-2.5">
-                <div class="w-9 h-9 rounded-full bg-purple-100 dark:bg-purple-900/40 flex items-center justify-center shrink-0">
-                    <mat-icon class="icon-size-5 text-purple-600 dark:text-purple-400" [svgIcon]="'feather:user-plus'"></mat-icon>
+        <div class="flex items-center justify-between gap-3 px-6 py-4 border-b border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800/60 shrink-0">
+            <div class="flex items-center gap-3 min-w-0">
+                <div class="w-9 h-9 rounded-lg bg-primary-100 dark:bg-primary-900/40 flex items-center justify-center shrink-0">
+                    <mat-icon class="icon-size-5 text-primary-600 dark:text-primary-400" [svgIcon]="'feather:user-plus'"></mat-icon>
                 </div>
-                <div>
-                    <h3 class="text-base font-semibold text-gray-900 dark:text-gray-100 m-0 leading-tight">
+                <div class="min-w-0">
+                    <h2 class="text-[18px] font-bold text-gray-900 dark:text-gray-100 m-0 leading-tight truncate">
                         Mời viết cùng
-                    </h3>
-                    <p class="text-xs text-secondary m-0 mt-0.5">
-                        {{ 'app.collaborators' | transloco }}
-                    </p>
+                    </h2>
                 </div>
             </div>
-            <button mat-icon-button mat-dialog-close class="w-8 h-8 text-gray-400 hover:text-gray-600">
-                <mat-icon class="icon-size-4" [svgIcon]="'feather:x'"></mat-icon>
+            <button type="button" mat-icon-button mat-dialog-close matTooltip="Đóng">
+                <mat-icon [svgIcon]="'feather:x'"></mat-icon>
             </button>
         </div>
 
         @if (inviteRow) {
             <!-- Dialog Body -->
-            <div class="p-6 flex flex-col gap-4">
-                <div class="p-3 rounded-lg bg-gray-50 dark:bg-gray-800/40 border border-gray-100 dark:border-gray-800 text-xs">
+            <div class="flex-1 overflow-y-auto p-6 flex flex-col gap-4 min-h-0">
+                <div class="p-3 rounded-lg bg-gray-50 dark:bg-gray-800/40 border border-gray-200 dark:border-gray-700 text-[13px]">
                     <span class="text-secondary">Bài viết: </span>
-                    <span class="font-medium text-gray-800 dark:text-gray-200 line-clamp-2">
+                    <span class="font-semibold text-gray-800 dark:text-gray-200 line-clamp-2">
                         {{ inviteRow.title || inviteRow.uuid }}
                     </span>
                 </div>
 
                 <div class="flex flex-col gap-1.5">
-                    <label class="text-xs font-semibold text-gray-700 dark:text-gray-300">
+                    <label class="text-[14px] font-semibold text-gray-700 dark:text-gray-200">
                         {{ 'app.invite_to_write' | transloco }}
                     </label>
-                    <mat-form-field appearance="outline" class="w-full fuse-mat-dense">
+                    <mat-form-field appearance="outline" class="w-full fuse-mat-dense" [subscriptSizing]="'dynamic'">
                         <mat-select
                             [(ngModel)]="inviteRow.authors"
                             [multiple]="true"
@@ -953,17 +962,18 @@
             </div>
 
             <!-- Dialog Actions -->
-            <div class="flex items-center justify-end gap-2.5 px-6 py-4 border-t bg-gray-50 dark:bg-gray-800/60 shrink-0">
-                <button mat-button mat-dialog-close>
+            <div class="flex items-center justify-end gap-2 px-6 py-5 border-t border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800/60 shrink-0">
+                <button type="button" mat-button mat-dialog-close>
                     Đóng
                 </button>
                 <button
+                    type="button"
                     mat-flat-button
-                    color="primary"
+                    [color]="'primary'"
                     (click)="saveInvite(inviteRow.uuid, inviteRow.authors)"
                 >
-                    <mat-icon class="icon-size-4" [svgIcon]="'feather:mail'"></mat-icon>
-                    <mat-label class="ml-2">{{ 'app.auto_send_an_invitation_letter' | transloco }}</mat-label>
+                    <mat-icon class="icon-size-4 !text-white" [svgIcon]="'feather:mail'"></mat-icon>
+                    <span class="ml-2">{{ 'app.auto_send_an_invitation_letter' | transloco }}</span>
                 </button>
             </div>
         }
@@ -976,9 +986,9 @@
         <!-- Header -->
         <div class="flex items-center justify-between px-6 py-4 border-b border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800/60 shrink-0">
             <div class="flex items-center gap-3 min-w-0">
-                <div class="w-9 h-9 rounded-lg bg-emerald-100 dark:bg-emerald-900/40 flex items-center justify-center shrink-0">
+                <div class="w-9 h-9 rounded-lg bg-primary-100 dark:bg-primary-900/40 flex items-center justify-center shrink-0">
                     <mat-icon
-                        class="icon-size-5 text-emerald-600 dark:text-emerald-400"
+                        class="icon-size-5 text-primary-600 dark:text-primary-400"
                         [svgIcon]="'heroicons_outline:film'"
                     ></mat-icon>
                 </div>
@@ -986,24 +996,37 @@
                     <h2 class="text-[18px] font-bold text-gray-900 dark:text-gray-100 m-0 leading-tight truncate">
                         Tạo video hàng loạt ({{ bulkVideoViewMode === 'progress' ? bulkVideoItems.length : bulkVideoTargets.length }} tác vụ)
                     </h2>
-                    <p class="text-[13px] text-secondary m-0 mt-0.5 truncate">
-                        {{ getBulkVideoEngineLabel() }}
-                    </p>
                 </div>
             </div>
-            <button
-                type="button"
-                mat-icon-button
-                mat-dialog-close
-                class="text-gray-400 hover:text-gray-700 dark:hover:text-gray-200 shrink-0"
-                [matTooltip]="bulkVideoInProgress ? 'Thu nhỏ (tiếp tục chạy nền)' : 'Đóng'"
-            >
-                <mat-icon class="icon-size-4" [svgIcon]="'feather:x'"></mat-icon>
-            </button>
+            <div class="flex items-center gap-3 shrink-0">
+                @if (isElectronEnv) {
+                    <mat-slide-toggle
+                        [color]="'primary'"
+                        [checked]="isBulkVideoGoogleFlow"
+                        [disabled]="bulkVideoInProgress"
+                        (change)="setBulkVideoEngine($event.checked ? 'google_flow' : 'default')"
+                        [matTooltip]="
+                            isBulkVideoGoogleFlow
+                                ? 'Đang bật Google Flow trên Web Tools (mỗi bài viết 1 dự án riêng có tên trên Flow). Tắt để quay về AI Proxy / Google Gemini Veo 3.1.'
+                                : 'Bật để dùng Google Flow trên Web Tools tạo video hàng loạt (tắt = AI Proxy / Google Gemini Veo 3.1).'
+                        "
+                    >
+                        <span class="text-[13px] font-semibold whitespace-nowrap">Google Flow</span>
+                    </mat-slide-toggle>
+                }
+                <button
+                    type="button"
+                    mat-icon-button
+                    mat-dialog-close
+                    [matTooltip]="bulkVideoInProgress ? 'Thu nhỏ (tiếp tục chạy nền)' : 'Đóng'"
+                >
+                    <mat-icon [svgIcon]="'feather:x'"></mat-icon>
+                </button>
+            </div>
         </div>
 
         <!-- Body -->
-        <div class="flex-1 overflow-y-auto px-6 py-5 flex flex-col gap-4 min-h-0">
+        <div class="flex-1 overflow-y-auto p-6 flex flex-col gap-4 min-h-0">
             @if (bulkVideoViewMode === 'config') {
                 <!-- Tỷ lệ khung hình -->
                 <div class="flex flex-col gap-2">
@@ -1344,7 +1367,7 @@
         </div>
 
         <!-- Footer -->
-        <div class="flex items-center justify-between gap-3 px-6 py-4 border-t border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800/60 shrink-0">
+        <div class="flex items-center justify-between gap-3 px-6 py-5 border-t border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800/60 shrink-0">
             <div class="text-[13px] text-gray-500 dark:text-gray-400 truncate">
                 @if (bulkVideoViewMode === 'config') {
                     {{ bulkVideoTargets.length }} video · {{ bulkVideoAspectRatio }} · {{ bulkVideoResolution.toUpperCase() }} · {{ bulkVideoDuration === 0 ? 'Tự động' : bulkVideoDuration + 's' }}
@@ -1361,11 +1384,11 @@
                     <button
                         type="button"
                         mat-flat-button
-                        class="bg-emerald-600 hover:bg-emerald-700 text-white"
+                        [color]="'primary'"
                         [disabled]="bulkVideoTargets.length === 0"
                         (click)="startBulkVideoGeneration()"
                     >
-                        <mat-icon class="icon-size-4" [svgIcon]="'heroicons_outline:video-camera'"></mat-icon>
+                        <mat-icon class="icon-size-4 !text-white" [svgIcon]="'heroicons_outline:video-camera'"></mat-icon>
                         <span class="ml-2">Tạo {{ bulkVideoTargets.length }} video</span>
                     </button>
                 } @else if (bulkVideoInProgress) {

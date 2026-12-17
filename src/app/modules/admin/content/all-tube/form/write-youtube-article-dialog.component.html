@@ -1,31 +1,35 @@
 <!-- Header -->
-<div class="flex items-center justify-between gap-3 p-6 border-b bg-gray-50 dark:bg-gray-900/60 shrink-0">
-    <div class="flex items-center gap-3.5 min-w-0 flex-1">
+<div class="flex items-center justify-between gap-3 px-6 py-4 border-b border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800/60 shrink-0">
+    <div class="flex items-center gap-3 min-w-0 flex-1">
         @if (thumbnailUrl) {
-            <img [src]="thumbnailUrl" alt="Thumbnail" class="w-[68px] h-[46px] rounded-md object-cover shrink-0" />
+            <img [src]="thumbnailUrl" alt="Thumbnail" class="w-12 h-9 rounded-lg object-cover shrink-0 border-0" />
+        } @else {
+            <div class="w-9 h-9 rounded-lg bg-primary-100 dark:bg-primary-900/40 flex items-center justify-center shrink-0">
+                <mat-icon class="icon-size-5 text-primary-600 dark:text-primary-400" [svgIcon]="'feather:file-text'"></mat-icon>
+            </div>
         }
         <div class="min-w-0 flex-1">
-            <div class="flex items-center gap-2.5 flex-wrap">
-                <h2 class="text-xl font-bold tracking-tight text-gray-800 dark:text-gray-100 m-0">
+            <div class="flex items-center gap-2 flex-wrap">
+                <h2 class="text-[18px] font-bold text-gray-900 dark:text-gray-100 m-0 leading-tight truncate">
                     Viết bài phân tích &amp; hướng dẫn bằng AI
                 </h2>
                 @if (existingPostUuid) {
                     <a
                         href="javascript:void(0)"
                         (click)="$event.preventDefault(); openExistingArticle()"
-                        class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-300 dark:border-emerald-700 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 no-underline"
+                        class="yt-write-done-badge yt-write-done-badge--link"
                         matTooltip="Đã viết bài — bấm để mở trong Trình soạn thảo"
                     >
                         <mat-icon class="icon-size-3.5" [svgIcon]="'feather:check-circle'"></mat-icon>
                         <span class="font-mono">{{ videoId || existingPostUuid }}</span>
                     </a>
                 } @else if (videoId) {
-                    <span class="inline-block px-2 py-0.5 rounded-md text-xs font-mono font-medium bg-gray-100 dark:bg-gray-800 text-gray-600 dark:text-gray-300">
+                    <span class="px-2 py-0.5 rounded-md text-xs font-mono font-medium bg-gray-200/80 dark:bg-gray-700 text-gray-600 dark:text-gray-300 shrink-0">
                         {{ videoId }}
                     </span>
                 }
             </div>
-            <p class="text-sm text-secondary m-0 mt-1 truncate" [title]="videoTitle">
+            <p class="text-[13px] text-secondary m-0 mt-0.5 truncate" [title]="videoTitle">
                 Video gốc: {{ videoTitle || "(Đang đọc tiêu đề video...)" }}
             </p>
         </div>
@@ -33,6 +37,7 @@
 
     <div class="flex items-center gap-1 shrink-0">
         <button
+            type="button"
             mat-icon-button
             (click)="openYoutubeWatch()"
             matTooltip="Mở xem video trên YouTube"
@@ -40,6 +45,7 @@
             <mat-icon class="icon-size-5" [svgIcon]="'feather:external-link'"></mat-icon>
         </button>
         <button
+            type="button"
             mat-icon-button
             (click)="close()"
             matTooltip="Đóng hộp thoại"
@@ -425,46 +431,44 @@
 </mat-dialog-content>
 
 <!-- Footer -->
-<div class="flex items-center justify-between gap-3 p-6 border-t bg-gray-50 dark:bg-gray-900/60 shrink-0">
+<div class="flex items-center justify-end gap-2 px-6 py-5 border-t border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800/60 shrink-0">
     <button
         type="button"
-        mat-stroked-button
+        mat-button
         (click)="close()"
         [disabled]="isSavingArticle"
     >
-        <mat-label>Đóng</mat-label>
+        Đóng
     </button>
 
-    <div class="flex flex-wrap items-center gap-2">
-        <button
-            type="button"
-            mat-flat-button
-            color="accent"
-            (click)="saveArticle(false)"
-            [disabled]="!hasGeneratedArticle || isGeneratingAi || isSavingArticle"
-            matTooltip="Lưu bài viết vào Lưu trữ và đánh dấu hoàn tất cho video này"
-        >
-            <mat-icon
-                class="icon-size-4 text-white"
-                [class.animate-spin]="isSavingArticle"
-                [svgIcon]="isSavingArticle ? 'feather:loader' : 'feather:check-circle'"
-            ></mat-icon>
-            <mat-label class="ml-2 text-white">Lưu bài</mat-label>
-        </button>
+    <button
+        type="button"
+        mat-flat-button
+        [color]="'accent'"
+        (click)="saveArticle(false)"
+        [disabled]="!hasGeneratedArticle || isGeneratingAi || isSavingArticle"
+        matTooltip="Lưu bài viết vào Lưu trữ và đánh dấu hoàn tất cho video này"
+    >
+        <mat-icon
+            class="icon-size-4 !text-white"
+            [class.animate-spin]="isSavingArticle"
+            [svgIcon]="isSavingArticle ? 'feather:loader' : 'feather:check-circle'"
+        ></mat-icon>
+        <span class="ml-2">Lưu bài</span>
+    </button>
 
-        <button
-            type="button"
-            mat-flat-button
-            color="primary"
-            (click)="saveArticle(true)"
-            [disabled]="!hasGeneratedArticle || isGeneratingAi || isSavingArticle"
-            matTooltip="Lưu bài viết và mở ngay trong Trình soạn thảo bài viết"
-        >
-            <mat-icon
-                class="icon-size-4"
-                [svgIcon]="'feather:edit-3'"
-            ></mat-icon>
-            <mat-label class="ml-2">Lưu &amp; Sửa</mat-label>
-        </button>
-    </div>
+    <button
+        type="button"
+        mat-flat-button
+        [color]="'primary'"
+        (click)="saveArticle(true)"
+        [disabled]="!hasGeneratedArticle || isGeneratingAi || isSavingArticle"
+        matTooltip="Lưu bài viết và mở ngay trong Trình soạn thảo bài viết"
+    >
+        <mat-icon
+            class="icon-size-4 !text-white"
+            [svgIcon]="'feather:edit-3'"
+        ></mat-icon>
+        <span class="ml-2">Lưu &amp; Sửa</span>
+    </button>
 </div>
