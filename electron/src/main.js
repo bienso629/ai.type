@@ -13925,21 +13925,38 @@ app.whenReady().then(async () => {
             ? devDir
             : (fs.existsSync(resDir) ? resDir : devDir);
 
+        // Ưu tiên thư mục cố định chuẩn: Documents/ai.type/data/chrome-session-bridge để người dùng dễ tìm và Load Unpacked
         let targetDir = sourceDir;
-        // Khi đóng gói (đặc biệt AppImage Linux mount tạm ở /tmp/.mount_*), sao chép sang userData cố định để Chrome không bị mất extension khi khởi động lại
-        if (app.isPackaged && fs.existsSync(sourceDir)) {
-            const stableDir = path.join(app.getPath("userData"), "chrome-session-bridge");
-            try {
-                fs.mkdirSync(stableDir, { recursive: true });
+        try {
+            const documentsDir = app.getPath("documents") || path.join(os.homedir(), "Documents");
+            const userDocsDir = path.join(documentsDir, "ai.type", "data", "chrome-session-bridge");
+            fs.mkdirSync(userDocsDir, { recursive: true });
+
+            if (fs.existsSync(sourceDir)) {
                 for (const fn of ["manifest.json", "background.js", "popup.html", "popup.js", "icon128.png"]) {
                     const srcFile = path.join(sourceDir, fn);
-                    const dstFile = path.join(stableDir, fn);
+                    const dstFile = path.join(userDocsDir, fn);
                     if (fs.existsSync(srcFile)) {
                         fs.copyFileSync(srcFile, dstFile);
                     }
                 }
-                targetDir = stableDir;
-            } catch (_) {}
+            }
+            targetDir = userDocsDir;
+        } catch (_) {
+            if (app.isPackaged && fs.existsSync(sourceDir)) {
+                const stableDir = path.join(app.getPath("userData"), "chrome-session-bridge");
+                try {
+                    fs.mkdirSync(stableDir, { recursive: true });
+                    for (const fn of ["manifest.json", "background.js", "popup.html", "popup.js", "icon128.png"]) {
+                        const srcFile = path.join(sourceDir, fn);
+                        const dstFile = path.join(stableDir, fn);
+                        if (fs.existsSync(srcFile)) {
+                            fs.copyFileSync(srcFile, dstFile);
+                        }
+                    }
+                    targetDir = stableDir;
+                } catch (_) {}
+            }
         }
 
         // Tự ghi bridge-config.json (port + token) vào thư mục extension để người dùng KHÔNG phải copy/paste mã ghép đôi

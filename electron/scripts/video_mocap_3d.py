@@ -90,10 +90,34 @@ def select_compute_device() -> str:
     if not torch.cuda.is_available():
         return "cpu"
     try:
-        a = torch.ones((2, 2), device="cuda", dtype=torch.float32)
-        val = float((a @ a).sum().item())
+        # Kiểm tra danh sách kiến trúc CUDA được hỗ trợ bởi bản PyTorch hiện tại
+        if hasattr(torch.cuda, "get_arch_list") and hasattr(torch.cuda, "get_device_capability"):
+            arch_list = torch.cuda.get_arch_list() or []
+            major, minor = torch.cuda.get_device_capability(0)
+            cur_arch = f"sm_{major}{minor}"
+            cur_code = major * 10 + minor
+            supported = False
+            for arch_item in arch_list:
+                if cur_arch in arch_item:
+                    supported = True
+                    break
+                try:
+                    num = int(arch_item.replace("sm_", "").replace("compute_", ""))
+                    if num <= cur_code:
+                        supported = True
+                        break
+                except Exception:
+                    pass
+            if not supported:
+                return "cpu"
+
+        # Kiểm tra thực tế bằng cả phép nhân ma trận và tích chập 2D
+        x = torch.randn((1, 3, 16, 16), device="cuda", dtype=torch.float32)
+        w = torch.randn((4, 3, 3, 3), device="cuda", dtype=torch.float32)
+        conv = torch.nn.functional.conv2d(x, w)
+        val = float(conv.sum().item())
         torch.cuda.synchronize()
-        del a
+        del x, w, conv
         if math.isfinite(val):
             return "cuda"
     except Exception:

@@ -159,7 +159,12 @@ export class AIFacePostComponent
     pageNumber: number;
     cache: Record<string, boolean> = {};
     cachePageSize = 0;
-    keyword: String = '';
+    keyword: string = '';
+    isGlobalKeywordSearch: boolean = false;
+    pendingPreviewPostId: string = '';
+    private _pendingQueryCollectionId: string = '';
+    private _pendingQueryLinkUrl: string = '';
+    private _lastAppliedQueryKey: string = '';
     page: Page = {
         pageNumber: 0,
         size: 100,
@@ -351,7 +356,13 @@ export class AIFacePostComponent
     }
 
     isActive(row: any): boolean {
-        return this.activeRow && this.activeRow.uuid === row.uuid;
+        if (!this.activeRow || !row) return false;
+        const activeKey = this.getPostRowKey(this.activeRow);
+        const rowKey = this.getPostRowKey(row);
+        if (activeKey && rowKey) {
+            return activeKey === rowKey;
+        }
+        return this.activeRow === row;
     }
 
     displayFn(domain: any): string {
@@ -388,13 +399,22 @@ export class AIFacePostComponent
                     ) {
                         this.allLinkCollections = [...result.data];
 
+                        const preferredCol = this._pendingQueryCollectionId
+                            ? result.data.find(
+                                  (c: any) =>
+                                      String(c?._id || '') ===
+                                      this._pendingQueryCollectionId,
+                              ) || result.data[0]
+                            : result.data[0];
+                        this._pendingQueryCollectionId = '';
+
                         // set mặc định
                         this.sitemapForm.controls['collection'].setValue(
-                            result.data[0],
+                            preferredCol,
                         );
 
                         // tự động lấy link đầu tiên để quét
-                        this.getLinks(result.data[0]['_id'], 0);
+                        this.getLinks(preferredCol['_id'], 0);
                     }
                 },
                 error: () => { },
@@ -602,7 +622,157 @@ export class AIFacePostComponent
         return this.cleanDomain(this.activeFilterLink);
     }
 
+    private _normalizeKeywordText(value: any): string {
+        return String(value ?? '')
+            .normalize('NFD')
+            .replace(/[\u0300-\u036f]/g, '')
+            .replace(/đ/g, 'd')
+            .replace(/Đ/g, 'D')
+            .toLowerCase()
+            .trim();
+    }
+
+    matchesKeyword(doc: any, rawKeyword: string): boolean {
+        const tokens = this._normalizeKeywordText(rawKeyword)
+            .split(/\s+/)
+            .filter(Boolean);
+        if (tokens.length === 0) return true;
+        if (!doc) return false;
+
+        const authorName =
+            doc.author && typeof doc.author === 'object'
+                ? doc.author.name || ''
+                : '';
+        const hrefStr = Array.isArray(doc.href)
+            ? doc.href.join(' ')
+            : String(doc.href || '');
+        const haystack = this._normalizeKeywordText(
+            `${doc.text || ''} ${doc.originalText || ''} ${authorName} ${doc.sourceUrl || doc.source_url || ''} ${hrefStr}`,
+        );
+        return tokens.every((t) => haystack.includes(t));
+    }
+
+    clearKeywordFilter(): void {
+        this.keyword = '';
+        this.isGlobalKeywordSearch = false;
+        this.pendingPreviewPostId = '';
+        this._lastAppliedQueryKey = JSON.stringify({
+            k: '',
+            p: '',
+            l: String(this.queryParams?.['link'] || '').trim(),
+            c: String(this.queryParams?.['collection'] || '').trim(),
+        });
+        this._router.navigate([], {
+            relativeTo: this._activatedRoute,
+            queryParams: { keyword: null, postId: null },
+            queryParamsHandling: 'merge',
+            replaceUrl: true,
+        });
+        this.resetTable(true);
+    }
+
+    private _buildQueryKey(qp: Params | null | undefined): string {
+        return JSON.stringify({
+            k: String(qp?.['keyword'] || '').trim(),
+            p: String(qp?.['postId'] || '').trim(),
+            l: String(qp?.['link'] || '').trim(),
+            c: String(qp?.['collection'] || '').trim(),
+        });
+    }
+
+    private _applyRouteQueryParams(
+        qp: Params | null | undefined,
+        shouldReload: boolean,
+    ): void {
+        const qKeyword = String(qp?.['keyword'] || '').trim();
+        const qPostId = String(qp?.['postId'] || '').trim();
+        const qLink = String(qp?.['link'] || '').trim();
+        const qCollection = String(qp?.['collection'] || '').trim();
+
+        if (qLink || qCollection) {
+            this.keyword = qKeyword;
+            this.isGlobalKeywordSearch = false;
+            this.pendingPreviewPostId = qPostId;
+            this.currentPreviewSourceRow = null;
+            this.trendResult = [];
+
+            if (qCollection) {
+                this._pendingQueryCollectionId = qCollection;
+            }
+            if (qLink) {
+                this._pendingQueryLinkUrl = qLink;
+                this.sitemapForm?.controls?.['domain']?.setValue(qLink, {
+                    emitEvent: false,
+                });
+            }
+
+            if (shouldReload && this.user?.name) {
+                if (qCollection && Array.isArray(this.allLinkCollections) && this.allLinkCollections.length > 0) {
+                    const matchedCol = this.allLinkCollections.find(
+                        (c: any) => String(c?._id || '') === qCollection,
+                    );
+                    if (matchedCol) {
+                        this._pendingQueryCollectionId = '';
+                        this.sitemapForm?.controls?.['collection']?.setValue(matchedCol);
+                        this.getLinks(matchedCol['_id'], 1);
+                        return;
+                    }
+                }
+                if (qLink) {
+                    this._pendingQueryLinkUrl = '';
+                    this.applyLinkFilter(qLink);
+                    return;
+                }
+            }
+            return;
+        }
+
+        if (qKeyword) {
+            this.keyword = qKeyword;
+            this.isGlobalKeywordSearch = true;
+            this.activeFilterLink = '';
+            this.pendingPreviewPostId = qPostId;
+            this.currentPreviewSourceRow = null;
+            this.trendResult = [];
+            this.sitemapForm?.controls?.['domain']?.setValue('', {
+                emitEvent: false,
+            });
+            if (shouldReload && this.user?.name) {
+                this.resetTable(true);
+            }
+            return;
+        }
+
+        if (shouldReload && (this.keyword || this.isGlobalKeywordSearch)) {
+            this.keyword = '';
+            this.isGlobalKeywordSearch = false;
+            this.pendingPreviewPostId = '';
+            if (this.user?.name) {
+                this.resetTable(true);
+            }
+        }
+    }
+
+    private _clearStalePostIdQueryParam(): void {
+        if (!this.queryParams?.['postId']) return;
+        this.pendingPreviewPostId = '';
+        this._lastAppliedQueryKey = JSON.stringify({
+            k: String(this.queryParams?.['keyword'] || '').trim(),
+            p: '',
+            l: String(this.queryParams?.['link'] || '').trim(),
+            c: String(this.queryParams?.['collection'] || '').trim(),
+        });
+        this._router.navigate([], {
+            relativeTo: this._activatedRoute,
+            queryParams: { postId: null },
+            queryParamsHandling: 'merge',
+            replaceUrl: true,
+        });
+    }
+
     applyLinkFilter(rawUrl: string): void {
+        this.isGlobalKeywordSearch = false;
+        this._clearStalePostIdQueryParam();
         this.activeFilterLink = String(rawUrl || '').trim();
         this.resetTable(true);
     }
@@ -630,6 +800,10 @@ export class AIFacePostComponent
      * lấy tất cả link trong collection để chuẩn bị quét bài viết. Nếu có counter thì sẽ reset bảng và tính lại tổng số bài viết để chuẩn bị cho việc phân trang
      */
     getLinks(id: string, counter?: number) {
+        if (counter && counter > 0) {
+            this.isGlobalKeywordSearch = false;
+            this._clearStalePostIdQueryParam();
+        }
         this._crawlService
             .linksInCollection({
                 username: this.user.name,
@@ -645,6 +819,25 @@ export class AIFacePostComponent
                         result.data.length > 0
                     ) {
                         this.links = result.data;
+
+                        if (!counter && this.isGlobalKeywordSearch && this.keyword) {
+                            this.sitemapForm.controls['domain'].setValue('', {
+                                emitEvent: false,
+                            });
+                            this.cd.markForCheck();
+                            return;
+                        }
+
+                        if (!counter && this._pendingQueryLinkUrl) {
+                            const targetUrl = this._pendingQueryLinkUrl;
+                            this._pendingQueryLinkUrl = '';
+                            this.sitemapForm.controls['domain'].setValue(targetUrl, {
+                                emitEvent: false,
+                            });
+                            this.applyLinkFilter(targetUrl);
+                            this.cd.markForCheck();
+                            return;
+                        }
 
                         // set mặc định
                         const firstLink = String(this.links[0]?.link || '').trim();
@@ -663,6 +856,10 @@ export class AIFacePostComponent
                         this.sitemapForm.controls['domain'].setValue('', {
                             emitEvent: false,
                         });
+                        if (!counter && this.isGlobalKeywordSearch && this.keyword) {
+                            this.cd.markForCheck();
+                            return;
+                        }
                         this.clearLinkFilter(false);
                     }
                     this.cd.markForCheck();
@@ -776,23 +973,30 @@ export class AIFacePostComponent
         this.cd.markForCheck();
 
         const reqSeq = this._loadReqSeq;
-        const activeLink = String(this.activeFilterLink || '').trim();
+        const activeKeyword = String(this.keyword || '').trim();
+        const activeLink = this.isGlobalKeywordSearch
+            ? ''
+            : String(this.activeFilterLink || '').trim();
         const isLocal = isAutoSaveLocalEnabled();
         const payloadPage = {
             ...this.page,
             size: 25 // Fix cứng size để CouchDB không báo lỗi Invalid Bookmark khi ngx-datatable thay đổi pageSize
         };
 
+        const facePostsPayload: any = {
+            username: this.user.name,
+            keyword: activeKeyword,
+            page: payloadPage,
+            bookmark: this.currentBookmark, // Truyền bookmark
+        };
+        if (!this.isGlobalKeywordSearch) {
+            facePostsPayload.facegroup = this.getSelectedCollectionId() || null;
+            facePostsPayload.sourceUrl = activeLink || null;
+            facePostsPayload.link = activeLink || null;
+        }
+
         this._crawlService
-            .facePosts({
-                username: this.user.name,
-                keyword: this.keyword,
-                facegroup: this.getSelectedCollectionId() || null,
-                sourceUrl: activeLink || null,
-                link: activeLink || null,
-                page: payloadPage,
-                bookmark: this.currentBookmark, // Truyền bookmark
-            })
+            .facePosts(facePostsPayload)
             .pipe(takeUntil(this._unsubscribeAll))
             .subscribe({
                 next: (result: any) => {
@@ -801,9 +1005,14 @@ export class AIFacePostComponent
                     }
                     const resData = result?.data;
                     const rawDocs = Array.isArray(resData?.docs) ? resData.docs : [];
-                    const matchedDocs = !isLocal && activeLink
+                    let matchedDocs = !isLocal && activeLink
                         ? rawDocs.filter((doc: any) => this.matchesSelectedLink(doc, activeLink))
                         : rawDocs;
+                    if (!isLocal && activeKeyword) {
+                        matchedDocs = matchedDocs.filter((doc: any) =>
+                            this.matchesKeyword(doc, activeKeyword),
+                        );
+                    }
 
                     if (matchedDocs.length > 0) {
                         this._remoteFilterSkipPages = 0;
@@ -867,17 +1076,59 @@ export class AIFacePostComponent
                         ).length; // Cập nhật số lượng hiển thị thực tế (không tính header)
 
                         this.currentBookmark = resData.bookmark;
+
+                        // Tự động mở preview bài viết được bấm từ tìm kiếm (hoặc bài đầu tiên khớp từ khóa)
+                        if (this.pendingPreviewPostId) {
+                            const targetId = this.pendingPreviewPostId;
+                            const foundRow = newRowsWithHeaders.find(
+                                (r: any) =>
+                                    r &&
+                                    !r.isHeader &&
+                                    (String(r._id || '').trim() === targetId ||
+                                        String(r.id || '').trim() === targetId ||
+                                        String(r.uuid || '').trim() === targetId),
+                            );
+                            if (foundRow) {
+                                this.pendingPreviewPostId = '';
+                                this.trendResult = [];
+                                this.activeRow = foundRow;
+                                this.previewNow(foundRow);
+                            } else if (this.pageNumber === 0) {
+                                const firstPost = newRowsWithHeaders.find(
+                                    (r: any) => r && !r.isHeader,
+                                );
+                                if (firstPost) {
+                                    this.trendResult = [];
+                                    this.activeRow = firstPost;
+                                    this.previewNow(firstPost);
+                                }
+                            }
+                        } else if (
+                            this.isGlobalKeywordSearch &&
+                            this.pageNumber === 0 &&
+                            !this.currentPreviewSourceRow
+                        ) {
+                            const firstPost = newRowsWithHeaders.find(
+                                (r: any) => r && !r.isHeader,
+                            );
+                            if (firstPost) {
+                                this.trendResult = [];
+                                this.activeRow = firstPost;
+                                this.previewNow(firstPost);
+                            }
+                        }
+
                         this.cd.detectChanges();
                     } else if (
                         !isLocal &&
-                        activeLink &&
+                        (activeLink || activeKeyword) &&
                         rawDocs.length >= payloadPage.size &&
                         resData &&
                         resData.bookmark &&
                         resData.bookmark !== this.currentBookmark &&
                         this._remoteFilterSkipPages < 12
                     ) {
-                        // Server API mode: trang hiện tại không có bài khớp link -> tự động quét tiếp trang sau
+                        // Server API mode: trang hiện tại không có bài khớp link/từ khóa -> tự động quét tiếp trang sau
                         this._remoteFilterSkipPages++;
                         this.currentBookmark = resData.bookmark;
                         this.isLoading = false;
@@ -3364,6 +3615,12 @@ export class AIFacePostComponent
                 this.config = config;
             });
 
+        // Khởi tạo trạng thái tìm kiếm/lọc từ queryParams trước khi user$ kích hoạt nạp dữ liệu
+        const initialQp = this._activatedRoute.snapshot?.queryParams;
+        this.queryParams = initialQp || {};
+        this._lastAppliedQueryKey = this._buildQueryKey(initialQp);
+        this._applyRouteQueryParams(initialQp, false);
+
         this._userService.user$
             .pipe(takeUntil(this._unsubscribeAll))
             .subscribe((user: User) => {
@@ -3377,6 +3634,11 @@ export class AIFacePostComponent
 
                 // nạp danh sách bài viết đã được AI viết lại để highlight
                 void this.loadRewrittenPostsMap();
+
+                // Nếu mở từ tìm kiếm theo từ khóa -> nạp ngay danh sách bài khớp từ khóa trên toàn bộ Xu hướng
+                if (this.isGlobalKeywordSearch && this.keyword) {
+                    this.resetTable(true);
+                }
 
                 // lấy domain
                 this.getDomains();
@@ -3506,6 +3768,12 @@ export class AIFacePostComponent
                 // Store the query params
                 this.queryParams = queryParams;
 
+                const nextKey = this._buildQueryKey(queryParams);
+                if (nextKey !== this._lastAppliedQueryKey) {
+                    this._lastAppliedQueryKey = nextKey;
+                    this._applyRouteQueryParams(queryParams, true);
+                }
+
                 // lam moi lai giao dien
                 this.cd.markForCheck();
             });
@@ -3524,9 +3792,9 @@ export class AIFacePostComponent
             }).catch(() => {});
         }
 
-        // Đọc dữ liệu từ localStorage khi load trang
+        // Đọc dữ liệu từ localStorage khi load trang (không che kết quả tìm kiếm bài viết theo từ khóa)
         const savedTrend = localStorage.getItem('trend_analysis_result');
-        if (savedTrend) {
+        if (savedTrend && !this.isGlobalKeywordSearch && !this.pendingPreviewPostId) {
             try {
                 this.trendResult = JSON.parse(savedTrend);
             } catch (e) {
