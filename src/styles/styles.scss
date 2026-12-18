@@ -2000,7 +2000,14 @@ ngx-datatable {
         }
     }
 
-    /* Đảm bảo tiêu đề bài viết trong ngx-datatable luôn giữ đúng kích thước chuẩn 16px (text-base) */
+    /* Đảm bảo nội dung table data trong ngx-datatable luôn đạt chuẩn tối thiểu 15px */
+    &.material {
+        .datatable-body .datatable-body-row .datatable-body-cell {
+            font-size: 16px !important;
+            line-height: 1.5 !important;
+        }
+    }
+
     .row-title {
         font-size: 1rem !important; /* 16px */
         line-height: 1.5 !important;

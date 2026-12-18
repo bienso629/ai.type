@@ -457,6 +457,39 @@
                                                           | transloco)
                                                 }}
                                             </div>
+                                            @if (keyword) {
+                                                <span
+                                                    class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-primary-50 dark:bg-slate-800 border border-primary-200 dark:border-slate-700 text-sm text-primary min-w-0 max-w-[200px]"
+                                                    [matTooltip]="
+                                                        'Đang lọc theo từ khóa: ' +
+                                                        keyword
+                                                    "
+                                                >
+                                                    <mat-icon
+                                                        class="icon-size-3.5 text-primary shrink-0"
+                                                        [svgIcon]="'feather:search'"
+                                                    ></mat-icon>
+                                                    <span
+                                                        class="truncate font-medium"
+                                                    >
+                                                        {{ keyword }}
+                                                    </span>
+                                                    <button
+                                                        type="button"
+                                                        class="ml-0.5 text-gray-400 hover:text-primary shrink-0 cursor-pointer inline-flex items-center"
+                                                        (click)="
+                                                            clearKeywordFilter()
+                                                        "
+                                                        matTooltip="Bỏ lọc từ khóa (hiện tất cả)"
+                                                        aria-label="Bỏ lọc theo từ khóa"
+                                                    >
+                                                        <mat-icon
+                                                            class="icon-size-3.5"
+                                                            [svgIcon]="'feather:x'"
+                                                        ></mat-icon>
+                                                    </button>
+                                                </span>
+                                            }
                                             @if (activeFilterLink) {
                                                 <span
                                                     class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-primary-50 dark:bg-slate-800 border border-primary-200 dark:border-slate-700 text-sm text-primary min-w-0 max-w-[180px]"

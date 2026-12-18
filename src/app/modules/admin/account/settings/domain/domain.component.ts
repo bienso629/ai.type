@@ -137,7 +137,12 @@ export class SettingsDomainComponent implements OnInit, OnDestroy {
 
         const username = this.getCurrentUsername();
         const syncKey = String(data?.affiliateSyncKey || '').trim();
-        this._storefrontSyncService.setDomainStorefront(host, true, syncKey, username);
+        const syncSources = {
+            shopee: data?.affiliateSyncSources?.shopee !== false,
+            lazada: data?.affiliateSyncSources?.lazada !== false,
+            tiktok: data?.affiliateSyncSources?.tiktok !== false,
+        };
+        this._storefrontSyncService.setDomainStorefront(host, true, syncKey, username, undefined, syncSources);
 
         this.isSyncingAffiliateToWeb = true;
         this.syncAffiliateProgressText = 'Đang đọc kho Affiliate...';
@@ -147,77 +152,88 @@ export class SettingsDomainComponent implements OnInit, OnDestroy {
             let totalSynced = 0;
             const summaryParts: string[] = [];
 
+            if (!syncSources.shopee && !syncSources.lazada && !syncSources.tiktok) {
+                this.toastr.warning('Vui lòng tích chọn ít nhất 1 nguồn sản phẩm (Shopee, Lazada hoặc TikTok Shop) để đồng bộ.');
+                return;
+            }
+
             // 1. Shopee
-            this.syncAffiliateProgressText = 'Đang đọc kho Shopee...';
-            this.cd.markForCheck();
-            const shopeeList: ShopeeOfferItem[] = await this._shopeeOffersService
-                .listAllOffers(username, (loaded, total) => {
-                    this.syncAffiliateProgressText = `Đọc Shopee (${loaded}/${total})...`;
-                    this.cd.markForCheck();
-                })
-                .catch(() => []);
-            if (shopeeList.length > 0) {
-                const res = await this._storefrontSyncService.syncProducts(
-                    shopeeList,
-                    'shopee',
-                    username,
-                    (done, total) => {
-                        this.syncAffiliateProgressText = `Đẩy Shopee ${done}/${total}...`;
+            if (syncSources.shopee) {
+                this.syncAffiliateProgressText = 'Đang đọc kho Shopee...';
+                this.cd.markForCheck();
+                const shopeeList: ShopeeOfferItem[] = await this._shopeeOffersService
+                    .listAllOffers(username, (loaded, total) => {
+                        this.syncAffiliateProgressText = `Đọc Shopee (${loaded}/${total})...`;
                         this.cd.markForCheck();
-                    },
-                );
-                totalSynced += res.syncedCount;
-                summaryParts.push(`Shopee: ${res.syncedCount}`);
+                    })
+                    .catch(() => []);
+                if (shopeeList.length > 0) {
+                    const res = await this._storefrontSyncService.syncProducts(
+                        shopeeList,
+                        'shopee',
+                        username,
+                        (done, total) => {
+                            this.syncAffiliateProgressText = `Đẩy Shopee ${done}/${total}...`;
+                            this.cd.markForCheck();
+                        },
+                    );
+                    totalSynced += res.syncedCount;
+                    summaryParts.push(`Shopee: ${res.syncedCount}`);
+                }
             }
 
             // 2. Lazada
-            this.syncAffiliateProgressText = 'Đang đọc kho Lazada...';
-            this.cd.markForCheck();
-            const lazadaList: ShopeeOfferItem[] = await this._lazadaOffersService
-                .listAllOffers(username, (loaded, total) => {
-                    this.syncAffiliateProgressText = `Đọc Lazada (${loaded}/${total})...`;
-                    this.cd.markForCheck();
-                })
-                .catch(() => []);
-            if (lazadaList.length > 0) {
-                const res = await this._storefrontSyncService.syncProducts(
-                    lazadaList,
-                    'lazada',
-                    username,
-                    (done, total) => {
-                        this.syncAffiliateProgressText = `Đẩy Lazada ${done}/${total}...`;
+            if (syncSources.lazada) {
+                this.syncAffiliateProgressText = 'Đang đọc kho Lazada...';
+                this.cd.markForCheck();
+                const lazadaList: ShopeeOfferItem[] = await this._lazadaOffersService
+                    .listAllOffers(username, (loaded, total) => {
+                        this.syncAffiliateProgressText = `Đọc Lazada (${loaded}/${total})...`;
                         this.cd.markForCheck();
-                    },
-                );
-                totalSynced += res.syncedCount;
-                summaryParts.push(`Lazada: ${res.syncedCount}`);
+                    })
+                    .catch(() => []);
+                if (lazadaList.length > 0) {
+                    const res = await this._storefrontSyncService.syncProducts(
+                        lazadaList,
+                        'lazada',
+                        username,
+                        (done, total) => {
+                            this.syncAffiliateProgressText = `Đẩy Lazada ${done}/${total}...`;
+                            this.cd.markForCheck();
+                        },
+                    );
+                    totalSynced += res.syncedCount;
+                    summaryParts.push(`Lazada: ${res.syncedCount}`);
+                }
             }
 
             // 3. TikTok Shop
-            const electron: any = (window as any).electron;
-            let tiktokList: ShopeeOfferItem[] = [];
-            if (electron?.invoke) {
-                const r = await electron
-                    .invoke('list-local-tiktok-offers', { username })
-                    .catch(() => null);
-                tiktokList = Array.isArray(r?.items)
-                    ? r.items
-                    : Array.isArray(r?.data)
-                      ? r.data
-                      : [];
-            }
-            if (tiktokList.length > 0) {
-                const res = await this._storefrontSyncService.syncProducts(
-                    tiktokList,
-                    'tiktok',
-                    username,
-                    (done, total) => {
-                        this.syncAffiliateProgressText = `Đẩy TikTok ${done}/${total}...`;
-                        this.cd.markForCheck();
-                    },
-                );
-                totalSynced += res.syncedCount;
-                summaryParts.push(`TikTok: ${res.syncedCount}`);
+            if (syncSources.tiktok) {
+                const electron: any = (window as any).electron;
+                let tiktokList: ShopeeOfferItem[] = [];
+                if (electron?.invoke) {
+                    const r = await electron
+                        .invoke('list-local-tiktok-offers', { username })
+                        .catch(() => null);
+                    tiktokList = Array.isArray(r?.items)
+                        ? r.items
+                        : Array.isArray(r?.data)
+                          ? r.data
+                          : [];
+                }
+                if (tiktokList.length > 0) {
+                    const res = await this._storefrontSyncService.syncProducts(
+                        tiktokList,
+                        'tiktok',
+                        username,
+                        (done, total) => {
+                            this.syncAffiliateProgressText = `Đẩy TikTok ${done}/${total}...`;
+                            this.cd.markForCheck();
+                        },
+                    );
+                    totalSynced += res.syncedCount;
+                    summaryParts.push(`TikTok: ${res.syncedCount}`);
+                }
             }
 
             this.storefrontStatus = await this._storefrontSyncService.refreshStatus();
@@ -505,13 +521,18 @@ export class SettingsDomainComponent implements OnInit, OnDestroy {
         const oldWritingStyle = row?.writingStyle || '';
         const oldDomainType = this.getResolvedDomainType(oldDomain, row);
         const sfState = isNew
-            ? { enabled: false, syncKey: '' }
+            ? { enabled: false, syncKey: '', syncSources: { shopee: true, lazada: true, tiktok: true } }
             : this._storefrontSyncService.getDomainStorefront(oldDomain, row);
         const data: any = {
             ...row,
             domainType: oldDomainType,
             affiliateEnabled: sfState.enabled,
             affiliateSyncKey: sfState.syncKey || '',
+            affiliateSyncSources: {
+                shopee: sfState.syncSources?.shopee !== false,
+                lazada: sfState.syncSources?.lazada !== false,
+                tiktok: sfState.syncSources?.tiktok !== false,
+            },
             _domainTypeManuallyPicked: !isNew,
         };
         if (sfState.enabled && oldDomain) {
@@ -542,6 +563,11 @@ export class SettingsDomainComponent implements OnInit, OnDestroy {
 
             const affEnabled = resolvedType === 'website' && Boolean(result.affiliateEnabled);
             const affSyncKey = String(result.affiliateSyncKey || '').trim();
+            const affSyncSources = {
+                shopee: result.affiliateSyncSources?.shopee !== false,
+                lazada: result.affiliateSyncSources?.lazada !== false,
+                tiktok: result.affiliateSyncSources?.tiktok !== false,
+            };
 
             const cleanedResult: any = {
                 ...result,
@@ -559,6 +585,7 @@ export class SettingsDomainComponent implements OnInit, OnDestroy {
                 note: result.note || '',
                 affiliateEnabled: affEnabled,
                 affiliateSyncKey: affSyncKey,
+                affiliateSyncSources: affSyncSources,
             };
             delete cleanedResult._showPassword;
             delete cleanedResult._showServerPassword;
@@ -579,11 +606,16 @@ export class SettingsDomainComponent implements OnInit, OnDestroy {
             cleanedResult._dbDomainType = resolvedType;
 
             const domainChanged = !isNew && !!oldDomain && oldDomain !== cleanDom;
+            const sourcesChanged =
+                (affSyncSources.shopee !== (sfState.syncSources?.shopee !== false)) ||
+                (affSyncSources.lazada !== (sfState.syncSources?.lazada !== false)) ||
+                (affSyncSources.tiktok !== (sfState.syncSources?.tiktok !== false));
             const affChanged =
                 isNew ||
                 domainChanged ||
                 affEnabled !== sfState.enabled ||
-                (affEnabled && affSyncKey !== (sfState.syncKey || ''));
+                (affEnabled && affSyncKey !== (sfState.syncKey || '')) ||
+                (affEnabled && sourcesChanged);
 
             if (affChanged || affEnabled) {
                 this._storefrontSyncService.setDomainStorefront(
@@ -592,6 +624,7 @@ export class SettingsDomainComponent implements OnInit, OnDestroy {
                     affSyncKey,
                     this.getCurrentUsername(),
                     domainChanged ? oldDomain : undefined,
+                    affSyncSources,
                 );
                 if (affEnabled && affChanged) {
                     this._storefrontSyncService.refreshStatus().then((st) => {

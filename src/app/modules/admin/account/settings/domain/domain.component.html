@@ -493,6 +493,33 @@
                 </div>
 
                 @if (data.affiliateEnabled) {
+                    <!-- Nguồn sản phẩm cho phép đồng bộ -->
+                    <div class="flex flex-col gap-1.5 pt-1">
+                        <span class="text-xs font-medium text-gray-700 dark:text-gray-300">
+                            Nguồn sản phẩm đồng bộ:
+                        </span>
+                        <div class="flex flex-wrap items-center gap-4">
+                            <mat-checkbox
+                                [color]="'primary'"
+                                [(ngModel)]="data.affiliateSyncSources.shopee"
+                            >
+                                <span class="text-xs font-medium text-gray-800 dark:text-gray-200">Shopee</span>
+                            </mat-checkbox>
+                            <mat-checkbox
+                                [color]="'primary'"
+                                [(ngModel)]="data.affiliateSyncSources.lazada"
+                            >
+                                <span class="text-xs font-medium text-gray-800 dark:text-gray-200">Lazada</span>
+                            </mat-checkbox>
+                            <mat-checkbox
+                                [color]="'primary'"
+                                [(ngModel)]="data.affiliateSyncSources.tiktok"
+                            >
+                                <span class="text-xs font-medium text-gray-800 dark:text-gray-200">TikTok Shop</span>
+                            </mat-checkbox>
+                        </div>
+                    </div>
+
                     <mat-form-field
                         class="w-full fuse-mat-dense fuse-mat-emphasized-affix"
                         [subscriptSizing]="'dynamic'"

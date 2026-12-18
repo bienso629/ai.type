@@ -4979,10 +4979,18 @@ function registerLocalArticlesHandlers() {
             let whereClauses = [];
             let params = [];
 
-            if (keyword && String(keyword).trim()) {
-                whereClauses.push('text LIKE ?');
-                params.push(`%${String(keyword).trim()}%`);
-            }
+            const normalizeTrendSearchText = (val) =>
+                String(val ?? '')
+                    .normalize('NFD')
+                    .replace(/[\u0300-\u036f]/g, '')
+                    .replace(/đ/g, 'd')
+                    .replace(/Đ/g, 'D')
+                    .toLowerCase()
+                    .trim();
+
+            const kwTokens = keyword && String(keyword).trim()
+                ? normalizeTrendSearchText(keyword).split(/\s+/).filter(Boolean)
+                : [];
 
             if (facegroup) {
                 whereClauses.push('facegroup = ?');
@@ -4991,40 +4999,32 @@ function registerLocalArticlesHandlers() {
 
             const whereSql = whereClauses.length > 0 ? `WHERE ${whereClauses.join(' AND ')}` : '';
 
-            let totalElements = 0;
-            let rows = [];
-
-            if (activeLinkFilter) {
-                const allRows = await new Promise((resolve, reject) => {
-                    db.all(
-                        `SELECT * FROM local_facebook_posts ${whereSql} ORDER BY created_at DESC`,
-                        params,
-                        (err, r) => {
-                            if (err) reject(err);
-                            else resolve(r || []);
-                        }
-                    );
-                });
-                const filteredRows = deduplicateLocalPostRows(
-                    allRows.filter((r) => matchesFacebookLinkFilter(r, activeLinkFilter))
+            const allRows = await new Promise((resolve, reject) => {
+                db.all(
+                    `SELECT * FROM local_facebook_posts ${whereSql} ORDER BY created_at DESC`,
+                    params,
+                    (err, r) => {
+                        if (err) reject(err);
+                        else resolve(r || []);
+                    }
                 );
-                totalElements = filteredRows.length;
-                rows = filteredRows.slice(pageOffset, pageOffset + pageSize);
-            } else {
-                const allRows = await new Promise((resolve, reject) => {
-                    db.all(
-                        `SELECT * FROM local_facebook_posts ${whereSql} ORDER BY created_at DESC`,
-                        params,
-                        (err, r) => {
-                            if (err) reject(err);
-                            else resolve(r || []);
-                        }
+            });
+
+            let filteredRows = allRows;
+            if (kwTokens.length > 0) {
+                filteredRows = filteredRows.filter((r) => {
+                    const haystack = normalizeTrendSearchText(
+                        `${r.text || ''} ${r.original_text || ''} ${r.author_json || ''} ${r.source_url || ''} ${r.href_json || ''}`
                     );
+                    return kwTokens.every((t) => haystack.includes(t));
                 });
-                const dedupedRows = deduplicateLocalPostRows(allRows);
-                totalElements = dedupedRows.length;
-                rows = dedupedRows.slice(pageOffset, pageOffset + pageSize);
             }
+            if (activeLinkFilter) {
+                filteredRows = filteredRows.filter((r) => matchesFacebookLinkFilter(r, activeLinkFilter));
+            }
+            const dedupedRows = deduplicateLocalPostRows(filteredRows);
+            const totalElements = dedupedRows.length;
+            const rows = dedupedRows.slice(pageOffset, pageOffset + pageSize);
 
             const docs = rows.map(r => {
                 let parsedImages = [];

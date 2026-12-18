@@ -180,8 +180,8 @@ export class StorefrontSyncService {
         return cfg;
     }
 
-    getDomainStorefrontsMap(): Record<string, { enabled: boolean; baseUrl: string; syncKey: string }> {
-        const out: Record<string, { enabled: boolean; baseUrl: string; syncKey: string }> = {};
+    getDomainStorefrontsMap(): Record<string, { enabled: boolean; baseUrl: string; syncKey: string; syncSources?: { shopee?: boolean; lazada?: boolean; tiktok?: boolean } }> {
+        const out: Record<string, { enabled: boolean; baseUrl: string; syncKey: string; syncSources?: { shopee?: boolean; lazada?: boolean; tiktok?: boolean } }> = {};
         try {
             const rawMap = getSettings()?.domainStorefronts;
             if (rawMap && typeof rawMap === 'object' && !Array.isArray(rawMap)) {
@@ -192,6 +192,11 @@ export class StorefrontSyncService {
                         enabled: Boolean(val.enabled),
                         baseUrl: this._normalizeBaseUrl(val.baseUrl || host),
                         syncKey: String(val.syncKey || DEFAULT_SYNC_KEY).trim(),
+                        syncSources: {
+                            shopee: val.syncSources?.shopee !== false,
+                            lazada: val.syncSources?.lazada !== false,
+                            tiktok: val.syncSources?.tiktok !== false,
+                        },
                     };
                 }
             }
@@ -206,6 +211,7 @@ export class StorefrontSyncService {
                     enabled: true,
                     baseUrl: active.baseUrl,
                     syncKey: active.syncKey,
+                    syncSources: { shopee: true, lazada: true, tiktok: true },
                 };
             }
         }
@@ -214,26 +220,36 @@ export class StorefrontSyncService {
 
     getDomainStorefront(
         domain: string,
-        rowFallback?: { affiliateEnabled?: boolean; affiliateSyncKey?: string },
-    ): { enabled: boolean; syncKey: string } {
+        rowFallback?: { affiliateEnabled?: boolean; affiliateSyncKey?: string; affiliateSyncSources?: { shopee?: boolean; lazada?: boolean; tiktok?: boolean } },
+    ): { enabled: boolean; syncKey: string; syncSources: { shopee: boolean; lazada: boolean; tiktok: boolean } } {
         const host = this.extractDomainHost(domain);
         if (!host) {
-            return { enabled: false, syncKey: DEFAULT_SYNC_KEY };
+            return { enabled: false, syncKey: DEFAULT_SYNC_KEY, syncSources: { shopee: true, lazada: true, tiktok: true } };
         }
         const map = this.getDomainStorefrontsMap();
         if (Object.prototype.hasOwnProperty.call(map, host)) {
             return {
                 enabled: map[host].enabled,
                 syncKey: map[host].syncKey || DEFAULT_SYNC_KEY,
+                syncSources: {
+                    shopee: map[host].syncSources?.shopee !== false,
+                    lazada: map[host].syncSources?.lazada !== false,
+                    tiktok: map[host].syncSources?.tiktok !== false,
+                },
             };
         }
         if (rowFallback && typeof rowFallback.affiliateEnabled === 'boolean') {
             return {
                 enabled: rowFallback.affiliateEnabled,
                 syncKey: String(rowFallback.affiliateSyncKey || DEFAULT_SYNC_KEY).trim(),
+                syncSources: {
+                    shopee: rowFallback.affiliateSyncSources?.shopee !== false,
+                    lazada: rowFallback.affiliateSyncSources?.lazada !== false,
+                    tiktok: rowFallback.affiliateSyncSources?.tiktok !== false,
+                },
             };
         }
-        return { enabled: false, syncKey: DEFAULT_SYNC_KEY };
+        return { enabled: false, syncKey: DEFAULT_SYNC_KEY, syncSources: { shopee: true, lazada: true, tiktok: true } };
     }
 
     getEnabledStorefronts(): Array<{ domain: string; baseUrl: string; syncKey: string }> {
@@ -253,6 +269,7 @@ export class StorefrontSyncService {
         syncKey: string,
         username?: string,
         oldDomain?: string,
+        syncSources?: { shopee?: boolean; lazada?: boolean; tiktok?: boolean },
     ): StorefrontSyncConfig {
         const host = this.extractDomainHost(domain);
         const oldHost = oldDomain ? this.extractDomainHost(oldDomain) : '';
@@ -269,6 +286,11 @@ export class StorefrontSyncService {
                 enabled: Boolean(enabled),
                 baseUrl: normalizedUrl,
                 syncKey: cleanKey,
+                syncSources: {
+                    shopee: syncSources ? syncSources.shopee !== false : (nextMap[host]?.syncSources?.shopee !== false),
+                    lazada: syncSources ? syncSources.lazada !== false : (nextMap[host]?.syncSources?.lazada !== false),
+                    tiktok: syncSources ? syncSources.tiktok !== false : (nextMap[host]?.syncSources?.tiktok !== false),
+                },
             };
         }
 

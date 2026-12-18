@@ -747,17 +747,29 @@ export class QuickSearchComponent implements OnInit, OnDestroy {
             return;
         }
 
+        const targetQueryParams =
+            item.kind === 'trend'
+                ? {
+                      ...(item.queryParams || {}),
+                      ...(String(this.query || '').trim()
+                          ? { keyword: String(this.query || '').trim() }
+                          : {}),
+                  }
+                : item.queryParams;
+
         if (item.commands && item.commands.length > 0) {
             this._router.navigate(
                 item.commands,
-                item.queryParams ? { queryParams: item.queryParams } : undefined,
+                targetQueryParams
+                    ? { queryParams: targetQueryParams }
+                    : undefined,
             );
             return;
         }
 
-        if (item.queryParams) {
+        if (targetQueryParams && Object.keys(targetQueryParams).length > 0) {
             this._router.navigate([item.link], {
-                queryParams: item.queryParams,
+                queryParams: targetQueryParams,
             });
             return;
         }
@@ -1000,11 +1012,18 @@ export class QuickSearchComponent implements OnInit, OnDestroy {
                 firstLine.length > 90
                     ? `${firstLine.slice(0, 90)}...`
                     : firstLine;
+            const postId = String(p?._id || p?.id || p?.uuid || '').trim();
             const authorName = String(p?.author?.name || '').trim();
             const src = String(p?.sourceUrl || p?.source_url || '').trim();
+            const colId = String(p?.facegroup || p?.collectionId || p?.collection_id || '').trim();
             const subtitle =
                 [authorName, src].filter(Boolean).join(' · ') ||
                 'Bài viết quét xu hướng';
+
+            const queryParams: Record<string, any> = {};
+            if (postId) queryParams['postId'] = postId;
+            if (colId) queryParams['collection'] = colId;
+            if (src) queryParams['link'] = src;
 
             out.push({
                 kind: 'trend',
@@ -1013,6 +1032,7 @@ export class QuickSearchComponent implements OnInit, OnDestroy {
                 group: 'Xu hướng',
                 icon: 'feather:radio',
                 link: '/face2node',
+                queryParams: Object.keys(queryParams).length > 0 ? queryParams : undefined,
                 requirePro: true,
                 titleNorm: normalizeSearchText(title),
                 haystack: normalizeSearchText(
