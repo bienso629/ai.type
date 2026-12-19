@@ -60,6 +60,8 @@ export class SettingsAffiliateComponent implements OnInit, OnDestroy {
     generatingLinkOfferId: string | null = null;
     deletingShopeeOfferId: string | null = null;
     reloadingShopeeOfferId: string | null = null;
+    reloadingAllShopeeOffers = false;
+    reloadAllProgress = { current: 0, total: 0 };
 
     // Gắn link sản phẩm Shopee Affiliate thủ công
     @ViewChild('attachShopeeLinkDialog') attachShopeeLinkDialog?: TemplateRef<any>;
@@ -1291,6 +1293,17 @@ export class SettingsAffiliateComponent implements OnInit, OnDestroy {
                     var variations = [];
                     var desc = '';
                     var prodName = '';
+                    var videoUrl = '';
+                    var videoUrls = [];
+                    var pushVideo = function (v) {
+                        if (!v) return;
+                        var sv = typeof v === 'string' ? v : (v.url || (v.default_format && v.default_format.url) || '');
+                        sv = String(sv || '').trim();
+                        if (sv && (sv.startsWith('http://') || sv.startsWith('https://')) && !videoUrls.includes(sv)) {
+                            videoUrls.push(sv);
+                            if (!videoUrl) videoUrl = sv;
+                        }
+                    };
                     var shopName = '';
                     var price = 0;
                     var originalPrice = 0;
@@ -1703,7 +1716,9 @@ export class SettingsAffiliateComponent implements OnInit, OnDestroy {
                         product_name: prodName,
                         attributes: attrs,
                         variations: variations,
-                        description: desc
+                        description: desc,
+                        video_url: videoUrl,
+                        video_urls: videoUrls
                     };
                 } catch (e) {
                     return { ready: false };
@@ -2185,7 +2200,97 @@ export class SettingsAffiliateComponent implements OnInit, OnDestroy {
         }
     }
 
-    async reloadShopeeOfferData(item: ShopeeOfferItem): Promise<void> {
+    async reloadAllShopeeOffers(): Promise<void> {
+        if (!this._ensureAffiliateAccess(true)) return;
+        if (this.reloadingAllShopeeOffers) return;
+
+        this.reloadingAllShopeeOffers = true;
+        const username = this._getActiveUsername();
+        this._cdr.markForCheck();
+
+        let successCount = 0;
+        let failCount = 0;
+
+        try {
+            // Đọc toàn bộ danh sách sản phẩm (bao phủ toàn bộ > 2188 SP từ SQLite / Server)
+            let allItems: ShopeeOfferItem[] = [];
+            const shopeeCat = this.getOfferCategoryFilter();
+            let pageNum = 0;
+            const pageSize = 200;
+
+            this._toastr.info('Đang nạp danh sách sản phẩm cần làm mới...');
+            while (this.reloadingAllShopeeOffers) {
+                const res = await this._shopeeOffersService.listOffers({
+                    username,
+                    keyword: this.offerKeyword,
+                    categoryId: shopeeCat.categoryId,
+                    categoryName: shopeeCat.categoryName,
+                    uncategorized: shopeeCat.uncategorized,
+                    sortBy: this.offerSortBy,
+                    pageNumber: pageNum,
+                    size: pageSize,
+                });
+                const docs = res.docs || [];
+                if (docs.length === 0) break;
+                allItems = allItems.concat(docs);
+                if (allItems.length >= res.totalDocs || docs.length < pageSize) break;
+                pageNum++;
+            }
+
+            if (allItems.length === 0) {
+                allItems = [...this.shopeeOffers];
+            }
+
+            const total = allItems.length;
+            if (total === 0) {
+                this._toastr.info('Không có sản phẩm nào để làm mới.');
+                return;
+            }
+
+            this.reloadAllProgress = { current: 0, total };
+            this._cdr.markForCheck();
+
+            // Chạy tuần tự kèm batch song song 2-3 sản phẩm để tối ưu tốc độ mà không nghẽn mạng
+            const concurrency = 2;
+            for (let i = 0; i < total; i += concurrency) {
+                if (!this.reloadingAllShopeeOffers) break;
+                const chunk = allItems.slice(i, i + concurrency);
+                await Promise.all(
+                    chunk.map(async (item) => {
+                        try {
+                            const ok = await this.reloadShopeeOfferData(item, { silent: true });
+                            if (ok) successCount++;
+                            else failCount++;
+                        } catch (_) {
+                            failCount++;
+                        }
+                    })
+                );
+                this.reloadAllProgress = { current: Math.min(total, i + chunk.length), total };
+                this._cdr.markForCheck();
+                await new Promise((r) => setTimeout(r, 60));
+            }
+
+            if (successCount > 0) {
+                this._toastr.success(`Đã cập nhật thành công ${successCount}/${total} sản phẩm Shopee (giá, ảnh, video, thông số).`);
+                await this.loadShopeeOffers(true);
+            } else if (failCount > 0) {
+                this._toastr.warning(`Đã hoàn tất quét ${total} sản phẩm Shopee.`);
+            }
+        } finally {
+            this.reloadingAllShopeeOffers = false;
+            this.reloadAllProgress = { current: 0, total: 0 };
+            this._cdr.markForCheck();
+        }
+    }
+
+    stopReloadAllShopeeOffers(): void {
+        this.reloadingAllShopeeOffers = false;
+        this._toastr.info('Đã dừng tiến trình làm mới dữ liệu sản phẩm.');
+        this._cdr.markForCheck();
+    }
+
+    async reloadShopeeOfferData(item: ShopeeOfferItem, options?: { silent?: boolean }): Promise<boolean> {
         if (!this._ensureAffiliateAccess(true)) return;
         const key = this.trackByOfferId(0, item);
         if (!key || this.reloadingShopeeOfferId === key) return;
@@ -2197,14 +2302,18 @@ export class SettingsAffiliateComponent implements OnInit, OnDestroy {
             item.offer_link ||
             '';
         if (!targetUrl) {
-            this.openAttachShopeeLinkDialog(item);
-            return;
+            if (!options?.silent) {
+                this.openAttachShopeeLinkDialog(item);
+            }
+            return false;
         }
 
         const electron = (window as any).electron;
         if (!electron?.invoke) {
-            this.openAttachShopeeLinkDialog(item);
-            return;
+            if (!options?.silent) {
+                this.openAttachShopeeLinkDialog(item);
+            }
+            return false;
         }
 
         this.reloadingShopeeOfferId = key;
@@ -2271,16 +2380,18 @@ export class SettingsAffiliateComponent implements OnInit, OnDestroy {
             }
 
             if (!gotFreshRich) {
-                this._toastr.info(
-                    'Shopee cần tải qua phiên Web Tools — đang mở trang sản phẩm để tự động cập nhật giá và dữ liệu mới nhất.',
-                    'Tải lại dữ liệu Shopee',
-                    { timeOut: 5000 },
-                );
-                this.openAttachShopeeLinkDialog(item);
-                setTimeout(() => {
-                    this.captureShopeeAttachFromWebTools(true, true, true);
-                }, 150);
-                return;
+                if (!options?.silent) {
+                    this._toastr.info(
+                        'Shopee cần tải qua phiên Web Tools — đang mở trang sản phẩm để tự động cập nhật giá và dữ liệu mới nhất.',
+                        'Tải lại dữ liệu Shopee',
+                        { timeOut: 5000 },
+                    );
+                    this.openAttachShopeeLinkDialog(item);
+                    setTimeout(() => {
+                        this.captureShopeeAttachFromWebTools(true, true, true);
+                    }, 150);
+                }
+                return false;
             }
 
             const username = this._getActiveUsername();
@@ -2341,6 +2452,10 @@ export class SettingsAffiliateComponent implements OnInit, OnDestroy {
                     typeof detailRes.description === 'string' && detailRes.description.trim().length > 0
                         ? detailRes.description.trim()
                         : (item.description || ''),
+                video_url: detailRes.video_url || item.video_url || '',
+                video_urls: (Array.isArray(detailRes.video_urls) && detailRes.video_urls.length > 0)
+                    ? detailRes.video_urls
+                    : (item.video_urls || (detailRes.video_url ? [detailRes.video_url] : [])),
                 product_link: productLink || item.product_link || targetUrl,
                 short_link: shortLink || item.short_link || '',
                 offer_link: offerLink || item.offer_link || '',
@@ -2363,9 +2478,15 @@ export class SettingsAffiliateComponent implements OnInit, OnDestroy {
             if (updatedOffer.price > 0) parts.push(`giá ${this.formatVnd(updatedOffer.price)}`);
             if ((updatedOffer.attributes?.length || 0) > 0) parts.push(`${updatedOffer.attributes!.length} thông số`);
             if (updatedOffer.description) parts.push('mô tả');
-            this._toastr.success(`Đã cập nhật dữ liệu mới nhất (${parts.join(', ')}).`);
+            if (!options?.silent) {
+                this._toastr.success(`Đã cập nhật dữ liệu mới nhất (${parts.join(', ')}).`);
+            }
+            return true;
         } catch (err: any) {
-            this._toastr.error(`Lỗi tải lại dữ liệu Shopee: ${err?.message || 'Không xác định'}`);
+            if (!options?.silent) {
+                this._toastr.error(`Lỗi tải lại dữ liệu Shopee: ${err?.message || 'Không xác định'}`);
+            }
+            return false;
         } finally {
             this.reloadingShopeeOfferId = null;
             this._cdr.markForCheck();
@@ -2933,6 +3054,23 @@ export class SettingsAffiliateComponent implements OnInit, OnDestroy {
                         if (Array.isArray(itemObj.attributes)) {
                             itemObj.attributes.forEach(function (a) { pushAttr(a && a.name, a && a.value); });
                         }
+                        if (itemObj.video_url || itemObj.videoUrl || itemObj.video) {
+                            pushVideo(itemObj.video_url || itemObj.videoUrl || itemObj.video);
+                        }
+                        if (Array.isArray(itemObj.video_info_list)) {
+                            itemObj.video_info_list.forEach(function (vi) {
+                                if (vi && vi.default_format && vi.default_format.url) pushVideo(vi.default_format.url);
+                                if (vi && Array.isArray(vi.formats)) {
+                                    vi.formats.forEach(function (vf) { if (vf && vf.url) pushVideo(vf.url); });
+                                }
+                            });
+                        }
+                        if (Array.isArray(itemObj.videos)) {
+                            itemObj.videos.forEach(function (vi) {
+                                if (typeof vi === 'string') pushVideo(vi);
+                                else if (vi && vi.url) pushVideo(vi.url);
+                            });
+                        }
                         if (typeof itemObj.description === 'string' && itemObj.description.trim()) {
                             desc = itemObj.description.trim();
                         }
@@ -3041,6 +3179,14 @@ export class SettingsAffiliateComponent implements OnInit, OnDestroy {
                             pushImg(src);
                         }
                     }
+                    try {
+                        var vEls = Array.from(document.querySelectorAll('video, video source[src]'));
+                        for (var vi = 0; vi < vEls.length; vi++) {
+                            var vSrc = vEls[vi].currentSrc || vEls[vi].src || vEls[vi].getAttribute('src') || '';
+                            pushVideo(vSrc);
+                        }
+                    } catch (_) {}
+
                     var allSources = Array.from(document.querySelectorAll('picture source[srcset]'));
                     for (var si = 0; si < allSources.length; si++) {
                         var srcEl = allSources[si];

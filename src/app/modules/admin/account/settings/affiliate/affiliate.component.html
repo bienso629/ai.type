@@ -146,6 +146,30 @@
                                     <mat-icon class="icon-size-4" [svgIcon]="'feather:link-2'"></mat-icon>
                                     <mat-label class="ml-2">Gắn link</mat-label>
                                 </button>
+
+                                @if (reloadingAllShopeeOffers) {
+                                    <button
+                                        type="button"
+                                        mat-flat-button
+                                        color="warn"
+                                        (click)="stopReloadAllShopeeOffers()"
+                                        matTooltip="Bấm để dừng làm mới lại dữ liệu sản phẩm"
+                                    >
+                                        <mat-icon class="icon-size-4 animate-spin" [svgIcon]="'feather:loader'"></mat-icon>
+                                        <mat-label class="ml-2">Dừng làm mới ({{ reloadAllProgress.current }}/{{ reloadAllProgress.total }})</mat-label>
+                                    </button>
+                                } @else {
+                                    <button
+                                        type="button"
+                                        mat-stroked-button
+                                        (click)="reloadAllShopeeOffers()"
+                                        [disabled]="offerLoading || shopeeOffers.length === 0"
+                                        matTooltip="Tự động duyệt và lấy lại giá, hình ảnh, video, thông số mới nhất của toàn bộ sản phẩm trong danh sách"
+                                    >
+                                        <mat-icon class="icon-size-4" [svgIcon]="'feather:refresh-cw'"></mat-icon>
+                                        <mat-label class="ml-2">Làm mới dữ liệu SP</mat-label>
+                                    </button>
+                                }
                                 @if (shopeeSyncState?.isSyncing) {
                                     <button
                                         type="button"
@@ -323,8 +347,52 @@
                                                 {{ formatVnd(item.price) }}
                                             </span>
                                             @if (item.commission_rate > 0) {
-                                                <span class="px-1.5 py-0.5 rounded bg-emerald-50 dark:bg-emerald-900/30 text-emerald-700 dark:text-emerald-300 font-semibold">
+                                                <span
+                                                    class="px-1.5 py-0.5 rounded bg-emerald-50 dark:bg-emerald-900/30 text-emerald-700 dark:text-emerald-300 font-semibold"
+                                                    matTooltip="Tổng hoa hồng dự kiến"
+                                                >
                                                     HH {{ item.commission_rate }}%
+                                                </span>
+                                            }
+                                            @if (item.shopee_commission_rate && item.shopee_commission_rate > 0) {
+                                                <span
+                                                    class="px-1.5 py-0.5 rounded bg-orange-50 dark:bg-orange-900/30 text-orange-700 dark:text-orange-300 font-semibold text-xs"
+                                                    matTooltip="Hoa hồng Shopee chi trả"
+                                                >
+                                                    Shopee {{ item.shopee_commission_rate }}%
+                                                </span>
+                                            }
+                                            @if ((item.extra_commission_rate && item.extra_commission_rate > 0) || (item.seller_commission_rate && item.seller_commission_rate > 0)) {
+                                                <span
+                                                    class="px-1.5 py-0.5 rounded bg-rose-50 dark:bg-rose-900/30 text-rose-700 dark:text-rose-300 font-semibold text-xs"
+                                                    matTooltip="Hoa hồng Extra / Shop thưởng thêm"
+                                                >
+                                                    Extra {{ item.extra_commission_rate || item.seller_commission_rate }}%
+                                                </span>
+                                            }
+                                            @if (item.product_commission_rate && item.product_commission_rate > 0 && item.product_commission_rate !== item.extra_commission_rate) {
+                                                <span
+                                                    class="px-1.5 py-0.5 rounded bg-purple-50 dark:bg-purple-900/30 text-purple-700 dark:text-purple-300 font-semibold text-xs"
+                                                    matTooltip="Hoa hồng theo từng sản phẩm"
+                                                >
+                                                    SP {{ item.product_commission_rate }}%
+                                                </span>
+                                            }
+                                            @if (item.is_exclusive || (item.exclusive_rate && item.exclusive_rate > 0)) {
+                                                <span
+                                                    class="px-1.5 py-0.5 rounded bg-amber-50 dark:bg-amber-900/30 text-amber-700 dark:text-amber-300 font-bold text-xs"
+                                                    matTooltip="Ưu đãi độc quyền dành riêng cho kênh"
+                                                >
+                                                    Độc quyền{{ item.exclusive_rate ? ' ' + item.exclusive_rate + '%' : '' }}
+                                                </span>
+                                            }
+                                            @if (item.video_url || (item.video_urls && item.video_urls.length > 0)) {
+                                                <span
+                                                    class="px-1.5 py-0.5 rounded bg-blue-50 dark:bg-blue-900/30 text-blue-700 dark:text-blue-300 font-semibold text-xs flex items-center gap-1"
+                                                    matTooltip="Sản phẩm có sẵn video từ Shopee"
+                                                >
+                                                    <mat-icon class="icon-size-3" [svgIcon]="'feather:video'"></mat-icon>
+                                                    <span>Có Video</span>
                                                 </span>
                                             }
                                             @if (item.commission_amount > 0) {

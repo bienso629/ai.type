@@ -19776,6 +19776,17 @@ ipcMain.handle('fetch-shopee-product-images', async (_event, payload) => {
     let sales = 0;
     let ratingStar = 0;
     let freshFetched = false;
+    let videoUrl = '';
+    let videoUrls = [];
+    const addVideo = (v) => {
+        if (!v) return;
+        let sv = typeof v === 'string' ? v : (v.url || (v.default_format && v.default_format.url) || '');
+        sv = String(sv || '').trim();
+        if (sv && (sv.startsWith('http://') || sv.startsWith('https://')) && !videoUrls.includes(sv)) {
+            videoUrls.push(sv);
+            if (!videoUrl) videoUrl = sv;
+        }
+    };
     let fetchedImageCount = 0;
 
     const normalizeShopeePrice = (raw) => {
@@ -19923,6 +19934,23 @@ ipcMain.handle('fetch-shopee-product-images', async (_event, payload) => {
         const rateCand = Number(obj.item_rating?.rating_star ?? obj.rating_star ?? 0);
         if (Number.isFinite(rateCand) && rateCand > 0 && rateCand <= 5 && rateCand > ratingStar) {
             ratingStar = Number(rateCand.toFixed(2));
+        }
+        if (obj.video_url || obj.videoUrl || obj.video) {
+            addVideo(obj.video_url || obj.videoUrl || obj.video);
+        }
+        if (Array.isArray(obj.video_info_list)) {
+            for (const vi of obj.video_info_list) {
+                if (vi?.default_format?.url) addVideo(vi.default_format.url);
+                if (Array.isArray(vi?.formats)) {
+                    for (const vf of vi.formats) if (vf?.url) addVideo(vf.url);
+                }
+            }
+        }
+        if (Array.isArray(obj.videos)) {
+            for (const vi of obj.videos) {
+                if (typeof vi === 'string') addVideo(vi);
+                else if (vi?.url) addVideo(vi.url);
+            }
         }
 
         // 1. Hình ảnh sản phẩm (kể cả product_images dạng object { images, first_tier_variations } của API PDP v4)
@@ -20341,6 +20369,19 @@ ipcMain.handle('fetch-shopee-product-images', async (_event, payload) => {
                                         origPriceText: origPriceText,
                                         soldText: soldText,
                                         domShopName: domShopName,
+                                        domVideos: (() => {
+                                            var dvs = [];
+                                            try {
+                                                var vEls = Array.from(document.querySelectorAll('video, video source[src]'));
+                                                for (var vi = 0; vi < vEls.length; vi++) {
+                                                    var vSrc = vEls[vi].currentSrc || vEls[vi].src || vEls[vi].getAttribute('src') || '';
+                                                    if (vSrc && (vSrc.startsWith('http://') || vSrc.startsWith('https://')) && !dvs.includes(vSrc)) {
+                                                        dvs.push(vSrc);
+                                                    }
+                                                }
+                                            } catch (_) {}
+                                            return dvs;
+                                        })(),
                                     };
                                 })();
                             `);
@@ -20390,6 +20431,9 @@ ipcMain.handle('fetch-shopee-product-images', async (_event, payload) => {
                                 }
                                 if (!shopName && domData?.domShopName) {
                                     shopName = domData.domShopName;
+                                }
+                                if (Array.isArray(domData?.domVideos)) {
+                                    for (const dv of domData.domVideos) addVideo(dv);
                                 }
                             }
                         } catch (_) {}
@@ -20456,6 +20500,8 @@ ipcMain.handle('fetch-shopee-product-images', async (_event, payload) => {
         attributes: Array.from(attrMap.values()).slice(0, 40),
         variations: variationsList.slice(0, 10),
         description: descriptionText.slice(0, 8000),
+        video_url: videoUrl,
+        video_urls: videoUrls,
         blocked,
         productUrl,
     };

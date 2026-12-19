@@ -512,6 +512,13 @@ function getArticlesDatabase(username) {
                 commission_amount REAL DEFAULT 0,
                 seller_commission_rate REAL DEFAULT 0,
                 shopee_commission_rate REAL DEFAULT 0,
+                extra_commission_rate REAL DEFAULT 0,
+                product_commission_rate REAL DEFAULT 0,
+                is_exclusive INTEGER DEFAULT 0,
+                exclusive_rate REAL DEFAULT 0,
+                exclusive_commission_amount REAL DEFAULT 0,
+                video_url TEXT DEFAULT '',
+                video_urls TEXT DEFAULT '[]',
                 sales INTEGER DEFAULT 0,
                 rating_star REAL DEFAULT 0,
                 image_url TEXT,
@@ -543,6 +550,13 @@ function getArticlesDatabase(username) {
         dbInstance.run(`ALTER TABLE local_shopee_offers ADD COLUMN attributes TEXT DEFAULT '[]'`, () => {});
         dbInstance.run(`ALTER TABLE local_shopee_offers ADD COLUMN variations TEXT DEFAULT '[]'`, () => {});
         dbInstance.run(`ALTER TABLE local_shopee_offers ADD COLUMN description TEXT DEFAULT ''`, () => {});
+        dbInstance.run(`ALTER TABLE local_shopee_offers ADD COLUMN extra_commission_rate REAL DEFAULT 0`, () => {});
+        dbInstance.run(`ALTER TABLE local_shopee_offers ADD COLUMN product_commission_rate REAL DEFAULT 0`, () => {});
+        dbInstance.run(`ALTER TABLE local_shopee_offers ADD COLUMN is_exclusive INTEGER DEFAULT 0`, () => {});
+        dbInstance.run(`ALTER TABLE local_shopee_offers ADD COLUMN exclusive_rate REAL DEFAULT 0`, () => {});
+        dbInstance.run(`ALTER TABLE local_shopee_offers ADD COLUMN exclusive_commission_amount REAL DEFAULT 0`, () => {});
+        dbInstance.run(`ALTER TABLE local_shopee_offers ADD COLUMN video_url TEXT DEFAULT ''`, () => {});
+        dbInstance.run(`ALTER TABLE local_shopee_offers ADD COLUMN video_urls TEXT DEFAULT '[]'`, () => {});
 
         dbInstance.run(`
             CREATE TABLE IF NOT EXISTS local_tiktok_offers (
@@ -6590,6 +6604,20 @@ function registerLocalArticlesHandlers() {
         commission_amount: r.commission_amount,
         seller_commission_rate: r.seller_commission_rate,
         shopee_commission_rate: r.shopee_commission_rate,
+        extra_commission_rate: r.extra_commission_rate || r.seller_commission_rate || 0,
+        product_commission_rate: r.product_commission_rate || 0,
+        is_exclusive: Boolean(r.is_exclusive || (r.exclusive_rate && r.exclusive_rate > 0)),
+        exclusive_rate: r.exclusive_rate || 0,
+        exclusive_commission_amount: r.exclusive_commission_amount || 0,
+        video_url: r.video_url || '',
+        video_urls: (() => {
+            try {
+                const parsed = typeof r.video_urls === 'string' && r.video_urls ? JSON.parse(r.video_urls) : [];
+                return Array.isArray(parsed) ? parsed.filter(Boolean) : (r.video_url ? [r.video_url] : []);
+            } catch (_) {
+                return r.video_url ? [r.video_url] : [];
+            }
+        })(),
         sales: r.sales,
         rating_star: r.rating_star,
         image_url: r.image_url,
@@ -6708,12 +6736,14 @@ function registerLocalArticlesHandlers() {
                             id, item_id, shop_id, username, product_name, shop_name,
                             price, price_min, price_max, original_price,
                             commission_rate, commission_amount, seller_commission_rate, shopee_commission_rate,
+                            extra_commission_rate, product_commission_rate, is_exclusive, exclusive_rate, exclusive_commission_amount,
+                            video_url, video_urls,
                             sales, rating_star, image_url, images, attributes, variations, description,
                             product_link, offer_link, short_link,
                             category_id, category_name, offer_id, offer_type,
                             period_start_time, period_end_time, source_url,
                             synced_at, created_at, updated_at
-                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                         ON CONFLICT(id) DO UPDATE SET
                             product_name = CASE WHEN excluded.product_name != '' THEN excluded.product_name ELSE local_shopee_offers.product_name END,
                             shop_name = CASE WHEN excluded.shop_name != '' THEN excluded.shop_name ELSE local_shopee_offers.shop_name END,
@@ -6725,6 +6755,13 @@ function registerLocalArticlesHandlers() {
                             commission_amount = CASE WHEN excluded.commission_amount > 0 THEN excluded.commission_amount ELSE local_shopee_offers.commission_amount END,
                             seller_commission_rate = CASE WHEN excluded.seller_commission_rate > 0 THEN excluded.seller_commission_rate ELSE local_shopee_offers.seller_commission_rate END,
                             shopee_commission_rate = CASE WHEN excluded.shopee_commission_rate > 0 THEN excluded.shopee_commission_rate ELSE local_shopee_offers.shopee_commission_rate END,
+                            extra_commission_rate = CASE WHEN excluded.extra_commission_rate > 0 THEN excluded.extra_commission_rate ELSE local_shopee_offers.extra_commission_rate END,
+                            product_commission_rate = CASE WHEN excluded.product_commission_rate > 0 THEN excluded.product_commission_rate ELSE local_shopee_offers.product_commission_rate END,
+                            is_exclusive = CASE WHEN excluded.is_exclusive != 0 THEN excluded.is_exclusive ELSE local_shopee_offers.is_exclusive END,
+                            exclusive_rate = CASE WHEN excluded.exclusive_rate > 0 THEN excluded.exclusive_rate ELSE local_shopee_offers.exclusive_rate END,
+                            exclusive_commission_amount = CASE WHEN excluded.exclusive_commission_amount > 0 THEN excluded.exclusive_commission_amount ELSE local_shopee_offers.exclusive_commission_amount END,
+                            video_url = CASE WHEN excluded.video_url != '' THEN excluded.video_url ELSE local_shopee_offers.video_url END,
+                            video_urls = CASE WHEN excluded.video_urls != '' AND excluded.video_urls != '[]' THEN excluded.video_urls ELSE local_shopee_offers.video_urls END,
                             sales = CASE WHEN excluded.sales > 0 THEN excluded.sales ELSE local_shopee_offers.sales END,
                             rating_star = CASE WHEN excluded.rating_star > 0 THEN excluded.rating_star ELSE local_shopee_offers.rating_star END,
                             image_url = ${shouldReplaceAllImages ? 'excluded.image_url' : "CASE WHEN excluded.image_url != '' THEN excluded.image_url ELSE local_shopee_offers.image_url END"},
@@ -6816,8 +6853,15 @@ function registerLocalArticlesHandlers() {
                             Number(raw.original_price ?? raw.originalPrice) || 0,
                             Number(raw.commission_rate ?? raw.commissionRate) || 0,
                             Number(raw.commission_amount ?? raw.commissionAmount) || 0,
-                            Number(raw.seller_commission_rate ?? raw.sellerCommissionRate) || 0,
+                            Number(raw.seller_commission_rate ?? raw.sellerCommissionRate ?? raw.extra_commission_rate) || 0,
                             Number(raw.shopee_commission_rate ?? raw.shopeeCommissionRate) || 0,
+                            Number(raw.extra_commission_rate ?? raw.extraCommissionRate ?? raw.seller_commission_rate) || 0,
+                            Number(raw.product_commission_rate ?? raw.productCommissionRate ?? raw.shop_commission_rate) || 0,
+                            raw.is_exclusive ? 1 : (Number(raw.exclusive_rate ?? raw.exclusiveRate) > 0 ? 1 : 0),
+                            Number(raw.exclusive_rate ?? raw.exclusiveRate ?? raw.exclusive_commission_rate) || 0,
+                            Number(raw.exclusive_commission_amount ?? raw.exclusiveCommissionAmount) || 0,
+                            String(raw.video_url || raw.videoUrl || (Array.isArray(raw.video_urls) && raw.video_urls[0]) || '').trim(),
+                            JSON.stringify(Array.isArray(raw.video_urls) ? raw.video_urls : (raw.video_url ? [raw.video_url] : [])),
                             Math.max(0, Math.round(Number(raw.sales) || 0)),
                             Number(raw.rating_star ?? raw.ratingStar) || 0,
                             finalImgUrlStr,

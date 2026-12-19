@@ -27,6 +27,13 @@ export interface ShopeeOfferItem {
     commission_amount: number;
     seller_commission_rate?: number;
     shopee_commission_rate?: number;
+    extra_commission_rate?: number;
+    product_commission_rate?: number;
+    is_exclusive?: boolean;
+    exclusive_rate?: number;
+    exclusive_commission_amount?: number;
+    video_url?: string;
+    video_urls?: string[];
     sales: number;
     rating_star: number;
     image_url: string;
@@ -270,10 +277,20 @@ export const SHOPEE_OFFER_HOOK_SCRIPT = `
             var priceMax = scalePrice(rawPriceMax) || price;
             var originalPrice = scalePrice(rawOrigPrice);
 
-            var sellerRate = scaleRate(entry.seller_commission_rate ?? entry.sellerCommissionRate ?? entry.extra_commission_rate ?? 0);
-            var shopeeRate = scaleRate(entry.shopee_commission_rate ?? entry.shopeeCommissionRate ?? entry.default_commission_rate ?? 0);
+            var sellerRate = scaleRate(entry.seller_commission_rate ?? entry.sellerCommissionRate ?? entry.extra_commission_rate ?? entry.seller_rate ?? 0);
+            var shopeeRate = scaleRate(entry.shopee_commission_rate ?? entry.shopeeCommissionRate ?? entry.default_commission_rate ?? entry.shopee_rate ?? 0);
+            var productRate = scaleRate(entry.product_commission_rate ?? entry.productCommissionRate ?? entry.shop_commission_rate ?? entry.product_rate ?? 0);
+            var exclusiveRate = scaleRate(entry.exclusive_rate ?? entry.exclusiveCommissionRate ?? entry.exclusive_commission_rate ?? 0);
+            var isExclusive = Boolean(entry.is_exclusive || entry.isExclusive || exclusiveRate > 0 || (typeof entry.campaign_name === "string" && /độc quyền|exclusive/i.test(entry.campaign_name)));
+            if (isExclusive && !exclusiveRate && (sellerRate > 0 || productRate > 0)) {
+                exclusiveRate = sellerRate || productRate;
+            }
+            if (!sellerRate && productRate > 0) sellerRate = productRate;
+            if (!productRate && sellerRate > 0) productRate = sellerRate;
             var totalRate = scaleRate(
-                entry.commission_rate ?? entry.commissionRate ?? entry.max_commission_rate ?? entry.maxCommissionRate ?? 0
+                entry.commission_rate ?? entry.commissionRate ?? entry.max_commission_rate ?? entry.maxCommissionRate ??
+                (exclusiveRate > 0 ? exclusiveRate : ((sellerRate || productRate) + (shopeeRate || 0))) ||
+                (sellerRate || productRate || shopeeRate || 0)
             );
             if (!totalRate && (sellerRate || shopeeRate)) {
                 totalRate = Number((sellerRate + shopeeRate).toFixed(2));
@@ -338,6 +355,32 @@ export const SHOPEE_OFFER_HOOK_SCRIPT = `
                 imageUrl = allImages[0];
             }
 
+            var videoUrls = [];
+            var rawVideoUrl = String(
+                entry.video_url || entry.videoUrl || entry.video ||
+                (card && (card.video_url || card.videoUrl || card.video)) || ''
+            ).trim();
+            function pushVideoCandidate(v) {
+                if (!v) return;
+                var sv = typeof v === "string" ? v : (v.url || (v.default_format && v.default_format.url) || "");
+                sv = String(sv || "").trim();
+                if (sv && (sv.startsWith("http://") || sv.startsWith("https://")) && !videoUrls.includes(sv)) {
+                    videoUrls.push(sv);
+                }
+            }
+            pushVideoCandidate(rawVideoUrl);
+            var videoArrays = [
+                entry.video_urls, entry.videoUrls, entry.videos, entry.video_info_list,
+                card && card.video_urls, card && card.videos, card && card.video_info_list
+            ];
+            for (var va = 0; va < videoArrays.length; va++) {
+                var varr = videoArrays[va];
+                if (Array.isArray(varr)) {
+                    for (var vb = 0; vb < varr.length; vb++) pushVideoCandidate(varr[vb]);
+                }
+            }
+            var videoUrl = videoUrls.length > 0 ? videoUrls[0] : "";
+
             var productLink = String(entry.product_link || entry.productLink || entry.long_link || entry.longLink || '').trim();
             if (!productLink && shopId && itemId) {
                 productLink = 'https://shopee.vn/product/' + shopId + '/' + itemId;
@@ -386,6 +429,13 @@ export const SHOPEE_OFFER_HOOK_SCRIPT = `
                 commission_amount: commAmt,
                 seller_commission_rate: sellerRate,
                 shopee_commission_rate: shopeeRate,
+                extra_commission_rate: sellerRate,
+                product_commission_rate: productRate,
+                is_exclusive: isExclusive,
+                exclusive_rate: exclusiveRate,
+                exclusive_commission_amount: exclusiveRate > 0 && price > 0 ? Math.round((price * exclusiveRate) / 100) : (isExclusive ? commAmt : 0),
+                video_url: videoUrl,
+                video_urls: videoUrls,
                 sales: sales,
                 rating_star: ratingStar,
                 image_url: imageUrl,
@@ -439,6 +489,13 @@ export const SHOPEE_OFFER_HOOK_SCRIPT = `
                 commission_amount: item.commission_amount > 0 ? item.commission_amount : prev.commission_amount,
                 seller_commission_rate: item.seller_commission_rate > 0 ? item.seller_commission_rate : prev.seller_commission_rate,
                 shopee_commission_rate: item.shopee_commission_rate > 0 ? item.shopee_commission_rate : prev.shopee_commission_rate,
+                extra_commission_rate: item.extra_commission_rate > 0 ? item.extra_commission_rate : prev.extra_commission_rate,
+                product_commission_rate: item.product_commission_rate > 0 ? item.product_commission_rate : prev.product_commission_rate,
+                is_exclusive: item.is_exclusive !== undefined ? item.is_exclusive : prev.is_exclusive,
+                exclusive_rate: item.exclusive_rate > 0 ? item.exclusive_rate : prev.exclusive_rate,
+                exclusive_commission_amount: item.exclusive_commission_amount > 0 ? item.exclusive_commission_amount : prev.exclusive_commission_amount,
+                video_url: item.video_url || prev.video_url || "",
+                video_urls: (item.video_urls && item.video_urls.length > 0) ? item.video_urls : (prev.video_urls || []),
                 sales: item.sales > 0 ? item.sales : prev.sales,
                 rating_star: item.rating_star > 0 ? item.rating_star : prev.rating_star,
                 image_url: item.image_url || prev.image_url,
@@ -1473,6 +1530,13 @@ const SHOPEE_EXTRACT_PAGE_SCRIPT = `
                     commission_amount: commAmt,
                     seller_commission_rate: 0,
                     shopee_commission_rate: 0,
+                    extra_commission_rate: 0,
+                    product_commission_rate: 0,
+                    is_exclusive: false,
+                    exclusive_rate: 0,
+                    exclusive_commission_amount: 0,
+                    video_url: '',
+                    video_urls: [],
                     sales: parseSoldText(txt),
                     rating_star: 0,
                     image_url: imgUrl,
@@ -3588,6 +3652,53 @@ export class ShopeeOffersService {
             if (!force && pendingQueue.size < 40) return;
 
             const batchAll = Array.from(pendingQueue.values());
+            // Tự động kiểm tra và làm giàu dữ liệu chi tiết (giá chính xác, video, toàn bộ ảnh) qua IPC nếu có
+            const electron = (window as any).electron;
+            if (electron?.invoke) {
+                const needsEnrich = batchAll.filter((it) => (!it.images || it.images.length <= 1 || !it.video_url || !it.price) && (it.item_id || it.product_link));
+                if (needsEnrich.length > 0) {
+                    safeUpdateState({
+                        statusText: `Đang tự động cập nhật giá, ảnh và video cho ${needsEnrich.length} sản phẩm...`
+                    });
+                    // Chạy song song tối đa 3 worker để nhanh và không nghẽn
+                    for (let ei = 0; ei < needsEnrich.length; ei += 3) {
+                        if (!isCurrentRun() || this._cancelRequested) break;
+                        const chunk = needsEnrich.slice(ei, ei + 3);
+                        await Promise.all(
+                            chunk.map(async (it) => {
+                                try {
+                                    const dRes = await electron.invoke('fetch-shopee-product-images', {
+                                        shopId: it.shop_id || '',
+                                        itemId: it.item_id || '',
+                                        offerId: it._id || it.id || '',
+                                        productName: it.product_name || '',
+                                        productLink: it.product_link || '',
+                                        offerLink: it.offer_link || it.short_link || '',
+                                        forceFresh: false
+                                    });
+                                    if (dRes?.success) {
+                                        if (Number(dRes.price) > 0) it.price = Math.round(Number(dRes.price));
+                                        if (Number(dRes.original_price) > 0) it.original_price = Math.round(Number(dRes.original_price));
+                                        if (Array.isArray(dRes.images) && dRes.images.length > 0) {
+                                            it.images = dRes.images;
+                                            it.image_url = dRes.images[0];
+                                        }
+                                        if (dRes.video_url) it.video_url = dRes.video_url;
+                                        if (Array.isArray(dRes.video_urls) && dRes.video_urls.length > 0) it.video_urls = dRes.video_urls;
+                                        if (Array.isArray(dRes.attributes) && dRes.attributes.length > 0) it.attributes = dRes.attributes;
+                                        if (Array.isArray(dRes.variations) && dRes.variations.length > 0) it.variations = dRes.variations;
+                                        if (typeof dRes.description === 'string' && dRes.description.trim()) it.description = dRes.description.trim();
+                                        if (it.price > 0 && it.commission_rate > 0) {
+                                            it.commission_amount = Math.round((it.price * it.commission_rate) / 100);
+                                        }
+                                    }
+                                } catch (_) {}
+                            })
+                        );
+                    }
+                }
+            }
+
             for (let i = 0; i < batchAll.length; i += 100) {
                 if (!isCurrentRun()) return;
                 const slice = batchAll.slice(i, i + 100);
@@ -3677,6 +3788,15 @@ export class ShopeeOffersService {
                         price: item.price > 0 ? item.price : prev.price,
                         commission_rate: item.commission_rate > 0 ? item.commission_rate : prev.commission_rate,
                         commission_amount: item.commission_amount > 0 ? item.commission_amount : prev.commission_amount,
+                        seller_commission_rate: (item.seller_commission_rate || 0) > 0 ? item.seller_commission_rate : prev.seller_commission_rate,
+                        shopee_commission_rate: (item.shopee_commission_rate || 0) > 0 ? item.shopee_commission_rate : prev.shopee_commission_rate,
+                        extra_commission_rate: (item.extra_commission_rate || 0) > 0 ? item.extra_commission_rate : prev.extra_commission_rate,
+                        product_commission_rate: (item.product_commission_rate || 0) > 0 ? item.product_commission_rate : prev.product_commission_rate,
+                        is_exclusive: item.is_exclusive !== undefined ? item.is_exclusive : prev.is_exclusive,
+                        exclusive_rate: (item.exclusive_rate || 0) > 0 ? item.exclusive_rate : prev.exclusive_rate,
+                        exclusive_commission_amount: (item.exclusive_commission_amount || 0) > 0 ? item.exclusive_commission_amount : prev.exclusive_commission_amount,
+                        video_url: item.video_url || prev.video_url || '',
+                        video_urls: (item.video_urls && item.video_urls.length > 0) ? item.video_urls : (prev.video_urls || []),
                         sales: item.sales > 0 ? item.sales : prev.sales,
                         image_url: item.image_url || prev.image_url || mergedImages[0] || '',
                         images: mergedImages,
