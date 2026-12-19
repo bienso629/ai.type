@@ -1,3 +1,4 @@
+import { GoogleFlowWebToolsService, FlowReferenceImageInput } from 'app/_services/google-flow-webtools.service';
 import {
     AfterContentChecked,
     ChangeDetectionStrategy,
@@ -77,7 +78,26 @@ export class AIFacePostComponent
 
     // ai: any;
 
-    uniqueID: String;
+        uniqueID: String;
+
+    get isElectronEnv(): boolean {
+        return !!(window as any).electron;
+    }
+
+    get isGoogleFlowTrendImage(): boolean {
+        if (!this.isElectronEnv) return false;
+        const pref = localStorage.getItem("trend_image_engine_preference");
+        // Mặc định luôn bật Google Flow trên Electron
+        return pref === null ? true : pref === "google_flow";
+    }
+
+    setGoogleFlowTrendImage(enabled: boolean): void {
+        try {
+            localStorage.setItem("trend_image_engine_preference", enabled ? "google_flow" : "default");
+        } catch (_) {}
+        this.cd.markForCheck();
+    }
+
     fbCookiePath: String =
         'C:\\Users\\Wing386\\Documents\\ai.type\\cookie.json';
 
@@ -2724,9 +2744,10 @@ export class AIFacePostComponent
             return;
         }
 
-        const hasAi = this._genaiService.isAiAvailable() || !!this.secretKey;
+        const useGoogleFlow = this.isGoogleFlowTrendImage;
+        const hasAi = this._genaiService.isAiAvailable() || !!this.secretKey || useGoogleFlow;
         if (!hasAi) {
-            this.toastr.warning('Dịch vụ AI chưa sẵn sàng. Vui lòng bật AI Agent hoặc cấu hình API Key trong Cài đặt.');
+            this.toastr.warning('Dịch vụ AI chưa sẵn sàng. Vui lòng bật AI Agent, bật Google Flow hoặc cấu hình API Key trong Cài đặt.');
             return;
         }
 
@@ -2778,27 +2799,67 @@ export class AIFacePostComponent
                 '- Xuất hình ảnh sắc nét, tự nhiên, không chèn watermark hoặc chữ vô nghĩa.',
             ].join('\n');
 
-            const imgRes = await this._genaiService.generateContent({
-                model: 'gemini-3.1-flash-image-preview',
-                contents: [
-                    {
-                        role: 'user',
-                        parts: [{ text: instruction }, ...refParts],
-                    },
-                ],
-                config: {
-                    aspectRatio,
-                    responseModalities: ['IMAGE'],
-                    imageConfig: {
-                        aspectRatio,
-                        imageSize: '1K',
-                    },
-                } as any,
-            });
+            let extracted: { mimeType: string; base64: string } | null = null;
 
-            const extracted = await this._extractGeneratedImageFromResponse(imgRes);
-            if (!extracted || !extracted.base64) {
-                throw new Error('AI không trả về dữ liệu hình ảnh hợp lệ. Hãy kiểm tra lại cấu hình Model tạo ảnh trong Cài đặt.');
+            if (useGoogleFlow) {
+                this.toastr.info('Đang gửi yêu cầu tạo ảnh tham chiếu sang Google Flow (Web Tools)...');
+                const flowRefs: FlowReferenceImageInput[] = refParts
+                    .filter((p: any) => p?.inlineData?.data)
+                    .slice(0, 6)
+                    .map((p: any, idx: number) => {
+                        const raw = String(p.inlineData.data || '').trim();
+                        const comma = raw.indexOf(',');
+                        return {
+                            base64: raw.startsWith('data:') && comma >= 0 ? raw.slice(comma + 1) : raw,
+                            mimeType: p.inlineData.mimeType || 'image/png',
+                            fileName: `trend_ref_${idx + 1}.png`,
+                        };
+                    })
+                    .filter((r) => !!r.base64);
+
+                const postTitle = String(this.preview?.title || this.preview?.author?.name || 'Trend AI Image').trim();
+                const projectKey = `trend_image:${this.preview?._id || this.preview?.id || 'general'}`;
+                const flowRes = await this._googleFlowService.generateImage({
+                    prompt: promptInput,
+                    aspectRatio: aspectRatio as any,
+                    referenceImages: flowRefs,
+                    projectKey,
+                    projectName: `AI Type - ${postTitle}`,
+                    onStatus: (msg) => {
+                        console.log('[Trend Google Flow Image]:', msg);
+                    },
+                });
+
+                if (!flowRes || !flowRes.base64) {
+                    throw new Error('Google Flow không trả về dữ liệu ảnh hợp lệ.');
+                }
+                extracted = {
+                    mimeType: flowRes.mimeType || 'image/png',
+                    base64: flowRes.base64,
+                };
+            } else {
+                const imgRes = await this._genaiService.generateContent({
+                    model: 'gemini-3.1-flash-image-preview',
+                    contents: [
+                        {
+                            role: 'user',
+                            parts: [{ text: instruction }, ...refParts],
+                        },
+                    ],
+                    config: {
+                        aspectRatio,
+                        responseModalities: ['IMAGE'],
+                        imageConfig: {
+                            aspectRatio,
+                            imageSize: '1K',
+                        },
+                    } as any,
+                });
+
+                extracted = await this._extractGeneratedImageFromResponse(imgRes);
+                if (!extracted || !extracted.base64) {
+                    throw new Error('AI không trả về dữ liệu hình ảnh hợp lệ. Hãy kiểm tra lại cấu hình Model tạo ảnh trong Cài đặt.');
+                }
             }
 
             const ext =
@@ -3564,7 +3625,8 @@ export class AIFacePostComponent
         private titleService: Title,
         private _genaiService: GenaiService,
         private _matDialog: MatDialog,
-        private _multiAccountService: MultiAccountService
+        private _multiAccountService: MultiAccountService,
+        private _googleFlowService: GoogleFlowWebToolsService
     ) {
         this.titleService.setTitle(
             `lấy post từ nhóm facebook | ai.type - công cụ tạo content`,
