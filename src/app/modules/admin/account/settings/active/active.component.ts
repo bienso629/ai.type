@@ -161,6 +161,34 @@ export class SettingsActiveComponent implements OnInit, OnDestroy {
         );
     }
 
+    private readonly allowedPlanMonths: number[] = [1, 3, 6, 12];
+
+    private getServerSessionToken(): string {
+        const t = String(this.multiAccountService.getItem('serverSessionToken') || '').trim();
+        return /^[a-f0-9]{64}$/i.test(t) ? t : '';
+    }
+
+    private getVerifiedLoggedInEmail(): string {
+        const token = this._authService.accessToken;
+        if (!token || AuthUtils.isTokenExpired(token)) {
+            return '';
+        }
+        const email = String(this.user?.email || '').trim().toLowerCase();
+        if (!email || !/^[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}$/i.test(email)) {
+            return '';
+        }
+        return email;
+    }
+
+    private escapeHtml(value: any): string {
+        return String(value ?? '')
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;')
+            .replace(/'/g, '&#39;');
+    }
+
     /**
      * Save
      */
@@ -172,10 +200,23 @@ export class SettingsActiveComponent implements OnInit, OnDestroy {
             );
             return;
         } else {
+            const verifiedEmail = this.getVerifiedLoggedInEmail();
+            if (!verifiedEmail) {
+                this.toastr.warning(
+                    'Vui lòng đăng nhập tài khoản hợp lệ trước khi kích hoạt hoặc gia hạn bản quyền.',
+                );
+                return;
+            }
+            if (!this.getServerSessionToken()) {
+                this.toastr.warning(
+                    'Phiên đăng nhập chưa có xác thực OTP từ máy chủ. Vui lòng đăng xuất và đăng nhập lại bằng OTP email trước khi kích hoạt.',
+                );
+                return;
+            }
             const licensekey = `${this.activeForm.value['licensekey1'].toUpperCase()}-${this.activeForm.value['licensekey2'].toUpperCase()}-${this.activeForm.value['licensekey3'].toUpperCase()}-${this.activeForm.value['licensekey4'].toUpperCase()}-${this.activeForm.value['licensekey5'].toUpperCase()}-${this.activeForm.value['licensekey6'].toUpperCase()}`;
 
-            const username = this.user?.name || this.multiAccountService.getItem('username') || 'user';
-            const email = this.user?.email || this.multiAccountService.getItem('email') || 'user@type.vn';
+            const username = this.user?.name || verifiedEmail.split('@')[0];
+            const email = verifiedEmail;
 
             this._licenseKeyService
                 .activate({
@@ -314,9 +355,13 @@ export class SettingsActiveComponent implements OnInit, OnDestroy {
     }
 
     restoreLicense(): void {
-        const email = this.user?.email || this.multiAccountService.getItem('email') || this.multiAccountService.currentAccountId;
-        if (!email || !email.includes('@')) {
-            this.toastr.error('Không tìm thấy email tài khoản hợp lệ để khôi phục.');
+        const email = this.getVerifiedLoggedInEmail();
+        if (!email) {
+            this.toastr.warning('Vui lòng đăng nhập tài khoản hợp lệ trước khi khôi phục bản quyền.');
+            return;
+        }
+        if (!this.getServerSessionToken()) {
+            this.toastr.warning('Phiên đăng nhập chưa có xác thực OTP từ máy chủ. Vui lòng đăng xuất và đăng nhập lại bằng OTP email trước khi khôi phục.');
             return;
         }
 
@@ -598,6 +643,21 @@ export class SettingsActiveComponent implements OnInit, OnDestroy {
     }
 
     openMomoPayment() {
+        const verifiedEmail = this.getVerifiedLoggedInEmail();
+        if (!verifiedEmail) {
+            this.toastr.warning(
+                'Vui lòng đăng nhập tài khoản trước khi mua mới hoặc gia hạn bản quyền.',
+            );
+            return;
+        }
+        const serverSessionToken = this.getServerSessionToken();
+        if (!serverSessionToken) {
+            this.toastr.warning(
+                'Phiên đăng nhập cũ chưa xác thực OTP trên máy chủ. Vui lòng đăng xuất và đăng nhập lại bằng OTP email trước khi mua hoặc gia hạn.',
+            );
+            return;
+        }
+
         let formKey = '';
         if (
             this.activeForm &&
@@ -616,7 +676,10 @@ export class SettingsActiveComponent implements OnInit, OnDestroy {
 
         const dialogRef = this.dialog.open(MomoQrDialog, {
             data: {
-                user: this.user,
+                user: { ...this.user, email: verifiedEmail },
+                accessToken: this._authService.accessToken,
+                serverSessionToken,
+                appToken: this.activeInfo?.user?.appToken || '',
                 apiUrl: resolvedApiUrl,
                 licenseKey:
                     this.activeInfo?.user?.licenseKey ||
@@ -640,12 +703,24 @@ export class SettingsActiveComponent implements OnInit, OnDestroy {
                 return;
             }
             if (result && result.status === 'confirmed') {
+                const confirmedMonths = Number(result.months);
+                const unitPrice = Number(result.pricePerMonth) || DEFAULT_DIRECT_BANK_CONFIG.pricePerMonth;
+                const txAmount = Number(result.transaction?.amount || 0);
+                if (
+                    !Number.isInteger(confirmedMonths) ||
+                    !this.allowedPlanMonths.includes(confirmedMonths) ||
+                    (txAmount > 0 && txAmount !== confirmedMonths * unitPrice)
+                ) {
+                    this.toastr.error(
+                        'Số tiền và số tháng của giao dịch không khớp gói hợp lệ. Vui lòng liên hệ hỗ trợ để kiểm tra thủ công.',
+                    );
+                    return;
+                }
+
                 this.fireConfetti();
 
                 const generatedKey = result.licenseKey || '...';
-                const monthsText = result.months
-                    ? `${result.months} ${this._translocoService.translate('app.months')}`
-                    : '';
+                const monthsText = `${confirmedMonths} ${this._translocoService.translate('app.months')}`;
 
                 // Tự động điền key vào form và thông báo
                 if (generatedKey && generatedKey.length >= 30) {
@@ -665,24 +740,24 @@ export class SettingsActiveComponent implements OnInit, OnDestroy {
                     }, 500);
                 }
 
-                let messageHtml = `<div class="mb-4">${this._translocoService.translate('app.payment_success_message')}</div>`;
+                let messageHtml = `<div class="mb-4">${this.escapeHtml(this._translocoService.translate('app.payment_success_message'))}</div>`;
                 if (result.transaction) {
                     messageHtml += `<div class="bg-gray-100 p-4 rounded-lg mt-4 text-left text-sm space-y-2">
                         <div class="flex justify-between border-b pb-2">
                             <span class="text-gray-500 font-medium">Mã giao dịch:</span>
-                            <span class="font-semibold text-gray-800">${result.transaction.transactionId || '---'}</span>
+                            <span class="font-semibold text-gray-800">${this.escapeHtml(result.transaction.transactionId || '---')}</span>
                         </div>
                         <div class="flex justify-between border-b pb-2">
                             <span class="text-gray-500 font-medium">Số tiền:</span>
-                            <span class="font-semibold text-gray-800">${(result.transaction.amount || 0).toLocaleString('vi-VN')} đ</span>
+                            <span class="font-semibold text-gray-800">${txAmount.toLocaleString('vi-VN')} đ</span>
                         </div>
                         <div class="flex justify-between border-b pb-2">
                             <span class="text-gray-500 font-medium">Gói đăng ký:</span>
-                            <span class="font-semibold text-gray-800">${monthsText || '---'}</span>
+                            <span class="font-semibold text-gray-800">${this.escapeHtml(monthsText || '---')}</span>
                         </div>
                         <div class="flex flex-col">
                             <span class="text-gray-500 font-medium mb-1">Nội dung thanh toán:</span>
-                            <span class="font-semibold text-gray-800 break-all text-xs">${result.transaction.content || '---'}</span>
+                            <span class="font-semibold text-gray-800 break-all text-xs">${this.escapeHtml(result.transaction.content || '---')}</span>
                         </div>
                     </div>`;
                 }
@@ -795,7 +870,8 @@ export class SettingsActiveComponent implements OnInit, OnDestroy {
                         }}</mat-label>
                         <mat-select
                             [(value)]="selectedMonths"
-                            (selectionChange)="rebuildQr()"
+                            [disabled]="isCreatingOrder"
+                            (selectionChange)="onPlanChange()"
                         >
                             <mat-option [value]="1">
                                 1 {{ 'app.months' | transloco }} ({{
@@ -870,10 +946,11 @@ export class SettingsActiveComponent implements OnInit, OnDestroy {
                             {{ 'app.payment_code_required' | transloco }}
                         </div>
                         <div class="flex items-center justify-center gap-2">
-                            <b class="text-primary text-2xl tracking-wider font-mono">{{ orderCode }}</b>
+                            <b class="text-primary text-2xl tracking-wider font-mono">{{ orderCode || 'Đang tạo đơn...' }}</b>
                             <button
                                 type="button"
                                 class="inline-flex items-center justify-center p-1.5 rounded hover:bg-primary/10 bg-transparent border-0 cursor-pointer"
+                                [disabled]="!orderCode"
                                 (click)="copyCode()"
                                 matTooltip="Sao chép nội dung chuyển khoản"
                             >
@@ -903,13 +980,19 @@ export class SettingsActiveComponent implements OnInit, OnDestroy {
                         <div class="text-xs font-semibold tracking-wide text-emerald-700 uppercase mb-2">
                             {{ bankConfig.bankName }} · NAPAS 247
                         </div>
-                        <qrcode
-                            [qrdata]="vietQrData"
-                            [width]="228"
-                            [margin]="1"
-                            [errorCorrectionLevel]="'M'"
-                            [elementType]="'canvas'"
-                        ></qrcode>
+                        @if (vietQrData) {
+                            <qrcode
+                                [qrdata]="vietQrData"
+                                [width]="228"
+                                [margin]="1"
+                                [errorCorrectionLevel]="'M'"
+                                [elementType]="'canvas'"
+                            ></qrcode>
+                        } @else {
+                            <div class="w-[228px] h-[228px] flex items-center justify-center text-xs text-gray-500 text-center px-4">
+                                {{ isCreatingOrder ? 'Đang khởi tạo đơn hàng an toàn trên máy chủ...' : 'Chưa thể tạo mã QR thanh toán.' }}
+                            </div>
+                        }
                         <div class="mt-2 text-xs text-gray-600 font-medium text-center">
                             {{ bankConfig.accountHolder }} · {{ bankConfig.accountNumber }}
                         </div>
@@ -944,13 +1027,37 @@ export class SettingsActiveComponent implements OnInit, OnDestroy {
 export class MomoQrDialog implements OnInit, OnDestroy {
     private pollInterval: any;
     private isPolling: boolean = false;
+    private orderRequestSeq: number = 0;
+    private readonly allowedPlanMonths: number[] = [1, 3, 6, 12];
     public orderCode: string = '';
+    public orderExpectedAmount: number = 0;
+    public isCreatingOrder: boolean = false;
     public selectedMonths: number = 1;
     public bankConfig: DirectBankPaymentConfig = { ...DEFAULT_DIRECT_BANK_CONFIG };
     public vietQrData: string = '';
 
     get totalAmount(): number {
-        return this.selectedMonths * (this.bankConfig.pricePerMonth || 225000);
+        if (this.orderExpectedAmount > 0) {
+            return this.orderExpectedAmount;
+        }
+        const months = this.allowedPlanMonths.includes(Number(this.selectedMonths))
+            ? Number(this.selectedMonths)
+            : 1;
+        const unit = Math.round(Number(this.bankConfig.pricePerMonth) || DEFAULT_DIRECT_BANK_CONFIG.pricePerMonth);
+        return months * unit;
+    }
+
+    private get hasValidSession(): boolean {
+        const email = String(this.data?.user?.email || '').trim().toLowerCase();
+        const token = String(this.data?.accessToken || '').trim();
+        const serverSession = String(this.data?.serverSessionToken || '').trim();
+        return Boolean(
+            email &&
+            /^[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}$/i.test(email) &&
+            token &&
+            !AuthUtils.isTokenExpired(token) &&
+            /^[a-f0-9]{64}$/i.test(serverSession),
+        );
     }
 
     constructor(
@@ -958,6 +1065,9 @@ export class MomoQrDialog implements OnInit, OnDestroy {
         @Inject(MAT_DIALOG_DATA)
         public data: {
             user: User;
+            accessToken?: string;
+            serverSessionToken?: string;
+            appToken?: string;
             apiUrl: string;
             licenseKey?: string;
             isActivated?: boolean;
@@ -965,18 +1075,97 @@ export class MomoQrDialog implements OnInit, OnDestroy {
         private clipboard: Clipboard,
         private toastr: ToastrService,
         private _cdr: ChangeDetectorRef,
-    ) {
-        this.orderCode = this.generateOrderCode(this.data.user?.email || '');
-        this.rebuildQr();
+    ) {}
+
+    async onPlanChange(): Promise<void> {
+        if (!this.allowedPlanMonths.includes(Number(this.selectedMonths))) {
+            this.selectedMonths = 1;
+        }
+        await this.createServerOrder();
     }
 
     rebuildQr(): void {
+        if (!this.allowedPlanMonths.includes(Number(this.selectedMonths))) {
+            this.selectedMonths = 1;
+        }
+        if (!this.orderCode) {
+            this.vietQrData = '';
+            return;
+        }
         this.vietQrData = buildVietQrPayload({
             bankBin: this.bankConfig.bankBin,
             accountNumber: this.bankConfig.accountNumber,
             amount: this.totalAmount,
             description: this.orderCode,
         });
+    }
+
+    async createServerOrder(): Promise<boolean> {
+        if (!this.hasValidSession) return false;
+        const seq = ++this.orderRequestSeq;
+        const requestedMonths = this.allowedPlanMonths.includes(Number(this.selectedMonths))
+            ? Number(this.selectedMonths)
+            : 1;
+        this.isCreatingOrder = true;
+        this.orderCode = '';
+        this.orderExpectedAmount = 0;
+        this.vietQrData = '';
+        this._cdr.detectChanges();
+
+        try {
+            const response = await fetch(`${this.data.apiUrl}/payment/orders`, {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'x-user-session': String(this.data.serverSessionToken || '').trim(),
+                },
+                body: JSON.stringify({
+                    months: requestedMonths,
+                    licenseKey: this.data.licenseKey || undefined,
+                }),
+            });
+            if (seq !== this.orderRequestSeq) return false;
+            const res = await response.json();
+            if (response.status === 401) {
+                this.toastr.error(res?.message || 'Phiên đăng nhập OTP đã hết hạn. Vui lòng đăng xuất và đăng nhập lại.');
+                if (this.pollInterval) clearInterval(this.pollInterval);
+                this.dialogRef.close();
+                return false;
+            }
+            if (!res?.success || !res?.data?.orderCode) {
+                this.toastr.error(res?.message || 'Không thể tạo đơn hàng thanh toán trên máy chủ.');
+                return false;
+            }
+            const srvMonths = Number(res.data.months);
+            const srvUnit = Math.round(Number(res.data.unitPrice));
+            const srvAmount = Math.round(Number(res.data.expectedAmount));
+            if (
+                !this.allowedPlanMonths.includes(srvMonths) ||
+                srvMonths !== requestedMonths ||
+                !Number.isInteger(srvAmount) ||
+                srvAmount !== srvMonths * srvUnit
+            ) {
+                this.toastr.error('Thông tin đơn hàng trả về không khớp gói đã chọn.');
+                return false;
+            }
+            this.selectedMonths = srvMonths;
+            this.bankConfig = { ...this.bankConfig, pricePerMonth: srvUnit };
+            this.orderExpectedAmount = srvAmount;
+            this.orderCode = String(res.data.orderCode).trim().toUpperCase();
+            this.rebuildQr();
+            this._cdr.detectChanges();
+            return true;
+        } catch (err) {
+            if (seq === this.orderRequestSeq) {
+                this.toastr.error('Không thể kết nối máy chủ để khởi tạo đơn thanh toán.');
+            }
+            return false;
+        } finally {
+            if (seq === this.orderRequestSeq) {
+                this.isCreatingOrder = false;
+                this._cdr.detectChanges();
+            }
+        }
     }
 
     copyCode(): void {
@@ -990,10 +1179,17 @@ export class MomoQrDialog implements OnInit, OnDestroy {
     }
 
     private generateOrderCode(_email: string): string {
-        const randomStr = Math.floor(
-            100000 + Math.random() * 900000,
-        ).toString();
-        return 'AITYP' + randomStr;
+        // Dùng CSPRNG sinh 10 chữ số (khớp regex backend ^AITYP\d{6,12}$) để chống dò mã đơn
+        let codeDigits = '';
+        if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
+            const buf = new Uint32Array(2);
+            crypto.getRandomValues(buf);
+            const num = (BigInt(buf[0]) * BigInt(4294967296) + BigInt(buf[1])) % BigInt(9000000000) + BigInt(1000000000);
+            codeDigits = num.toString();
+        } else {
+            codeDigits = Math.floor(1000000000 + Math.random() * 9000000000).toString();
+        }
+        return 'AITYP' + codeDigits;
     }
 
     async loadBankConfig(): Promise<void> {
@@ -1005,14 +1201,19 @@ export class MomoQrDialog implements OnInit, OnDestroy {
             });
             const res = await response.json();
             if (res?.success && res.data) {
-                const nextPrice = Number(res.data.pricePerMonth);
+                const nextPrice = Math.round(Number(res.data.pricePerMonth));
+                const nextBin = String(res.data.bankBin || '').replace(/\D/g, '');
+                const nextAcc = String(res.data.accountNumber || '').replace(/\s+/g, '');
                 this.bankConfig = {
                     bankCode: res.data.bankCode || this.bankConfig.bankCode,
-                    bankBin: res.data.bankBin || this.bankConfig.bankBin,
+                    bankBin: /^\d{6,10}$/.test(nextBin) ? nextBin : this.bankConfig.bankBin,
                     bankName: res.data.bankName || this.bankConfig.bankName,
-                    accountNumber: String(res.data.accountNumber || '').trim() || this.bankConfig.accountNumber,
+                    accountNumber: /^\d{6,24}$/.test(nextAcc) ? nextAcc : this.bankConfig.accountNumber,
                     accountHolder: String(res.data.accountHolder || '').trim() || this.bankConfig.accountHolder,
-                    pricePerMonth: Number.isFinite(nextPrice) && nextPrice >= 1000 ? nextPrice : this.bankConfig.pricePerMonth,
+                    pricePerMonth:
+                        Number.isInteger(nextPrice) && nextPrice >= 10000 && nextPrice <= 10000000
+                            ? nextPrice
+                            : this.bankConfig.pricePerMonth,
                 };
                 this.rebuildQr();
                 this._cdr.detectChanges();
@@ -1020,12 +1221,19 @@ export class MomoQrDialog implements OnInit, OnDestroy {
         } catch (_) {}
     }
 
-    ngOnInit(): void {
-        // 1. Nạp cấu hình ngân hàng mới nhất từ máy chủ (nếu Admin có thay đổi)
-        this.loadBankConfig();
-        // 2. Đăng ký ngay ánh xạ orderCode -> email trên máy chủ trước khi khách quét QR
-        this.checkPayment();
+    async ngOnInit(): Promise<void> {
+        if (!this.hasValidSession) {
+            this.toastr.warning('Vui lòng đăng nhập lại bằng OTP email trước khi mua hoặc gia hạn bản quyền.');
+            this.dialogRef.close();
+            return;
+        }
+        // 1. Nạp cấu hình ngân hàng mới nhất từ máy chủ trước khi tạo đơn
+        await this.loadBankConfig();
+        // 2. Tạo đơn hàng chốt giá, số tháng và email ngay trên máy chủ
+        const created = await this.createServerOrder();
+        if (!created) return;
         // 3. Tự động kiểm tra xác nhận giao dịch mỗi 3 giây
+        this.checkPayment();
         this.pollInterval = setInterval(() => {
             this.checkPayment();
         }, 3000);
@@ -1038,26 +1246,52 @@ export class MomoQrDialog implements OnInit, OnDestroy {
     }
 
     async checkPayment(): Promise<void> {
-        if (this.isPolling) return;
+        if (this.isPolling || !this.hasValidSession || !this.orderCode || this.isCreatingOrder) return;
         this.isPolling = true;
         try {
-            let url = `${this.data.apiUrl}/payment/check?orderCode=${this.orderCode}&username=${encodeURIComponent(this.data.user?.email || '')}`;
-            if (this.data.licenseKey) {
-                url += `&licenseKey=${encodeURIComponent(this.data.licenseKey)}`;
-            }
+            const url = `${this.data.apiUrl}/payment/check?orderCode=${encodeURIComponent(this.orderCode)}`;
+            const headers: Record<string, string> = {
+                'Content-Type': 'application/json',
+                'x-user-session': String(this.data.serverSessionToken || '').trim(),
+            };
             const response = await fetch(url, {
                 method: 'GET',
-                headers: {
-                    'Content-Type': 'application/json',
-                },
+                headers,
             });
             const resData = await response.json();
 
+            if (response.status === 401) {
+                this.toastr.error(resData?.message || 'Phiên đăng nhập OTP đã hết hạn. Vui lòng đăng xuất và đăng nhập lại.');
+                if (this.pollInterval) clearInterval(this.pollInterval);
+                this.dialogRef.close();
+                return;
+            }
+            if (resData && resData.status === 'amount_mismatch') {
+                this.toastr.error(resData.message || 'Số tiền giao dịch không khớp đơn hàng đã chọn. Vui lòng liên hệ quản trị viên đối soát.');
+                if (this.pollInterval) clearInterval(this.pollInterval);
+                this.dialogRef.close();
+                return;
+            }
+
             if (resData && resData.success && resData.licenseKey) {
+                const confirmedMonths = Number(resData.months);
+                const txAmount = Number(resData.transaction?.amount || 0);
+                const unitPrice = Math.round(Number(resData.unitPrice || this.bankConfig.pricePerMonth) || DEFAULT_DIRECT_BANK_CONFIG.pricePerMonth);
+                if (
+                    !Number.isInteger(confirmedMonths) ||
+                    !this.allowedPlanMonths.includes(confirmedMonths) ||
+                    txAmount !== confirmedMonths * unitPrice
+                ) {
+                    this.toastr.error('Giao dịch có số tiền hoặc số tháng không khớp gói hợp lệ. Đã dừng tự kích hoạt để kiểm tra thủ công.');
+                    if (this.pollInterval) clearInterval(this.pollInterval);
+                    this.dialogRef.close();
+                    return;
+                }
                 this.dialogRef.close({
                     status: 'confirmed',
                     licenseKey: resData.licenseKey,
-                    months: resData.months,
+                    months: confirmedMonths,
+                    pricePerMonth: unitPrice,
                     transaction: resData.transaction,
                 });
                 return;

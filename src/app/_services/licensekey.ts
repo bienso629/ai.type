@@ -114,6 +114,15 @@ export class LicenseKeyService {
         return data;
     }
 
+    private getSessionOptions(): { headers: HttpHeaders } {
+        const sessionToken = String(this.multiAccountService.getItem('serverSessionToken') || '').trim();
+        let headers = new HttpHeaders({ 'content-type': 'application/json' });
+        if (sessionToken) {
+            headers = headers.set('x-user-session', sessionToken);
+        }
+        return { headers };
+    }
+
     public activate(dataForm: any): Observable<any> {
         dataForm.year = this.year;
         dataForm.appId = 'ai.typing';
@@ -124,7 +133,7 @@ export class LicenseKeyService {
             params: this._h.encrypt(dataForm, this.config.settings.gen)
         };
 
-        return this.http.post<any>(url, data, options).pipe(
+        return this.http.post<any>(url, data, this.getSessionOptions()).pipe(
             map(data => {
                 return this.decodeIfEncrypted(data);
             }),
@@ -167,7 +176,7 @@ export class LicenseKeyService {
             params: this._h.encrypt(dataForm, this.config.settings.gen)
         };
 
-        return this.http.post<any>(url, data, options).pipe(
+        return this.http.post<any>(url, data, this.getSessionOptions()).pipe(
             map(data => {
                 return this.decodeIfEncrypted(data);
             }),
@@ -212,8 +221,9 @@ export class LicenseKeyService {
             // TODO: better job of transforming error for user consumption
             this.log(`${operation} failed: ${error.message}`);
 
-            // Return an object that indicates failure and includes the status
-            return of({ success: false, status: error.status, error: error.message } as any as T);
+            // Return an object that indicates failure and includes the status & backend message
+            const backendMsg = error?.error && typeof error.error === 'object' ? error.error.message : '';
+            return of({ success: false, status: error.status, message: backendMsg || error.message, error: backendMsg || error.message } as any as T);
         };
     }
 

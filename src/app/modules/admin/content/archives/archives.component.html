@@ -309,7 +309,7 @@
                     <ng-template let-row="row" ngx-datatable-cell-template>
                         @if (!row?.isGroupHeader && getDomainString(row)) {
                             <span
-                                class="truncate block w-full text-blue-600 cursor-pointer hover:underline"
+                                class="text-base truncate block w-full text-blue-600 cursor-pointer hover:underline"
                                 [matTooltip]="getDomainString(row)"
                                 (click)="$event.stopPropagation(); openWPPost(row)"
                             >
@@ -342,7 +342,7 @@
                                     >
                                 }
                                 @if (row.used >= 0) {
-                                    <mat-label
+                                    <mat-label class="text-base"
                                         >{{ row.used }}
                                         {{ "app.times" | transloco }}</mat-label
                                     >

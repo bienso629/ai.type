@@ -2508,7 +2508,14 @@ ${rawCombined.slice(0, 6000)}`;
      */
     searchNode() {
         this.isLoading = false;
-        if (this.table) this.table.offset = 0;
+        if (this.table) {
+            this.table.offset = 0;
+            const body = (this.table as any).bodyComponent;
+            if (body) {
+                body.offsetY = 0;
+                body.scroller?.setOffset?.(0);
+            }
+        }
 
         this.selected = [];
         this.currentBookmark = null;

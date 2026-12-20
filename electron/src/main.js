@@ -5583,6 +5583,383 @@ function ytPickBestVideoStreamUrls(info) {
     return ordered.slice(0, 3).map((f) => f.url);
 }
 
+function ytPickAnalysisVideoStreamUrls(info) {
+    if (!info || !Array.isArray(info.formats)) return [];
+    const videoFormats = info.formats.filter(
+        (f) =>
+            f &&
+            f.url &&
+            f.vcodec &&
+            f.vcodec !== "none" &&
+            /^https?:\/\//i.test(f.url) &&
+            !String(f.protocol || "").includes("m3u8")
+    );
+    if (videoFormats.length === 0) return [];
+
+    const codecRank = (vcodec) => {
+        const v = String(vcodec || "").toLowerCase();
+        if (v.startsWith("avc1") || v.includes("h264")) return 3;
+        if (v.startsWith("vp9") || v.startsWith("vp09")) return 2;
+        if (v.startsWith("av01")) return 1;
+        return 0;
+    };
+    const getShortEdge = (f) => {
+        const w = Number(f.width || 0);
+        const h = Number(f.height || 0);
+        return w > 0 && h > 0 ? Math.min(w, h) : h;
+    };
+
+    const compact = videoFormats
+        .filter((f) => {
+            const se = getShortEdge(f);
+            return se >= 144 && se <= 480;
+        })
+        .sort((a, b) => {
+            const da = Math.abs(getShortEdge(a) - 240);
+            const db = Math.abs(getShortEdge(b) - 240);
+            if (da !== db) return da - db;
+            return codecRank(b.vcodec) - codecRank(a.vcodec);
+        });
+
+    const urls = [];
+    const seen = new Set();
+    const pushUrl = (u) => {
+        if (u && !seen.has(u)) {
+            seen.add(u);
+            urls.push(u);
+        }
+    };
+    compact.slice(0, 2).forEach((f) => pushUrl(f.url));
+    ytPickBestVideoStreamUrls(info).slice(0, 2).forEach(pushUrl);
+    return urls.slice(0, 3);
+}
+
+const YT_SCAN_W = 64;
+const YT_SCAN_H = 36;
+const YT_SCAN_CHANNELS = 3; // RGB24 để bắt cả thay đổi màu sắc (áo/đạo cụ/ánh sáng) có cùng độ sáng xám
+const YT_SCAN_BYTES = YT_SCAN_W * YT_SCAN_H * YT_SCAN_CHANNELS;
+const YT_GRID_COLS = 8;
+const YT_GRID_ROWS = 6;
+const YT_CELL_W = YT_SCAN_W / YT_GRID_COLS;
+const YT_CELL_H = YT_SCAN_H / YT_GRID_ROWS;
+const YT_TOP_BLOCKS = 8; // Top ~17% vùng biến đổi mạnh nhất -> bắt cực nhạy động tác tay/chân trên nền tĩnh
+
+function ytComputeFrameStats(pixels) {
+    let sumL = 0, sumSqL = 0;
+    let sumR = 0, sumG = 0, sumB = 0;
+    let sumSqR = 0, sumSqG = 0, sumSqB = 0;
+    const pixelCount = YT_SCAN_W * YT_SCAN_H;
+    for (let i = 0; i < pixelCount; i++) {
+        const o = i * 3;
+        const r = pixels[o];
+        const g = pixels[o + 1];
+        const b = pixels[o + 2];
+        const luma = 0.299 * r + 0.587 * g + 0.114 * b;
+        sumL += luma; sumSqL += luma * luma;
+        sumR += r; sumSqR += r * r;
+        sumG += g; sumSqG += g * g;
+        sumB += b; sumSqB += b * b;
+    }
+    const mean = sumL / pixelCount;
+    const lumaVar = Math.max(0, sumSqL / pixelCount - mean * mean);
+    const varR = Math.max(0, sumSqR / pixelCount - (sumR / pixelCount) ** 2);
+    const varG = Math.max(0, sumSqG / pixelCount - (sumG / pixelCount) ** 2);
+    const varB = Math.max(0, sumSqB / pixelCount - (sumB / pixelCount) ** 2);
+    const visualVar = Math.max(lumaVar, varR, varG, varB);
+    return { lumaMean: mean, lumaVar: visualVar };
+}
+
+function ytComputeFrameDistance(sigA, sigB) {
+    const a = sigA.pixels;
+    const b = sigB.pixels;
+    let totalAbs = 0;
+    const blockDiffs = [];
+    for (let gy = 0; gy < YT_GRID_ROWS; gy++) {
+        const y0 = gy * YT_CELL_H;
+        for (let gx = 0; gx < YT_GRID_COLS; gx++) {
+            const x0 = gx * YT_CELL_W;
+            let bSum = 0;
+            for (let dy = 0; dy < YT_CELL_H; dy++) {
+                const rowStart = ((y0 + dy) * YT_SCAN_W + x0) * 3;
+                for (let dx = 0; dx < YT_CELL_W; dx++) {
+                    const p = rowStart + dx * 3;
+                    const d =
+                        Math.abs(a[p] - b[p]) +
+                        Math.abs(a[p + 1] - b[p + 1]) +
+                        Math.abs(a[p + 2] - b[p + 2]);
+                    bSum += d;
+                    totalAbs += d;
+                }
+            }
+            blockDiffs.push(bSum / (YT_CELL_W * YT_CELL_H * 3 * 255));
+        }
+    }
+    blockDiffs.sort((x, y) => y - x);
+    let topSum = 0;
+    const topK = Math.min(YT_TOP_BLOCKS, blockDiffs.length);
+    for (let i = 0; i < topK; i++) topSum += blockDiffs[i];
+    const globalDiff = totalAbs / (YT_SCAN_BYTES * 255);
+    const topBlocksDiff = topK > 0 ? topSum / topK : globalDiff;
+    const combined = 0.38 * globalDiff + 0.62 * topBlocksDiff;
+    return { globalDiff, topBlocksDiff, combined };
+}
+
+async function ytScanVideoSignatures(ffmpegPath, streamUrl, durationSec) {
+    const dur = Math.max(0, Number(durationSec || 0));
+    if (!streamUrl || dur <= 0) return { scanFps: 0, frames: [] };
+
+    const scanMaxSec = Math.min(dur, 1800);
+    let scanFps = 1;
+    if (scanMaxSec <= 20) scanFps = 4;
+    else if (scanMaxSec <= 60) scanFps = 2.5;
+    else if (scanMaxSec <= 180) scanFps = 1.5;
+    else if (scanMaxSec <= 600) scanFps = 0.75;
+    else scanFps = Math.max(0.25, 450 / scanMaxSec);
+
+    const maxScanFrames = 460;
+    return new Promise((resolve) => {
+        const args = ["-hide_banner", "-loglevel", "error"];
+        if (/^https?:\/\//i.test(streamUrl)) {
+            args.push("-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_delay_max", "2");
+        }
+        args.push(
+            "-t", String(scanMaxSec.toFixed(2)),
+            "-i", streamUrl,
+            "-an", "-sn", "-dn",
+            "-vf", `fps=${scanFps},scale=${YT_SCAN_W}:${YT_SCAN_H}:flags=fast_bilinear,format=rgb24`,
+            "-f", "rawvideo",
+            "-pix_fmt", "rgb24",
+            "pipe:1"
+        );
+
+        const proc = spawn(ffmpegPath, args, { stdio: ["ignore", "pipe", "ignore"] });
+        const frames = [];
+        let pending = Buffer.alloc(0);
+        let killed = false;
+        const timer = setTimeout(() => {
+            killed = true;
+            try { proc.kill("SIGKILL"); } catch (_) {}
+        }, 25000);
+
+        proc.stdout.on("data", (chunk) => {
+            if (frames.length >= maxScanFrames) return;
+            pending = pending.length > 0 ? Buffer.concat([pending, chunk]) : chunk;
+            while (pending.length >= YT_SCAN_BYTES && frames.length < maxScanFrames) {
+                const raw = new Uint8Array(YT_SCAN_BYTES);
+                pending.copy(raw, 0, 0, YT_SCAN_BYTES);
+                pending = pending.subarray(YT_SCAN_BYTES);
+                const stats = ytComputeFrameStats(raw);
+                const sec = frames.length / scanFps;
+                frames.push({
+                    idx: frames.length,
+                    sec,
+                    pixels: raw,
+                    lumaMean: stats.lumaMean,
+                    lumaVar: stats.lumaVar,
+                    prevGlobalDiff: 0,
+                    prevCombinedDiff: 0,
+                    isSceneCut: false,
+                });
+            }
+            if (frames.length >= maxScanFrames && !killed) {
+                killed = true;
+                try { proc.kill("SIGKILL"); } catch (_) {}
+            }
+        });
+
+        proc.on("error", () => {
+            clearTimeout(timer);
+            resolve({ scanFps, frames: [] });
+        });
+        proc.on("close", () => {
+            clearTimeout(timer);
+            resolve({ scanFps, frames });
+        });
+    });
+}
+
+function ytFindMatchingSegment(sec, transcriptSegments) {
+    if (!Array.isArray(transcriptSegments) || transcriptSegments.length === 0) {
+        return { segmentIndex: null, segmentText: "" };
+    }
+    let best = null;
+    let bestDist = Infinity;
+    for (const seg of transcriptSegments) {
+        if (!seg) continue;
+        const s = Number(seg.startSec || 0);
+        const e = Number(seg.endSec || s);
+        if (sec >= s && sec <= e) {
+            return {
+                segmentIndex: seg.index ?? null,
+                segmentText: String(seg.text || "").slice(0, 140),
+            };
+        }
+        const mid = (s + e) / 2;
+        const dist = Math.abs(sec - mid);
+        if (dist < bestDist) {
+            bestDist = dist;
+            best = seg;
+        }
+    }
+    if (best && bestDist <= 8) {
+        return {
+            segmentIndex: best.index ?? null,
+            segmentText: String(best.text || "").slice(0, 140),
+        };
+    }
+    return { segmentIndex: null, segmentText: "" };
+}
+
+function ytSelectSmartKeyframes(scanned, durationSec, targetCount, transcriptSegments) {
+    if (!Array.isArray(scanned) || scanned.length === 0) return [];
+    const dur = Math.max(Number(durationSec || 0), scanned[scanned.length - 1].sec || 0);
+    const maxFrames = Math.max(2, Math.min(48, Math.round(Number(targetCount) || 6)));
+
+    // 1. Tính độ khác biệt liên tiếp (giữa frame t-1 và t) để bắt cắt cảnh & chấm độ ổn định (chống ảnh nhòe)
+    const globalDiffs = [];
+    for (let i = 1; i < scanned.length; i++) {
+        const d = ytComputeFrameDistance(scanned[i - 1], scanned[i]);
+        scanned[i].prevGlobalDiff = d.globalDiff;
+        scanned[i].prevCombinedDiff = d.combined;
+        globalDiffs.push(d.globalDiff);
+    }
+    const sortedGlobal = [...globalDiffs].sort((a, b) => a - b);
+    const medianGlobal = sortedGlobal.length > 0 ? sortedGlobal[Math.floor(sortedGlobal.length * 0.5)] : 0;
+    const cutThreshold = Math.max(0.16, medianGlobal * 3.5);
+    for (let i = 1; i < scanned.length; i++) {
+        if (scanned[i].prevGlobalDiff >= cutThreshold) {
+            scanned[i].isSceneCut = true;
+        }
+    }
+
+    // 2. Loại frame đen trắng/chuyển mờ (chỉ fallback nếu cả video đều tối hoặc sáng đặc)
+    const sharpPool = scanned.filter((f) => f.lumaMean >= 14 && f.lumaMean <= 246 && f.lumaVar >= 20);
+    const pool = sharpPool.length >= Math.min(3, scanned.length) ? sharpPool : scanned;
+
+    const minGapSec = dur <= 12 ? 0.75 : dur <= 30 ? 1.1 : dur <= 90 ? 2.0 : dur <= 300 ? 3.5 : Math.max(4.0, dur / (maxFrames * 2.2));
+    const minUniqueDist = dur <= 20 ? 0.045 : dur <= 120 ? 0.06 : 0.075;
+
+    const selected = [];
+    const canAddTime = (sec, gap = minGapSec) => selected.every((s) => Math.abs(s.frame.sec - sec) >= gap);
+    const minDistToSelected = (f) => {
+        if (selected.length === 0) return 1;
+        let best = Infinity;
+        for (const s of selected) {
+            const dist = ytComputeFrameDistance(s.frame, f).combined;
+            if (dist < best) best = dist;
+        }
+        return best;
+    };
+    const stillnessBonus = (f) => {
+        // Ưu tiên khoảnh khắc động tác giữ thế / khung hình đứng nét hơn khung nhòe chuyển động cực nhanh
+        const nextDiff = (f.idx + 1 < scanned.length) ? scanned[f.idx + 1].prevCombinedDiff : f.prevCombinedDiff;
+        const motion = Math.max(f.prevCombinedDiff || 0, nextDiff || 0);
+        return Math.max(0.2, 1 - Math.min(0.8, motion * 2.5));
+    };
+
+    // Bước 1: Mở đầu (khung rõ nét đầu tiên trong 8% đầu hoặc 0.8s đầu)
+    const openingCap = Math.max(0.8, dur * 0.08);
+    const openingCandidates = pool.filter((f) => f.sec >= 0.1 && f.sec <= openingCap);
+    const openingFrame = (openingCandidates.length > 0 ? openingCandidates : pool.slice(0, Math.min(3, pool.length)))
+        .sort((a, b) => stillnessBonus(b) - stillnessBonus(a))[0];
+    if (openingFrame) {
+        selected.push({ frame: openingFrame, reason: "opening", reasonLabel: "Mở đầu" });
+    }
+
+    // Bước 2: Các điểm chuyển cảnh rõ rệt (scene cut), nhảy nhẹ 1 frame nếu có thể để tránh dính fade
+    const sceneCandidates = pool
+        .filter((f) => f.isSceneCut)
+        .map((f) => {
+            const settled = (f.idx + 1 < scanned.length && !scanned[f.idx + 1].isSceneCut) ? scanned[f.idx + 1] : f;
+            const target = pool.includes(settled) ? settled : f;
+            return { frame: target, cutStrength: f.prevGlobalDiff };
+        })
+        .sort((a, b) => b.cutStrength - a.cutStrength);
+
+    for (const sc of sceneCandidates) {
+        if (selected.length >= maxFrames - 1) break;
+        if (!canAddTime(sc.frame.sec)) continue;
+        if (minDistToSelected(sc.frame) < minUniqueDist * 1.25) continue;
+        selected.push({ frame: sc.frame, reason: "scene_cut", reasonLabel: "Cảnh mới" });
+    }
+
+    // Bước 3: Greedy Farthest-Point Sampling bắt các động tác / tư thế khác nhau nhất trên cùng phông nền
+    while (selected.length < maxFrames) {
+        let bestCand = null;
+        let bestScore = -1;
+        for (const f of pool) {
+            if (!canAddTime(f.sec)) continue;
+            const dist = minDistToSelected(f);
+            if (dist < minUniqueDist) continue;
+            const score = dist * (0.8 + 0.2 * stillnessBonus(f));
+            if (score > bestScore) {
+                bestScore = score;
+                bestCand = f;
+            }
+        }
+        if (!bestCand) break;
+        selected.push({
+            frame: bestCand,
+            reason: bestCand.isSceneCut ? "scene_cut" : "motion_pose",
+            reasonLabel: bestCand.isSceneCut ? "Cảnh mới" : "Động tác mới",
+        });
+    }
+
+    // Bước 4: Khung kết thúc nếu thực sự khác biệt với các khung đã chọn
+    if (selected.length < maxFrames) {
+        const tailStart = dur * 0.85;
+        const tailCandidates = pool.filter((f) => f.sec >= tailStart && canAddTime(f.sec));
+        let bestTail = null;
+        let bestTailDist = 0;
+        for (const f of tailCandidates) {
+            const d = minDistToSelected(f);
+            if (d > bestTailDist) {
+                bestTailDist = d;
+                bestTail = f;
+            }
+        }
+        if (bestTail && bestTailDist >= minUniqueDist * 0.85) {
+            selected.push({ frame: bestTail, reason: "ending", reasonLabel: "Kết thúc" });
+        }
+    }
+
+    // Bước 5: Chốt an toàn nếu video gần như đứng yên (slide / thuyết trình tĩnh) để vẫn có tối thiểu 2-3 mốc
+    const minFallbackFrames = Math.min(3, pool.length, maxFrames);
+    while (selected.length < minFallbackFrames) {
+        let bestCand = null;
+        let bestDist = -1;
+        for (const f of pool) {
+            if (!canAddTime(f.sec, Math.max(0.5, minGapSec * 0.75))) continue;
+            const d = minDistToSelected(f);
+            if (d > bestDist) {
+                bestDist = d;
+                bestCand = f;
+            }
+        }
+        if (!bestCand) break;
+        selected.push({ frame: bestCand, reason: "keyframe", reasonLabel: "Mốc đại diện" });
+    }
+
+    // Bước 6: Sắp xếp theo thời gian & gắn điểm độ khác biệt so với khung liền trước + phụ đề tương ứng
+    selected.sort((a, b) => a.frame.sec - b.frame.sec);
+    return selected.map((item, i) => {
+        const prev = i > 0 ? selected[i - 1].frame : null;
+        const changeScore = prev
+            ? Math.min(100, Math.round(ytComputeFrameDistance(prev, item.frame).combined * 200))
+            : 0;
+        const clampedSec = Math.max(0.15, Math.min(Math.max(0.2, dur - 0.15), item.frame.sec));
+        const segMatch = ytFindMatchingSegment(clampedSec, transcriptSegments);
+        return {
+            sec: clampedSec,
+            reason: item.reason,
+            reasonLabel: item.reasonLabel,
+            changeScore,
+            segmentIndex: segMatch.segmentIndex,
+            segmentText: segMatch.segmentText,
+        };
+    });
+}
+
 async function ytExtractFrameFromStream(ffmpegPath, streamUrl, sec) {
     return new Promise((resolve) => {
         const args = [
@@ -5872,7 +6249,7 @@ ipcMain.handle("youtube-extract-video-context", async (_event, payload) => {
             } catch (_) {}
         }
 
-        const YT_CONTEXT_CACHE_VERSION = 4;
+        const YT_CONTEXT_CACHE_VERSION = 5;
 
         if (!forceRefresh && prevCache) {
             const hasUpgradedQuality = Number(prevCache.cacheVersion || 0) >= YT_CONTEXT_CACHE_VERSION;
@@ -6002,9 +6379,29 @@ ipcMain.handle("youtube-extract-video-context", async (_event, payload) => {
             const candidateStreamUrls = ytPickBestVideoStreamUrls(info);
 
             if (candidateStreamUrls.length > 0 && durationSec > 0) {
-                // Chọn mốc thời gian bám sát tâm các đoạn phụ đề có nghĩa (hoặc chia đều nếu không có phụ đề)
-                const samplePoints = [];
-                if (transcriptSegments.length >= 2) {
+                // Pass 1: Quét nhanh bản video nhẹ bằng rawvideo grayscale + lưới 8x6 block để bắt chuyển cảnh & động tác khác nhau (kể cả trên phông nền tĩnh)
+                let samplePoints = [];
+                let usedSmartDetection = false;
+                const analysisUrls = ytPickAnalysisVideoStreamUrls(info);
+                for (const scanUrl of analysisUrls) {
+                    const scanRes = await ytScanVideoSignatures(ffmpegPath, scanUrl, durationSec);
+                    if (scanRes && Array.isArray(scanRes.frames) && scanRes.frames.length >= 4) {
+                        const smartPoints = ytSelectSmartKeyframes(
+                            scanRes.frames,
+                            durationSec,
+                            requestedFrameCount,
+                            transcriptSegments
+                        );
+                        if (smartPoints.length >= 2) {
+                            samplePoints = smartPoints;
+                            usedSmartDetection = true;
+                            break;
+                        }
+                    }
+                }
+
+                // Fallback khi stream chặn quét rawvideo: bám sát tâm các đoạn phụ đề có nghĩa (hoặc chia đều)
+                if (samplePoints.length < 2 && transcriptSegments.length >= 2) {
                     const count = Math.min(requestedFrameCount, transcriptSegments.length);
                     const usedSec = new Set();
                     for (let i = 0; i < count; i++) {
@@ -6018,6 +6415,9 @@ ipcMain.handle("youtube-extract-video-context", async (_event, payload) => {
                             usedSec.add(secKey);
                             samplePoints.push({
                                 sec: midSec,
+                                reason: "segment",
+                                reasonLabel: "Đoạn thoại",
+                                changeScore: 0,
                                 segmentIndex: seg.index,
                                 segmentText: seg.text.slice(0, 140),
                             });
@@ -6025,7 +6425,7 @@ ipcMain.handle("youtube-extract-video-context", async (_event, payload) => {
                     }
                 }
                 if (samplePoints.length < 2) {
-                    samplePoints.length = 0;
+                    samplePoints = [];
                     let ratios = [];
                     if (requestedFrameCount <= 4) {
                         ratios = durationSec <= 8 ? [0.1, 0.35, 0.65, 0.9] : [0.12, 0.37, 0.62, 0.85];
@@ -6039,11 +6439,15 @@ ipcMain.handle("youtube-extract-video-context", async (_event, payload) => {
                     for (const r of ratios) {
                         samplePoints.push({
                             sec: Math.max(0.2, Math.min(durationSec - 0.2, durationSec * r)),
+                            reason: "keyframe",
+                            reasonLabel: "Mốc đều",
+                            changeScore: 0,
                             segmentIndex: null,
                             segmentText: "",
                         });
                     }
                 }
+                // Pass 2: Chụp khung hình độ nét gốc Full HD tại đúng các mốc động tác/cảnh đã chọn
                 for (const streamUrl of candidateStreamUrls) {
                     const extracted = new Array(samplePoints.length).fill(null);
                     const concurrency = Math.min(6, samplePoints.length);
@@ -6057,7 +6461,10 @@ ipcMain.handle("youtube-extract-video-context", async (_event, payload) => {
                             if (!b64) continue;
                             extracted[idx] = {
                                 label: ytFormatTimestampLabel(sec),
-                                timestampSec: Math.round(sec),
+                                timestampSec: Math.round(sec * 10) / 10,
+                                reason: pt.reason || "keyframe",
+                                reasonLabel: pt.reasonLabel || "",
+                                changeScore: Number(pt.changeScore || 0),
                                 segmentIndex: pt.segmentIndex,
                                 segmentText: pt.segmentText,
                                 mimeType: "image/jpeg",
@@ -6069,7 +6476,7 @@ ipcMain.handle("youtube-extract-video-context", async (_event, payload) => {
                     const validFrames = extracted.filter(Boolean);
                     if (validFrames.length > frames.length) {
                         frames = validFrames;
-                        frameSource = "video_keyframes";
+                        frameSource = usedSmartDetection ? "smart_scene_motion" : "video_keyframes";
                     }
                     if (frames.length >= Math.max(2, Math.floor(samplePoints.length * 0.5))) {
                         break;
@@ -19742,6 +20149,7 @@ ipcMain.handle('fetch-shopee-product-images', async (_event, payload) => {
         coverImageUrl = '',
         existingImages = [],
         forceFresh = false,
+        fastOnly = false,
     } = payload || {};
     let cleanShopId = String(shopId || '').trim();
     let cleanItemId = String(itemId || '').trim();
@@ -20118,8 +20526,8 @@ ipcMain.handle('fetch-shopee-product-images', async (_event, payload) => {
 
         // 2. Nếu API nền chưa có đủ ảnh/mô tả -> mở trang sản phẩm thật https://shopee.vn/product/{shopId}/{itemId}
         // trong chính phiên persist:gemini-webview, gắn listener CDP thụ động bắt phản hồi /api/v4/pdp/get_pc của trang.
-        // Nếu Shopee chuyển tới trang đăng nhập/xác minh/captcha -> dừng ngay lập tức (tuyệt đối không vượt rào).
-        if ((forceFresh || canonicalMap.size <= 1 || !descriptionText || !price) && productUrl && productUrl.includes('shopee.vn')) {
+        // Nếu đang ở chế độ đồng bộ tốc độ cao (fastOnly = true), bỏ qua việc mở BrowserWindow nền để tăng tốc x10
+        if (!fastOnly && (forceFresh || canonicalMap.size <= 1 || !descriptionText || !price) && productUrl && productUrl.includes('shopee.vn')) {
             await new Promise((resolve) => {
                 let done = false;
                 let win = null;

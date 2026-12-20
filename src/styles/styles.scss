@@ -2000,16 +2000,28 @@ ngx-datatable {
         }
     }
 
-    /* Đảm bảo nội dung table data trong ngx-datatable luôn đạt chuẩn tối thiểu 15px */
+    /* Đồng bộ toàn bộ tiêu đề cột và dữ liệu trong ngx-datatable về 14px */
     &.material {
-        .datatable-body .datatable-body-row .datatable-body-cell {
-            font-size: 16px !important;
+        .datatable-header .datatable-header-cell,
+        .datatable-header .datatable-header-cell .datatable-header-cell-label,
+        .datatable-header .datatable-header-cell.text-base,
+        .datatable-body .datatable-body-row .datatable-body-cell,
+        .datatable-body .datatable-body-row .datatable-body-group-cell {
+            font-size: 14px !important;
             line-height: 1.5 !important;
+        }
+
+        .datatable-body .datatable-body-row .datatable-body-cell {
+            .text-base:not(.mat-icon):not(.material-icons):not(button):not([mat-button]):not([mat-flat-button]):not([mat-stroked-button]):not([mat-raised-button]),
+            .row-title {
+                font-size: 14px !important;
+                line-height: 1.5 !important;
+            }
         }
     }
 
     .row-title {
-        font-size: 1rem !important; /* 16px */
+        font-size: 14px !important;
         line-height: 1.5 !important;
     }
 }
@@ -2255,6 +2267,18 @@ input[type=checkbox]:checked:after {
 .mat-mdc-autocomplete-panel.custom-model-panel {
     max-height: 900px !important;
     height: 800px !important;
+}
+
+.mat-mdc-autocomplete-panel.shopee-shop-autocomplete-panel {
+    min-width: 340px !important;
+    max-width: min(460px, 90vw) !important;
+    max-height: 420px !important;
+
+    .mat-mdc-option .mdc-list-item__primary-text {
+        width: 100% !important;
+        display: block !important;
+        min-width: 0 !important;
+    }
 }
 
 /* Make ngx-datatable loading progress bar thinner */

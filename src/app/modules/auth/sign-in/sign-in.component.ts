@@ -88,6 +88,7 @@ export class AuthSignInComponent implements OnInit, OnDestroy, AfterViewInit {
     private _pendingOtpLoginMethod: string = 'Email & Mật khẩu';
     private _pendingSavedAccountId: string | null = null;
     private _lastConsentAuditMeta: { consentLogId?: number; recordedOnServer?: boolean; acceptedAt?: string } | null = null;
+    private _lastServerSessionToken: string | null = null;
     private _deviceUuid: string = new DeviceUUID().get();
     private _otpCountdownTimer: any = null;
 
@@ -294,6 +295,7 @@ export class AuthSignInComponent implements OnInit, OnDestroy, AfterViewInit {
                     recordedOnServer: Boolean(res.data.consentLogId),
                     acceptedAt: res.data.consentRecordedAt || res.data.verifiedAt,
                 };
+                this._lastServerSessionToken = res.data.sessionToken || null;
                 if (res.data.email && !userToLogin.email) {
                     userToLogin.email = res.data.email;
                 }
@@ -621,7 +623,13 @@ export class AuthSignInComponent implements OnInit, OnDestroy, AfterViewInit {
         this._lastConsentAuditMeta = null;
 
         // Đảm bảo lưu xong session xuống DB và localStorage trước khi chuyển trang
-        await this.multiAccountService.saveAccount(finalUser.email, { user: finalUser, accessToken: token });
+        const sessionPayload: any = { user: finalUser, accessToken: token };
+        if (this._lastServerSessionToken) {
+            this.multiAccountService.setItem('serverSessionToken', this._lastServerSessionToken);
+            sessionPayload.serverSessionToken = this._lastServerSessionToken;
+            this._lastServerSessionToken = null;
+        }
+        await this.multiAccountService.saveAccount(finalUser.email, sessionPayload);
         await this.multiAccountService.forceSave();
 
         // Điều hướng ngay lập tức trong NgZone

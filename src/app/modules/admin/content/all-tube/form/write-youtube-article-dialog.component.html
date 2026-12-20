@@ -166,7 +166,7 @@
                 @for (f of frames; track $index) {
                     <div
                         class="yt-write-frame-item"
-                        [matTooltip]="f.segmentText ? ('[' + (f.label || '') + '] ' + f.segmentText) : ''"
+                        [matTooltip]="(f.label ? '[' + f.label + ']' : '') + (f.reasonLabel ? ' ' + f.reasonLabel : '') + (f.changeScore ? ' (khác ' + f.changeScore + '%)' : '') + (f.segmentText ? ' — ' + f.segmentText : '')"
                         matTooltipPosition="above"
                     >
                         <img
@@ -342,7 +342,7 @@
         <div class="yt-write-result-card">
             <div class="flex flex-wrap items-center justify-between gap-2">
                 <span class="text-base font-semibold text-slate-800">
-                    Nội dung bài viết đã tạo (có thể chỉnh sửa trực tiếp trước khi lưu):
+                    {{ autoSavedInSession ? 'Nội dung bài viết đã tạo (đã tự động lưu, có thể chỉnh sửa thêm):' : 'Nội dung bài viết đã tạo (có thể chỉnh sửa trực tiếp):' }}
                 </span>
                 <div class="flex items-center gap-2 shrink-0">
                     <button
@@ -361,18 +361,6 @@
                         <mat-label class="ml-2">
                             {{ videoPrepLabel || (isPreparingVideo ? "Đang dựng..." : "Dựng lại video") }}
                         </mat-label>
-                    </button>
-
-                    <button
-                        type="button"
-                        mat-flat-button
-                        color="accent"
-                        (click)="copyMarkdown()"
-                        [disabled]="isPreparingVideo"
-                        matTooltip="Sao chép toàn bộ nội dung Markdown"
-                    >
-                        <mat-icon class="icon-size-4 text-white" [svgIcon]="'feather:copy'"></mat-icon>
-                        <mat-label class="ml-2 text-white">Sao chép</mat-label>
                     </button>
                 </div>
             </div>
@@ -439,22 +427,6 @@
         [disabled]="isSavingArticle"
     >
         Đóng
-    </button>
-
-    <button
-        type="button"
-        mat-flat-button
-        [color]="'accent'"
-        (click)="saveArticle(false)"
-        [disabled]="!hasGeneratedArticle || isGeneratingAi || isSavingArticle"
-        matTooltip="Lưu bài viết vào Lưu trữ và đánh dấu hoàn tất cho video này"
-    >
-        <mat-icon
-            class="icon-size-4 !text-white"
-            [class.animate-spin]="isSavingArticle"
-            [svgIcon]="isSavingArticle ? 'feather:loader' : 'feather:check-circle'"
-        ></mat-icon>
-        <span class="ml-2">Lưu bài</span>
     </button>
 
     <button

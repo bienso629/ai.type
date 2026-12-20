@@ -178,6 +178,7 @@ export class WriteYoutubeArticleDialogComponent implements OnInit {
     // Kết quả bài viết AI tạo ra (cho phép chỉnh sửa trước khi lưu)
     isGeneratingAi: boolean = false;
     isSavingArticle: boolean = false;
+    autoSavedInSession: boolean = false;
     isPreparingVideo: boolean = false;
     videoPrepLabel: string = '';
     generationStatus: string = '';
@@ -759,11 +760,17 @@ export class WriteYoutubeArticleDialogComponent implements OnInit {
             const aiFramesSource = attachFrames ? this._pickFramesForAi(24) : [];
             if (attachFrames && aiFramesSource.length > 0) {
                 const tsLabels = aiFramesSource
-                    .map((f) => f.label)
+                    .map((f) => {
+                        const base = f.label || '';
+                        const tag = f.reasonLabel
+                            ? `${f.reasonLabel}${f.changeScore ? ` · khác ${f.changeScore}%` : ''}`
+                            : '';
+                        return base && tag ? `${base} (${tag})` : (base || tag);
+                    })
                     .filter(Boolean)
                     .join(', ');
                 modalityNotes.push(
-                    `- ${aiFramesSource.length} khung hình thực tế đã chọn lọc xuyên suốt video${tsLabels ? ` (các mốc: ${tsLabels})` : ''} (hãy quan sát chi tiết cảnh quay, thao tác, chữ trên màn hình, biểu đồ hoặc động tác trong ảnh).`,
+                    `- ${aiFramesSource.length} khung hình chọn lọc theo chuyển cảnh & động tác khác nhau xuyên suốt video${tsLabels ? ` (các mốc: ${tsLabels})` : ''} (mỗi khung là một cảnh mới hoặc một tư thế/thao tác khác rõ rệt — hãy mô tả chính xác diễn biến tuần tự từng động tác/cảnh quay để thuận lợi dựng lại video tiếp theo).`,
                 );
             }
             if (attachAudio) {
@@ -887,7 +894,27 @@ ${userInstruction}${writingStyleSection}
             this.articleKeywordsText = parsed.keywords.join(', ');
             this.articleBodyMarkdown = parsed.articleMarkdown;
 
-            this._toastr.success('AI đã viết xong bài! Bạn có thể xem lại hoặc lưu ngay.');
+            // Tự động lưu ngay sau khi AI tạo xong bài viết
+            const wasAlreadyCreated = Boolean(this.existingPostUuid);
+            this.isSavingArticle = true;
+            this.generationStatus = 'Đang tự động lưu bài viết...';
+            this._cd.markForCheck();
+            try {
+                await this._persistArticleOnly();
+                this.autoSavedInSession = true;
+                if (!wasAlreadyCreated) {
+                    this._h.updateStatistics('writing', 1);
+                }
+                this._toastr.success('AI đã viết xong và tự động lưu bài viết!');
+            } catch (saveErr: any) {
+                console.error('[WriteYoutubeArticleDialog] Lỗi tự động lưu bài viết:', saveErr);
+                this.autoSavedInSession = false;
+                this.errorMessage =
+                    saveErr?.message || 'AI đã tạo xong nội dung nhưng tự động lưu thất bại.';
+                this._toastr.warning(this.errorMessage);
+            } finally {
+                this.isSavingArticle = false;
+            }
         } catch (err: any) {
             console.error('[WriteYoutubeArticleDialog] Lỗi tạo bài viết AI:', err);
             this.errorMessage =
@@ -1302,8 +1329,12 @@ ${userInstruction}${writingStyleSection}
         this._cd.markForCheck();
 
         try {
+            const wasAlreadySaved = this.autoSavedInSession || Boolean(this.existingPostUuid);
             const { savedUuid } = await this._persistArticleOnly();
-            this._h.updateStatistics('writing', 1);
+            this.autoSavedInSession = true;
+            if (!wasAlreadySaved) {
+                this._h.updateStatistics('writing', 1);
+            }
             this._toastr.success('Đã lưu bài viết và đánh dấu hoàn tất cho video này!');
 
             this.dialogRef.close({
@@ -2271,16 +2302,6 @@ ${userInstruction}${writingStyleSection}
         this._router.navigate(['/ai-writer', this.username, targetUuid]);
     }
 
-    async copyMarkdown(): Promise<void> {
-        try {
-            const fullMd = `# ${this.articleTitle}\n\n${this.articleSummary ? `> ${this.articleSummary}\n\n` : ''}${this.articleBodyMarkdown}`;
-            await navigator.clipboard.writeText(fullMd);
-            this._toastr.success('Đã sao chép toàn bộ bài viết vào clipboard.');
-        } catch (_) {
-            this._toastr.warning('Không thể sao chép vào clipboard.');
-        }
-    }
-
     async openYoutubeWatch(): Promise<void> {
         if (!this.videoUrl) return;
         const bridge = this._electronBridge;
@@ -2292,6 +2313,14 @@ ${userInstruction}${writingStyleSection}
     }
 
     close(): void {
+        if (this.autoSavedInSession && this.existingPostUuid) {
+            this.dialogRef.close({
+                created: true,
+                postUuid: this.existingPostUuid,
+                title: String(this.articleTitle || this.videoTitle || '').trim(),
+            });
+            return;
+        }
         this.dialogRef.close({ created: false });
     }
 }

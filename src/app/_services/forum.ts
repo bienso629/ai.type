@@ -253,6 +253,8 @@ export class ForumService {
             email?: string;
             username?: string;
             verifiedAt?: string;
+            sessionToken?: string;
+            sessionExpiresAt?: string;
             consentLogId?: number;
             consentRecordedAt?: string;
         };
@@ -290,6 +292,23 @@ export class ForumService {
                 });
             }),
         );
+    }
+
+    public logoutServerSession(sessionToken: string, server?: string): void {
+        const clean = String(sessionToken || '').trim();
+        if (!/^[a-f0-9]{64}$/i.test(clean)) return;
+        const serverKey = server || 'vn.s3';
+        const baseUrl =
+            this.config?.settings?.api?.[serverKey] ||
+            this.config?.settings?.api?.['vn.s3'] ||
+            'https://apiv3.type.vn/v1';
+        fetch(`${baseUrl}/forum/session/logout`, {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                'x-user-session': clean,
+            },
+        }).catch(() => {});
     }
 
     public recordPolicyConsent(payload: {

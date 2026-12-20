@@ -23,6 +23,9 @@ export interface EditYoutubeVideoDialogData {
 export interface YoutubeVideoFrame {
     label: string;
     timestampSec?: number;
+    reason?: string;
+    reasonLabel?: string;
+    changeScore?: number;
     segmentIndex?: number | null;
     segmentText?: string;
     mimeType: string;

@@ -78,6 +78,7 @@ export interface ShopeeOfferSyncState {
 export interface ShopeeOfferSyncOptions {
     mode?: 'multi_category' | 'current_view';
     maxSlices?: number;
+    maxShopsPerRun?: number;
     keepExisting?: boolean;
 }
 
@@ -177,17 +178,25 @@ export const SHOPEE_OFFER_HOOK_SCRIPT = `
             offersMap: {},
             dirtyKeys: {},
             captureCount: 0,
+            shopCaptureCount: 0,
             lastCaptureTs: 0,
             totalCount: 0,
             pageSize: 20,
             hasMore: null,
             lastApiUrl: '',
             lastListApi: null,
-            capturedCategories: {}
+            lastProductListApi: null,
+            lastShopListApi: null,
+            workingShopProductEndpoint: null,
+            workingShopListEndpoint: null,
+            capturedCategories: {},
+            capturedShops: {}
         };
         if (!state.dirtyKeys) state.dirtyKeys = {};
         if (!state.pageSize) state.pageSize = 20;
+        if (!state.shopCaptureCount) state.shopCaptureCount = 0;
         if (!state.capturedCategories) state.capturedCategories = {};
+        if (!state.capturedShops) state.capturedShops = {};
         window.__aiTypeShopeeOfferState = state;
 
         function scalePrice(v) {
@@ -203,13 +212,13 @@ export const SHOPEE_OFFER_HOOK_SCRIPT = `
             var s = String(v).trim();
             if (s.endsWith('%')) {
                 var p = parseFloat(s.replace('%', '').replace(',', '.'));
-                return isFinite(p) ? Number(p.toFixed(2)) : 0;
+                return isFinite(p) && p > 0 ? Number(p.toFixed(2)) : 0;
             }
             var n = Number(s.replace(',', '.'));
             if (!isFinite(n) || n <= 0) return 0;
             if (n > 100000) return Number((n / 100000).toFixed(2));
-            if (n > 100) return Number((n / 1000).toFixed(2));
-            if (n > 0 && n <= 1) return Number((n * 100).toFixed(2));
+            if (n >= 100) return Number((n / 1000).toFixed(2));
+            if (n > 0 && n < 1) return Number((n * 100).toFixed(2));
             return Number(n.toFixed(2));
         }
 
@@ -232,10 +241,11 @@ export const SHOPEE_OFFER_HOOK_SCRIPT = `
             if (!s) return '';
             if (s.startsWith('http://') || s.startsWith('https://')) return s;
             if (s.startsWith('//')) return 'https:' + s;
-            return 'https://down-vn.img.susercontent.com/file/' + s.replace(/^\\/+/, '');
+            while (s.charAt(0) === "/") s = s.slice(1);
+            return "https://down-vn.img.susercontent.com/file/" + s;
         }
 
-        function normalizeRawOffer(entry, sourceUrl) {
+        function normalizeRawOffer(entry, sourceUrl, parentShop) {
             if (!entry || typeof entry !== 'object') return null;
             var card = entry.batch_item_for_item_card_full || entry.item_basic || entry.item_card || entry.product || null;
 
@@ -245,7 +255,8 @@ export const SHOPEE_OFFER_HOOK_SCRIPT = `
             ).trim();
             var shopId = String(
                 entry.shop_id || entry.shopId || entry.shopid ||
-                (card && (card.shopid || card.shop_id || card.shopId)) || ''
+                (card && (card.shopid || card.shop_id || card.shopId)) ||
+                (parentShop && (parentShop.shop_id || parentShop.id)) || ''
             ).trim();
             var productName = String(
                 entry.product_name || entry.productName || entry.item_name || entry.name || entry.title ||
@@ -259,11 +270,13 @@ export const SHOPEE_OFFER_HOOK_SCRIPT = `
                 entry.commissionRate !== undefined ||
                 entry.seller_commission_rate !== undefined ||
                 entry.sellerCommissionRate !== undefined ||
+                entry.extra_commission_rate !== undefined ||
                 entry.default_commission_rate !== undefined ||
                 entry.commission !== undefined ||
                 entry.max_commission !== undefined ||
                 entry.offer_link || entry.offerLink || entry.long_link || entry.product_link || entry.productLink ||
-                card
+                card ||
+                (parentShop && (parentShop.shop_id || parentShop.id) && (entry.price !== undefined || entry.price_min !== undefined || entry.image || entry.image_url || entry.imageUrl))
             );
             if (!hasProductSignal) return null;
 
@@ -277,23 +290,87 @@ export const SHOPEE_OFFER_HOOK_SCRIPT = `
             var priceMax = scalePrice(rawPriceMax) || price;
             var originalPrice = scalePrice(rawOrigPrice);
 
-            var sellerRate = scaleRate(entry.seller_commission_rate ?? entry.sellerCommissionRate ?? entry.extra_commission_rate ?? entry.seller_rate ?? 0);
-            var shopeeRate = scaleRate(entry.shopee_commission_rate ?? entry.shopeeCommissionRate ?? entry.default_commission_rate ?? entry.shopee_rate ?? 0);
-            var productRate = scaleRate(entry.product_commission_rate ?? entry.productCommissionRate ?? entry.shop_commission_rate ?? entry.product_rate ?? 0);
+            // Shopee Affiliate REST v3 trả default_commission_rate là TỔNG hoa hồng (Shopee gốc + Seller Extra),
+            // còn shopee_commission_rate (GraphQL/v2) mới là phần Shopee riêng -> tuyệt đối không cộng seller + default!
+            var hasOwnSellerField = (
+                entry.seller_commission_rate !== undefined ||
+                entry.sellerCommissionRate !== undefined ||
+                entry.extra_commission_rate !== undefined ||
+                entry.seller_rate !== undefined
+            );
+            var hasOwnProductField = (
+                entry.product_commission_rate !== undefined ||
+                entry.productCommissionRate !== undefined ||
+                entry.shop_commission_rate !== undefined ||
+                entry.product_rate !== undefined
+            );
+            var rawExplicitTotal = entry.commission_rate ?? entry.commissionRate ?? entry.max_commission_rate ?? entry.maxCommissionRate;
+            var explicitTotal = scaleRate(rawExplicitTotal ?? 0);
+            var defaultTotalRate = scaleRate(entry.default_commission_rate ?? entry.defaultCommissionRate ?? 0);
+            var explicitShopeeRate = scaleRate(entry.shopee_commission_rate ?? entry.shopeeCommissionRate ?? entry.shopee_rate ?? 0);
+            var ownSellerRate = scaleRate(entry.seller_commission_rate ?? entry.sellerCommissionRate ?? entry.extra_commission_rate ?? entry.seller_rate ?? 0);
+            var productRate = hasOwnProductField
+                ? scaleRate(entry.product_commission_rate ?? entry.productCommissionRate ?? entry.shop_commission_rate ?? entry.product_rate ?? 0)
+                : 0;
+            var hasOwnCommissionData = hasOwnSellerField || hasOwnProductField || rawExplicitTotal !== undefined || defaultTotalRate > 0 || explicitShopeeRate > 0;
+            var parentMatchesShop = !!(parentShop && (!shopId || !parentShop.shop_id || String(parentShop.shop_id) === String(shopId)));
+            var parentRate = parentMatchesShop ? scaleRate(parentShop.seller_commission_rate ?? parentShop.extra_commission_rate ?? 0) : 0;
+
+            var sellerRate = hasOwnSellerField
+                ? (ownSellerRate || productRate)
+                : (productRate || (!hasOwnCommissionData ? parentRate : 0));
             var exclusiveRate = scaleRate(entry.exclusive_rate ?? entry.exclusiveCommissionRate ?? entry.exclusive_commission_rate ?? 0);
             var isExclusive = Boolean(entry.is_exclusive || entry.isExclusive || exclusiveRate > 0 || (typeof entry.campaign_name === "string" && /độc quyền|exclusive/i.test(entry.campaign_name)));
-            if (isExclusive && !exclusiveRate && (sellerRate > 0 || productRate > 0)) {
-                exclusiveRate = sellerRate || productRate;
+            if (isExclusive && !exclusiveRate && sellerRate > 0) {
+                exclusiveRate = sellerRate;
             }
-            if (!sellerRate && productRate > 0) sellerRate = productRate;
-            if (!productRate && sellerRate > 0) productRate = sellerRate;
-            var totalRate = scaleRate(
-                entry.commission_rate ?? entry.commissionRate ?? entry.max_commission_rate ?? entry.maxCommissionRate ??
-                (exclusiveRate > 0 ? exclusiveRate : ((sellerRate || productRate) + (shopeeRate || 0))) ||
-                (sellerRate || productRate || shopeeRate || 0)
-            );
-            if (!totalRate && (sellerRate || shopeeRate)) {
-                totalRate = Number((sellerRate + shopeeRate).toFixed(2));
+
+            var shopeeRate = 0;
+            var totalRate = 0;
+            if (explicitShopeeRate > 0) {
+                totalRate = explicitTotal || defaultTotalRate || Number((sellerRate + explicitShopeeRate).toFixed(2));
+                if (sellerRate > 0 && explicitShopeeRate >= totalRate && totalRate > sellerRate) {
+                    shopeeRate = Number((totalRate - sellerRate).toFixed(2));
+                } else {
+                    shopeeRate = explicitShopeeRate;
+                }
+            } else if (defaultTotalRate > 0) {
+                if (sellerRate > 0 && defaultTotalRate < sellerRate) {
+                    // Trường hợp đặc biệt API trả default là phần Shopee gốc riêng nhỏ hơn sellerRate
+                    shopeeRate = defaultTotalRate;
+                    totalRate = explicitTotal || Number((sellerRate + defaultTotalRate).toFixed(2));
+                } else {
+                    totalRate = explicitTotal && explicitTotal >= defaultTotalRate ? explicitTotal : defaultTotalRate;
+                    shopeeRate = sellerRate > 0
+                        ? Math.max(0, Number((totalRate - sellerRate).toFixed(2)))
+                        : totalRate;
+                }
+            } else if (explicitTotal > 0) {
+                totalRate = explicitTotal;
+                shopeeRate = sellerRate > 0 && totalRate >= sellerRate
+                    ? Number((totalRate - sellerRate).toFixed(2))
+                    : 0;
+            } else {
+                totalRate = exclusiveRate > 0 ? exclusiveRate : sellerRate;
+                shopeeRate = 0;
+            }
+
+            // Chẩn đoán nhanh 1 mẫu bất thường (ví dụ seller > default) mà không in dữ liệu nhạy cảm
+            if (defaultTotalRate > 0 && sellerRate > defaultTotalRate && !state._loggedRateAnomaly) {
+                state._loggedRateAnomaly = true;
+                try {
+                    console.warn('[ShopeeOfferRateAnomaly]', {
+                        item_id: itemId,
+                        shop_id: shopId,
+                        seller_commission_rate: entry.seller_commission_rate,
+                        default_commission_rate: entry.default_commission_rate,
+                        shopee_commission_rate: entry.shopee_commission_rate,
+                        commission_rate: entry.commission_rate,
+                        commission: entry.commission,
+                        max_commission: entry.max_commission,
+                        src: String(sourceUrl || '').slice(0, 120)
+                    });
+                } catch (_) {}
             }
 
             var rawCommAmt = entry.commission_amount ?? entry.commissionAmount ?? entry.max_commission ?? entry.commission ?? 0;
@@ -390,11 +467,16 @@ export const SHOPEE_OFFER_HOOK_SCRIPT = `
             var shortLink = isRealAffiliateUrl(rawShortLink) ? rawShortLink : (isRealAffiliateUrl(rawOfferLink) ? rawOfferLink : '');
             var offerLink = shortLink || (isRealAffiliateUrl(rawOfferLink) ? rawOfferLink : '');
 
-            var shopName = String(entry.shop_name || entry.shopName || (card && card.shop_name) || '').trim();
+            var shopName = String(
+                entry.shop_name || entry.shopName || entry.brand_name || entry.brandName ||
+                (card && (card.shop_name || card.shopName)) ||
+                (parentShop && (parentShop.shop_name || parentShop.name)) || ''
+            ).replace(/\\u00a0/g, ' ').replace(/\\s+/g, ' ').trim();
             var catId = String(
                 entry.category_id || entry.categoryId || entry.catid ||
                 (Array.isArray(entry.productCatIds) && entry.productCatIds[0]) ||
-                (card && card.catid) || ''
+                (card && card.catid) ||
+                (parentShop && parentShop.categoryId) || ''
             ).trim();
             var shopeeCatLookup = {
                 '100001': 'Sức khỏe', '100009': 'Phụ kiện & Trang sức', '100010': 'Thiết bị điện gia dụng',
@@ -408,10 +490,25 @@ export const SHOPEE_OFFER_HOOK_SCRIPT = `
                 '100640': 'Ô tô & Xe máy', '100641': 'Ô tô & Xe máy', '100642': 'Nhà cửa & Đời sống',
                 '100643': 'Nhà sách online', '100644': 'Máy tính & Laptop', '102187': 'Ô tô & Xe máy'
             };
-            var catName = String(entry.category_name || entry.categoryName || '').trim() ||
+            var catName = String(entry.category_name || entry.categoryName || (parentShop && parentShop.categoryName) || '').trim() ||
                 (catId && (state.capturedCategories && state.capturedCategories[catId] || shopeeCatLookup[catId]) || '');
-            var offerId = String(entry.offer_id || entry.offerId || '').trim();
-            var offerType = String(entry.offer_type || entry.offerType || 'product_offer').trim();
+            var offerId = String(entry.offer_id || entry.offerId || (parentShop && parentShop.offerId) || '').trim();
+            var srcLower = String(sourceUrl || location.href || '').toLowerCase();
+            var pageLower = String(location.href || '').toLowerCase();
+            var isXtraSource = (
+                srcLower.includes('/brand_offer') ||
+                srcLower.includes('/shop_offer') ||
+                srcLower.includes('/extra_offer') ||
+                srcLower.includes('/xtra') ||
+                srcLower.includes('list_type=4') ||
+                srcLower.includes('list_type=5') ||
+                pageLower.includes('/brand_offer') ||
+                pageLower.includes('/shop_offer') ||
+                pageLower.includes('/extra_offer') ||
+                pageLower.includes('/xtra')
+            );
+            var defaultOfferType = isXtraSource ? 'commission_xtra' : 'product_offer';
+            var offerType = String(entry.offer_type || entry.offerType || defaultOfferType).trim();
 
             var key = shopId ? ('offer_' + shopId + '_' + itemId) : ('offer_' + itemId);
             return {
@@ -487,10 +584,10 @@ export const SHOPEE_OFFER_HOOK_SCRIPT = `
                 original_price: item.original_price > 0 ? item.original_price : prev.original_price,
                 commission_rate: item.commission_rate > 0 ? item.commission_rate : prev.commission_rate,
                 commission_amount: item.commission_amount > 0 ? item.commission_amount : prev.commission_amount,
-                seller_commission_rate: item.seller_commission_rate > 0 ? item.seller_commission_rate : prev.seller_commission_rate,
-                shopee_commission_rate: item.shopee_commission_rate > 0 ? item.shopee_commission_rate : prev.shopee_commission_rate,
-                extra_commission_rate: item.extra_commission_rate > 0 ? item.extra_commission_rate : prev.extra_commission_rate,
-                product_commission_rate: item.product_commission_rate > 0 ? item.product_commission_rate : prev.product_commission_rate,
+                seller_commission_rate: item.commission_rate > 0 ? item.seller_commission_rate : (item.seller_commission_rate > 0 ? item.seller_commission_rate : prev.seller_commission_rate),
+                shopee_commission_rate: item.commission_rate > 0 ? item.shopee_commission_rate : (item.shopee_commission_rate > 0 ? item.shopee_commission_rate : prev.shopee_commission_rate),
+                extra_commission_rate: item.commission_rate > 0 ? item.extra_commission_rate : (item.extra_commission_rate > 0 ? item.extra_commission_rate : prev.extra_commission_rate),
+                product_commission_rate: item.commission_rate > 0 ? item.product_commission_rate : (item.product_commission_rate > 0 ? item.product_commission_rate : prev.product_commission_rate),
                 is_exclusive: item.is_exclusive !== undefined ? item.is_exclusive : prev.is_exclusive,
                 exclusive_rate: item.exclusive_rate > 0 ? item.exclusive_rate : prev.exclusive_rate,
                 exclusive_commission_amount: item.exclusive_commission_amount > 0 ? item.exclusive_commission_amount : prev.exclusive_commission_amount,
@@ -568,22 +665,87 @@ export const SHOPEE_OFFER_HOOK_SCRIPT = `
             }
         }
 
-        function scanJsonForOffers(payload, apiUrl, depth) {
+        function extractShopFromNode(node) {
+            if (!node || typeof node !== 'object' || Array.isArray(node)) return null;
+            var sId = String(node.shop_id ?? node.shopId ?? node.shopid ?? '').trim();
+            if (!sId || !/^\\d{3,14}$/.test(sId)) return null;
+            var hasItemId = !!(node.item_id || node.itemId || node.itemid || node.productId);
+            var sName = String(
+                node.shop_name ?? node.shopName ?? node.brand_name ?? node.brandName ??
+                (!hasItemId ? (node.offer_name ?? node.offerName ?? node.title ?? node.name) : '') ?? ''
+            ).replace(/\\u00a0/g, ' ').replace(/\\s+/g, ' ').trim();
+            if (!sName || sName.length < 2 || sName.length > 120) return null;
+            var rawSellerRate = node.seller_commission_rate ?? node.sellerCommissionRate ?? node.extra_commission_rate ?? 0;
+            var rawRate = rawSellerRate || node.max_commission_rate || node.maxCommissionRate || node.commission_rate || node.commissionRate || 0;
+            var rate = scaleRate(rawRate);
+            var sellerOnlyRate = scaleRate(rawSellerRate);
+            var offerId = String(node.offer_id ?? node.offerId ?? node.brand_offer_id ?? node.brandOfferId ?? '').trim();
+            var catId = String(node.category_id ?? node.categoryId ?? node.cat_id ?? node.catid ?? '').trim();
+            var catName = String(node.category_name ?? node.categoryName ?? '').trim();
+            var offerLink = String(node.offer_link ?? node.offerLink ?? node.short_link ?? node.shortLink ?? '').trim();
+
+            if (!state.capturedShops) state.capturedShops = {};
+            var prev = state.capturedShops[sId];
+            var isNew = !prev;
+            state.capturedShops[sId] = {
+                id: sId,
+                name: sName || (prev && prev.name) || '',
+                rate: rate > 0 ? rate : ((prev && prev.rate) || 0),
+                sellerRate: sellerOnlyRate > 0 ? sellerOnlyRate : ((prev && prev.sellerRate) || 0),
+                offerId: offerId || (prev && prev.offerId) || '',
+                categoryId: catId || (prev && prev.categoryId) || '',
+                categoryName: catName || (prev && prev.categoryName) || '',
+                offerLink: offerLink || (prev && prev.offerLink) || ''
+            };
+            if (isNew) {
+                state.shopCaptureCount = (state.shopCaptureCount || 0) + 1;
+            }
+            state._scanShopsSeen = (state._scanShopsSeen || 0) + 1;
+            return {
+                shop_id: sId,
+                shop_name: state.capturedShops[sId].name,
+                seller_commission_rate: state.capturedShops[sId].sellerRate || 0,
+                extra_commission_rate: state.capturedShops[sId].sellerRate || 0,
+                offerId: state.capturedShops[sId].offerId,
+                categoryId: state.capturedShops[sId].categoryId,
+                categoryName: state.capturedShops[sId].categoryName,
+                isNew: isNew
+            };
+        }
+
+        function scanJsonForOffers(payload, apiUrl, depth, parentShop) {
             if (!payload || typeof payload !== 'object' || depth > 7) return 0;
             if (depth === 0) {
                 try { scanJsonForCategories(payload, 0); } catch (_) {}
             }
             var found = 0;
 
+            // Nếu payload hiện tại là một Shop / Thương hiệu (đặc biệt trong Commissions XTRA / Shop Offer)
+            var currentShopContext = parentShop || null;
+            if (!Array.isArray(payload)) {
+                var extracted = extractShopFromNode(payload);
+                if (extracted) {
+                    currentShopContext = extracted;
+                }
+            }
+
             if (Array.isArray(payload)) {
                 var arrFound = 0;
                 for (var i = 0; i < payload.length; i++) {
-                    var norm = normalizeRawOffer(payload[i], location.href);
+                    var el = payload[i];
+                    var elShopContext = currentShopContext;
+                    if (el && typeof el === 'object' && !Array.isArray(el)) {
+                        var elExtracted = extractShopFromNode(el);
+                        if (elExtracted) {
+                            elShopContext = elExtracted;
+                        }
+                    }
+                    var norm = normalizeRawOffer(el, apiUrl || location.href, elShopContext);
                     if (norm) {
                         mergeIntoMap(norm);
                         arrFound++;
-                    } else if (payload[i] && typeof payload[i] === 'object' && depth < 4) {
-                        found += scanJsonForOffers(payload[i], apiUrl, depth + 1);
+                    } else if (el && typeof el === 'object' && depth < 5) {
+                        found += scanJsonForOffers(el, apiUrl, depth + 1, elShopContext);
                     }
                 }
                 if (arrFound > 0) {
@@ -607,7 +769,7 @@ export const SHOPEE_OFFER_HOOK_SCRIPT = `
             for (var k = 0; k < keys.length; k++) {
                 var val = payload[keys[k]];
                 if (val && typeof val === 'object') {
-                    found += scanJsonForOffers(val, apiUrl, depth + 1);
+                    found += scanJsonForOffers(val, apiUrl, depth + 1, currentShopContext);
                 }
             }
             return found;
@@ -905,6 +1067,18 @@ export const SHOPEE_OFFER_HOOK_SCRIPT = `
             ) {
                 return { blocked: 'captcha', message: 'Shopee đang yêu cầu xác minh bảo mật trên Web Tools. Vui lòng xác minh thủ công trực tiếp trên cửa sổ rồi bấm đồng bộ lại.' };
             }
+
+            if (
+                lowerBody.includes('page unavailable') ||
+                (lowerBody.includes('sorry, something went wrong') && lowerBody.includes('back to home page')) ||
+                lowerBody.includes('trang không khả dụng') ||
+                lowerBody.includes('quay lại trang chủ') && lowerBody.includes('đã xảy ra lỗi')
+            ) {
+                return {
+                    blocked: 'unavailable',
+                    message: 'Shopee tạm trả về trang "Page Unavailable" (quá nhiều yêu cầu liên tiếp hoặc tạm gián đoạn). Đã dừng an toàn và giữ nguyên tiến độ — hãy nghỉ vài phút, bấm quay lại trang chủ Shopee Affiliate thủ công rồi bấm Đồng bộ lại để tiếp tục phần còn lại.'
+                };
+            }
             return null;
         }
 
@@ -1102,11 +1276,22 @@ export const SHOPEE_OFFER_HOOK_SCRIPT = `
                 });
             }
 
+            var capturedShopsList = [];
+            if (state.capturedShops) {
+                Object.keys(state.capturedShops).forEach(function (sid) {
+                    var s = state.capturedShops[sid];
+                    if (s && s.id && s.name) capturedShopsList.push(s);
+                });
+            }
+
             return {
                 slices: slices,
                 selectHints: selectHints,
                 capturedCategories: capturedCats,
+                capturedShops: capturedShopsList,
                 lastListApi: state.lastListApi || null,
+                lastProductListApi: state.lastProductListApi || null,
+                lastShopListApi: state.lastShopListApi || null,
                 gridTopY: gridTopY
             };
         }
@@ -1121,6 +1306,7 @@ export const SHOPEE_OFFER_HOOK_SCRIPT = `
 
         window.__aiTypeShopeeHelpers = {
             normalizeRawOffer: normalizeRawOffer,
+            extractShopFromNode: extractShopFromNode,
             mergeIntoMap: mergeIntoMap,
             scanJsonForOffers: scanJsonForOffers,
             findPaginationInfo: findPaginationInfo,
@@ -1141,28 +1327,63 @@ export const SHOPEE_OFFER_HOOK_SCRIPT = `
         if (window.__aiTypeShopeeOfferHookInstalled) return true;
         window.__aiTypeShopeeOfferHookInstalled = true;
 
+        function recordCapturedPayload(url, json, method, reqBody) {
+            var beforeShops = Object.keys(state.capturedShops || {}).length;
+            var found = scanJsonForOffers(json, url, 0);
+            var afterShops = Object.keys(state.capturedShops || {}).length;
+            var shopsAdded = Math.max(0, afterShops - beforeShops);
+
+            if (found > 0 || shopsAdded > 0) {
+                state.captureCount += (found + shopsAdded);
+                state.lastCaptureTs = Date.now();
+                state.lastApiUrl = String(url || '');
+
+                var lowerUrl = String(url || '').toLowerCase();
+                var lowerBody = typeof reqBody === 'string' ? reqBody.toLowerCase() : '';
+                if (!lowerUrl.includes('batchcustomlink') && !lowerUrl.includes('custom_link')) {
+                    var apiRecord = {
+                        url: String(url || ''),
+                        method: String(method || 'GET').toUpperCase(),
+                        body: typeof reqBody === 'string' && reqBody.length <= 8000 ? reqBody : '',
+                        capturedAt: Date.now()
+                    };
+                    var isShopListEndpoint =
+                        lowerUrl.includes('brand_offer') ||
+                        lowerUrl.includes('shop_offer') ||
+                        lowerUrl.includes('extra_offer') ||
+                        lowerUrl.includes('xtra') ||
+                        lowerBody.includes('shopofferv2') ||
+                        lowerBody.includes('brandoffer') ||
+                        (found === 0 && shopsAdded >= 2);
+                    var isProductListEndpoint =
+                        lowerUrl.includes('/product/list') ||
+                        lowerUrl.includes('product_offer') ||
+                        lowerBody.includes('productofferv2') ||
+                        (found >= 5 && !isShopListEndpoint);
+
+                    if (isShopListEndpoint && (shopsAdded >= 2 || found >= 3)) {
+                        state.lastShopListApi = apiRecord;
+                        if (!state.lastListApi) state.lastListApi = apiRecord;
+                    }
+                    if (isProductListEndpoint && found >= 3) {
+                        state.lastProductListApi = apiRecord;
+                        state.lastListApi = apiRecord;
+                    } else if (found >= 5) {
+                        state.lastListApi = apiRecord;
+                    }
+                }
+            }
+        }
+
         function handleTextResponse(url, text, method, reqBody) {
             try {
                 if (!url || !text || text.length < 20) return;
                 var lowerUrl = String(url).toLowerCase();
-                if (!lowerUrl.includes('/api/') && !lowerUrl.includes('offer') && !lowerUrl.includes('gql') && !lowerUrl.includes('product')) return;
+                if (!lowerUrl.includes('/api/') && !lowerUrl.includes('offer') && !lowerUrl.includes('gql') && !lowerUrl.includes('product') && !lowerUrl.includes('shop') && !lowerUrl.includes('brand') && !lowerUrl.includes('xtra')) return;
                 var trimmed = text.trim();
                 if (!trimmed.startsWith('{') && !trimmed.startsWith('[')) return;
                 var json = JSON.parse(trimmed);
-                var found = scanJsonForOffers(json, url, 0);
-                if (found > 0) {
-                    state.captureCount += found;
-                    state.lastCaptureTs = Date.now();
-                    state.lastApiUrl = String(url);
-                    if (found >= 5 && !lowerUrl.includes('batchcustomlink') && !lowerUrl.includes('custom_link')) {
-                        state.lastListApi = {
-                            url: String(url),
-                            method: String(method || 'GET').toUpperCase(),
-                            body: typeof reqBody === 'string' && reqBody.length <= 8000 ? reqBody : '',
-                            capturedAt: Date.now()
-                        };
-                    }
-                }
+                recordCapturedPayload(url, json, method, reqBody);
             } catch (_) {}
         }
 
@@ -1218,21 +1439,7 @@ export const SHOPEE_OFFER_HOOK_SCRIPT = `
                                 if (!xhr.responseType || xhr.responseType === 'text') {
                                     handleTextResponse(xhr.__aiTypeUrl || xhr.responseURL, xhr.responseText, xhr.__aiTypeMethod, xhr.__aiTypeBody);
                                 } else if (xhr.responseType === 'json' && xhr.response) {
-                                    var found = scanJsonForOffers(xhr.response, xhr.__aiTypeUrl || xhr.responseURL, 0);
-                                    if (found > 0) {
-                                        state.captureCount += found;
-                                        state.lastCaptureTs = Date.now();
-                                        state.lastApiUrl = String(xhr.__aiTypeUrl || xhr.responseURL || '');
-                                        var lowerU = state.lastApiUrl.toLowerCase();
-                                        if (found >= 5 && !lowerU.includes('batchcustomlink') && !lowerU.includes('custom_link')) {
-                                            state.lastListApi = {
-                                                url: state.lastApiUrl,
-                                                method: xhr.__aiTypeMethod || 'GET',
-                                                body: xhr.__aiTypeBody && xhr.__aiTypeBody.length <= 8000 ? xhr.__aiTypeBody : '',
-                                                capturedAt: Date.now()
-                                            };
-                                        }
-                                    }
+                                    recordCapturedPayload(xhr.__aiTypeUrl || xhr.responseURL, xhr.response, xhr.__aiTypeMethod, xhr.__aiTypeBody);
                                 }
                             }
                         } catch (_) {}
@@ -1320,6 +1527,7 @@ const SHOPEE_PAGE_PROBE_SCRIPT = `
             hasPaginationBar: pInfo.hasPaginationBar,
             hasNextPage: pInfo.hasNextPage,
             captureCount: state.captureCount || 0,
+            capturedShopsCount: Object.keys(state.capturedShops || {}).length,
             lastCaptureTs: state.lastCaptureTs || 0,
             pageSignature: h.computeVisibleDomSignature(pInfo)
         };
@@ -1351,23 +1559,23 @@ const SHOPEE_EXTRACT_PAGE_SCRIPT = `
         // 1. Cuộn xuống cuối để render đủ ảnh/card lazy và thanh phân trang phía dưới
         h.scrollPageToBottom();
 
-        // 2. Quét React Fiber từ cả card theo class, link offer, lẫn thẻ ảnh sản phẩm Shopee (hỗ trợ card không dùng thẻ <a>)
+        // 2. Quét React Fiber từ cả card sản phẩm lẫn card thương hiệu/shop (Commissions XTRA, Brand Offer, Shop Offer)
         var fiberFound = 0;
         var cardRoots = Array.from(document.querySelectorAll(
-            '[class*="product-offer" i], [class*="offer-card" i], [class*="product-card" i], [class*="item-card" i], a[href*="/offer/product_offer/"], a[href*="shopee.vn/product/"]'
+            '[class*="product-offer" i], [class*="brand-offer" i], [class*="shop-offer" i], [class*="xtra" i], [class*="offer-card" i], [class*="product-card" i], [class*="item-card" i], [class*="shop-card" i], [class*="brand-card" i], a[href*="/offer/product_offer/"], a[href*="/offer/brand_offer/"], a[href*="/offer/shop_offer/"], a[href*="shopee.vn/product/"]'
         ));
-        // Bổ sung ảnh sản phẩm Shopee kích thước lớn (>= 80px) để bao phủ trường hợp card dùng class hash
+        // Bổ sung ảnh sản phẩm / logo shop Shopee kích thước lớn (>= 64px) để bao phủ trường hợp card dùng class hash
         var prodImgs = Array.from(document.querySelectorAll('img')).filter(function (im) {
             var src = im.currentSrc || im.src || '';
             var r = im.getBoundingClientRect();
-            return (src.includes('susercontent') || src.includes('shopee')) && r.width >= 80 && r.height >= 80;
+            return (src.includes('susercontent') || src.includes('shopee')) && r.width >= 64 && r.height >= 64;
         });
-        for (var ii = 0; ii < prodImgs.length && ii < 120; ii++) {
+        for (var ii = 0; ii < prodImgs.length && ii < 150; ii++) {
             cardRoots.push(prodImgs[ii]);
         }
 
         var visited = new Set();
-        for (var c = 0; c < cardRoots.length && c < 350; c++) {
+        for (var c = 0; c < cardRoots.length && c < 400; c++) {
             var cur = cardRoots[c];
             for (var up = 0; up < 5 && cur; up++) {
                 var keys = Object.keys(cur);
@@ -1383,19 +1591,23 @@ const SHOPEE_EXTRACT_PAGE_SCRIPT = `
                             visited.add(obj);
                             var candidateProps = obj.memoizedProps || obj;
                             if (candidateProps && typeof candidateProps === 'object') {
-                                var direct = h.normalizeRawOffer(candidateProps, href);
+                                var directShop = h.extractShopFromNode ? h.extractShopFromNode(candidateProps) : null;
+                                var direct = h.normalizeRawOffer(candidateProps, href, directShop);
                                 if (direct) {
                                     h.mergeIntoMap(direct);
                                     fiberFound++;
                                 }
-                                var subKeys = ['item', 'data', 'product', 'offer', 'record', 'card', 'info', 'itemData', 'productOffer', 'offerItem'];
+                                var subKeys = ['item', 'data', 'product', 'offer', 'record', 'card', 'info', 'itemData', 'productOffer', 'offerItem', 'shop', 'brand', 'brandOffer', 'shopOffer'];
                                 for (var sk = 0; sk < subKeys.length; sk++) {
                                     var sub = candidateProps[subKeys[sk]];
                                     if (sub && typeof sub === 'object') {
-                                        var subNorm = h.normalizeRawOffer(sub, href);
+                                        var subShop = h.extractShopFromNode ? h.extractShopFromNode(sub) : directShop;
+                                        var subNorm = h.normalizeRawOffer(sub, href, subShop);
                                         if (subNorm) {
                                             h.mergeIntoMap(subNorm);
                                             fiberFound++;
+                                        } else if (subShop && h.scanJsonForOffers) {
+                                            fiberFound += h.scanJsonForOffers(sub, href, 2, subShop);
                                         }
                                     }
                                 }
@@ -1485,7 +1697,8 @@ const SHOPEE_EXTRACT_PAGE_SCRIPT = `
 
             var imgEl = container.querySelector('img');
             var imgUrl = imgEl ? (imgEl.currentSrc || imgEl.src || imgEl.getAttribute('data-src') || '') : '';
-            var rateMatch = txt.match(/(\\d+(?:[.,]\\d+)?)\\s*%/);
+            var rateMatch = txt.match(/(?:hoa\\s*hồng|commission|\\bhh\\b)[^\\d%]{0,16}(\\d+(?:[.,]\\d+)?)\\s*%/i) ||
+                txt.match(/(?:^|[^\\d\\-–])(\\d+(?:[.,]\\d+)?)\\s*%/);
             var commRate = rateMatch ? parseFloat(rateMatch[1].replace(',', '.')) : 0;
             var priceMatches = txt.match(/[₫đ]\\s*[\\d.,]+|[\\d.,]+\\s*[₫đ]/gi) || [];
             var price = priceMatches.length > 0 ? parseVndText(priceMatches[0]) : 0;
@@ -1566,6 +1779,7 @@ const SHOPEE_EXTRACT_PAGE_SCRIPT = `
             url: href,
             deltaOffers: deltaOffers,
             totalInMap: Object.keys(state.offersMap).length,
+            capturedShopsCount: Object.keys(state.capturedShops || {}).length,
             domVisibleCount: Math.max(domVisibleCount, prodImgs.length),
             fiberFound: fiberFound,
             captureCount: state.captureCount || 0,
@@ -1769,7 +1983,10 @@ const SHOPEE_DISCOVER_SLICES_SCRIPT = `
             slices: pending,
             allFoundCount: slices.length,
             capturedCategories: base.capturedCategories || [],
-            lastListApi: base.lastListApi || null
+            capturedShops: base.capturedShops || [],
+            lastListApi: base.lastListApi || null,
+            lastProductListApi: base.lastProductListApi || null,
+            lastShopListApi: base.lastShopListApi || null
         };
     } catch (e) {
         return { slices: [], capturedCategories: [], lastListApi: null, error: String(e && e.message || e) };
@@ -1876,9 +2093,250 @@ function buildActivateSliceScript(slice: DiscoveredShopeeSlice): string {
 `;
 }
 
+function buildFetchXtraShopListPageScript(
+    apiMeta: { url: string; method: string; body?: string } | null,
+    variant: { label?: string; categoryId?: string },
+    pageIndex: number,
+    pageSize = 50,
+): string {
+    const payload = JSON.stringify({ apiMeta, variant, pageIndex, pageSize });
+    return `
+(async function () {
+    try {
+        var h = window.__aiTypeShopeeHelpers;
+        var state = window.__aiTypeShopeeOfferState || {};
+        if (!h || !h.scanJsonForOffers) return { ok: false, offers: [], shopsAdded: 0, totalShops: 0, error: 'Hook chưa sẵn sàng' };
+        if (h.checkBlockedPage) {
+            var pageBlk = h.checkBlockedPage();
+            if (pageBlk) {
+                return { ok: false, blocked: true, blockedKind: pageBlk.blocked, message: pageBlk.message, offers: [], shopsAdded: 0, totalShops: Object.keys(state.capturedShops || {}).length };
+            }
+        }
+
+        var cfg = ${payload};
+        var apiMeta = cfg.apiMeta || state.lastShopListApi || null;
+        var variant = cfg.variant || {};
+        var pageIndex = Math.max(0, Number(cfg.pageIndex) || 0);
+        var pageSize = Math.max(10, Math.min(50, Number(cfg.pageSize) || 50));
+        var origFetch = window.__aiTypeOrigFetch || window.fetch;
+
+        function getCookie(name) {
+            var m = document.cookie.match(new RegExp('(?:^|;\\\\s*)' + name + '=([^;]*)'));
+            return m ? decodeURIComponent(m[1]) : '';
+        }
+
+        function detectPaginationFlags(node, depth) {
+            var res = { hasMore: null, totalCount: 0 };
+            if (!node || typeof node !== 'object' || depth > 5) return res;
+            if (typeof node.has_more === 'boolean') res.hasMore = node.has_more;
+            if (typeof node.hasNextPage === 'boolean') res.hasMore = node.hasNextPage;
+            if (typeof node.total_count === 'number' && node.total_count > 0) res.totalCount = node.total_count;
+            else if (typeof node.totalCount === 'number' && node.totalCount > 0) res.totalCount = node.totalCount;
+            var ks = Object.keys(node);
+            for (var i = 0; i < ks.length; i++) {
+                var v = node[ks[i]];
+                if (v && typeof v === 'object' && !Array.isArray(v)) {
+                    var sub = detectPaginationFlags(v, depth + 1);
+                    if (res.hasMore === null && sub.hasMore !== null) res.hasMore = sub.hasMore;
+                    if (!res.totalCount && sub.totalCount) res.totalCount = sub.totalCount;
+                }
+            }
+            return res;
+        }
+
+        var csrf = getCookie('csrftoken');
+        var baseHeaders = {
+            Accept: 'application/json, text/plain, */*',
+            'affiliate-program-type': '1'
+        };
+        if (csrf) {
+            baseHeaders['csrf-token'] = csrf;
+            baseHeaders['x-csrftoken'] = csrf;
+        }
+
+        function buildCandidateRequest(cand) {
+            var headers = Object.assign({}, baseHeaders);
+            if (cand.kind === 'captured_get') {
+                var u = new URL(cand.url, location.origin);
+                var sp = u.searchParams;
+                var limitParam = sp.has('page_limit') ? 'page_limit' : (sp.has('limit') ? 'limit' : 'page_limit');
+                sp.set(limitParam, String(pageSize));
+                if (sp.has('page_offset')) sp.set('page_offset', String(pageIndex * pageSize));
+                else if (sp.has('offset')) sp.set('offset', String(pageIndex * pageSize));
+                else if (sp.has('page_num')) sp.set('page_num', String(pageIndex + 1));
+                else if (sp.has('page')) sp.set('page', String(pageIndex + 1));
+                else sp.set('page_offset', String(pageIndex * pageSize));
+                if (variant.categoryId) {
+                    if (sp.has('match_id')) sp.set('match_id', String(variant.categoryId));
+                    else if (sp.has('category_id')) sp.set('category_id', String(variant.categoryId));
+                    else sp.set('cat_id', String(variant.categoryId));
+                }
+                return { url: u.toString(), init: { method: 'GET', credentials: 'include', headers: headers } };
+            }
+            if (cand.kind === 'captured_post' && cand.body) {
+                headers['Content-Type'] = 'application/json; charset=UTF-8';
+                var parsedBody = JSON.parse(cand.body);
+                var vars = (parsedBody && typeof parsedBody === 'object' && parsedBody.variables && typeof parsedBody.variables === 'object')
+                    ? parsedBody.variables
+                    : parsedBody;
+                if (vars && typeof vars === 'object') {
+                    if ('page' in vars) vars.page = pageIndex + 1;
+                    else if ('pageNum' in vars) vars.pageNum = pageIndex + 1;
+                    else if ('page_num' in vars) vars.page_num = pageIndex + 1;
+                    else if ('offset' in vars) vars.offset = pageIndex * pageSize;
+                    else if ('page_offset' in vars) vars.page_offset = pageIndex * pageSize;
+                    else vars.page = pageIndex + 1;
+                    if ('limit' in vars) vars.limit = pageSize;
+                    else if ('page_limit' in vars) vars.page_limit = pageSize;
+                    if (variant.categoryId) {
+                        var cidNum = Number(variant.categoryId);
+                        var cidVal = isFinite(cidNum) ? cidNum : variant.categoryId;
+                        if ('category_id' in vars) vars.category_id = cidVal;
+                        else if ('cat_id' in vars) vars.cat_id = cidVal;
+                        else if ('matchId' in vars) vars.matchId = cidVal;
+                    }
+                }
+                return {
+                    url: new URL(cand.url, location.origin).toString(),
+                    init: { method: 'POST', credentials: 'include', headers: headers, body: JSON.stringify(parsedBody) }
+                };
+            }
+            if (cand.kind === 'gql_shop_offer') {
+                headers['Content-Type'] = 'application/json; charset=UTF-8';
+                var gqlBody = {
+                    operationName: 'shopOfferV2',
+                    query: 'query shopOfferV2($page: Int, $limit: Int) { shopOfferV2(page: $page, limit: $limit) { nodes { shopId shopName commissionRate offerLink imageUrl periodStartTime periodEndTime shopType } pageInfo { page limit hasNextPage } } }',
+                    variables: { page: pageIndex + 1, limit: pageSize }
+                };
+                return {
+                    url: location.origin + '/api/v3/gql?q=shopOfferV2',
+                    init: { method: 'POST', credentials: 'include', headers: headers, body: JSON.stringify(gqlBody) }
+                };
+            }
+            // REST GET fallback endpoint
+            var ru = new URL(cand.url, location.origin);
+            ru.searchParams.set('page_offset', String(pageIndex * pageSize));
+            ru.searchParams.set('page_limit', String(pageSize));
+            ru.searchParams.set('client_type', '1');
+            if (variant.categoryId) {
+                ru.searchParams.set('cat_id', String(variant.categoryId));
+            }
+            return { url: ru.toString(), init: { method: 'GET', credentials: 'include', headers: headers } };
+        }
+
+        var candidates = [];
+        if (state.workingShopListEndpoint) {
+            candidates.push(state.workingShopListEndpoint);
+        }
+        if (apiMeta && apiMeta.url) {
+            var m = String(apiMeta.method || 'GET').toUpperCase();
+            candidates.push({
+                kind: m === 'POST' ? 'captured_post' : 'captured_get',
+                url: apiMeta.url,
+                body: apiMeta.body || ''
+            });
+        }
+        candidates.push({ kind: 'rest_get', url: '/api/v3/offer/brand_offer/list' });
+        candidates.push({ kind: 'rest_get', url: '/api/v3/offer/shop_offer/list' });
+        candidates.push({ kind: 'gql_shop_offer', url: '/api/v3/gql?q=shopOfferV2' });
+
+        var seenCand = {};
+        for (var ci = 0; ci < candidates.length; ci++) {
+            var cand = candidates[ci];
+            if (!cand || !cand.url) continue;
+            var cKey = cand.kind + '|' + cand.url;
+            if (seenCand[cKey]) continue;
+            seenCand[cKey] = true;
+
+            try {
+                var built = buildCandidateRequest(cand);
+                var resp = await origFetch(built.url, built.init);
+                if (resp.status === 401 || resp.status === 403 || resp.status === 429) {
+                    return { ok: false, blocked: true, status: resp.status, offers: [], shopsAdded: 0, totalShops: Object.keys(state.capturedShops || {}).length };
+                }
+                if (!resp.ok) continue;
+                var ct = String(resp.headers.get('content-type') || '');
+                if (!ct.includes('json')) {
+                    try {
+                        var htmlPreview = String(await resp.text() || '').slice(0, 1200).toLowerCase();
+                        if (
+                            htmlPreview.includes('page unavailable') ||
+                            htmlPreview.includes('sorry, something went wrong') ||
+                            htmlPreview.includes('captcha') ||
+                            htmlPreview.includes('verify to continue')
+                        ) {
+                            return {
+                                ok: false,
+                                blocked: true,
+                                blockedKind: htmlPreview.includes('captcha') || htmlPreview.includes('verify to continue') ? 'captcha' : 'unavailable',
+                                status: resp.status,
+                                message: 'Shopee tạm trả về trang "Page Unavailable" hoặc yêu cầu xác minh. Đã dừng an toàn để tránh bị giới hạn thêm.',
+                                offers: [],
+                                shopsAdded: 0,
+                                totalShops: Object.keys(state.capturedShops || {}).length
+                            };
+                        }
+                    } catch (_) {}
+                    continue;
+                }
+                var json = await resp.json();
+                if (json && (json.code === 401 || json.code === 403 || json.error === 'captcha')) {
+                    return { ok: false, blocked: true, blockedKind: json.error === 'captcha' ? 'captcha' : 'auth', status: json.code || 403, offers: [], shopsAdded: 0, totalShops: Object.keys(state.capturedShops || {}).length };
+                }
+                if (json && typeof json.code === 'number' && json.code !== 0 && !json.data) {
+                    continue;
+                }
+
+                var beforeOfferKeys = {};
+                Object.keys(state.offersMap || {}).forEach(function (k) { beforeOfferKeys[k] = true; });
+                var beforeShopsCount = Object.keys(state.capturedShops || {}).length;
+                state._scanShopsSeen = 0;
+                var offersFound = h.scanJsonForOffers(json, built.url, 0);
+                var shopsSeen = state._scanShopsSeen || 0;
+                var afterShopsCount = Object.keys(state.capturedShops || {}).length;
+                var shopsAdded = Math.max(0, afterShopsCount - beforeShopsCount);
+
+                var newOffers = [];
+                Object.keys(state.offersMap || {}).forEach(function (k) {
+                    if (!beforeOfferKeys[k] && state.offersMap[k]) {
+                        newOffers.push(state.offersMap[k]);
+                    }
+                });
+                state.dirtyKeys = {};
+
+                var flags = detectPaginationFlags(json, 0);
+                var hasAnyData = offersFound > 0 || shopsSeen > 0 || flags.totalCount > 0 || flags.hasMore === true;
+                if (!hasAnyData && pageIndex === 0) {
+                    continue;
+                }
+
+                state.workingShopListEndpoint = cand;
+                return {
+                    ok: true,
+                    status: resp.status,
+                    offers: newOffers,
+                    offersFound: offersFound,
+                    shopsSeen: shopsSeen,
+                    shopsAdded: shopsAdded,
+                    totalShops: afterShopsCount,
+                    pageSize: pageSize,
+                    hasMore: flags.hasMore,
+                    totalCount: flags.totalCount
+                };
+            } catch (_) {}
+        }
+
+        return { ok: false, offers: [], shopsAdded: 0, totalShops: Object.keys(state.capturedShops || {}).length };
+    } catch (e) {
+        return { ok: false, offers: [], shopsAdded: 0, totalShops: 0, error: String(e && e.message || e) };
+    }
+})();
+`;
+}
+
 function buildFetchApiSlicePageScript(
-    apiMeta: { url: string; method: string; body?: string },
-    variant: { label: string; categoryId?: string; sortType?: number; listType?: number },
+    apiMeta: { url: string; method: string; body?: string } | null,
+    variant: { label: string; categoryId?: string; sortType?: number; listType?: number; shopId?: string; shopName?: string; offerId?: string; extraRate?: number },
     pageIndex: number,
     pageSize = 20,
 ): string {
@@ -1887,10 +2345,17 @@ function buildFetchApiSlicePageScript(
 (async function () {
     try {
         var h = window.__aiTypeShopeeHelpers;
+        var state = window.__aiTypeShopeeOfferState || {};
         if (!h || !h.normalizeRawOffer) return { ok: false, offers: [], error: 'Hook chưa sẵn sàng' };
+        if (h.checkBlockedPage) {
+            var slicePageBlk = h.checkBlockedPage();
+            if (slicePageBlk) {
+                return { ok: false, blocked: true, blockedKind: slicePageBlk.blocked, message: slicePageBlk.message, offers: [] };
+            }
+        }
 
         var cfg = ${payload};
-        var apiMeta = cfg.apiMeta || {};
+        var apiMeta = cfg.apiMeta || null;
         var variant = cfg.variant || {};
         var pageIndex = Math.max(0, Number(cfg.pageIndex) || 0);
         var pageSize = Math.max(10, Math.min(50, Number(cfg.pageSize) || 20));
@@ -1905,13 +2370,26 @@ function buildFetchApiSlicePageScript(
             if (!node || typeof node !== 'object' || depth > 7) return;
             if (Array.isArray(node)) {
                 for (var i = 0; i < node.length; i++) {
-                    var norm = h.normalizeRawOffer(node[i], sourceUrl);
+                    var cleanShopName = String(variant.shopName || '').trim();
+                    var parentContext = variant.shopId ? {
+                        shop_id: variant.shopId,
+                        shop_name: cleanShopName,
+                        offerId: variant.offerId || ''
+                    } : null;
+                    var norm = h.normalizeRawOffer(node[i], sourceUrl, parentContext);
                     if (norm && norm.id && !seen[norm.id]) {
                         if (variant.categoryId && !norm.category_id) norm.category_id = String(variant.categoryId);
                         if (variant.categoryId && variant.label && !norm.category_name) norm.category_name = String(variant.label);
+                        if (variant.shopId && !norm.shop_id) norm.shop_id = String(variant.shopId);
+                        if (variant.shopId && cleanShopName && !norm.shop_name) norm.shop_name = cleanShopName;
+                        if (variant.extraRate && norm.commission_rate === 0 && !norm.seller_commission_rate && !norm.shopee_commission_rate) {
+                            norm.seller_commission_rate = variant.extraRate;
+                            norm.extra_commission_rate = variant.extraRate;
+                            norm.commission_rate = variant.extraRate;
+                        }
                         seen[norm.id] = true;
                         out.push(norm);
-                    } else if (node[i] && typeof node[i] === 'object' && depth < 4) {
+                    } else if (node[i] && typeof node[i] === 'object' && depth < 5) {
                         collectNormalizedOffers(node[i], sourceUrl, out, seen, depth + 1);
                     }
                 }
@@ -1945,113 +2423,288 @@ function buildFetchApiSlicePageScript(
             return res;
         }
 
-        var method = String(apiMeta.method || 'GET').toUpperCase();
         var csrf = getCookie('csrftoken');
-        var headers = {
+        var baseHeaders = {
             Accept: 'application/json, text/plain, */*',
             'affiliate-program-type': '1'
         };
         if (csrf) {
-            headers['csrf-token'] = csrf;
-            headers['x-csrftoken'] = csrf;
+            baseHeaders['csrf-token'] = csrf;
+            baseHeaders['x-csrftoken'] = csrf;
         }
 
-        var targetUrl = '';
-        var fetchInit = { method: method, credentials: 'include', headers: headers };
+        function buildRequestFromMeta(meta, candOpts) {
+            var opts = candOpts || {};
+            var headers = Object.assign({}, baseHeaders);
+            var method = String((meta && meta.method) || 'GET').toUpperCase();
+            if (method === 'GET' && meta && meta.url) {
+                var u = new URL(meta.url, location.origin);
+                var sp = u.searchParams;
+                var limitParam = sp.has('page_limit') ? 'page_limit' : (sp.has('limit') ? 'limit' : 'page_limit');
+                var existingLimit = Number(sp.get(limitParam) || 0);
+                var useLimit = variant.shopId ? pageSize : ((existingLimit >= 10 && existingLimit <= 50) ? existingLimit : pageSize);
+                sp.set(limitParam, String(useLimit));
 
-        if (method === 'GET') {
-            var u = new URL(apiMeta.url, location.origin);
-            var sp = u.searchParams;
-            var limitParam = sp.has('page_limit') ? 'page_limit' : (sp.has('limit') ? 'limit' : 'page_limit');
-            var existingLimit = Number(sp.get(limitParam) || 0);
-            if (existingLimit >= 10 && existingLimit <= 50) pageSize = existingLimit;
-            sp.set(limitParam, String(pageSize));
+                if (sp.has('page_offset')) sp.set('page_offset', String(pageIndex * useLimit));
+                else if (sp.has('offset')) sp.set('offset', String(pageIndex * useLimit));
+                else if (sp.has('page_num')) sp.set('page_num', String(pageIndex + 1));
+                else if (sp.has('page')) sp.set('page', String(pageIndex + 1));
+                else sp.set('page_offset', String(pageIndex * useLimit));
 
-            if (sp.has('page_offset')) sp.set('page_offset', String(pageIndex * pageSize));
-            else if (sp.has('offset')) sp.set('offset', String(pageIndex * pageSize));
-            else if (sp.has('page_num')) sp.set('page_num', String(pageIndex + 1));
-            else if (sp.has('page')) sp.set('page', String(pageIndex + 1));
-            else sp.set('page_offset', String(pageIndex * pageSize));
-
-            if (variant.listType !== undefined) {
-                if (sp.has('listType')) sp.set('listType', String(variant.listType));
-                else sp.set('list_type', String(variant.listType));
-            }
-            if (variant.sortType !== undefined) {
-                if (sp.has('sortType')) sp.set('sortType', String(variant.sortType));
-                else sp.set('sort_type', String(variant.sortType));
-            }
-            if (variant.categoryId) {
-                if (sp.has('match_id')) sp.set('match_id', String(variant.categoryId));
-                else if (sp.has('category_id')) sp.set('category_id', String(variant.categoryId));
-                else if (sp.has('cat_id')) sp.set('cat_id', String(variant.categoryId));
-                else sp.set('cat_id', String(variant.categoryId));
-            }
-            targetUrl = u.toString();
-        } else if (method === 'POST' && apiMeta.body) {
-            headers['Content-Type'] = 'application/json; charset=UTF-8';
-            var parsedBody = JSON.parse(apiMeta.body);
-            var vars = (parsedBody && typeof parsedBody === 'object' && parsedBody.variables && typeof parsedBody.variables === 'object')
-                ? parsedBody.variables
-                : parsedBody;
-            if (vars && typeof vars === 'object') {
-                if ('page' in vars) vars.page = pageIndex + 1;
-                else if ('pageNum' in vars) vars.pageNum = pageIndex + 1;
-                else if ('page_num' in vars) vars.page_num = pageIndex + 1;
-                else if ('offset' in vars) vars.offset = pageIndex * pageSize;
-                else if ('page_offset' in vars) vars.page_offset = pageIndex * pageSize;
-                else vars.page = pageIndex + 1;
-
-                if (variant.listType !== undefined) {
-                    if ('list_type' in vars) vars.list_type = variant.listType;
-                    else vars.listType = variant.listType;
+                if (variant.shopId) {
+                    sp.delete('match_id');
+                    sp.delete('cat_id');
+                    sp.delete('category_id');
+                    sp.delete('keyword');
+                    sp.delete('q');
+                    sp.delete('shop_id');
+                    sp.delete('shopid');
+                    sp.delete('offer_id');
+                    if (opts.useMatchId) {
+                        sp.set('list_type', String(opts.listType !== undefined ? opts.listType : 4));
+                        sp.set('match_id', String(variant.shopId));
+                    } else if (opts.useKeyword && variant.shopName) {
+                        sp.set('list_type', String(opts.listType !== undefined ? opts.listType : 0));
+                        sp.set('keyword', String(variant.shopName));
+                    } else {
+                        if (sp.get('list_type') === '3') sp.set('list_type', '0');
+                        sp.set('shop_id', String(variant.shopId));
+                        if (variant.offerId) sp.set('offer_id', String(variant.offerId));
+                    }
+                } else {
+                    if (variant.listType !== undefined) {
+                        if (sp.has('listType')) sp.set('listType', String(variant.listType));
+                        else sp.set('list_type', String(variant.listType));
+                    }
+                    if (variant.sortType !== undefined) {
+                        if (sp.has('sortType')) sp.set('sortType', String(variant.sortType));
+                        else sp.set('sort_type', String(variant.sortType));
+                    }
+                    if (variant.categoryId) {
+                        if (sp.has('match_id')) sp.set('match_id', String(variant.categoryId));
+                        else if (sp.has('category_id')) sp.set('category_id', String(variant.categoryId));
+                        else sp.set('cat_id', String(variant.categoryId));
+                    }
                 }
-                if (variant.sortType !== undefined) {
-                    if ('sort_type' in vars) vars.sort_type = variant.sortType;
-                    else vars.sortType = variant.sortType;
+                return { url: u.toString(), init: { method: 'GET', credentials: 'include', headers: headers }, pageSize: useLimit };
+            }
+            if (method === 'POST' && meta && meta.url && meta.body) {
+                headers['Content-Type'] = 'application/json; charset=UTF-8';
+                var parsedBody = JSON.parse(meta.body);
+                var vars = (parsedBody && typeof parsedBody === 'object' && parsedBody.variables && typeof parsedBody.variables === 'object')
+                    ? parsedBody.variables
+                    : parsedBody;
+                if (vars && typeof vars === 'object') {
+                    if ('page' in vars) vars.page = pageIndex + 1;
+                    else if ('pageNum' in vars) vars.pageNum = pageIndex + 1;
+                    else if ('page_num' in vars) vars.page_num = pageIndex + 1;
+                    else if ('offset' in vars) vars.offset = pageIndex * pageSize;
+                    else if ('page_offset' in vars) vars.page_offset = pageIndex * pageSize;
+                    else vars.page = pageIndex + 1;
+
+                    if (variant.shopId) {
+                        var sidNum = Number(variant.shopId);
+                        var sidVal = isFinite(sidNum) ? sidNum : variant.shopId;
+                        delete vars.matchId;
+                        delete vars.category_id;
+                        delete vars.cat_id;
+                        delete vars.keyword;
+                        if ('shop_id' in vars) vars.shop_id = sidVal;
+                        else if ('shopId' in vars) vars.shopId = sidVal;
+                        else vars.shop_id = sidVal;
+                        if (variant.offerId) {
+                            var oidNum = Number(variant.offerId);
+                            var oidVal = isFinite(oidNum) ? oidNum : variant.offerId;
+                            if ('offer_id' in vars) vars.offer_id = oidVal;
+                            else if ('offerId' in vars) vars.offerId = oidVal;
+                        }
+                    } else {
+                        if (variant.listType !== undefined) {
+                            if ('list_type' in vars) vars.list_type = variant.listType;
+                            else vars.listType = variant.listType;
+                        }
+                        if (variant.sortType !== undefined) {
+                            if ('sort_type' in vars) vars.sort_type = variant.sortType;
+                            else vars.sortType = variant.sortType;
+                        }
+                        if (variant.categoryId) {
+                            var cidNum = Number(variant.categoryId);
+                            var cidVal = isFinite(cidNum) ? cidNum : variant.categoryId;
+                            if ('matchId' in vars) vars.matchId = cidVal;
+                            else if ('category_id' in vars) vars.category_id = cidVal;
+                            else if ('cat_id' in vars) vars.cat_id = cidVal;
+                            else vars.matchId = cidVal;
+                        }
+                    }
                 }
-                if (variant.categoryId) {
-                    var cidNum = Number(variant.categoryId);
-                    var cidVal = isFinite(cidNum) ? cidNum : variant.categoryId;
-                    if ('matchId' in vars) vars.matchId = cidVal;
-                    else if ('category_id' in vars) vars.category_id = cidVal;
-                    else if ('cat_id' in vars) vars.cat_id = cidVal;
-                    else vars.matchId = cidVal;
+                return {
+                    url: new URL(meta.url, location.origin).toString(),
+                    init: { method: 'POST', credentials: 'include', headers: headers, body: JSON.stringify(parsedBody) },
+                    pageSize: pageSize
+                };
+            }
+            return null;
+        }
+
+        function buildGqlProductByShopRequest() {
+            var headers = Object.assign({}, baseHeaders, { 'Content-Type': 'application/json; charset=UTF-8' });
+            var sidNum = Number(variant.shopId);
+            var gqlBody = {
+                operationName: 'productOfferV2',
+                query: 'query productOfferV2($shopId: Int64, $page: Int, $limit: Int) { productOfferV2(shopId: $shopId, page: $page, limit: $limit) { nodes { itemId shopId productName shopName commissionRate sellerCommissionRate shopeeCommissionRate commission price priceMin priceMax sales ratingStar imageUrl productLink offerLink productCatIds periodStartTime periodEndTime } pageInfo { page limit hasNextPage } } }',
+                variables: { shopId: isFinite(sidNum) ? sidNum : variant.shopId, page: pageIndex + 1, limit: pageSize }
+            };
+            return {
+                url: location.origin + '/api/v3/gql?q=productOfferV2',
+                init: { method: 'POST', credentials: 'include', headers: headers, body: JSON.stringify(gqlBody) },
+                pageSize: pageSize
+            };
+        }
+
+        var candidates = [];
+        if (variant.shopId) {
+            if (state.workingShopProductEndpoint) {
+                candidates.push(state.workingShopProductEndpoint);
+            }
+            var prodApi = state.lastProductListApi || apiMeta;
+            if (prodApi && prodApi.url) {
+                var pl = String(prodApi.url).toLowerCase();
+                if (pl.includes('/product/list') || pl.includes('product_offer') || pl.includes('productoffer') || (prodApi.body && String(prodApi.body).toLowerCase().includes('productoffer'))) {
+                    candidates.push({ kind: 'meta', tag: 'captured_prod_match', meta: prodApi, useMatchId: true, listType: 4 });
+                    candidates.push({ kind: 'meta', tag: 'captured_prod_shop', meta: prodApi });
                 }
             }
-            targetUrl = new URL(apiMeta.url, location.origin).toString();
-            fetchInit.body = JSON.stringify(parsedBody);
+            candidates.push({
+                kind: 'meta',
+                tag: 'rest_match_id_lt4',
+                meta: { url: '/api/v3/offer/product/list?list_type=4&sort_type=1&client_type=1', method: 'GET' },
+                useMatchId: true,
+                listType: 4
+            });
+            candidates.push({
+                kind: 'meta',
+                tag: 'rest_shop_id_lt0',
+                meta: { url: '/api/v3/offer/product/list?list_type=0&sort_type=1&client_type=1', method: 'GET' }
+            });
+            candidates.push({
+                kind: 'meta',
+                tag: 'brand_offer_products',
+                meta: { url: '/api/v3/offer/brand_offer/product/list?client_type=1', method: 'GET' }
+            });
+            candidates.push({
+                kind: 'meta',
+                tag: 'shop_offer_products',
+                meta: { url: '/api/v3/offer/shop_offer/product/list?client_type=1', method: 'GET' }
+            });
+            candidates.push({ kind: 'gql_product_by_shop', tag: 'gql_productOfferV2', url: '/api/v3/gql?q=productOfferV2' });
+            if (variant.shopName && String(variant.shopName).trim().length >= 2) {
+                candidates.push({
+                    kind: 'meta',
+                    tag: 'rest_keyword_shop',
+                    meta: { url: '/api/v3/offer/product/list?list_type=0&sort_type=1&client_type=1', method: 'GET' },
+                    useKeyword: true,
+                    listType: 0
+                });
+            }
+        } else if (apiMeta && apiMeta.url) {
+            candidates.push({ kind: 'meta', tag: 'category_meta', meta: apiMeta });
         } else {
-            return { ok: false, offers: [], error: 'Không hỗ trợ kiểu API ' + method };
+            return { ok: false, offers: [], error: 'Chưa bắt được API danh sách sản phẩm' };
         }
 
-        var resp = await origFetch(targetUrl, fetchInit);
-        if (resp.status === 401 || resp.status === 403 || resp.status === 429) {
-            return { ok: false, blocked: true, status: resp.status, offers: [] };
+        var seenCand = {};
+        var targetShopId = variant.shopId ? String(variant.shopId).trim() : '';
+        for (var ci = 0; ci < candidates.length; ci++) {
+            var cand = candidates[ci];
+            var cKey = (cand.tag || cand.kind) + '|' + ((cand.meta && cand.meta.url) || cand.url || '') + '|' + (cand.useMatchId ? 'm' : (cand.useKeyword ? 'k' : 's'));
+            if (seenCand[cKey]) continue;
+            seenCand[cKey] = true;
+
+            try {
+                var built = cand.kind === 'gql_product_by_shop'
+                    ? buildGqlProductByShopRequest()
+                    : buildRequestFromMeta(cand.meta, cand);
+                if (!built) continue;
+
+                var resp = await origFetch(built.url, built.init);
+                if (resp.status === 401 || resp.status === 403 || resp.status === 429) {
+                    return { ok: false, blocked: true, status: resp.status, offers: [] };
+                }
+                if (!resp.ok) continue;
+                var ct = String(resp.headers.get('content-type') || '');
+                if (!ct.includes('json')) {
+                    try {
+                        var respHtml = String(await resp.text() || '').slice(0, 1200).toLowerCase();
+                        if (
+                            respHtml.includes('page unavailable') ||
+                            respHtml.includes('sorry, something went wrong') ||
+                            respHtml.includes('captcha') ||
+                            respHtml.includes('verify to continue')
+                        ) {
+                            return {
+                                ok: false,
+                                blocked: true,
+                                blockedKind: respHtml.includes('captcha') || respHtml.includes('verify to continue') ? 'captcha' : 'unavailable',
+                                status: resp.status,
+                                message: 'Shopee tạm trả về trang "Page Unavailable" hoặc yêu cầu xác minh. Đã dừng an toàn và giữ nguyên tiến độ.',
+                                offers: []
+                            };
+                        }
+                    } catch (_) {}
+                    if (!variant.shopId) {
+                        return { ok: false, blocked: true, status: resp.status, offers: [] };
+                    }
+                    continue;
+                }
+                var json = await resp.json();
+                if (json && (json.code === 401 || json.code === 403 || json.error === 'captcha')) {
+                    return { ok: false, blocked: true, blockedKind: json.error === 'captcha' ? 'captcha' : 'auth', status: json.code || 403, offers: [] };
+                }
+                if (json && typeof json.code === 'number' && json.code !== 0 && !json.data) {
+                    continue;
+                }
+
+                var rawOut = [];
+                var seen = {};
+                collectNormalizedOffers(json, built.url || location.href, rawOut, seen, 0);
+                var flags = detectPaginationFlags(json, 0);
+
+                // Khi quét theo shopId: CHỈ giữ sản phẩm thuộc đúng shop đó để không bị khóa nhầm vào endpoint bỏ qua bộ lọc shop_id
+                var out = rawOut;
+                var rawCount = rawOut.length;
+                if (targetShopId && rawOut.length > 0) {
+                    out = rawOut.filter(function (it) {
+                        return it && String(it.shop_id || '').trim() === targetShopId;
+                    });
+                    if (out.length === 0) {
+                        // Endpoint này bỏ qua tham số shop_id và trả sản phẩm shop khác -> xóa cache nếu đang dùng cache và thử candidate kế tiếp
+                        if (state.workingShopProductEndpoint && state.workingShopProductEndpoint.tag === cand.tag) {
+                            state.workingShopProductEndpoint = null;
+                        }
+                        continue;
+                    }
+                    if (!state.workingShopProductEndpoint && out.length > 0) {
+                        state.workingShopProductEndpoint = cand;
+                    }
+                } else if (targetShopId && rawCount === 0 && pageIndex === 0 && !state.workingShopProductEndpoint) {
+                    continue;
+                }
+
+                // Nếu endpoint đã xác minh hoạt động đúng shop_id nhưng trả 0 sản phẩm cho shop này -> shop thực sự trống, không thử thêm 7 endpoint thừa nữa
+                return {
+                    ok: true,
+                    status: resp.status,
+                    offers: out,
+                    rawCount: rawCount,
+                    endpointTag: cand.tag || cand.kind,
+                    pageSize: built.pageSize || pageSize,
+                    hasMore: flags.hasMore,
+                    totalCount: flags.totalCount
+                };
+            } catch (_) {}
         }
-        if (!resp.ok) {
-            return { ok: false, status: resp.status, offers: [] };
-        }
-        var ct = String(resp.headers.get('content-type') || '');
-        if (!ct.includes('json')) {
-            return { ok: false, blocked: true, status: resp.status, offers: [] };
-        }
-        var json = await resp.json();
-        if (json && (json.code === 401 || json.code === 403 || json.error === 'captcha')) {
-            return { ok: false, blocked: true, status: json.code || 403, offers: [] };
-        }
-        var out = [];
-        var seen = {};
-        collectNormalizedOffers(json, location.href, out, seen, 0);
-        var flags = detectPaginationFlags(json, 0);
-        return {
-            ok: true,
-            status: resp.status,
-            offers: out,
-            pageSize: pageSize,
-            hasMore: flags.hasMore,
-            totalCount: flags.totalCount
-        };
+
+        return { ok: false, offers: [] };
     } catch (e) {
         return { ok: false, offers: [], error: String(e && e.message || e) };
     }
@@ -2320,9 +2973,16 @@ export class ShopeeOffersService {
         sourceUrl: string,
         timeoutMs = 15000,
         replaceImages = false,
-    ): Promise<{ serverSaved: number; localSaved: number; totalInDb: number; serverOk: boolean }> {
+    ): Promise<{
+        serverSaved: number;
+        localSaved: number;
+        totalInDb: number;
+        serverOk: boolean;
+        localOk: boolean;
+        error?: string;
+    }> {
         if (!offers || offers.length === 0) {
-            return { serverSaved: 0, localSaved: 0, totalInDb: 0, serverOk: false };
+            return { serverSaved: 0, localSaved: 0, totalInDb: 0, serverOk: false, localOk: false };
         }
 
         // Gỡ khỏi danh sách đã xóa cục bộ nếu người dùng gắn lại / đồng bộ lại sản phẩm
@@ -2332,72 +2992,96 @@ export class ShopeeOffersService {
         let localSaved = 0;
         let totalInDb = 0;
         let serverOk = false;
-
-        const apiBase = this.getApiBase();
-        const appToken = this.getActiveToken();
-        if (apiBase && appToken && this.config?.settings?.gen) {
-            try {
-                const payload: any = {
-                    username,
-                    year: this.year,
-                    appId: 'ai.typing',
-                    appToken,
-                    sourceUrl,
-                    offers,
-                };
-                if (replaceImages) {
-                    payload.replaceImages = true;
-                }
-                const res: any = await firstValueFrom(
-                    this.http
-                        .post<any>(
-                            `${apiBase}/crawl/shopee/offers/sync`,
-                            { params: this._h.encrypt(payload, this.config.settings.gen) },
-                            HTTP_OPTIONS,
-                        )
-                        .pipe(
-                            timeout(timeoutMs),
-                            catchError(() => of(null)),
-                        ),
-                );
-                const data = res?.data || res;
-                if (data && (data.success || data.uniqueProcessed >= 0)) {
-                    serverOk = true;
-                    serverSaved = (data.inserted || 0) + (data.updated || 0);
-                    if (typeof data.totalInDb === 'number') {
-                        totalInDb = data.totalInDb;
-                    }
-                }
-            } catch (_) {}
-        }
+        let localOk = false;
+        let lastError = '';
 
         const electron = (window as any).electron;
-        if (electron?.saveLocalShopeeOffers) {
-            try {
-                const localPayload: any = {
-                    username,
-                    sourceUrl,
-                    offers,
-                };
-                if (replaceImages) {
-                    localPayload.replaceImages = true;
-                }
-                const localRes: any = await this.raceWithAbortAndTimeout(
-                    electron.saveLocalShopeeOffers(localPayload),
-                    timeoutMs,
-                    undefined,
-                    'Lưu SQLite cục bộ quá thời gian chờ',
-                );
-                if (localRes?.success) {
-                    localSaved = localRes.saved || offers.length;
-                    if (!totalInDb && typeof localRes.totalInDb === 'number') {
-                        totalInDb = localRes.totalInDb;
-                    }
-                }
-            } catch (_) {}
-        }
+        const apiBase = this.getApiBase();
+        const appToken = this.getActiveToken();
+        const hasLocalBridge = typeof electron?.saveLocalShopeeOffers === 'function';
 
-        return { serverSaved, localSaved, totalInDb, serverOk };
+        // Lưu SQLite cục bộ và đồng bộ server song song để server chậm/lỗi không bao giờ làm chậm hoặc mất bản ghi cục bộ
+        const localPromise = hasLocalBridge
+            ? (async () => {
+                  try {
+                      const localPayload: any = {
+                          username,
+                          sourceUrl,
+                          offers,
+                      };
+                      if (replaceImages) {
+                          localPayload.replaceImages = true;
+                      }
+                      const localRes: any = await this.raceWithAbortAndTimeout(
+                          electron.saveLocalShopeeOffers(localPayload),
+                          timeoutMs,
+                          undefined,
+                          'Lưu SQLite cục bộ quá thời gian chờ',
+                      );
+                      if (localRes?.success) {
+                          localOk = true;
+                          localSaved = Number(localRes.saved ?? offers.length) || 0;
+                          if (typeof localRes.totalInDb === 'number' && localRes.totalInDb > 0) {
+                              totalInDb = localRes.totalInDb;
+                          }
+                      } else {
+                          lastError = localRes?.error || 'Lưu SQLite cục bộ thất bại';
+                          console.warn('[ShopeeOffersService] saveLocalShopeeOffers thất bại:', lastError);
+                      }
+                  } catch (e: any) {
+                      lastError = e?.message || 'Lỗi lưu SQLite cục bộ';
+                      console.warn('[ShopeeOffersService] saveLocalShopeeOffers lỗi:', lastError);
+                  }
+              })()
+            : Promise.resolve();
+
+        const serverPromise =
+            apiBase && appToken && this.config?.settings?.gen
+                ? (async () => {
+                      try {
+                          const payload: any = {
+                              username,
+                              year: this.year,
+                              appId: 'ai.typing',
+                              appToken,
+                              sourceUrl,
+                              offers,
+                          };
+                          if (replaceImages) {
+                              payload.replaceImages = true;
+                          }
+                          const res: any = await firstValueFrom(
+                              this.http
+                                  .post<any>(
+                                      `${apiBase}/crawl/shopee/offers/sync`,
+                                      { params: this._h.encrypt(payload, this.config.settings.gen) },
+                                      HTTP_OPTIONS,
+                                  )
+                                  .pipe(
+                                      timeout(timeoutMs),
+                                      catchError((err) => {
+                                          console.warn('[ShopeeOffersService] Đồng bộ server lỗi:', err?.message || err);
+                                          return of(null);
+                                      }),
+                                  ),
+                          );
+                          const data = res?.data || res;
+                          if (data && (data.success || data.uniqueProcessed >= 0)) {
+                              serverOk = true;
+                              serverSaved = (data.inserted || 0) + (data.updated || 0);
+                              if (!totalInDb && typeof data.totalInDb === 'number' && data.totalInDb > 0) {
+                                  totalInDb = data.totalInDb;
+                              }
+                          }
+                      } catch (e: any) {
+                          console.warn('[ShopeeOffersService] persistBatch server exception:', e?.message || e);
+                      }
+                  })()
+                : Promise.resolve();
+
+        await Promise.all([localPromise, serverPromise]);
+
+        return { serverSaved, localSaved, totalInDb, serverOk, localOk, error: lastError || undefined };
     }
 
     getImageDedupeKey(rawUrl?: string | null): string {
@@ -3246,11 +3930,134 @@ export class ShopeeOffersService {
         };
     }
 
+    private rankOfferItem(item: ShopeeOfferItem): number {
+        if (!item) return 0;
+        let score = 0;
+        const itemId = String(item.item_id || '').trim();
+        const shopId = String(item.shop_id || '').trim();
+        const id = String(item._id || item.id || '').trim();
+        if (shopId) score += 1000;
+        if (String(item.shop_name || '').trim()) score += 500;
+        if (shopId && itemId && id === `offer_${shopId}_${itemId}`) score += 300;
+        if (item.offer_type === 'commission_xtra') score += 120;
+        if (this.isRealAffiliateLink(item.short_link)) score += 100;
+        if (this.isRealAffiliateLink(item.offer_link)) score += 60;
+        if (Array.isArray(item.images)) score += Math.min(50, item.images.length * 5);
+        if (item.video_url) score += 20;
+        return score;
+    }
+
+    private normalizeShopDisplayName(val: string | undefined | null): string {
+        return String(val ?? '')
+            .replace(/\u00a0/g, ' ')
+            .replace(/\s+/g, ' ')
+            .trim();
+    }
+
+    private mergeOfferPair(prev: ShopeeOfferItem, item: ShopeeOfferItem): ShopeeOfferItem {
+        const prevScore = this.rankOfferItem(prev);
+        const itemScore = this.rankOfferItem(item);
+        const primary = itemScore >= prevScore ? item : prev;
+        const secondary = itemScore >= prevScore ? prev : item;
+        const mergedImages = this.mergeUniqueImageUrls(
+            primary.image_url,
+            primary.images,
+            secondary.images,
+            secondary.image_url,
+        );
+        const shopId = String(primary.shop_id || secondary.shop_id || '').trim();
+        const itemId = String(primary.item_id || secondary.item_id || '').trim();
+        const canonicalId = shopId && itemId
+            ? `offer_${shopId}_${itemId}`
+            : String(primary._id || primary.id || secondary._id || secondary.id || '');
+        const shortLink = this.isRealAffiliateLink(primary.short_link)
+            ? primary.short_link
+            : (this.isRealAffiliateLink(secondary.short_link) ? secondary.short_link : '');
+        const offerLink = shortLink || this.getBestAffiliateLink(primary) || this.getBestAffiliateLink(secondary) || '';
+        const mergedVideos = Array.from(
+            new Set(
+                [
+                    primary.video_url,
+                    ...(Array.isArray(primary.video_urls) ? primary.video_urls : []),
+                    secondary.video_url,
+                    ...(Array.isArray(secondary.video_urls) ? secondary.video_urls : []),
+                ]
+                    .map((u) => String(u || '').trim())
+                    .filter(Boolean),
+            ),
+        );
+        return {
+            ...secondary,
+            ...primary,
+            _id: canonicalId || primary._id || secondary._id,
+            id: canonicalId || primary.id || secondary.id,
+            item_id: itemId,
+            shop_id: shopId,
+            product_name: primary.product_name || secondary.product_name,
+            shop_name: this.normalizeShopDisplayName(primary.shop_name) || this.normalizeShopDisplayName(secondary.shop_name),
+            category_id: primary.category_id || secondary.category_id,
+            category_name: primary.category_name || secondary.category_name,
+            price: primary.price > 0 ? primary.price : secondary.price,
+            price_min: (primary.price_min || 0) > 0 ? primary.price_min : secondary.price_min,
+            price_max: (primary.price_max || 0) > 0 ? primary.price_max : secondary.price_max,
+            original_price: (primary.original_price || 0) > 0 ? primary.original_price : secondary.original_price,
+            commission_rate: primary.commission_rate > 0 ? primary.commission_rate : secondary.commission_rate,
+            commission_amount: primary.commission_amount > 0 ? primary.commission_amount : secondary.commission_amount,
+            seller_commission_rate: primary.commission_rate > 0 ? (primary.seller_commission_rate || 0) : ((primary.seller_commission_rate || 0) > 0 ? primary.seller_commission_rate : secondary.seller_commission_rate),
+            shopee_commission_rate: primary.commission_rate > 0 ? (primary.shopee_commission_rate || 0) : ((primary.shopee_commission_rate || 0) > 0 ? primary.shopee_commission_rate : secondary.shopee_commission_rate),
+            extra_commission_rate: primary.commission_rate > 0 ? (primary.extra_commission_rate || 0) : ((primary.extra_commission_rate || 0) > 0 ? primary.extra_commission_rate : secondary.extra_commission_rate),
+            product_commission_rate: primary.commission_rate > 0 ? (primary.product_commission_rate || 0) : ((primary.product_commission_rate || 0) > 0 ? primary.product_commission_rate : secondary.product_commission_rate),
+            offer_type:
+                primary.offer_type === 'commission_xtra' || secondary.offer_type === 'commission_xtra'
+                    ? 'commission_xtra'
+                    : (primary.offer_type || secondary.offer_type),
+            is_exclusive: primary.is_exclusive || secondary.is_exclusive || false,
+            exclusive_rate: (primary.exclusive_rate || 0) > 0 ? primary.exclusive_rate : secondary.exclusive_rate,
+            exclusive_commission_amount: (primary.exclusive_commission_amount || 0) > 0 ? primary.exclusive_commission_amount : secondary.exclusive_commission_amount,
+            video_url: mergedVideos[0] || '',
+            video_urls: mergedVideos,
+            sales: primary.sales > 0 ? primary.sales : secondary.sales,
+            rating_star: (primary.rating_star || 0) > 0 ? primary.rating_star : secondary.rating_star,
+            image_url: primary.image_url || secondary.image_url || mergedImages[0] || '',
+            images: mergedImages,
+            attributes: Array.isArray(primary.attributes) && primary.attributes.length > 0 ? primary.attributes : secondary.attributes,
+            variations: Array.isArray(primary.variations) && primary.variations.length > 0 ? primary.variations : secondary.variations,
+            description:
+                String(primary.description || '').length >= String(secondary.description || '').length
+                    ? primary.description
+                    : secondary.description,
+            product_link: primary.product_link || secondary.product_link,
+            short_link: shortLink,
+            offer_link: offerLink,
+        };
+    }
+
+    private dedupeOfferList(items: ShopeeOfferItem[]): ShopeeOfferItem[] {
+        const byKey = new Map<string, ShopeeOfferItem>();
+        const order: string[] = [];
+        for (const raw of items || []) {
+            if (!raw) continue;
+            const itemId = String(raw.item_id || '').trim();
+            const key = itemId ? `item:${itemId}` : `id:${String(raw._id || raw.id || '').trim()}`;
+            if (key === 'id:') continue;
+            const prev = byKey.get(key);
+            if (!prev) {
+                byKey.set(key, raw);
+                order.push(key);
+            } else {
+                byKey.set(key, this.mergeOfferPair(prev, raw));
+            }
+        }
+        return order.map((k) => byKey.get(k)!);
+    }
+
     async listOffers(params?: {
         username?: string;
         keyword?: string;
         categoryId?: string;
         categoryName?: string;
+        shopName?: string;
+        shopId?: string;
         uncategorized?: boolean;
         sortBy?: string;
         pageNumber?: number;
@@ -3260,6 +4067,8 @@ export class ShopeeOffersService {
         const keyword = params?.keyword || '';
         const categoryId = String(params?.categoryId || '').trim();
         const categoryName = String(params?.categoryName || '').trim();
+        const shopName = String(params?.shopName || '').trim();
+        const shopId = String(params?.shopId || '').trim();
         const uncategorized = params?.uncategorized === true;
         const sortBy = params?.sortBy || 'updatedAt';
         const pageNumber = params?.pageNumber || 0;
@@ -3269,9 +4078,39 @@ export class ShopeeOffersService {
         const electron = (window as any).electron;
         const apiBase = this.getApiBase();
         const appToken = this.getActiveToken();
-        // API Server chưa hỗ trợ lọc theo danh mục → khi có bộ lọc danh mục, đọc thẳng từ SQLite cục bộ
-        const hasCategoryFilter = Boolean(categoryId || categoryName || uncategorized);
-        if (apiBase && appToken && this.config?.settings?.gen && !hasCategoryFilter) {
+        const trimmedKeyword = String(keyword || '').trim();
+        // API Server chưa hỗ trợ lọc theo danh mục/shop và đôi khi không khớp dấu/hoa thường tiếng Việt (vd: "Đông a") ->
+        // khi có bộ lọc danh mục/shop hoặc tìm từ khóa trên Desktop có SQLite cục bộ, ưu tiên kiểm tra SQLite cục bộ trước/bổ sung
+        const hasLocalOnlyFilter = Boolean(categoryId || categoryName || uncategorized || shopName || shopId);
+        if (hasLocalOnlyFilter && electron?.listLocalShopeeOffers) {
+            try {
+                const localRes = await electron.listLocalShopeeOffers({
+                    username,
+                    keyword,
+                    categoryId,
+                    categoryName,
+                    shopName,
+                    shopId,
+                    uncategorized,
+                    sortBy,
+                    page: { pageNumber, size },
+                });
+                if (localRes?.success && localRes.data) {
+                    const localDocs = this.dedupeOfferList(
+                        Array.isArray(localRes.data.docs)
+                            ? localRes.data.docs.map((d: ShopeeOfferItem) => this.applyRemovedImagesFilterToOffer(d, username))
+                            : [],
+                    );
+                    return {
+                        docs: localDocs,
+                        totalDocs: localRes.data.totalDocs || localDocs.length,
+                        source: 'local',
+                    };
+                }
+            } catch (_) {}
+        }
+
+        if (apiBase && appToken && this.config?.settings?.gen && !hasLocalOnlyFilter) {
             try {
                 const payload: any = {
                     username,
@@ -3330,10 +4169,50 @@ export class ShopeeOffersService {
                         } else {
                             mergedDocs = mergedDocs.map((sd) => this.applyRemovedImagesFilterToOffer(sd, username));
                         }
-                        const serverTotal = typeof data.totalDocs === 'number' ? data.totalDocs : rawServerCount;
+
+                        let serverTotal = typeof data.totalDocs === 'number' ? data.totalDocs : rawServerCount;
+                        // Khi tìm kiếm theo từ khóa tiếng Việt: gộp thêm kết quả khớp không dấu từ SQLite cục bộ nếu server trả ít hơn size
+                        if (trimmedKeyword && pageNumber === 0 && mergedDocs.length < size && electron?.listLocalShopeeOffers) {
+                            try {
+                                const localSearch = await electron.listLocalShopeeOffers({
+                                    username,
+                                    keyword: trimmedKeyword,
+                                    sortBy,
+                                    page: { pageNumber: 0, size },
+                                });
+                                const localExtra: ShopeeOfferItem[] = Array.isArray(localSearch?.data?.docs)
+                                    ? localSearch.data.docs.map((d: ShopeeOfferItem) => this.applyRemovedImagesFilterToOffer(d, username))
+                                    : [];
+                                if (localExtra.length > 0) {
+                                    const seenIds = new Set<string>();
+                                    const seenItemIds = new Set<string>();
+                                    for (const md of mergedDocs) {
+                                        if (md._id || md.id) seenIds.add(String(md._id || md.id));
+                                        if (md.item_id) seenItemIds.add(String(md.item_id));
+                                    }
+                                    let addedExtra = 0;
+                                    for (const ld of localExtra) {
+                                        const lId = String(ld._id || ld.id || '');
+                                        const lItemId = String(ld.item_id || '');
+                                        if ((lId && seenIds.has(lId)) || (lItemId && seenItemIds.has(lItemId))) continue;
+                                        if (deletedKeys.size > 0 && this.isOfferMarkedDeletedLocally(ld, deletedKeys)) continue;
+                                        if (lId) seenIds.add(lId);
+                                        if (lItemId) seenItemIds.add(lItemId);
+                                        mergedDocs.push(ld);
+                                        addedExtra += 1;
+                                    }
+                                    if (addedExtra > 0) {
+                                        serverTotal = Math.max(serverTotal + addedExtra, Number(localSearch?.data?.totalDocs || 0));
+                                    }
+                                }
+                            } catch (_) {}
+                        }
+
+                        const dedupedDocs = this.dedupeOfferList(mergedDocs);
+                        const collapsedDupCount = Math.max(0, mergedDocs.length - dedupedDocs.length);
                         return {
-                            docs: mergedDocs,
-                            totalDocs: Math.max(mergedDocs.length, serverTotal - hiddenCount),
+                            docs: dedupedDocs,
+                            totalDocs: Math.max(dedupedDocs.length, serverTotal - hiddenCount - collapsedDupCount),
                             source: 'server',
                         };
                     }
@@ -3348,17 +4227,21 @@ export class ShopeeOffersService {
                     keyword,
                     categoryId,
                     categoryName,
+                    shopName,
+                    shopId,
                     uncategorized,
                     sortBy,
                     page: { pageNumber, size },
                 });
                 if (localRes?.success && localRes.data) {
-                    const localDocs = Array.isArray(localRes.data.docs)
-                        ? localRes.data.docs.map((d: ShopeeOfferItem) => this.applyRemovedImagesFilterToOffer(d, username))
-                        : [];
+                    const localDocs = this.dedupeOfferList(
+                        Array.isArray(localRes.data.docs)
+                            ? localRes.data.docs.map((d: ShopeeOfferItem) => this.applyRemovedImagesFilterToOffer(d, username))
+                            : [],
+                    );
                     return {
                         docs: localDocs,
-                        totalDocs: localRes.data.totalDocs || 0,
+                        totalDocs: localRes.data.totalDocs || localDocs.length,
                         source: 'local',
                     };
                 }
@@ -3371,7 +4254,46 @@ export class ShopeeOffersService {
     /**
      * Lấy danh sách danh mục đang có sản phẩm trong kho Shopee Offer cục bộ (để hiển thị bộ lọc danh mục)
      */
-    async listLocalOfferCategories(username?: string): Promise<Array<{ id: string; name: string; count: number }>> {
+        /**
+     * Lấy danh sách thương hiệu / Shop từ SQLite cục bộ (gộp chuẩn hóa chống trùng lặp)
+     */
+    async listLocalOfferShops(username?: string): Promise<Array<{ id: string; name: string; count: number }>> {
+        const electron: any = (window as any).electron;
+        const targetUser = username || this.getUsername();
+        if (electron?.listLocalShopeeOfferShops || electron?.invoke) {
+            try {
+                const res = electron.listLocalShopeeOfferShops
+                    ? await electron.listLocalShopeeOfferShops({ username: targetUser })
+                    : await electron.invoke('list-local-shopee-offer-shops', { username: targetUser });
+                if (res?.success && Array.isArray(res.data)) {
+                    const merged = new Map<string, { id: string; name: string; count: number }>();
+                    for (const row of res.data) {
+                        const cleanName = this.normalizeShopDisplayName(row?.name);
+                        const key = cleanName.toLowerCase();
+                        if (!key) continue;
+                        const cnt = Number(row?.count) || 0;
+                        const prev = merged.get(key);
+                        if (!prev) {
+                            merged.set(key, {
+                                id: String(row?.id || '').trim(),
+                                name: cleanName,
+                                count: cnt,
+                            });
+                        } else {
+                            prev.count += cnt;
+                            if (!prev.id && row?.id) prev.id = String(row.id).trim();
+                        }
+                    }
+                    return Array.from(merged.values()).sort(
+                        (a, b) => b.count - a.count || a.name.localeCompare(b.name, 'vi'),
+                    );
+                }
+            } catch (_) {}
+        }
+        return [];
+    }
+
+async listLocalOfferCategories(username?: string): Promise<Array<{ id: string; name: string; count: number }>> {
         const electron: any = (window as any).electron;
         const targetUser = username || this.getUsername();
         if (electron?.listLocalShopeeOfferCategories || electron?.invoke) {
@@ -3457,15 +4379,31 @@ export class ShopeeOffersService {
     }
 
     /**
-     * Đối soát chính xác database collection của tài khoản sau khi hoàn tất quét trọn vẹn toàn bộ trang
-     * trên https://affiliate.shopee.vn/offer/product_offer (chỉ giữ đúng những sản phẩm còn tồn tại trên Shopee Offer).
+     * Đối soát an toàn database với danh sách sản phẩm/shop còn tồn tại trên Shopee Affiliate.
+     * Chỉ gửi reconcile lên server khi reconcileScope === 'all' để tránh xóa nhầm dữ liệu server trong các lượt dọn theo từng shop/phạm vi cục bộ.
      */
     async reconcileActiveOffers(
         activeIds: string[],
         username: string,
         sourceUrl: string,
+        options?: {
+            activeItemIds?: string[];
+            reconcileScope?: 'all' | 'product_offer' | 'commission_xtra' | 'shop' | 'shops_list';
+            reconcileShopId?: string;
+            activeShopIds?: string[];
+        },
     ): Promise<{ pruned: number; totalInDb: number }> {
-        if (!Array.isArray(activeIds) || activeIds.length === 0) {
+        const scope = options?.reconcileScope || 'all';
+        const activeItemIds = Array.isArray(options?.activeItemIds) ? options!.activeItemIds! : [];
+        const activeShopIds = Array.isArray(options?.activeShopIds) ? options!.activeShopIds! : [];
+        const reconcileShopId = String(options?.reconcileShopId || '').trim();
+
+        const hasTargets =
+            (scope === 'shops_list' && activeShopIds.length > 0) ||
+            (scope === 'shop' && reconcileShopId.length > 0 && (activeIds.length > 0 || activeItemIds.length > 0)) ||
+            ((scope === 'all' || scope === 'product_offer' || scope === 'commission_xtra') &&
+                (activeIds.length > 0 || activeItemIds.length > 0));
+        if (!hasTargets) {
             return { pruned: 0, totalInDb: 0 };
         }
 
@@ -3474,7 +4412,7 @@ export class ShopeeOffersService {
 
         const apiBase = this.getApiBase();
         const appToken = this.getActiveToken();
-        if (apiBase && appToken && this.config?.settings?.gen) {
+        if (scope === 'all' && apiBase && appToken && this.config?.settings?.gen && activeIds.length > 0) {
             try {
                 const payload = {
                     username,
@@ -3485,6 +4423,7 @@ export class ShopeeOffersService {
                     offers: [],
                     reconcile: true,
                     activeIds,
+                    activeItemIds,
                 };
                 const res: any = await firstValueFrom(
                     this.http
@@ -3514,12 +4453,16 @@ export class ShopeeOffersService {
                     offers: [],
                     reconcile: true,
                     activeIds,
+                    activeItemIds,
+                    reconcileScope: scope,
+                    reconcileShopId,
+                    activeShopIds,
                 });
                 if (localRes?.success) {
-                    if (!pruned && typeof localRes.pruned === 'number') {
-                        pruned = localRes.pruned;
+                    if (typeof localRes.pruned === 'number') {
+                        pruned = Math.max(pruned, localRes.pruned);
                     }
-                    if (!totalInDb && typeof localRes.totalInDb === 'number') {
+                    if (typeof localRes.totalInDb === 'number' && localRes.totalInDb > 0) {
                         totalInDb = localRes.totalInDb;
                     }
                 }
@@ -3586,6 +4529,7 @@ export class ShopeeOffersService {
         const requestedMode: 'multi_category' | 'current_view' = options?.mode || 'multi_category';
         const keepExisting = options?.keepExisting !== false;
         const maxSlices = Math.max(1, Math.min(60, options?.maxSlices || 40));
+        const maxShopsPerRun = Math.max(10, Math.min(300, options?.maxShopsPerRun || 100));
 
         const username = this.getUsername();
         this.clearStopWatchdog();
@@ -3623,13 +4567,85 @@ export class ShopeeOffersService {
         });
 
         const collectedMap = new Map<string, ShopeeOfferItem>();
+        const collectedByItemId = new Map<string, string>();
         const pendingQueue = new Map<string, ShopeeOfferItem>();
+        const persistedLocalIds = new Set<string>();
+        const persistedServerIds = new Set<string>();
+        const pendingEnrichIds = new Set<string>();
         let totalServerSaved = 0;
         let totalLocalSaved = 0;
+        let failedLocalBatches = 0;
+        let lastPersistError = '';
         let latestTotalInDb = 0;
         let pagesSynced = 0;
         let slicesCompleted = 0;
+        let shopSlicesTried = 0;
+        let shopSlicesWithNew = 0;
+        let skippedResumeShops = 0;
+        let totalDiscoveredShops = 0;
+        let remainingShopsAfterRun = 0;
+        let shopRateLimited = false;
+        let prunedCount = 0;
+        let xtraShopListCompletedCleanly = false;
+        let adaptiveDelayMultiplier = 1;
+        let consecutive429Hits = 0;
+        const xtraActiveShopIds = new Set<string>();
+        const pendingLinkGenQueue = new Map<string, ShopeeOfferItem>();
+        const shopCheckpointKey = `ai_type_shopee_shop_sync_cp_v1::${String(username || 'default').trim().toLowerCase()}`;
+        const SHOP_CHECKPOINT_TTL_MS = 12 * 60 * 60 * 1000;
         let sourceUrl = 'https://affiliate.shopee.vn/offer/product_offer';
+
+        const loadShopCheckpoint = (): Set<string> => {
+            try {
+                const raw = localStorage.getItem(shopCheckpointKey);
+                if (!raw) return new Set<string>();
+                const parsed = JSON.parse(raw);
+                if (!parsed || typeof parsed !== 'object') return new Set<string>();
+                if (Date.now() - (Number(parsed.updatedAt) || 0) > SHOP_CHECKPOINT_TTL_MS) {
+                    localStorage.removeItem(shopCheckpointKey);
+                    return new Set<string>();
+                }
+                return new Set<string>(
+                    Array.isArray(parsed.completedShopIds)
+                        ? parsed.completedShopIds.map((x: any) => String(x || '').trim()).filter(Boolean)
+                        : [],
+                );
+            } catch (_) {
+                return new Set<string>();
+            }
+        };
+
+        const saveShopCheckpoint = (ids: Set<string>) => {
+            try {
+                localStorage.setItem(
+                    shopCheckpointKey,
+                    JSON.stringify({
+                        updatedAt: Date.now(),
+                        completedShopIds: Array.from(ids),
+                    }),
+                );
+            } catch (_) {}
+        };
+
+        const clearShopCheckpoint = () => {
+            try {
+                localStorage.removeItem(shopCheckpointKey);
+            } catch (_) {}
+        };
+
+        const completedShopSet = loadShopCheckpoint();
+
+        const jitterMs = (minMs: number, maxMs: number): number =>
+            Math.round(minMs + Math.random() * Math.max(0, maxMs - minMs));
+
+        const waitHuman = async (minMs: number, maxMs: number): Promise<void> => {
+            if (!isCurrentRun() || this._cancelRequested) return;
+            await this.sleep(Math.round(jitterMs(minMs, maxMs) * adaptiveDelayMultiplier), signal);
+        };
+
+        const bumpBackoff = () => {
+            adaptiveDelayMultiplier = Math.min(2, Number((adaptiveDelayMultiplier + 0.35).toFixed(2)));
+        };
 
         const emitSyncedEvent = () => {
             window.dispatchEvent(
@@ -3647,76 +4663,238 @@ export class ShopeeOffersService {
             );
         };
 
-        const flushPending = async (force = false, skipLinkGen = false) => {
+        const flushPendingLinkGen = async (force = false) => {
+            if (!isCurrentRun() || this._cancelRequested || pendingLinkGenQueue.size === 0) return;
+            if (!force && pendingLinkGenQueue.size < 100) return;
+            const batch = Array.from(pendingLinkGenQueue.values()).slice(0, 100);
+            batch.forEach((it) => {
+                if (it.id) pendingLinkGenQueue.delete(it.id);
+            });
+            try {
+                safeUpdateState({
+                    statusText: `Đang tạo link Affiliate Shopee (s.shopee.vn) cho lô ${batch.length} sản phẩm...`,
+                });
+                await this.raceWithAbortAndTimeout(
+                    this.generateAffiliateLinks(batch, {
+                        webview,
+                        persist: false,
+                        username,
+                    }),
+                    15000,
+                    signal,
+                    'Tạo link Affiliate quá thời gian chờ',
+                );
+                const withLinks = batch.filter((it) => it.id && this.getBestAffiliateLink(it));
+                if (withLinks.length > 0 && isCurrentRun()) {
+                    const res = await this.persistBatch(
+                        withLinks,
+                        username,
+                        sourceUrl,
+                        this._cancelRequested ? 8000 : 15000,
+                    );
+                    if (res.totalInDb > 0) latestTotalInDb = res.totalInDb;
+                    if (res.localOk) {
+                        withLinks.forEach((it) => {
+                            if (it.id) persistedLocalIds.add(it.id);
+                        });
+                        totalLocalSaved = persistedLocalIds.size;
+                    }
+                    if (res.serverOk) {
+                        withLinks.forEach((it) => {
+                            if (it.id) persistedServerIds.add(it.id);
+                        });
+                        totalServerSaved = persistedServerIds.size;
+                    }
+                    safeUpdateState({
+                        savedServerCount: totalServerSaved,
+                        savedLocalCount: totalLocalSaved,
+                        totalInDb: latestTotalInDb,
+                    });
+                    emitSyncedEvent();
+                }
+            } catch (_) {}
+        };
+
+        const flushPending = async (force = false, skipLinkGen = false, skipEnrich = false) => {
             if (!isCurrentRun() || pendingQueue.size === 0) return;
             if (!force && pendingQueue.size < 40) return;
 
-            const batchAll = Array.from(pendingQueue.values());
-            // Tự động kiểm tra và làm giàu dữ liệu chi tiết (giá chính xác, video, toàn bộ ảnh) qua IPC nếu có
             const electron = (window as any).electron;
-            if (electron?.invoke) {
-                const needsEnrich = batchAll.filter((it) => (!it.images || it.images.length <= 1 || !it.video_url || !it.price) && (it.item_id || it.product_link));
-                if (needsEnrich.length > 0) {
-                    safeUpdateState({
-                        statusText: `Đang tự động cập nhật giá, ảnh và video cho ${needsEnrich.length} sản phẩm...`
+            const hasLocalBridge = typeof electron?.saveLocalShopeeOffers === 'function';
+            const batchAll = Array.from(pendingQueue.values());
+            let anySavedNow = false;
+
+            // BƯỚC 1: Lưu NGAY dữ liệu thô vừa quét vào SQLite cục bộ & Server trước khi chạy làm giàu ảnh/tạo link chậm
+            // (đảm bảo không bao giờ mất sản phẩm nếu người dùng dừng giữa chừng hoặc Shopee phản hồi chậm)
+            for (let i = 0; i < batchAll.length; i += 100) {
+                if (!isCurrentRun()) return;
+                const slice = batchAll.slice(i, i + 100);
+                const res = await this.persistBatch(
+                    slice,
+                    username,
+                    sourceUrl,
+                    this._cancelRequested ? 8000 : 15000,
+                );
+                if (!isCurrentRun()) return;
+
+                if (res.localOk) {
+                    slice.forEach((it) => {
+                        if (it.id) {
+                            persistedLocalIds.add(it.id);
+                            pendingQueue.delete(it.id);
+                        }
                     });
-                    // Chạy song song tối đa 3 worker để nhanh và không nghẽn
-                    for (let ei = 0; ei < needsEnrich.length; ei += 3) {
+                    totalLocalSaved = persistedLocalIds.size;
+                    anySavedNow = true;
+                } else if (hasLocalBridge) {
+                    failedLocalBatches += 1;
+                    if (res.error) lastPersistError = res.error;
+                }
+
+                if (res.serverOk) {
+                    slice.forEach((it) => {
+                        if (it.id) {
+                            persistedServerIds.add(it.id);
+                            if (!hasLocalBridge) {
+                                pendingQueue.delete(it.id);
+                            }
+                        }
+                    });
+                    totalServerSaved = persistedServerIds.size;
+                    anySavedNow = true;
+                }
+
+                if (res.totalInDb > 0) latestTotalInDb = res.totalInDb;
+                safeUpdateState({
+                    savedServerCount: totalServerSaved,
+                    savedLocalCount: totalLocalSaved,
+                    totalInDb: latestTotalInDb,
+                });
+            }
+
+            if (anySavedNow && isCurrentRun()) {
+                emitSyncedEvent();
+            }
+
+            // Khi đang dừng chủ động hoặc đang quét nhanh danh sách Shop/XTRA -> lưu ngay rồi gom link Affiliate theo lô 100 SP sau
+            if (skipLinkGen && skipEnrich) {
+                batchAll.forEach((it) => {
+                    if (it.id && !this.getBestAffiliateLink(it)) {
+                        pendingLinkGenQueue.set(it.id, it);
+                    }
+                });
+                return;
+            }
+            if ((skipLinkGen && !skipEnrich) || this._cancelRequested || !isCurrentRun()) return;
+
+            // BƯỚC 2: Làm giàu giá, ảnh, video (chỉ chạy ở Pha 1/UI, bỏ qua khi quét 700+ shop để không nghẽn Shopee storefront)
+            const enrichedToUpdate = new Map<string, ShopeeOfferItem>();
+            if (!skipEnrich && electron?.invoke) {
+                const needsEnrich = batchAll.filter(
+                    (it) =>
+                        it.id &&
+                        !pendingEnrichIds.has(it.id) &&
+                        (!it.images || it.images.length <= 1 || !it.video_url || !it.price) &&
+                        (it.item_id || it.product_link),
+                );
+                if (needsEnrich.length > 0) {
+                    needsEnrich.forEach((it) => {
+                        if (it.id) pendingEnrichIds.add(it.id);
+                    });
+                    safeUpdateState({
+                        statusText: `Đang cập nhật giá, ảnh và video cho ${needsEnrich.length} sản phẩm (${Math.min(needsEnrich.length, 3)} luồng nhẹ)...`,
+                    });
+                    const CONCURRENCY = 3;
+                    for (let ei = 0; ei < needsEnrich.length; ei += CONCURRENCY) {
                         if (!isCurrentRun() || this._cancelRequested) break;
-                        const chunk = needsEnrich.slice(ei, ei + 3);
+                        const chunk = needsEnrich.slice(ei, ei + CONCURRENCY);
                         await Promise.all(
                             chunk.map(async (it) => {
                                 try {
-                                    const dRes = await electron.invoke('fetch-shopee-product-images', {
-                                        shopId: it.shop_id || '',
-                                        itemId: it.item_id || '',
-                                        offerId: it._id || it.id || '',
-                                        productName: it.product_name || '',
-                                        productLink: it.product_link || '',
-                                        offerLink: it.offer_link || it.short_link || '',
-                                        forceFresh: false
-                                    });
+                                    const dRes: any = await this.raceWithAbortAndTimeout(
+                                        electron.invoke('fetch-shopee-product-images', {
+                                            shopId: it.shop_id || '',
+                                            itemId: it.item_id || '',
+                                            offerId: it._id || it.id || '',
+                                            productName: it.product_name || '',
+                                            productLink: it.product_link || '',
+                                            offerLink: it.offer_link || it.short_link || '',
+                                            forceFresh: false,
+                                            fastOnly: true,
+                                        }),
+                                        8000,
+                                        signal,
+                                        'Lấy thông tin sản phẩm quá thời gian chờ',
+                                    );
                                     if (dRes?.success) {
-                                        if (Number(dRes.price) > 0) it.price = Math.round(Number(dRes.price));
-                                        if (Number(dRes.original_price) > 0) it.original_price = Math.round(Number(dRes.original_price));
+                                        let changed = false;
+                                        if (Number(dRes.price) > 0 && dRes.price !== it.price) {
+                                            it.price = Math.round(Number(dRes.price));
+                                            changed = true;
+                                        }
+                                        if (Number(dRes.original_price) > 0) {
+                                            it.original_price = Math.round(Number(dRes.original_price));
+                                            changed = true;
+                                        }
                                         if (Array.isArray(dRes.images) && dRes.images.length > 0) {
                                             it.images = dRes.images;
                                             it.image_url = dRes.images[0];
+                                            changed = true;
                                         }
-                                        if (dRes.video_url) it.video_url = dRes.video_url;
-                                        if (Array.isArray(dRes.video_urls) && dRes.video_urls.length > 0) it.video_urls = dRes.video_urls;
-                                        if (Array.isArray(dRes.attributes) && dRes.attributes.length > 0) it.attributes = dRes.attributes;
-                                        if (Array.isArray(dRes.variations) && dRes.variations.length > 0) it.variations = dRes.variations;
-                                        if (typeof dRes.description === 'string' && dRes.description.trim()) it.description = dRes.description.trim();
+                                        if (dRes.video_url) {
+                                            it.video_url = dRes.video_url;
+                                            changed = true;
+                                        }
+                                        if (Array.isArray(dRes.video_urls) && dRes.video_urls.length > 0) {
+                                            it.video_urls = dRes.video_urls;
+                                            changed = true;
+                                        }
+                                        if (Array.isArray(dRes.attributes) && dRes.attributes.length > 0) {
+                                            it.attributes = dRes.attributes;
+                                            changed = true;
+                                        }
+                                        if (Array.isArray(dRes.variations) && dRes.variations.length > 0) {
+                                            it.variations = dRes.variations;
+                                            changed = true;
+                                        }
+                                        if (typeof dRes.description === 'string' && dRes.description.trim()) {
+                                            it.description = dRes.description.trim();
+                                            changed = true;
+                                        }
                                         if (it.price > 0 && it.commission_rate > 0) {
                                             it.commission_amount = Math.round((it.price * it.commission_rate) / 100);
                                         }
+                                        if (changed && it.id) {
+                                            enrichedToUpdate.set(it.id, it);
+                                        }
                                     }
                                 } catch (_) {}
-                            })
+                            }),
                         );
+                        if (ei + CONCURRENCY < needsEnrich.length && isCurrentRun() && !this._cancelRequested) {
+                            await waitHuman(500, 850);
+                        }
                     }
                 }
             }
 
-            for (let i = 0; i < batchAll.length; i += 100) {
-                if (!isCurrentRun()) return;
-                const slice = batchAll.slice(i, i + 100);
-                // Tự động tạo link tiếp thị liên kết Shopee Affiliate thật (s.shopee.vn) cho các sản phẩm chưa có link Affiliate
-                if (!skipLinkGen && !this._cancelRequested) {
-                    try {
-                        const missingAffCount = slice.filter((it) => !this.getBestAffiliateLink(it)).length;
-                        if (missingAffCount > 0) {
+            if (isCurrentRun() && !this._cancelRequested) {
+                for (let i = 0; i < batchAll.length; i += 100) {
+                    if (!isCurrentRun() || this._cancelRequested) break;
+                    const slice = batchAll.slice(i, i + 100);
+                    const missingAffItems = slice.filter((it) => !this.getBestAffiliateLink(it));
+                    if (missingAffItems.length > 0) {
+                        try {
                             const st = this._syncStateSubject.value;
                             const prefix =
                                 st.totalSlices && st.totalSlices > 1
                                     ? `[DM ${st.currentSliceIndex}/${st.totalSlices}] `
                                     : '';
                             safeUpdateState({
-                                statusText: `${prefix}Đang tạo link Affiliate Shopee (s.shopee.vn) cho ${missingAffCount} sản phẩm và lưu DB...`,
+                                statusText: `${prefix}Đang tạo link Affiliate Shopee (s.shopee.vn) cho ${missingAffItems.length} sản phẩm...`,
                             });
                             await this.raceWithAbortAndTimeout(
-                                this.generateAffiliateLinks(slice, {
+                                this.generateAffiliateLinks(missingAffItems, {
                                     webview,
                                     persist: false,
                                     username,
@@ -3725,33 +4903,50 @@ export class ShopeeOffersService {
                                 signal,
                                 'Tạo link Affiliate quá thời gian chờ',
                             );
-                        }
-                    } catch (_) {}
+                            missingAffItems.forEach((it) => {
+                                if (it.id && this.getBestAffiliateLink(it)) {
+                                    enrichedToUpdate.set(it.id, it);
+                                }
+                            });
+                        } catch (_) {}
+                    }
                 }
-                if (!isCurrentRun()) return;
-                const res = await this.persistBatch(
-                    slice,
-                    username,
-                    sourceUrl,
-                    this._cancelRequested ? 3000 : 12000,
-                );
-                if (!isCurrentRun()) return;
-                if (res.serverOk || res.localSaved > 0) {
-                    slice.forEach((it) => {
-                        if (it.id) pendingQueue.delete(it.id);
-                    });
-                    totalServerSaved += res.serverSaved;
-                    totalLocalSaved += res.localSaved;
+            }
+
+            // Cập nhật lại các sản phẩm đã được làm giàu ảnh/video/giá hoặc đã có thêm link Affiliate
+            if (isCurrentRun() && enrichedToUpdate.size > 0) {
+                const updatedList = Array.from(enrichedToUpdate.values());
+                for (let i = 0; i < updatedList.length; i += 100) {
+                    if (!isCurrentRun()) return;
+                    const slice = updatedList.slice(i, i + 100);
+                    const res = await this.persistBatch(
+                        slice,
+                        username,
+                        sourceUrl,
+                        this._cancelRequested ? 8000 : 15000,
+                    );
                     if (res.totalInDb > 0) latestTotalInDb = res.totalInDb;
+                    if (res.localOk) {
+                        slice.forEach((it) => {
+                            if (it.id) persistedLocalIds.add(it.id);
+                        });
+                        totalLocalSaved = persistedLocalIds.size;
+                    }
+                    if (res.serverOk) {
+                        slice.forEach((it) => {
+                            if (it.id) persistedServerIds.add(it.id);
+                        });
+                        totalServerSaved = persistedServerIds.size;
+                    }
                     safeUpdateState({
                         savedServerCount: totalServerSaved,
                         savedLocalCount: totalLocalSaved,
                         totalInDb: latestTotalInDb,
                     });
                 }
-            }
-            if (isCurrentRun()) {
-                emitSyncedEvent();
+                if (isCurrentRun()) {
+                    emitSyncedEvent();
+                }
             }
         };
 
@@ -3762,51 +4957,44 @@ export class ShopeeOffersService {
             for (const rawItem of list) {
                 if (!rawItem || !rawItem.id) continue;
                 const resolvedCat = resolveShopeeCategoryName(rawItem.category_id, rawItem.category_name || cleanCatName);
-                const item: ShopeeOfferItem =
-                    resolvedCat && resolvedCat !== rawItem.category_name
-                        ? { ...rawItem, category_name: resolvedCat }
-                        : rawItem;
-                const prev = collectedMap.get(item.id);
+                const cleanShopName = this.normalizeShopDisplayName(rawItem.shop_name);
+                const rawItemId = String(rawItem.item_id || '').trim();
+                const rawShopId = String(rawItem.shop_id || '').trim();
+                const item: ShopeeOfferItem = {
+                    ...rawItem,
+                    shop_name: cleanShopName,
+                    category_name: resolvedCat || rawItem.category_name,
+                };
+                const existingKey = (rawItemId && collectedByItemId.get(rawItemId)) || item.id;
+                const prev = collectedMap.get(existingKey);
                 if (!prev) {
-                    collectedMap.set(item.id, item);
-                    pendingQueue.set(item.id, item);
+                    const canonicalKey = rawShopId && rawItemId ? `offer_${rawShopId}_${rawItemId}` : item.id;
+                    const normalizedItem: ShopeeOfferItem = canonicalKey !== item.id
+                        ? { ...item, _id: canonicalKey, id: canonicalKey }
+                        : item;
+                    collectedMap.set(canonicalKey, normalizedItem);
+                    pendingQueue.set(canonicalKey, normalizedItem);
+                    if (rawItemId) collectedByItemId.set(rawItemId, canonicalKey);
                     added += 1;
                 } else {
-                    const mergedImages = this.mergeUniqueImageUrls(
-                        item.image_url,
-                        item.images,
-                        prev.images,
-                        prev.image_url,
-                    );
-                    const merged: ShopeeOfferItem = {
-                        ...prev,
-                        ...item,
-                        product_name: item.product_name || prev.product_name,
-                        shop_name: item.shop_name || prev.shop_name,
-                        category_id: item.category_id || prev.category_id,
-                        category_name: item.category_name || prev.category_name,
-                        price: item.price > 0 ? item.price : prev.price,
-                        commission_rate: item.commission_rate > 0 ? item.commission_rate : prev.commission_rate,
-                        commission_amount: item.commission_amount > 0 ? item.commission_amount : prev.commission_amount,
-                        seller_commission_rate: (item.seller_commission_rate || 0) > 0 ? item.seller_commission_rate : prev.seller_commission_rate,
-                        shopee_commission_rate: (item.shopee_commission_rate || 0) > 0 ? item.shopee_commission_rate : prev.shopee_commission_rate,
-                        extra_commission_rate: (item.extra_commission_rate || 0) > 0 ? item.extra_commission_rate : prev.extra_commission_rate,
-                        product_commission_rate: (item.product_commission_rate || 0) > 0 ? item.product_commission_rate : prev.product_commission_rate,
-                        is_exclusive: item.is_exclusive !== undefined ? item.is_exclusive : prev.is_exclusive,
-                        exclusive_rate: (item.exclusive_rate || 0) > 0 ? item.exclusive_rate : prev.exclusive_rate,
-                        exclusive_commission_amount: (item.exclusive_commission_amount || 0) > 0 ? item.exclusive_commission_amount : prev.exclusive_commission_amount,
-                        video_url: item.video_url || prev.video_url || '',
-                        video_urls: (item.video_urls && item.video_urls.length > 0) ? item.video_urls : (prev.video_urls || []),
-                        sales: item.sales > 0 ? item.sales : prev.sales,
-                        image_url: item.image_url || prev.image_url || mergedImages[0] || '',
-                        images: mergedImages,
-                        short_link: this.isRealAffiliateLink(item.short_link)
-                            ? item.short_link
-                            : (this.isRealAffiliateLink(prev.short_link) ? prev.short_link : ''),
-                        offer_link: this.getBestAffiliateLink(item) || this.getBestAffiliateLink(prev) || '',
-                    };
-                    collectedMap.set(item.id, merged);
-                    pendingQueue.set(item.id, merged);
+                    const merged = this.mergeOfferPair(prev, item);
+                    const canonicalKey = (merged.shop_id && merged.item_id)
+                        ? `offer_${merged.shop_id}_${merged.item_id}`
+                        : (merged.id || existingKey);
+                    merged._id = canonicalKey;
+                    merged.id = canonicalKey;
+                    if (existingKey !== canonicalKey) {
+                        collectedMap.delete(existingKey);
+                        pendingQueue.delete(existingKey);
+                        persistedLocalIds.delete(existingKey);
+                        persistedServerIds.delete(existingKey);
+                        pendingEnrichIds.delete(existingKey);
+                        totalLocalSaved = persistedLocalIds.size;
+                        totalServerSaved = persistedServerIds.size;
+                    }
+                    collectedMap.set(canonicalKey, merged);
+                    pendingQueue.set(canonicalKey, merged);
+                    if (merged.item_id) collectedByItemId.set(String(merged.item_id).trim(), canonicalKey);
                 }
             }
             return added;
@@ -3844,7 +5032,7 @@ export class ShopeeOffersService {
                 await this.sleep(1500, signal);
             }
 
-            const MAX_PAGES_PER_SLICE = 80;
+            const MAX_PAGES_PER_SLICE = 200;
             let loopStep = 1;
             let staleScrollCount = 0;
             let consecutiveNoNewPages = 0;
@@ -3853,10 +5041,11 @@ export class ShopeeOffersService {
             let startedFromPageOne = true;
             let stoppedByTimeout = false;
             let addedInSlice = 0;
+            let lastSeenShopsCount = 0;
 
             while (isCurrentRun() && !this._cancelRequested && loopStep <= MAX_PAGES_PER_SLICE) {
                 safeUpdateState({
-                    statusText: `${prefix}Đang quét trang ${this._syncStateSubject.value.currentPage || loopStep}${sliceTotalPages ? '/' + sliceTotalPages : ''} (đã thu ${collectedMap.size} SP · kho ${latestTotalInDb || Math.max(totalServerSaved, totalLocalSaved)} SP)...`,
+                    statusText: `${prefix}Đang quét trang ${this._syncStateSubject.value.currentPage || loopStep}${sliceTotalPages ? '/' + sliceTotalPages : ''} (đã thu ${collectedMap.size} SP${lastSeenShopsCount > 0 ? ' · ' + lastSeenShopsCount + ' shop' : ''} · kho ${latestTotalInDb || Math.max(totalServerSaved, totalLocalSaved)} SP)...`,
                 });
 
                 let snap: any = await this.execJsWithTimeout(webview, SHOPEE_EXTRACT_PAGE_SCRIPT, 15000, signal);
@@ -3886,21 +5075,26 @@ export class ShopeeOffersService {
                 if (snap.url) sourceUrl = snap.url;
 
                 const beforeSize = collectedMap.size;
+                const beforeShopsCount = lastSeenShopsCount;
                 let addedNow = absorbOffers(snap.deltaOffers, ctx.assignCategoryName || '');
+                let currentShopsCount = Math.max(beforeShopsCount, Number(snap.capturedShopsCount || 0));
 
-                // Nếu trang đầu của lát cắt chưa có dữ liệu nào -> đợi trang render xong thêm 1.8s rồi quét lại 1 lần
-                if (loopStep === 1 && addedNow === 0 && (snap.deltaOffers?.length || 0) === 0 && !this._cancelRequested) {
+                // Nếu trang đầu của lát cắt chưa có dữ liệu sản phẩm hay shop nào -> đợi trang render xong thêm 1.8s rồi quét lại 1 lần
+                if (loopStep === 1 && addedNow === 0 && currentShopsCount === beforeShopsCount && (snap.deltaOffers?.length || 0) === 0 && !this._cancelRequested) {
                     await this.sleep(1800, signal);
                     if (!this._cancelRequested && isCurrentRun()) {
                         const retrySnap: any = await this.execJsWithTimeout(webview, SHOPEE_EXTRACT_PAGE_SCRIPT, 15000, signal);
                         if (retrySnap && !retrySnap.error && !retrySnap.blocked) {
                             addedNow += absorbOffers(retrySnap.deltaOffers, ctx.assignCategoryName || '');
+                            currentShopsCount = Math.max(currentShopsCount, Number(retrySnap.capturedShopsCount || 0));
                         }
                     }
                 }
 
+                const newShopsNow = Math.max(0, currentShopsCount - beforeShopsCount);
+                lastSeenShopsCount = currentShopsCount;
                 addedInSlice += addedNow;
-                if (addedNow > 0) {
+                if (addedNow > 0 || newShopsNow > 0) {
                     consecutiveNoNewPages = 0;
                 } else {
                     consecutiveNoNewPages += 1;
@@ -3918,14 +5112,14 @@ export class ShopeeOffersService {
                     totalPages: sliceTotalPages,
                     pagesSynced,
                     collectedCount: collectedMap.size,
-                    statusText: `${prefix}Trang ${displayPage}${sliceTotalPages ? '/' + sliceTotalPages : ''} — Đã thu ${collectedMap.size} SP — Kho: ${latestTotalInDb || Math.max(totalServerSaved, totalLocalSaved)} SP`,
+                    statusText: `${prefix}Trang ${displayPage}${sliceTotalPages ? '/' + sliceTotalPages : ''} — Đã thu ${collectedMap.size} SP${currentShopsCount > 0 ? ' · ' + currentShopsCount + ' shop/TH' : ''} — Kho: ${latestTotalInDb || Math.max(totalServerSaved, totalLocalSaved)} SP`,
                 });
 
                 await flushPending(false);
 
                 if (!isCurrentRun() || this._cancelRequested) break;
 
-                // Nếu đang quét danh mục/bộ lọc mở rộng và 3 trang liên tiếp toàn sản phẩm đã có -> nhảy sang danh mục kế tiếp ngay
+                // Nếu đang quét danh mục/bộ lọc mở rộng và 3 trang liên tiếp không có SP lẫn shop mới -> nhảy sang danh mục kế tiếp ngay
                 if (ctx.allowEarlySkip && consecutiveNoNewPages >= 3) {
                     reachedEndCleanly = true;
                     break;
@@ -3940,6 +5134,7 @@ export class ShopeeOffersService {
                 const prevSig = snap.pageSignature || '';
                 const prevCaptureTs = snap.lastCaptureTs || 0;
                 const prevCaptureCount = snap.captureCount || 0;
+                const prevProbeShops = currentShopsCount;
 
                 let advanced = false;
                 let genuineEnd = false;
@@ -3961,9 +5156,9 @@ export class ShopeeOffersService {
                     }
 
                     if (adv?.mode === 'pagination' && adv.clicked) {
-                        for (let wait = 0; wait < 20; wait++) {
+                        for (let wait = 0; wait < 26; wait++) {
                             if (this._cancelRequested || !isCurrentRun()) break;
-                            await this.sleep(500, signal);
+                            await this.sleep(600, signal);
                             if (this._cancelRequested || !isCurrentRun()) break;
                             const probe: any = await this.execJsWithTimeout(webview, SHOPEE_PAGE_PROBE_SCRIPT, 8000, signal);
                             if (probe?.blocked) {
@@ -3975,28 +5170,32 @@ export class ShopeeOffersService {
                                 (probe.currentPage > displayPage ||
                                     probe.lastCaptureTs > prevCaptureTs ||
                                     probe.captureCount > prevCaptureCount ||
+                                    (probe.capturedShopsCount || 0) > prevProbeShops ||
                                     (probe.pageSignature && probe.pageSignature !== prevSig))
                             ) {
                                 advanced = true;
-                                await this.sleep(550, signal);
+                                await waitHuman(900, 1300);
                                 break;
                             }
                         }
                     } else if (adv?.mode === 'scroll') {
                         usedScrollMode = true;
-                        await this.sleep(1500, signal);
+                        await waitHuman(1800, 2400);
                         if (this._cancelRequested || !isCurrentRun()) break;
                         const afterScrollSnap: any = await this.execJsWithTimeout(webview, SHOPEE_EXTRACT_PAGE_SCRIPT, 15000, signal);
                         if (afterScrollSnap?.blocked) {
                             blockedDuringAdvance = afterScrollSnap;
                             break;
                         }
+                        let scrollShopsCount = prevProbeShops;
                         if (afterScrollSnap && !afterScrollSnap.error) {
                             const scrollAdded = absorbOffers(afterScrollSnap.deltaOffers, ctx.assignCategoryName || '');
                             addedInSlice += scrollAdded;
+                            scrollShopsCount = Math.max(scrollShopsCount, Number(afterScrollSnap.capturedShopsCount || 0));
+                            lastSeenShopsCount = Math.max(lastSeenShopsCount, scrollShopsCount);
                             safeUpdateState({ collectedCount: collectedMap.size });
                         }
-                        if (collectedMap.size > beforeSize) {
+                        if (collectedMap.size > beforeSize || scrollShopsCount > prevProbeShops) {
                             staleScrollCount = 0;
                             advanced = true;
                         } else {
@@ -4063,6 +5262,13 @@ export class ShopeeOffersService {
             await this.waitForWebviewIdle(webview, 6000, signal);
             if (!isCurrentRun() || this._cancelRequested) throw new Error('SYNC_ABORTED');
             await this.installWebviewHook(webview, signal);
+            // Xóa cache endpoint shop cũ mỗi lần bắt đầu phiên đồng bộ mới để tránh dính endpoint sai từ phiên trước
+            await this.execJsWithTimeout(
+                webview,
+                `(function(){ var s = window.__aiTypeShopeeOfferState; if (s) { s.workingShopProductEndpoint = null; s.workingShopListEndpoint = null; } return true; })()`,
+                5000,
+                signal,
+            ).catch(() => null);
 
             let curUrl = '';
             try {
@@ -4078,13 +5284,35 @@ export class ShopeeOffersService {
                 }
             };
 
-            const isFilteredOrSubOfferUrl = (rawUrl: string): boolean => {
+            const isSubOfferUrl = (rawUrl: string): boolean => {
                 if (!rawUrl) return false;
                 try {
                     const u = new URL(rawUrl);
-                    const path = u.pathname.replace(/\/+$/, '');
-                    if (path.includes('/offer/shop_offer') || path.includes('/offer/brand_offer')) return true;
-                    const searchParams = ['keyword', 'q', 'search', 'shop_id'];
+                    const path = u.pathname.replace(/\/+$/, '').toLowerCase();
+                    return (
+                        path.includes('/offer/shop_offer') ||
+                        path.includes('/offer/brand_offer') ||
+                        path.includes('/offer/extra_offer') ||
+                        path.includes('/offer/exclusive_offer') ||
+                        path.includes('/offer/campaign') ||
+                        path.includes('/offer/shopee_offer') ||
+                        path.includes('/offer/xtra')
+                    );
+                } catch (_) {
+                    return false;
+                }
+            };
+
+            const hasExplicitUrlFilter = (rawUrl: string): boolean => {
+                if (!rawUrl) return false;
+                try {
+                    const u = new URL(rawUrl);
+                    const path = u.pathname.replace(/\/+$/, '').toLowerCase();
+                    // Trang chi tiết 1 thương hiệu / 1 shop cụ thể (vd: /offer/brand_offer/12345 hoặc /offer/shop_offer/12345)
+                    if (/\/offer\/(?:brand_offer|shop_offer|extra_offer|exclusive_offer|product_offer)\/\d+/.test(path)) {
+                        return true;
+                    }
+                    const searchParams = ['keyword', 'q', 'search', 'shop_id', 'shopId', 'category_id', 'cat_id'];
                     for (const sp of searchParams) {
                         if (u.searchParams.get(sp)) return true;
                     }
@@ -4094,17 +5322,23 @@ export class ShopeeOffersService {
                 }
             };
 
-            // Nếu người dùng đang tự tìm từ khóa hoặc mở trang Shop Offer riêng -> tự động giữ nguyên trang đó để quét cộng dồn
+            const isOnSubOfferPage = isAffiliateDomain(curUrl) && isSubOfferUrl(curUrl);
+
+            // Chỉ khóa về current_view khi người dùng bấm "Quét trang này" hoặc URL đang lọc sẵn từ khóa/shop/danh mục cụ thể.
+            // Khi đang đứng ở trang gốc Commissions XTRA (/offer/brand_offer, /offer/shop_offer...) vẫn chạy multi_category để quét ĐỦ danh mục & toàn bộ thương hiệu!
             const effectiveMode: 'multi_category' | 'current_view' =
-                requestedMode === 'current_view' || (isAffiliateDomain(curUrl) && isFilteredOrSubOfferUrl(curUrl))
+                requestedMode === 'current_view' || (isAffiliateDomain(curUrl) && hasExplicitUrlFilter(curUrl))
                     ? 'current_view'
                     : 'multi_category';
 
             safeUpdateState({ mode: effectiveMode });
 
+            // Tuyệt đối KHÔNG tự ý ép chuyển sang product_offer nếu người dùng đang đứng ở Commissions XTRA, Shop Offer hoặc Ưu đãi độc quyền
             const needNavigateToProductOffer =
                 !isAffiliateDomain(curUrl) ||
-                (effectiveMode === 'multi_category' && !curUrl.toLowerCase().includes('/offer/product_offer'));
+                (effectiveMode === 'multi_category' &&
+                    !isOnSubOfferPage &&
+                    !curUrl.toLowerCase().includes('/offer/product_offer'));
 
             if (needNavigateToProductOffer) {
                 safeUpdateState({ statusText: 'Đang mở trang https://affiliate.shopee.vn/offer/product_offer...' });
@@ -4118,9 +5352,13 @@ export class ShopeeOffersService {
                 }
             }
 
-            // Pha 1: Quét toàn bộ các trang của danh sách hiện tại (lượt đầu ~500 SP)
+            // Pha 1: Quét toàn bộ các trang của danh sách hiện tại
             const firstRes = await scanActiveViewPages({
-                label: effectiveMode === 'multi_category' ? 'Mặc định' : 'Trang hiện tại',
+                label: isOnSubOfferPage
+                    ? 'Commissions XTRA'
+                    : effectiveMode === 'multi_category'
+                      ? 'Mặc định'
+                      : 'Trang hiện tại',
                 sliceIndex: 1,
                 totalSlices: 1,
                 assignCategoryName: '',
@@ -4148,24 +5386,27 @@ export class ShopeeOffersService {
             let blockedLater: { blocked: string; message: string } | null = null;
             const visitedSliceLabels = new Set<string>(['mặc định', 'tất cả', 'all']);
 
-            // Pha 2: Chế độ đa danh mục -> tự động khám phá & quét lần lượt từng Danh mục / Bộ lọc / Sắp xếp để vượt trần 500 SP
-            if (effectiveMode === 'multi_category' && isCurrentRun() && !this._cancelRequested) {
+            // Pha 2: Khám phá danh mục/bộ lọc UI, thu vét toàn bộ Thương hiệu/Shop Commissions XTRA và kéo trọn sản phẩm
+            if ((effectiveMode === 'multi_category' || isOnSubOfferPage) && isCurrentRun() && !this._cancelRequested) {
                 safeUpdateState({
-                    statusText: `Đã thu ${collectedMap.size} SP ở danh sách mặc định. Đang khám phá các danh mục & bộ lọc để mở rộng vượt 500 SP...`,
+                    statusText: `Đã thu ${collectedMap.size} SP ở lượt đầu. Đang khám phá danh mục, bộ lọc và danh sách thương hiệu Commissions XTRA...`,
                 });
 
-                const disc: any = await this.execJsWithTimeout(webview, SHOPEE_DISCOVER_SLICES_SCRIPT, 15000, signal).catch(() => null);
-                // Không cắt số danh mục UI theo maxSlices nữa: script khám phá đã tự chặn trần (tối đa 3 select x 40 tuỳ chọn),
-                // cắt ở đây chỉ làm bỏ sót danh mục khi người dùng nâng trần quét.
-                const uiSlices: DiscoveredShopeeSlice[] = Array.isArray(disc?.slices) ? disc.slices : [];
+                let disc: any = await this.execJsWithTimeout(webview, SHOPEE_DISCOVER_SLICES_SCRIPT, 15000, signal).catch(() => null);
+                const uiSlices: DiscoveredShopeeSlice[] = effectiveMode === 'multi_category' && Array.isArray(disc?.slices)
+                    ? disc.slices
+                    : [];
                 const capturedCategories: Array<{ id: string; name: string }> = Array.isArray(disc?.capturedCategories)
                     ? disc.capturedCategories
                     : [];
-                const lastListApi: { url: string; method: string; body?: string } | null = disc?.lastListApi || null;
+                let lastListApi: { url: string; method: string; body?: string } | null = disc?.lastListApi || null;
+                let lastProductListApi: { url: string; method: string; body?: string } | null = disc?.lastProductListApi || null;
+                let lastShopListApi: { url: string; method: string; body?: string } | null = disc?.lastShopListApi || null;
 
                 let uiSlicesSucceeded = 0;
                 const plannedTotalSlices = 1 + uiSlices.length;
 
+                // Pha 2A: Quét lần lượt từng tab/dropdown danh mục trên giao diện (cả product_offer lẫn Commissions XTRA)
                 for (let si = 0; si < uiSlices.length; si++) {
                     if (!isCurrentRun() || this._cancelRequested) break;
                     const slice = uiSlices[si];
@@ -4210,14 +5451,14 @@ export class ShopeeOffersService {
                                 (probe.pageSignature && probe.pageSignature !== act.beforeSig))
                         ) {
                             sliceLoaded = true;
-                            await this.sleep(600, signal);
+                            await waitHuman(900, 1300);
                             break;
                         }
                     }
 
                     if (blockedLater || !isCurrentRun() || this._cancelRequested) break;
                     if (!sliceLoaded) {
-                        await this.sleep(900, signal);
+                        await waitHuman(1100, 1500);
                     }
 
                     const sliceRes = await scanActiveViewPages({
@@ -4236,89 +5477,383 @@ export class ShopeeOffersService {
                         uiSlicesSucceeded += 1;
                     }
                     if (sliceRes.stoppedByTimeout) {
-                        stoppedByTimeout = false; // Không dừng cả phiên chỉ vì 1 danh mục bị timeout chuyển trang
+                        stoppedByTimeout = false;
                     }
 
-                    await this.sleep(650, signal);
+                    await waitHuman(1400, 2100);
                 }
 
-                // Pha 2B: Fallback quét API cùng phiên đăng nhập webview nếu giao diện ít danh mục hoặc còn capturedCategories chưa quét
-                if (!blockedLater && isCurrentRun() && !this._cancelRequested && lastListApi?.url) {
-                    const apiVariants: Array<{ label: string; categoryId?: string; sortType?: number; listType?: number }> = [];
-
-                    for (const cat of capturedCategories) {
-                        const cName = String(cat?.name || '').trim();
-                        const cId = String(cat?.id || '').trim();
-                        if (!cId || !cName) continue;
-                        if (visitedSliceLabels.has(cName.toLowerCase())) continue;
-                        visitedSliceLabels.add(cName.toLowerCase());
-                        apiVariants.push({ label: cName, categoryId: cId, listType: 3 });
+                // Pha 2A-XTRA: Phân trang toàn bộ danh sách Thương hiệu / Shop Commissions XTRA qua API (để không sót bất kỳ shop nào như Đông A ở các trang sâu)
+                if (!blockedLater && isCurrentRun() && !this._cancelRequested && effectiveMode === 'multi_category') {
+                    // Làm mới danh sách API & shop đã bắt được sau Pha 2A
+                    const refreshedMeta: any = await this.execJsWithTimeout(
+                        webview,
+                        `(function(){ var s = window.__aiTypeShopeeOfferState || {}; return { lastListApi: s.lastListApi || null, lastProductListApi: s.lastProductListApi || null, lastShopListApi: s.lastShopListApi || null, shopsCount: Object.keys(s.capturedShops || {}).length }; })()`,
+                        8000,
+                        signal,
+                    ).catch(() => null);
+                    if (refreshedMeta) {
+                        if (refreshedMeta.lastListApi) lastListApi = refreshedMeta.lastListApi;
+                        if (refreshedMeta.lastProductListApi) lastProductListApi = refreshedMeta.lastProductListApi;
+                        if (refreshedMeta.lastShopListApi) lastShopListApi = refreshedMeta.lastShopListApi;
                     }
 
-                    // Nếu giao diện chỉ tìm được ít hơn 2 danh mục bổ sung và API cũng không trả danh mục -> quét mở rộng theo sort_type & list_type
-                    if (uiSlicesSucceeded < 2 && apiVariants.length < 3) {
-                        const fallbackModes = [
-                            { label: 'Bán chạy nhất', sortType: 2 },
+                    let xtraNoProgressStreak = 0;
+                    let xtraSawAnyPage = false;
+                    let xtraEndedCleanly = false;
+                    for (let xPage = 0; xPage < 100; xPage++) {
+                        if (!isCurrentRun() || this._cancelRequested) break;
+                        safeUpdateState({
+                            currentSliceLabel: 'Commissions XTRA (Thương hiệu)',
+                            currentPage: xPage + 1,
+                            statusText: `[Commissions XTRA] Đang quét danh sách thương hiệu trang ${xPage + 1} (đã thu ${collectedMap.size} SP)...`,
+                        });
+
+                        let shopListRes: any = null;
+                        for (let attempt = 0; attempt <= 2; attempt++) {
+                            if (!isCurrentRun() || this._cancelRequested) break;
+                            shopListRes = await this.execJsWithTimeout(
+                                webview,
+                                buildFetchXtraShopListPageScript(lastShopListApi, { label: 'Commissions XTRA' }, xPage, 50),
+                                18000,
+                                signal,
+                            ).catch(() => null);
+
+                            if (shopListRes?.ok) {
+                                consecutive429Hits = 0;
+                                break;
+                            }
+                            if (shopListRes?.blocked) {
+                                if (shopListRes?.status === 429 && attempt < 2 && !this._cancelRequested) {
+                                    consecutive429Hits += 1;
+                                    bumpBackoff();
+                                    const coolMs = jitterMs(6000, 8500) + attempt * 2500;
+                                    safeUpdateState({
+                                        statusText: `[Commissions XTRA] Shopee tạm giới hạn tốc độ (429), nghỉ ${Math.round(coolMs / 1000)}s rồi thử lại trang ${xPage + 1}...`,
+                                    });
+                                    await this.sleep(coolMs, signal);
+                                    continue;
+                                }
+                                break;
+                            }
+                            if (attempt < 1 && !this._cancelRequested) {
+                                await this.sleep(jitterMs(2500, 3500), signal);
+                                continue;
+                            }
+                            break;
+                        }
+
+                        if (shopListRes?.blocked) {
+                            if (shopListRes?.status === 429) {
+                                shopRateLimited = true;
+                            } else {
+                                blockedLater = {
+                                    blocked: shopListRes.blockedKind || 'unavailable',
+                                    message: shopListRes.message || 'Shopee đang tạm chặn hoặc yêu cầu xác minh trên Web Tools. Đã dừng an toàn để tránh bị khóa.',
+                                };
+                            }
+                            break;
+                        }
+                        if (!shopListRes?.ok) {
+                            break;
+                        }
+
+                        const addedFromCards = Array.isArray(shopListRes.offers) && shopListRes.offers.length > 0
+                            ? absorbOffers(shopListRes.offers, '')
+                            : 0;
+                        const shopsSeen = Number(shopListRes.shopsSeen || 0);
+                        const offersFound = Number(shopListRes.offersFound || 0);
+                        const shopsAdded = Number(shopListRes.shopsAdded || 0);
+                        const totalShopsNow = Number(shopListRes.totalShops || 0);
+                        if (shopsSeen > 0 || offersFound > 0) {
+                            xtraSawAnyPage = true;
+                        }
+                        pagesSynced += 1;
+
+                        safeUpdateState({
+                            pagesSynced,
+                            collectedCount: collectedMap.size,
+                            statusText: `[Commissions XTRA] Trang ${xPage + 1} — Phát hiện ${totalShopsNow} thương hiệu/shop · Đã thu ${collectedMap.size} SP`,
+                        });
+
+                        if (addedFromCards > 0) {
+                            await flushPending(false, true, true);
+                        }
+
+                        // Chỉ dừng ngay khi trang API thực sự rỗng (không còn shop hay sản phẩm nào)
+                        if (shopsSeen === 0 && offersFound === 0) {
+                            if (xtraSawAnyPage && !this._cancelRequested) {
+                                xtraEndedCleanly = true;
+                            }
+                            break;
+                        }
+                        // Nếu API cứ lặp lại đúng cùng 1 trang (không hỗ trợ offset/page) thì dừng sau 15 trang không có shop/SP mới
+                        if (shopsAdded === 0 && addedFromCards === 0) {
+                            xtraNoProgressStreak += 1;
+                            if (xtraNoProgressStreak >= 15) break;
+                        } else {
+                            xtraNoProgressStreak = 0;
+                        }
+
+                        if (shopListRes.hasMore === false) {
+                            if (xtraSawAnyPage && !this._cancelRequested) {
+                                xtraEndedCleanly = true;
+                            }
+                            break;
+                        }
+
+                        if ((xPage + 1) % 12 === 0) {
+                            safeUpdateState({
+                                statusText: `[Commissions XTRA] Đã quét ${xPage + 1} trang thương hiệu — tạm nghỉ ngắn tránh ngắt kết nối...`,
+                            });
+                            await waitHuman(2500, 3500);
+                        } else {
+                            await waitHuman(650, 1000);
+                        }
+                    }
+                    if (xtraEndedCleanly && !this._cancelRequested && isCurrentRun()) {
+                        xtraShopListCompletedCleanly = true;
+                    }
+                    await flushPending(true, true, true);
+                }
+
+                // Đọc lại toàn bộ danh sách capturedShops mới nhất sau khi đã quét xong Pha 1 + Pha 2A + Pha 2A-XTRA
+                const latestShopsState: any = await this.execJsWithTimeout(
+                    webview,
+                    `(function(){ var s = window.__aiTypeShopeeOfferState || {}; var out = []; if (s.capturedShops) { Object.keys(s.capturedShops).forEach(function(k){ var v = s.capturedShops[k]; if (v && v.id && v.name) out.push(v); }); } return { shops: out, lastListApi: s.lastListApi || null, lastProductListApi: s.lastProductListApi || null }; })()`,
+                    10000,
+                    signal,
+                ).catch(() => null);
+
+                const capturedShops: Array<{ id: string; name: string; rate?: number; offerId?: string; categoryName?: string }> =
+                    Array.isArray(latestShopsState?.shops)
+                        ? latestShopsState.shops
+                        : Array.isArray(disc?.capturedShops)
+                          ? disc.capturedShops
+                          : [];
+                for (const cs of capturedShops) {
+                    const csid = String(cs?.id || '').trim();
+                    if (csid) xtraActiveShopIds.add(csid);
+                }
+                if (latestShopsState?.lastProductListApi) lastProductListApi = latestShopsState.lastProductListApi;
+                if (latestShopsState?.lastListApi) lastListApi = latestShopsState.lastListApi;
+
+                // Pha 2B: Quét API cùng phiên đăng nhập webview cho các danh mục chưa quét + TOÀN BỘ Thương hiệu / Shop Commissions XTRA
+                const activeProductApi = lastProductListApi || lastListApi;
+                if (!blockedLater && isCurrentRun() && !this._cancelRequested && (activeProductApi?.url || capturedShops.length > 0)) {
+                    const apiVariants: Array<{
+                        label: string;
+                        categoryId?: string;
+                        sortType?: number;
+                        listType?: number;
+                        shopId?: string;
+                        shopName?: string;
+                        offerId?: string;
+                        extraRate?: number;
+                    }> = [];
+
+                    if (effectiveMode === 'multi_category' && activeProductApi?.url) {
+                        for (const cat of capturedCategories) {
+                            const cName = String(cat?.name || '').trim();
+                            const cId = String(cat?.id || '').trim();
+                            if (!cId || !cName) continue;
+                            if (visitedSliceLabels.has(cName.toLowerCase())) continue;
+                            visitedSliceLabels.add(cName.toLowerCase());
+                            apiVariants.push({ label: cName, categoryId: cId, listType: 3 });
+                        }
+
+                        // Luôn bổ sung lát cắt Hoa hồng XTRA / Hoa hồng cao nhất khi đồng bộ đa danh mục
+                        const extraProductModes = [
+                            { label: 'Hoa hồng XTRA (list 4)', listType: 4 },
+                            { label: 'Hoa hồng XTRA (list 5)', listType: 5 },
                             { label: 'Hoa hồng cao nhất', sortType: 5 },
-                            { label: 'Mới nhất', sortType: 3 },
-                            { label: 'Giá từ thấp đến cao', sortType: 4 },
-                            { label: 'Sản phẩm nổi bật', listType: 2 },
                         ];
-                        for (const fm of fallbackModes) {
-                            if (!visitedSliceLabels.has(fm.label.toLowerCase())) {
-                                visitedSliceLabels.add(fm.label.toLowerCase());
-                                apiVariants.push(fm);
+                        for (const xm of extraProductModes) {
+                            if (!visitedSliceLabels.has(xm.label.toLowerCase())) {
+                                visitedSliceLabels.add(xm.label.toLowerCase());
+                                apiVariants.push(xm);
                             }
                         }
+
+                        if (uiSlicesSucceeded < 2 && apiVariants.length < 5) {
+                            const fallbackModes = [
+                                { label: 'Bán chạy nhất', sortType: 2 },
+                                { label: 'Mới nhất', sortType: 3 },
+                                { label: 'Giá từ thấp đến cao', sortType: 4 },
+                                { label: 'Sản phẩm nổi bật', listType: 2 },
+                            ];
+                            for (const fm of fallbackModes) {
+                                if (!visitedSliceLabels.has(fm.label.toLowerCase())) {
+                                    visitedSliceLabels.add(fm.label.toLowerCase());
+                                    apiVariants.push(fm);
+                                }
+                            }
+                        }
+                    }
+
+                    // Tự động thêm TOÀN BỘ các Thương hiệu / Shop đã phát hiện trong Commissions XTRA (có checkpoint tự động bỏ qua shop đã quét trong 12h để tiếp tục khi đứt kết nối)
+                    const seenShopIds = new Set<string>();
+                    const uniqueShopList: Array<{ id: string; name: string; rate?: number; offerId?: string; categoryName?: string }> = [];
+                    for (const shop of capturedShops) {
+                        const sName = String(shop?.name || '').trim();
+                        const sId = String(shop?.id || '').trim();
+                        if (!sId || !sName || seenShopIds.has(sId)) continue;
+                        seenShopIds.add(sId);
+                        uniqueShopList.push(shop);
+                    }
+                    totalDiscoveredShops = uniqueShopList.length;
+                    const pendingShops = uniqueShopList.filter((s) => !completedShopSet.has(String(s.id).trim()));
+                    if (uniqueShopList.length > 0 && pendingShops.length === 0) {
+                        // Đã quét hết 100% ở phiên trước -> xóa checkpoint để làm mới lượt mới
+                        completedShopSet.clear();
+                        clearShopCheckpoint();
+                    }
+                    const remainingPool = pendingShops.length > 0 ? pendingShops : uniqueShopList;
+                    // Giới hạn mỗi đợt quét tối đa maxShopsPerRun shop (mặc định 100) để không kích hoạt Page Unavailable của Shopee
+                    const shopsToScan = remainingPool.slice(0, maxShopsPerRun);
+                    skippedResumeShops = Math.max(0, uniqueShopList.length - remainingPool.length);
+
+                    for (const shop of shopsToScan) {
+                        const sName = String(shop?.name || '').trim();
+                        const sId = String(shop?.id || '').trim();
+                        const sLabel = 'TH ' + sName + (shop.rate ? (' (HH ' + shop.rate + '%)') : '');
+                        apiVariants.push({
+                            label: sLabel,
+                            shopId: sId,
+                            shopName: sName,
+                            offerId: shop.offerId || '',
+                            extraRate: shop.rate || 0,
+                        });
                     }
 
                     if (apiVariants.length > 0) {
                         const baseSliceOffset = plannedTotalSlices;
                         const grandTotalSlices = baseSliceOffset + apiVariants.length;
+                        const resumeNote = skippedResumeShops > 0 ? ` · bỏ qua ${skippedResumeShops} shop đã quét` : '';
+                        let consecutiveShopFailures = 0;
+                        const MAX_CONSECUTIVE_SHOP_FAILURES = 8;
 
                         for (let vi = 0; vi < apiVariants.length; vi++) {
                             if (!isCurrentRun() || this._cancelRequested) break;
                             const variant = apiVariants[vi];
                             const sliceNum = baseSliceOffset + vi + 1;
+                            const maxPagesForVariant = variant.shopId ? 20 : 50;
+                            const variantPageSize = variant.shopId ? 50 : 20;
                             let noNewStreak = 0;
+                            let apiBlocked = false;
+                            let shopHadTransientFailure = false;
+                            let addedInVariant = 0;
+                            let shopReachedEndCleanly = false;
+                            let shopVerifiedMatchCount = 0;
+                            let shopUsedKeywordFallback = false;
+                            const shopActiveIds = new Set<string>();
+                            const shopActiveItemIds = new Set<string>();
+                            if (variant.shopId) shopSlicesTried += 1;
 
                             safeUpdateState({
                                 currentSliceIndex: sliceNum,
                                 totalSlices: grandTotalSlices,
                                 currentSliceLabel: variant.label,
                                 currentPage: 1,
-                                totalPages: 50,
+                                totalPages: maxPagesForVariant,
                             });
 
-                            for (let apiPage = 0; apiPage < 50; apiPage++) {
+                            for (let apiPage = 0; apiPage < maxPagesForVariant; apiPage++) {
                                 if (!isCurrentRun() || this._cancelRequested) break;
+                                const khoHint = latestTotalInDb > 0 ? ` (Kho: ${latestTotalInDb} SP)` : '';
                                 safeUpdateState({
                                     currentPage: apiPage + 1,
-                                    statusText: `[DM ${sliceNum}/${grandTotalSlices}: ${variant.label}] Trang ${apiPage + 1} — Đã thu ${collectedMap.size} SP — Kho: ${latestTotalInDb || Math.max(totalServerSaved, totalLocalSaved)} SP`,
+                                    statusText: `[DM ${sliceNum}/${grandTotalSlices}${variant.shopId ? resumeNote : ''}: ${variant.label}] Trang ${apiPage + 1} — Thu ${collectedMap.size} SP · Đã lưu ${totalLocalSaved || totalServerSaved} SP${khoHint}`,
                                 });
 
-                                const apiRes: any = await this.execJsWithTimeout(
-                                    webview,
-                                    buildFetchApiSlicePageScript(lastListApi, variant, apiPage, 20),
-                                    15000,
-                                    signal,
-                                ).catch(() => null);
+                                let apiRes: any = null;
+                                for (let attempt = 0; attempt <= 2; attempt++) {
+                                    if (!isCurrentRun() || this._cancelRequested) break;
+                                    apiRes = await this.execJsWithTimeout(
+                                        webview,
+                                        buildFetchApiSlicePageScript(activeProductApi, variant, apiPage, variantPageSize),
+                                        18000,
+                                        signal,
+                                    ).catch(() => null);
 
-                                if (apiRes?.blocked) {
-                                    // API trả 403/429 -> dừng nhánh API fallback một cách an toàn mà không làm mất hàng đã lưu
+                                    if (apiRes?.ok) {
+                                        consecutive429Hits = 0;
+                                        break;
+                                    }
+                                    if (apiRes?.blocked) {
+                                        if (apiRes?.status === 429 && attempt < 2 && consecutive429Hits < 3 && !this._cancelRequested) {
+                                            consecutive429Hits += 1;
+                                            bumpBackoff();
+                                            const coolMs = jitterMs(6000, 9000) + attempt * 3000;
+                                            safeUpdateState({
+                                                statusText: `[DM ${sliceNum}/${grandTotalSlices}: ${variant.label}] Shopee tạm giới hạn tốc độ (429), nghỉ ${Math.round(coolMs / 1000)}s rồi thử lại trang ${apiPage + 1}...`,
+                                            });
+                                            await this.sleep(coolMs, signal);
+                                            continue;
+                                        }
+                                        break;
+                                    }
+                                    if (apiRes === null && attempt < 1 && !this._cancelRequested) {
+                                        safeUpdateState({
+                                            statusText: `[DM ${sliceNum}/${grandTotalSlices}: ${variant.label}] Kết nối chậm, đợi thử lại trang ${apiPage + 1}...`,
+                                        });
+                                        await this.sleep(jitterMs(2500, 3800), signal);
+                                        continue;
+                                    }
                                     break;
                                 }
-                                if (!apiRes?.ok || !Array.isArray(apiRes.offers) || apiRes.offers.length === 0) {
+
+                                if (apiRes?.blocked) {
+                                    apiBlocked = true;
+                                    if (variant.shopId || apiRes?.status === 429) shopRateLimited = true;
+                                    if (apiRes?.status !== 429) {
+                                        blockedLater = {
+                                            blocked: apiRes.blockedKind || 'unavailable',
+                                            message: apiRes.message || 'Shopee tạm từ chối truy cập ("Page Unavailable" hoặc yêu cầu xác minh). Đã dừng an toàn và giữ nguyên tiến độ — hãy nghỉ ít phút rồi bấm Đồng bộ lại.',
+                                        };
+                                    }
                                     break;
+                                }
+                                if (apiRes?.endpointTag === 'rest_keyword_shop') {
+                                    shopUsedKeywordFallback = true;
+                                }
+                                if (!apiRes?.ok || !Array.isArray(apiRes.offers) || apiRes.offers.length === 0) {
+                                    if (!apiRes?.ok) {
+                                        shopHadTransientFailure = true;
+                                    } else if (variant.shopId && Array.isArray(apiRes.offers) && apiRes.offers.length === 0 && apiPage > 0 && shopVerifiedMatchCount > 0) {
+                                        shopReachedEndCleanly = true;
+                                    }
+                                    break;
+                                }
+
+                                if (variant.shopId) {
+                                    for (const it of apiRes.offers) {
+                                        const itItemId = String(it?.item_id || '').trim();
+                                        const itShopId = String(it?.shop_id || '').trim();
+                                        const canonicalId = itShopId && itItemId ? `offer_${itShopId}_${itItemId}` : String(it?.id || '').trim();
+                                        if (canonicalId) shopActiveIds.add(canonicalId);
+                                        if (itItemId) shopActiveItemIds.add(itItemId);
+                                        shopVerifiedMatchCount += 1;
+                                    }
                                 }
 
                                 const addedApi = absorbOffers(apiRes.offers, variant.categoryId ? variant.label : '');
+                                addedInVariant += addedApi;
                                 pagesSynced += 1;
                                 safeUpdateState({
                                     pagesSynced,
                                     collectedCount: collectedMap.size,
                                 });
-                                await flushPending(false);
+                                // Lưu nhanh dữ liệu thô khi đủ ngưỡng (>= 40 SP); hoãn enrich ảnh/video & gom link Affiliate theo lô 100 SP
+                                await flushPending(false, true, true);
+
+                                const effectiveRawCount = Number(apiRes.rawCount ?? apiRes.offers.length);
+                                if (apiRes.hasMore === false || effectiveRawCount < (apiRes.pageSize || variantPageSize)) {
+                                    if (variant.shopId && shopVerifiedMatchCount > 0) {
+                                        shopReachedEndCleanly = true;
+                                    }
+                                    break;
+                                }
 
                                 if (addedApi === 0) {
                                     noNewStreak += 1;
@@ -4327,16 +5862,96 @@ export class ShopeeOffersService {
                                     noNewStreak = 0;
                                 }
 
-                                if (apiRes.hasMore === false || apiRes.offers.length < (apiRes.pageSize || 20)) {
-                                    break;
+                                if (variant.shopId) {
+                                    await waitHuman(800, 1300);
+                                } else {
+                                    await waitHuman(900, 1400);
                                 }
-
-                                await this.sleep(450, signal);
                             }
 
-                            await flushPending(true, this._cancelRequested);
+                            if (variant.shopId && addedInVariant > 0) {
+                                shopSlicesWithNew += 1;
+                            }
+                            if (variant.shopId) {
+                                if (shopHadTransientFailure && !apiBlocked) {
+                                    consecutiveShopFailures += 1;
+                                } else if (!apiBlocked) {
+                                    consecutiveShopFailures = 0;
+                                }
+                            }
+                            await flushPending(true, true, true);
+                            if (pendingLinkGenQueue.size >= 100 && !this._cancelRequested && isCurrentRun()) {
+                                await flushPendingLinkGen(false);
+                            }
+
+                            // Lưu checkpoint ngay sau mỗi shop hoàn tất để có thể tiếp tục tức thì nếu Shopee ngắt kết nối giữa chừng
+                            if (variant.shopId && !apiBlocked && !shopHadTransientFailure && !this._cancelRequested && failedLocalBatches === 0) {
+                                completedShopSet.add(variant.shopId);
+                                saveShopCheckpoint(completedShopSet);
+                            }
+
+                            if (variant.shopId && !apiBlocked && consecutiveShopFailures >= MAX_CONSECUTIVE_SHOP_FAILURES) {
+                                blockedLater = {
+                                    blocked: 'unavailable',
+                                    message: `Liên tiếp ${consecutiveShopFailures} shop không trả về dữ liệu từ Shopee (có thể Shopee đang tạm chặn hoặc gặp lỗi "Page Unavailable"). Đã dừng an toàn và giữ nguyên tiến độ (${completedShopSet.size}/${totalDiscoveredShops} shop). Hãy nghỉ ít phút, tải lại trang chủ Shopee Affiliate thủ công rồi bấm Đồng bộ lại.`,
+                                };
+                                break;
+                            }
+
+                            // Chỉ xóa sản phẩm cũ của shop khi đã quét trọn vẹn endpoint đúng shop_id (không phải tìm theo từ khóa) và không lỗi/chặn/hủy
+                            if (
+                                variant.shopId &&
+                                !apiBlocked &&
+                                !shopHadTransientFailure &&
+                                !this._cancelRequested &&
+                                isCurrentRun() &&
+                                failedLocalBatches === 0 &&
+                                !shopUsedKeywordFallback &&
+                                shopReachedEndCleanly &&
+                                shopVerifiedMatchCount > 0 &&
+                                shopActiveItemIds.size > 0
+                            ) {
+                                const shopRec = await this.reconcileActiveOffers(
+                                    Array.from(shopActiveIds),
+                                    username,
+                                    sourceUrl,
+                                    {
+                                        activeItemIds: Array.from(shopActiveItemIds),
+                                        reconcileScope: 'shop',
+                                        reconcileShopId: variant.shopId,
+                                    },
+                                );
+                                if (shopRec.pruned > 0) {
+                                    prunedCount += shopRec.pruned;
+                                    emitSyncedEvent();
+                                }
+                                if (shopRec.totalInDb > 0) {
+                                    latestTotalInDb = shopRec.totalInDb;
+                                }
+                            }
+
                             slicesCompleted += 1;
-                            await this.sleep(500, signal);
+                            if (apiBlocked) {
+                                // Bị 403/429 từ Shopee -> dừng nhánh API fallback an toàn mà không làm mất hàng đã lưu
+                                break;
+                            }
+                            if (variant.shopId && shopSlicesTried > 0 && shopSlicesTried % 20 === 0) {
+                                safeUpdateState({
+                                    statusText: `[Đã quét ${shopSlicesTried} shop] Tạm nghỉ ngắn để Shopee không báo lỗi tạm thời...`,
+                                });
+                                await waitHuman(3500, 5000);
+                            } else if (variant.shopId) {
+                                await waitHuman(1200, 2000);
+                            } else {
+                                await waitHuman(1000, 1500);
+                            }
+                        }
+
+                        if (totalDiscoveredShops > 0) {
+                            remainingShopsAfterRun = uniqueShopList.filter((s) => !completedShopSet.has(String(s.id).trim())).length;
+                            if (remainingShopsAfterRun === 0 && !shopRateLimited && !blockedLater && !this._cancelRequested && failedLocalBatches === 0) {
+                                clearShopCheckpoint();
+                            }
                         }
                     }
                 }
@@ -4362,13 +5977,49 @@ export class ShopeeOffersService {
             if (!isCurrentRun()) return;
 
             // Lưu toàn bộ sản phẩm còn lại trong hàng đợi (khi đang dừng chủ động thì bỏ qua bước tạo link chậm để dừng tức thì)
-            await flushPending(true, this._cancelRequested);
+            await flushPending(true, true, true);
+            if (!this._cancelRequested && !blockedLater && !shopRateLimited && isCurrentRun()) {
+                while (pendingLinkGenQueue.size > 0 && !this._cancelRequested && isCurrentRun()) {
+                    await flushPendingLinkGen(true);
+                }
+            }
 
             if (!isCurrentRun()) return;
 
-            // Chỉ đối soát gỡ offer cũ khi người dùng yêu cầu rõ keepExisting === false (mặc định luôn cộng dồn giữ kho cũ)
-            let prunedCount = 0;
-            if (!keepExisting && firstRes.reachedEndCleanly && firstRes.startedFromPageOne && !this._cancelRequested && collectedMap.size > 0) {
+            // Dọn an toàn các shop Commissions XTRA không còn tồn tại khi đã quét trọn vẹn danh sách shop mà không bị chặn/lỗi/dừng
+            if (
+                !this._cancelRequested &&
+                !blockedLater &&
+                !stoppedByTimeout &&
+                !shopRateLimited &&
+                failedLocalBatches === 0 &&
+                isCurrentRun() &&
+                xtraShopListCompletedCleanly &&
+                xtraActiveShopIds.size > 0
+            ) {
+                safeUpdateState({
+                    statusText: `Đang đối soát danh sách ${xtraActiveShopIds.size} shop Commissions XTRA...`,
+                });
+                const shopsRec = await this.reconcileActiveOffers(
+                    [],
+                    username,
+                    sourceUrl,
+                    {
+                        reconcileScope: 'shops_list',
+                        activeShopIds: Array.from(xtraActiveShopIds),
+                    },
+                );
+                if (shopsRec.pruned > 0) {
+                    prunedCount += shopsRec.pruned;
+                    emitSyncedEvent();
+                }
+                if (shopsRec.totalInDb > 0) {
+                    latestTotalInDb = shopsRec.totalInDb;
+                }
+            }
+
+            // Chỉ đối soát gỡ toàn bộ offer cũ khi người dùng yêu cầu rõ keepExisting === false (luôn giữ sản phẩm gắn link thủ công)
+            if (!keepExisting && firstRes.reachedEndCleanly && firstRes.startedFromPageOne && !this._cancelRequested && failedLocalBatches === 0 && collectedMap.size > 0) {
                 safeUpdateState({
                     statusText: `Đang đối soát chính xác ${collectedMap.size} sản phẩm Shopee Offer với database tài khoản...`,
                 });
@@ -4376,8 +6027,12 @@ export class ShopeeOffersService {
                     Array.from(collectedMap.keys()),
                     username,
                     sourceUrl,
+                    {
+                        activeItemIds: Array.from(collectedByItemId.keys()),
+                        reconcileScope: 'all',
+                    },
                 );
-                prunedCount = rec.pruned || 0;
+                prunedCount += rec.pruned || 0;
                 if (rec.totalInDb > 0) {
                     latestTotalInDb = rec.totalInDb;
                 }
@@ -4386,15 +6041,23 @@ export class ShopeeOffersService {
             if (!isCurrentRun()) return;
 
             const finalCollected = collectedMap.size;
-            const savedCount = Math.max(totalServerSaved, totalLocalSaved);
+            const savedCount = totalLocalSaved || totalServerSaved;
             const totalInDbFinal = latestTotalInDb || savedCount;
             const sliceSummary = slicesCompleted > 1 ? `${slicesCompleted} danh mục/bộ lọc · ` : '';
+            const shopNote =
+                shopSlicesTried > 0 || skippedResumeShops > 0
+                    ? ` · ${shopSlicesWithNew}/${shopSlicesTried} shop có SP mới${skippedResumeShops > 0 ? ' (bỏ qua ' + skippedResumeShops + ' shop đã quét)' : ''}${remainingShopsAfterRun > 0 ? ' · còn ' + remainingShopsAfterRun + ' shop (bấm Đồng bộ lại để tiếp tục)' : ''}${shopRateLimited ? ' (dừng do Shopee giới hạn tốc độ)' : ''}`
+                    : '';
+            const localErrNote =
+                failedLocalBatches > 0
+                    ? ` · Cảnh báo: ${failedLocalBatches} lô chưa lưu được xuống SQLite cục bộ (${lastPersistError || 'kiểm tra log'})`
+                    : '';
             const finishedMsg = this._cancelRequested
-                ? `Đã dừng đồng bộ (${sliceSummary}${pagesSynced} trang): đã lưu cộng dồn ${finalCollected} sản phẩm (tổng kho: ${totalInDbFinal} SP).`
+                ? `Đã dừng đồng bộ (${sliceSummary}${pagesSynced} trang${shopNote}): đã lưu ${savedCount}/${finalCollected} sản phẩm (tổng kho: ${totalInDbFinal} SP).${localErrNote}`
                 : stoppedByTimeout && slicesCompleted <= 1
-                  ? `Chuyển trang bị gián đoạn ở trang ${this._syncStateSubject.value.currentPage}: đã lưu tạm ${finalCollected} sản phẩm (${pagesSynced} trang) và giữ nguyên dữ liệu cũ.`
+                  ? `Chuyển trang bị gián đoạn ở trang ${this._syncStateSubject.value.currentPage}: đã lưu tạm ${savedCount}/${finalCollected} sản phẩm (${pagesSynced} trang) và giữ nguyên dữ liệu cũ.${localErrNote}`
                   : finalCollected > 0
-                    ? `Hoàn tất đồng bộ cộng dồn ${finalCollected} sản phẩm Shopee Offer (${sliceSummary}${pagesSynced} trang${prunedCount > 0 ? ', gỡ ' + prunedCount + ' hết offer' : ''}) — Tổng kho hiện có: ${totalInDbFinal} SP.`
+                    ? `Hoàn tất đồng bộ cộng dồn ${savedCount}/${finalCollected} sản phẩm Shopee Offer (${sliceSummary}${pagesSynced} trang${shopNote}${prunedCount > 0 ? ', gỡ ' + prunedCount + ' hết offer' : ''}) — Tổng kho hiện có: ${totalInDbFinal} SP.${localErrNote}`
                     : 'Không tìm thấy sản phẩm Offer nào trên trang hiện tại. Hãy đảm bảo bạn đã đăng nhập và đang ở trang Sản phẩm Offer của Shopee.';
 
             safeUpdateState({
@@ -4407,10 +6070,12 @@ export class ShopeeOffersService {
                 totalInDb: totalInDbFinal,
                 statusText: '',
                 lastFinishedMessage: finishedMsg,
-                error: '',
+                error: failedLocalBatches > 0 ? localErrNote.replace(/^ · /, '') : '',
             });
 
-            if (finalCollected > 0) {
+            if (failedLocalBatches > 0 && totalLocalSaved === 0 && finalCollected > 0) {
+                this.toastr.error(finishedMsg, 'Lỗi lưu kho cục bộ', { timeOut: 9000 });
+            } else if (finalCollected > 0) {
                 this.toastr.success(finishedMsg, 'Đồng bộ Shopee Offer', { timeOut: 7000 });
                 emitSyncedEvent();
             } else {

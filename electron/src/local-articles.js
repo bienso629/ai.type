@@ -6563,6 +6563,530 @@ function registerLocalArticlesHandlers() {
         }
     });
 
+    // Chuẩn hóa tên shop Shopee (loại bỏ NBSP, gộp khoảng trắng liên tiếp, cắt đầu/cuối)
+    const normalizeShopeeShopName = (val) =>
+        String(val ?? '')
+            .replace(/\u00a0/g, ' ')
+            .replace(/\s+/g, ' ')
+            .trim();
+
+    const normalizeShopeeShopKey = (val) => normalizeShopeeShopName(val).toLowerCase();
+
+    const isRealShopeeAffiliateUrl = (u) => {
+        const s = String(u || '').trim().toLowerCase();
+        return /^https?:\/\//.test(s) && (
+            s.includes('s.shopee.vn/') ||
+            s.includes('shope.ee/') ||
+            s.includes('shp.ee/') ||
+            s.includes('utm_source=an_') ||
+            s.includes('utm_medium=affiliates') ||
+            s.includes('mmp_pid=an_')
+        );
+    };
+
+    const parseJsonArraySafe = (raw) => {
+        if (Array.isArray(raw)) return raw;
+        try {
+            const parsed = typeof raw === 'string' && raw ? JSON.parse(raw) : [];
+            return Array.isArray(parsed) ? parsed : [];
+        } catch (_) {
+            return [];
+        }
+    };
+
+    const isSyncedShopeeCatalogUrl = (src) => /affiliate\.shopee\.[^/]+\/offer\//i.test(String(src || ''));
+
+    const isXtraShopeeOfferRow = (row) => {
+        const typeLower = String(row?.offer_type || '').trim().toLowerCase();
+        const srcLower = String(row?.source_url || '').trim().toLowerCase();
+        return (
+            typeLower === 'commission_xtra' ||
+            srcLower.includes('/brand_offer') ||
+            srcLower.includes('/shop_offer') ||
+            srcLower.includes('/extra_offer') ||
+            srcLower.includes('/xtra')
+        );
+    };
+
+    const deduplicatedShopeeUsers = new Set();
+    const deduplicatingShopeePromises = new Map();
+
+    const getShopeeDedupeKey = (db, username) =>
+        `${String(db?.filename || 'mem')}::${String(username || '').trim().toLowerCase()}`;
+
+    const rankShopeeOfferRecord = (r) => {
+        if (!r) return 0;
+        let score = 0;
+        const itemId = String(r.item_id || '').trim();
+        const shopId = String(r.shop_id || '').trim();
+        const shopName = normalizeShopeeShopName(r.shop_name);
+        const id = String(r.id || '').trim();
+        if (shopId) score += 1000;
+        if (shopName) score += 500;
+        if (shopId && itemId && id === `offer_${shopId}_${itemId}`) score += 300;
+        if (String(r.offer_type || '').trim() === 'commission_xtra') score += 120;
+        if (isRealShopeeAffiliateUrl(r.short_link)) score += 100;
+        if (isRealShopeeAffiliateUrl(r.offer_link)) score += 60;
+        const imgs = parseJsonArraySafe(r.images);
+        score += Math.min(50, imgs.length * 5);
+        if (String(r.video_url || '').trim()) score += 20;
+        score += Math.min(30, Math.floor(String(r.description || '').trim().length / 100));
+        return score;
+    };
+
+    const mergeUniqueStringList = (a, b) => {
+        const out = [];
+        const seen = new Set();
+        for (const item of [...(Array.isArray(a) ? a : []), ...(Array.isArray(b) ? b : [])]) {
+            const s = String(item || '').trim();
+            if (!s || seen.has(s)) continue;
+            seen.add(s);
+            out.push(s);
+        }
+        return out;
+    };
+
+    const pickNonEmptyIsoMin = (a, b) => {
+        const sa = String(a || '').trim();
+        const sb = String(b || '').trim();
+        if (!sa) return sb;
+        if (!sb) return sa;
+        return sa <= sb ? sa : sb;
+    };
+
+    const pickNonEmptyIsoMax = (a, b) => {
+        const sa = String(a || '').trim();
+        const sb = String(b || '').trim();
+        if (!sa) return sb;
+        if (!sb) return sa;
+        return sa >= sb ? sa : sb;
+    };
+
+    const isPlaceholderShopeeName = (name) => !name || /^Sản phẩm Shopee #\d*$/i.test(String(name).trim());
+
+    const mergeTwoShopeeOfferDbRows = (primary, secondary, opts = {}) => {
+        const replaceImgs = opts.replaceImages === true;
+        const pName = String(primary.product_name || '').trim();
+        const sName = String(secondary.product_name || '').trim();
+        const productName = !isPlaceholderShopeeName(pName)
+            ? pName
+            : (!isPlaceholderShopeeName(sName) ? sName : (pName || sName));
+
+        const pImgs = parseJsonArraySafe(primary.images);
+        const sImgs = parseJsonArraySafe(secondary.images);
+        const pCover = String(primary.image_url || '').trim();
+        const sCover = String(secondary.image_url || '').trim();
+        const mergedImages = replaceImgs
+            ? mergeShopeeImageList(pImgs, [], pCover)
+            : mergeShopeeImageList(pImgs, sImgs, pCover || sCover);
+        const finalImageUrl = replaceImgs
+            ? (pCover || mergedImages[0] || '')
+            : (pCover || sCover || mergedImages[0] || '');
+
+        const pAttrs = parseJsonArraySafe(primary.attributes);
+        const sAttrs = parseJsonArraySafe(secondary.attributes);
+        const pVars = parseJsonArraySafe(primary.variations);
+        const sVars = parseJsonArraySafe(secondary.variations);
+        const pDesc = String(primary.description || '').trim();
+        const sDesc = String(secondary.description || '').trim();
+
+        const pShort = isRealShopeeAffiliateUrl(primary.short_link) ? String(primary.short_link).trim() : '';
+        const sShort = isRealShopeeAffiliateUrl(secondary.short_link) ? String(secondary.short_link).trim() : '';
+        const shortLink = pShort || sShort;
+        const pOffer = String(primary.offer_link || '').trim();
+        const sOffer = String(secondary.offer_link || '').trim();
+        const offerLink = shortLink ||
+            (isRealShopeeAffiliateUrl(pOffer) ? pOffer : '') ||
+            (isRealShopeeAffiliateUrl(sOffer) ? sOffer : '') ||
+            pOffer || sOffer;
+
+        const pVideos = parseJsonArraySafe(primary.video_urls);
+        const sVideos = parseJsonArraySafe(secondary.video_urls);
+        const videoUrl = String(primary.video_url || '').trim() || String(secondary.video_url || '').trim() ||
+            String(pVideos[0] || sVideos[0] || '').trim();
+        const videoUrls = mergeUniqueStringList(
+            videoUrl ? [videoUrl, ...pVideos] : pVideos,
+            sVideos
+        );
+
+        const itemId = String(primary.item_id || secondary.item_id || '').trim();
+        const shopId = String(primary.shop_id || secondary.shop_id || '').trim();
+        const productLink = String(primary.product_link || secondary.product_link || '').trim() ||
+            (shopId && itemId ? `https://shopee.vn/product/${shopId}/${itemId}` : '');
+
+        const pType = String(primary.offer_type || '').trim();
+        const sType = String(secondary.offer_type || '').trim();
+        const offerType = (pType === 'commission_xtra' || sType === 'commission_xtra')
+            ? 'commission_xtra'
+            : (pType || sType || 'product_offer');
+
+        return {
+            id: primary.id || secondary.id,
+            item_id: itemId,
+            shop_id: shopId,
+            username: primary.username || secondary.username,
+            product_name: productName || (itemId ? `Sản phẩm Shopee #${itemId}` : ''),
+            shop_name: normalizeShopeeShopName(primary.shop_name) || normalizeShopeeShopName(secondary.shop_name),
+            price: Number(primary.price) > 0 ? Number(primary.price) : (Number(secondary.price) || 0),
+            price_min: Number(primary.price_min) > 0 ? Number(primary.price_min) : (Number(secondary.price_min) || 0),
+            price_max: Number(primary.price_max) > 0 ? Number(primary.price_max) : (Number(secondary.price_max) || 0),
+            original_price: Number(primary.original_price) > 0 ? Number(primary.original_price) : (Number(secondary.original_price) || 0),
+            commission_rate: Number(primary.commission_rate) > 0 ? Number(primary.commission_rate) : (Number(secondary.commission_rate) || 0),
+            commission_amount: Number(primary.commission_amount) > 0 ? Number(primary.commission_amount) : (Number(secondary.commission_amount) || 0),
+            seller_commission_rate: Number(primary.commission_rate) > 0 ? (Number(primary.seller_commission_rate) || 0) : (Number(primary.seller_commission_rate) > 0 ? Number(primary.seller_commission_rate) : (Number(secondary.seller_commission_rate) || 0)),
+            shopee_commission_rate: Number(primary.commission_rate) > 0 ? (Number(primary.shopee_commission_rate) || 0) : (Number(primary.shopee_commission_rate) > 0 ? Number(primary.shopee_commission_rate) : (Number(secondary.shopee_commission_rate) || 0)),
+            extra_commission_rate: Number(primary.commission_rate) > 0 ? (Number(primary.extra_commission_rate) || 0) : (Number(primary.extra_commission_rate) > 0 ? Number(primary.extra_commission_rate) : (Number(secondary.extra_commission_rate) || 0)),
+            product_commission_rate: Number(primary.commission_rate) > 0 ? (Number(primary.product_commission_rate) || 0) : (Number(primary.product_commission_rate) > 0 ? Number(primary.product_commission_rate) : (Number(secondary.product_commission_rate) || 0)),
+            is_exclusive: (primary.is_exclusive || secondary.is_exclusive || Number(primary.exclusive_rate) > 0 || Number(secondary.exclusive_rate) > 0) ? 1 : 0,
+            exclusive_rate: Number(primary.exclusive_rate) > 0 ? Number(primary.exclusive_rate) : (Number(secondary.exclusive_rate) || 0),
+            exclusive_commission_amount: Number(primary.exclusive_commission_amount) > 0 ? Number(primary.exclusive_commission_amount) : (Number(secondary.exclusive_commission_amount) || 0),
+            video_url: videoUrl,
+            video_urls: JSON.stringify(videoUrls),
+            sales: Number(primary.sales) > 0 ? Math.max(0, Math.round(Number(primary.sales))) : Math.max(0, Math.round(Number(secondary.sales) || 0)),
+            rating_star: Number(primary.rating_star) > 0 ? Number(primary.rating_star) : (Number(secondary.rating_star) || 0),
+            image_url: finalImageUrl,
+            images: JSON.stringify(mergedImages),
+            attributes: JSON.stringify((pAttrs.length > 0 ? pAttrs : sAttrs).slice(0, 40)),
+            variations: JSON.stringify((pVars.length > 0 ? pVars : sVars).slice(0, 10)),
+            description: (pDesc.length >= sDesc.length ? pDesc : sDesc).slice(0, 8000),
+            product_link: productLink,
+            offer_link: offerLink,
+            short_link: shortLink,
+            category_id: String(primary.category_id || '').trim() || String(secondary.category_id || '').trim(),
+            category_name: String(primary.category_name || '').trim() || String(secondary.category_name || '').trim(),
+            offer_id: String(primary.offer_id || '').trim() || String(secondary.offer_id || '').trim(),
+            offer_type: offerType,
+            period_start_time: Number(primary.period_start_time) > 0 ? Math.round(Number(primary.period_start_time)) : Math.max(0, Math.round(Number(secondary.period_start_time) || 0)),
+            period_end_time: Number(primary.period_end_time) > 0 ? Math.round(Number(primary.period_end_time)) : Math.max(0, Math.round(Number(secondary.period_end_time) || 0)),
+            source_url: String(primary.source_url || '').trim() || String(secondary.source_url || '').trim(),
+            synced_at: pickNonEmptyIsoMax(primary.synced_at, secondary.synced_at),
+            created_at: pickNonEmptyIsoMin(primary.created_at, secondary.created_at),
+            updated_at: pickNonEmptyIsoMax(primary.updated_at, secondary.updated_at)
+        };
+    };
+
+    const SHOPEE_OFFER_UPSERT_SQL = (shouldReplaceAllImages) => `
+        INSERT INTO local_shopee_offers (
+            id, item_id, shop_id, username, product_name, shop_name,
+            price, price_min, price_max, original_price,
+            commission_rate, commission_amount, seller_commission_rate, shopee_commission_rate,
+            extra_commission_rate, product_commission_rate, is_exclusive, exclusive_rate, exclusive_commission_amount,
+            video_url, video_urls,
+            sales, rating_star, image_url, images, attributes, variations, description,
+            product_link, offer_link, short_link,
+            category_id, category_name, offer_id, offer_type,
+            period_start_time, period_end_time, source_url,
+            synced_at, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(id) DO UPDATE SET
+            item_id = CASE WHEN excluded.item_id != '' THEN excluded.item_id ELSE local_shopee_offers.item_id END,
+            shop_id = CASE WHEN excluded.shop_id != '' THEN excluded.shop_id ELSE local_shopee_offers.shop_id END,
+            product_name = CASE WHEN excluded.product_name != '' THEN excluded.product_name ELSE local_shopee_offers.product_name END,
+            shop_name = CASE WHEN excluded.shop_name != '' THEN excluded.shop_name ELSE local_shopee_offers.shop_name END,
+            price = CASE WHEN excluded.price > 0 THEN excluded.price ELSE local_shopee_offers.price END,
+            price_min = CASE WHEN excluded.price_min > 0 THEN excluded.price_min ELSE local_shopee_offers.price_min END,
+            price_max = CASE WHEN excluded.price_max > 0 THEN excluded.price_max ELSE local_shopee_offers.price_max END,
+            original_price = CASE WHEN excluded.original_price > 0 THEN excluded.original_price ELSE local_shopee_offers.original_price END,
+            commission_rate = CASE WHEN excluded.commission_rate > 0 THEN excluded.commission_rate ELSE local_shopee_offers.commission_rate END,
+            commission_amount = CASE WHEN excluded.commission_amount > 0 THEN excluded.commission_amount ELSE local_shopee_offers.commission_amount END,
+            seller_commission_rate = CASE WHEN excluded.commission_rate > 0 THEN excluded.seller_commission_rate WHEN excluded.seller_commission_rate > 0 THEN excluded.seller_commission_rate ELSE local_shopee_offers.seller_commission_rate END,
+            shopee_commission_rate = CASE WHEN excluded.commission_rate > 0 THEN excluded.shopee_commission_rate WHEN excluded.shopee_commission_rate > 0 THEN excluded.shopee_commission_rate ELSE local_shopee_offers.shopee_commission_rate END,
+            extra_commission_rate = CASE WHEN excluded.commission_rate > 0 THEN excluded.extra_commission_rate WHEN excluded.extra_commission_rate > 0 THEN excluded.extra_commission_rate ELSE local_shopee_offers.extra_commission_rate END,
+            product_commission_rate = CASE WHEN excluded.commission_rate > 0 THEN excluded.product_commission_rate WHEN excluded.product_commission_rate > 0 THEN excluded.product_commission_rate ELSE local_shopee_offers.product_commission_rate END,
+            is_exclusive = CASE WHEN excluded.is_exclusive != 0 THEN excluded.is_exclusive ELSE local_shopee_offers.is_exclusive END,
+            exclusive_rate = CASE WHEN excluded.exclusive_rate > 0 THEN excluded.exclusive_rate ELSE local_shopee_offers.exclusive_rate END,
+            exclusive_commission_amount = CASE WHEN excluded.exclusive_commission_amount > 0 THEN excluded.exclusive_commission_amount ELSE local_shopee_offers.exclusive_commission_amount END,
+            video_url = CASE WHEN excluded.video_url != '' THEN excluded.video_url ELSE local_shopee_offers.video_url END,
+            video_urls = CASE WHEN excluded.video_urls != '' AND excluded.video_urls != '[]' THEN excluded.video_urls ELSE local_shopee_offers.video_urls END,
+            sales = CASE WHEN excluded.sales > 0 THEN excluded.sales ELSE local_shopee_offers.sales END,
+            rating_star = CASE WHEN excluded.rating_star > 0 THEN excluded.rating_star ELSE local_shopee_offers.rating_star END,
+            image_url = ${shouldReplaceAllImages ? 'excluded.image_url' : "CASE WHEN excluded.image_url != '' THEN excluded.image_url ELSE local_shopee_offers.image_url END"},
+            images = ${shouldReplaceAllImages ? 'excluded.images' : "CASE WHEN excluded.images != '' AND excluded.images != '[]' THEN excluded.images ELSE local_shopee_offers.images END"},
+            attributes = CASE WHEN excluded.attributes != '' AND excluded.attributes != '[]' THEN excluded.attributes ELSE local_shopee_offers.attributes END,
+            variations = CASE WHEN excluded.variations != '' AND excluded.variations != '[]' THEN excluded.variations ELSE local_shopee_offers.variations END,
+            description = CASE WHEN length(excluded.description) > length(COALESCE(local_shopee_offers.description, '')) THEN excluded.description ELSE local_shopee_offers.description END,
+            product_link = CASE WHEN excluded.product_link != '' THEN excluded.product_link ELSE local_shopee_offers.product_link END,
+            offer_link = CASE
+                WHEN (excluded.offer_link LIKE '%s.shopee.vn/%' OR excluded.offer_link LIKE '%shope.ee/%' OR excluded.offer_link LIKE '%shp.ee/%' OR excluded.offer_link LIKE '%utm_source=an_%' OR excluded.offer_link LIKE '%utm_medium=affiliates%') THEN excluded.offer_link
+                WHEN (local_shopee_offers.offer_link LIKE '%s.shopee.vn/%' OR local_shopee_offers.offer_link LIKE '%shope.ee/%' OR local_shopee_offers.offer_link LIKE '%shp.ee/%' OR local_shopee_offers.offer_link LIKE '%utm_source=an_%' OR local_shopee_offers.offer_link LIKE '%utm_medium=affiliates%') THEN local_shopee_offers.offer_link
+                WHEN excluded.offer_link != '' THEN excluded.offer_link
+                ELSE local_shopee_offers.offer_link
+            END,
+            short_link = CASE
+                WHEN (excluded.short_link LIKE '%s.shopee.vn/%' OR excluded.short_link LIKE '%shope.ee/%' OR excluded.short_link LIKE '%shp.ee/%' OR excluded.short_link LIKE '%utm_source=an_%') THEN excluded.short_link
+                WHEN excluded.short_link != '' AND COALESCE(local_shopee_offers.short_link, '') = '' THEN excluded.short_link
+                ELSE local_shopee_offers.short_link
+            END,
+            category_id = CASE WHEN excluded.category_id != '' THEN excluded.category_id ELSE local_shopee_offers.category_id END,
+            category_name = CASE WHEN excluded.category_name != '' THEN excluded.category_name ELSE local_shopee_offers.category_name END,
+            offer_id = CASE WHEN excluded.offer_id != '' THEN excluded.offer_id ELSE local_shopee_offers.offer_id END,
+            offer_type = CASE
+                WHEN excluded.offer_type = 'commission_xtra' OR local_shopee_offers.offer_type = 'commission_xtra' THEN 'commission_xtra'
+                WHEN excluded.offer_type != '' THEN excluded.offer_type
+                ELSE local_shopee_offers.offer_type
+            END,
+            period_start_time = CASE WHEN excluded.period_start_time > 0 THEN excluded.period_start_time ELSE local_shopee_offers.period_start_time END,
+            period_end_time = CASE WHEN excluded.period_end_time > 0 THEN excluded.period_end_time ELSE local_shopee_offers.period_end_time END,
+            source_url = CASE WHEN excluded.source_url != '' THEN excluded.source_url ELSE local_shopee_offers.source_url END,
+            created_at = CASE WHEN excluded.created_at != '' AND (COALESCE(local_shopee_offers.created_at, '') = '' OR excluded.created_at < local_shopee_offers.created_at) THEN excluded.created_at ELSE local_shopee_offers.created_at END,
+            synced_at = excluded.synced_at,
+            updated_at = excluded.updated_at
+    `;
+
+    const bindShopeeOfferRow = (stmt, row) => {
+        stmt.run(
+            row.id,
+            row.item_id,
+            row.shop_id,
+            row.username,
+            row.product_name,
+            row.shop_name,
+            row.price,
+            row.price_min,
+            row.price_max,
+            row.original_price,
+            row.commission_rate,
+            row.commission_amount,
+            row.seller_commission_rate,
+            row.shopee_commission_rate,
+            row.extra_commission_rate,
+            row.product_commission_rate,
+            row.is_exclusive,
+            row.exclusive_rate,
+            row.exclusive_commission_amount,
+            row.video_url,
+            row.video_urls,
+            row.sales,
+            row.rating_star,
+            row.image_url,
+            row.images,
+            row.attributes,
+            row.variations,
+            row.description,
+            row.product_link,
+            row.offer_link,
+            row.short_link,
+            row.category_id,
+            row.category_name,
+            row.offer_id,
+            row.offer_type,
+            row.period_start_time,
+            row.period_end_time,
+            row.source_url,
+            row.synced_at,
+            row.created_at,
+            row.updated_at
+        );
+    };
+
+    const mergeAndDeduplicateLocalShopeeOffers = async (db, username) => {
+        const allRows = await new Promise((resolve) => {
+            db.all('SELECT * FROM local_shopee_offers WHERE username = ?', [username], (err, rows) => {
+                resolve(!err && Array.isArray(rows) ? rows : []);
+            });
+        });
+
+        const groups = new Map();
+        for (const r of allRows) {
+            const itemId = String(r.item_id || '').trim();
+            const key = itemId ? `item:${itemId}` : `id:${String(r.id || '').trim()}`;
+            const list = groups.get(key);
+            if (list) list.push(r);
+            else groups.set(key, [r]);
+        }
+
+        const upserts = [];
+        const deleteIds = [];
+        const shopUpdates = [];
+        let mergedGroups = 0;
+
+        for (const list of groups.values()) {
+            if (list.length === 1) {
+                const single = list[0];
+                const rawShop = String(single.shop_name || '');
+                const normShop = normalizeShopeeShopName(rawShop);
+                if (normShop !== rawShop) {
+                    shopUpdates.push({ id: single.id, shopName: normShop });
+                }
+                continue;
+            }
+            mergedGroups += 1;
+            const sorted = [...list].sort((a, b) => rankShopeeOfferRecord(b) - rankShopeeOfferRecord(a));
+            let merged = sorted[0];
+            for (let i = 1; i < sorted.length; i++) {
+                merged = mergeTwoShopeeOfferDbRows(merged, sorted[i]);
+            }
+            const canonicalId = (merged.shop_id && merged.item_id)
+                ? `offer_${merged.shop_id}_${merged.item_id}`
+                : merged.id;
+            merged.id = canonicalId;
+            for (const row of list) {
+                if (row.id !== canonicalId) {
+                    deleteIds.push(row.id);
+                }
+            }
+            upserts.push(merged);
+        }
+
+        if (upserts.length > 0 || deleteIds.length > 0 || shopUpdates.length > 0) {
+            await new Promise((resolve, reject) => {
+                db.serialize(() => {
+                    db.run('BEGIN TRANSACTION');
+                    const finish = (err) => {
+                        if (err) {
+                            db.run('ROLLBACK');
+                            return reject(err);
+                        }
+                        db.run('COMMIT', (comErr) => (comErr ? reject(comErr) : resolve()));
+                    };
+
+                    if (deleteIds.length > 0) {
+                        const delStmt = db.prepare('DELETE FROM local_shopee_offers WHERE id = ? AND username = ?');
+                        for (const did of deleteIds) delStmt.run(did, username);
+                        delStmt.finalize();
+                    }
+                    if (shopUpdates.length > 0) {
+                        const shopStmt = db.prepare('UPDATE local_shopee_offers SET shop_name = ? WHERE id = ? AND username = ?');
+                        for (const su of shopUpdates) shopStmt.run(su.shopName, su.id, username);
+                        shopStmt.finalize();
+                    }
+                    if (upserts.length > 0) {
+                        const upsertStmt = db.prepare(SHOPEE_OFFER_UPSERT_SQL(false));
+                        for (const row of upserts) bindShopeeOfferRow(upsertStmt, row);
+                        upsertStmt.finalize((finErr) => finish(finErr));
+                    } else {
+                        finish(null);
+                    }
+                });
+            });
+        }
+
+        const totalInDb = await new Promise((resolve) => {
+            db.get('SELECT COUNT(*) as cnt FROM local_shopee_offers WHERE username = ?', [username], (err, row) => {
+                resolve(!err && row ? row.cnt : 0);
+            });
+        });
+
+        // Sửa lại các bản ghi bị cộng đúp default_commission_rate (tổng) + seller_commission_rate từ phiên bản cũ
+        const rateRepair = await repairShopeeCommissionRates(db, username);
+
+        return {
+            mergedGroups,
+            deletedDuplicates: deleteIds.length,
+            normalizedShops: shopUpdates.length,
+            repairedRates: rateRepair.repairedTotal,
+            totalInDb
+        };
+    };
+
+    const repairShopeeCommissionRates = async (db, username) => {
+        const migrationKey = `shopee_commission_rate_fix_v1::${String(username || '').trim().toLowerCase()}`;
+        await new Promise((resolve) => {
+            db.run(
+                'CREATE TABLE IF NOT EXISTS local_migrations (key TEXT PRIMARY KEY, applied_at TEXT)',
+                () => resolve()
+            );
+        });
+        const alreadyApplied = await new Promise((resolve) => {
+            db.get('SELECT key FROM local_migrations WHERE key = ? LIMIT 1', [migrationKey], (err, row) => {
+                resolve(!err && !!row);
+            });
+        });
+        if (alreadyApplied) {
+            return { fixedDoubleCount: 0, fixedShopeeOnly: 0, repairedTotal: 0 };
+        }
+
+        const rows = await new Promise((resolve) => {
+            db.all(
+                `SELECT id, price, commission_rate, commission_amount, seller_commission_rate, shopee_commission_rate
+                 FROM local_shopee_offers
+                 WHERE username = ?
+                   AND seller_commission_rate > 0
+                   AND shopee_commission_rate > seller_commission_rate`,
+                [username],
+                (err, r) => resolve(!err && Array.isArray(r) ? r : [])
+            );
+        });
+
+        const updates = [];
+        let fixedDoubleCount = 0;
+        let fixedShopeeOnly = 0;
+        for (const r of rows) {
+            const scr = Number(r.seller_commission_rate) || 0;
+            const spcr = Number(r.shopee_commission_rate) || 0;
+            const cr = Number(r.commission_rate) || 0;
+            const price = Number(r.price) || 0;
+            const diff = Number((spcr - scr).toFixed(2));
+            // Chỉ sửa chính xác dấu hiệu của bug cũ: default_commission_rate = seller + Shopee gốc (2.5% hoặc 7%)
+            if (!(Math.abs(diff - 2.5) < 0.01 || Math.abs(diff - 7) < 0.01)) continue;
+
+            if (Math.abs(cr - (scr + spcr)) < 0.05) {
+                const nextCr = spcr;
+                const nextSpcr = diff;
+                const nextCa = price > 0 ? Math.round((price * nextCr) / 100) : 0;
+                updates.push({ id: r.id, cr: nextCr, spcr: nextSpcr, ca: nextCa });
+                fixedDoubleCount += 1;
+            } else if (Math.abs(cr - spcr) < 0.05) {
+                updates.push({ id: r.id, cr, spcr: diff, ca: Number(r.commission_amount) || 0 });
+                fixedShopeeOnly += 1;
+            }
+        }
+
+        const nowIso = new Date().toISOString();
+        await new Promise((resolve, reject) => {
+            db.serialize(() => {
+                db.run('BEGIN TRANSACTION');
+                if (updates.length > 0) {
+                    const stmt = db.prepare(
+                        'UPDATE local_shopee_offers SET commission_rate = ?, shopee_commission_rate = ?, commission_amount = ? WHERE id = ? AND username = ?'
+                    );
+                    for (const u of updates) {
+                        stmt.run(u.cr, u.spcr, u.ca, u.id, username);
+                    }
+                    stmt.finalize();
+                }
+                db.run(
+                    'INSERT OR IGNORE INTO local_migrations (key, applied_at) VALUES (?, ?)',
+                    [migrationKey, nowIso],
+                    (migErr) => {
+                        if (migErr) {
+                            db.run('ROLLBACK');
+                            return reject(migErr);
+                        }
+                        db.run('COMMIT', (comErr) => (comErr ? reject(comErr) : resolve()));
+                    }
+                );
+            });
+        });
+
+        return { fixedDoubleCount, fixedShopeeOnly, repairedTotal: updates.length };
+    };
+
+    const ensureShopeeOffersDeduplicated = async (db, username) => {
+        const key = getShopeeDedupeKey(db, username);
+        if (deduplicatedShopeeUsers.has(key)) return;
+        const inFlight = deduplicatingShopeePromises.get(key);
+        if (inFlight) {
+            await inFlight;
+            return;
+        }
+        const task = (async () => {
+            try {
+                const res = await mergeAndDeduplicateLocalShopeeOffers(db, username);
+                deduplicatedShopeeUsers.add(key);
+                if (res.deletedDuplicates > 0 || res.normalizedShops > 0 || res.repairedRates > 0) {
+                    console.log(`[ShopeeDedupe] ${username}: gộp ${res.mergedGroups} nhóm, xóa ${res.deletedDuplicates} bản trùng, chuẩn hóa ${res.normalizedShops} tên shop, sửa ${res.repairedRates} dòng hoa hồng sai (còn ${res.totalInDb} SP)`);
+                }
+            } catch (e) {
+                console.error('[ShopeeDedupe] Lỗi gộp trùng:', e);
+            } finally {
+                deduplicatingShopeePromises.delete(key);
+            }
+        })();
+        deduplicatingShopeePromises.set(key, task);
+        await task;
+    };
+
     // Helper gộp danh sách ảnh Shopee không làm mất ảnh cũ đã đồng bộ/chụp chi tiết trước đó
     const mergeShopeeImageList = (incoming, existing, coverUrl) => {
         const seen = new Set();
@@ -6662,8 +7186,24 @@ function registerLocalArticlesHandlers() {
     });
 
     /**
+     * Gộp & xóa toàn bộ sản phẩm Shopee Offer trùng lặp (cùng item_id) và chuẩn hóa tên shop trong SQLite cục bộ
+     */
+    ipcMain.handle('deduplicate-local-shopee-offers', async (event, payload) => {
+        try {
+            const username = (payload && payload.username) || getActiveLocalUsername();
+            const db = getArticlesDatabase(username);
+            const result = await mergeAndDeduplicateLocalShopeeOffers(db, username);
+            deduplicatedShopeeUsers.add(getShopeeDedupeKey(db, username));
+            return { success: true, ...result };
+        } catch (e) {
+            console.error('[deduplicate-local-shopee-offers] Lỗi:', e);
+            return { success: false, error: e.message };
+        }
+    });
+
+    /**
      * Đồng bộ hàng loạt sản phẩm Shopee Affiliate Offer vào bảng SQLite local_shopee_offers của tài khoản
-     * Hỗ trợ chế độ reconcile (đối soát chính xác sau khi quét xong toàn bộ trang để gỡ các offer cũ không còn trên Shopee)
+     * Đảm bảo tuyệt đối không sinh bản ghi trùng theo item_id; hỗ trợ đối soát xóa theo phạm vi an toàn (reconcileScope)
      */
     ipcMain.handle('save-local-shopee-offers', async (event, payload) => {
         try {
@@ -6673,10 +7213,26 @@ function registerLocalArticlesHandlers() {
                 sourceUrl = 'https://affiliate.shopee.vn/offer/product_offer',
                 reconcile = false,
                 activeIds = [],
+                activeItemIds = [],
+                reconcileScope = 'all',
+                reconcileShopId = '',
+                activeShopIds = [],
                 replaceImages = false
             } = payload || {};
             const shouldReplaceAllImages = replaceImages === true;
-            const shouldReconcile = reconcile === true && Array.isArray(activeIds) && activeIds.length > 0;
+            const cleanScope = ['all', 'product_offer', 'commission_xtra', 'shop', 'shops_list'].includes(reconcileScope)
+                ? reconcileScope
+                : 'all';
+            const cleanReconcileShopId = String(reconcileShopId || '').trim();
+            const activeIdSet = new Set((Array.isArray(activeIds) ? activeIds : []).map((x) => String(x || '').trim()).filter(Boolean));
+            const activeItemIdSet = new Set((Array.isArray(activeItemIds) ? activeItemIds : []).map((x) => String(x || '').trim()).filter(Boolean));
+            const activeShopIdSet = new Set((Array.isArray(activeShopIds) ? activeShopIds : []).map((x) => String(x || '').trim()).filter(Boolean));
+
+            const shouldReconcile = reconcile === true && (
+                (cleanScope === 'shops_list' && activeShopIdSet.size > 0) ||
+                (cleanScope === 'shop' && cleanReconcileShopId.length > 0 && (activeIdSet.size > 0 || activeItemIdSet.size > 0)) ||
+                ((cleanScope === 'all' || cleanScope === 'product_offer' || cleanScope === 'commission_xtra') && (activeIdSet.size > 0 || activeItemIdSet.size > 0))
+            );
             if ((!Array.isArray(offers) || offers.length === 0) && !shouldReconcile) {
                 return { success: true, saved: 0, pruned: 0, totalInDb: 0 };
             }
@@ -6684,208 +7240,199 @@ function registerLocalArticlesHandlers() {
             const db = getArticlesDatabase(username);
             const now = new Date().toISOString();
 
-            // Đọc trước danh sách images/attributes/variations/description hiện có của batch để gộp thông minh (không bao giờ ghi đè mất ảnh gallery/chi tiết cũ)
-            const existingDetailMap = new Map();
+            // Bước 1: Chuẩn hóa và gộp trùng ngay trong batch đầu vào theo item_id (ưu tiên bản có shop_id / offer_<shopId>_<itemId>)
+            const normalizeIncomingOffer = (raw) => {
+                if (!raw || typeof raw !== 'object') return null;
+                const itemId = String(raw.item_id || raw.itemId || '').trim();
+                const shopId = String(raw.shop_id || raw.shopId || '').trim();
+                const productName = String(raw.product_name || raw.productName || raw.name || '').trim();
+                const productLink = String(raw.product_link || raw.productLink || '').trim() ||
+                    (shopId && itemId ? `https://shopee.vn/product/${shopId}/${itemId}` : '');
+                if (!itemId && !productName && !productLink) return null;
+
+                const rawShortLink = String(raw.short_link || raw.shortLink || '').trim();
+                const rawOfferLink = String(raw.offer_link || raw.offerLink || '').trim();
+                const cleanShortLink = isRealShopeeAffiliateUrl(rawShortLink) ? rawShortLink : '';
+                const offerLink = cleanShortLink || (isRealShopeeAffiliateUrl(rawOfferLink) ? rawOfferLink : '');
+                const rawId = String(raw._id || raw.id || '').trim();
+                const id = (itemId && shopId)
+                    ? `offer_${shopId}_${itemId}`
+                    : (rawId || (itemId ? `offer_${itemId}` : `offer_h_${crypto.createHash('sha1').update(productLink || productName).digest('hex').slice(0, 20)}`));
+                const rawImagesArr = Array.isArray(raw.images) ? raw.images : [];
+                const imgUrlStr = String(raw.image_url || raw.imageUrl || '').trim();
+
+                return {
+                    id,
+                    item_id: itemId,
+                    shop_id: shopId,
+                    username,
+                    product_name: productName || (itemId ? `Sản phẩm Shopee #${itemId}` : ''),
+                    shop_name: normalizeShopeeShopName(raw.shop_name || raw.shopName || ''),
+                    price: Number(raw.price) || 0,
+                    price_min: Number(raw.price_min ?? raw.priceMin ?? raw.price) || 0,
+                    price_max: Number(raw.price_max ?? raw.priceMax ?? raw.price) || 0,
+                    original_price: Number(raw.original_price ?? raw.originalPrice) || 0,
+                    commission_rate: Number(raw.commission_rate ?? raw.commissionRate) || 0,
+                    commission_amount: Number(raw.commission_amount ?? raw.commissionAmount) || 0,
+                    seller_commission_rate: Number(raw.seller_commission_rate ?? raw.sellerCommissionRate ?? raw.extra_commission_rate) || 0,
+                    shopee_commission_rate: Number(raw.shopee_commission_rate ?? raw.shopeeCommissionRate) || 0,
+                    extra_commission_rate: Number(raw.extra_commission_rate ?? raw.extraCommissionRate ?? raw.seller_commission_rate) || 0,
+                    product_commission_rate: Number(raw.product_commission_rate ?? raw.productCommissionRate ?? raw.shop_commission_rate) || 0,
+                    is_exclusive: raw.is_exclusive ? 1 : (Number(raw.exclusive_rate ?? raw.exclusiveRate) > 0 ? 1 : 0),
+                    exclusive_rate: Number(raw.exclusive_rate ?? raw.exclusiveRate ?? raw.exclusive_commission_rate) || 0,
+                    exclusive_commission_amount: Number(raw.exclusive_commission_amount ?? raw.exclusiveCommissionAmount) || 0,
+                    video_url: String(raw.video_url || raw.videoUrl || (Array.isArray(raw.video_urls) && raw.video_urls[0]) || '').trim(),
+                    video_urls: JSON.stringify(Array.isArray(raw.video_urls) ? raw.video_urls : (raw.video_url ? [raw.video_url] : [])),
+                    sales: Math.max(0, Math.round(Number(raw.sales) || 0)),
+                    rating_star: Number(raw.rating_star ?? raw.ratingStar) || 0,
+                    image_url: imgUrlStr,
+                    images: JSON.stringify(rawImagesArr),
+                    attributes: JSON.stringify(Array.isArray(raw.attributes) ? raw.attributes.slice(0, 40) : []),
+                    variations: JSON.stringify(Array.isArray(raw.variations) ? raw.variations.slice(0, 10) : []),
+                    description: typeof raw.description === 'string' ? raw.description.trim().slice(0, 8000) : '',
+                    product_link: productLink,
+                    offer_link: offerLink,
+                    short_link: cleanShortLink,
+                    category_id: String(raw.category_id || raw.categoryId || '').trim(),
+                    category_name: String(raw.category_name || raw.categoryName || '').trim(),
+                    offer_id: String(raw.offer_id || raw.offerId || '').trim(),
+                    offer_type: String(raw.offer_type || raw.offerType || 'product_offer').trim(),
+                    period_start_time: Math.max(0, Math.round(Number(raw.period_start_time ?? raw.periodStartTime) || 0)),
+                    period_end_time: Math.max(0, Math.round(Number(raw.period_end_time ?? raw.periodEndTime) || 0)),
+                    source_url: String(raw.source_url || sourceUrl || '').trim(),
+                    synced_at: now,
+                    created_at: raw.createdAt || raw.created_at || now,
+                    updated_at: now,
+                    _replaceImages: shouldReplaceAllImages || raw.replaceImages === true
+                };
+            };
+
+            const batchMap = new Map();
             if (Array.isArray(offers) && offers.length > 0) {
-                const batchIds = [];
                 for (const raw of offers) {
-                    if (!raw || typeof raw !== 'object') continue;
-                    const itemId = String(raw.item_id || raw.itemId || '').trim();
-                    const shopId = String(raw.shop_id || raw.shopId || '').trim();
-                    const productName = String(raw.product_name || raw.productName || raw.name || '').trim();
-                    const productLink = String(raw.product_link || raw.productLink || '').trim() ||
-                        (shopId && itemId ? `https://shopee.vn/product/${shopId}/${itemId}` : '');
-                    if (!itemId && !productName && !productLink) continue;
-                    const id = String(raw._id || raw.id || '').trim() ||
-                        (itemId ? (shopId ? `offer_${shopId}_${itemId}` : `offer_${itemId}`) : `offer_h_${crypto.createHash('sha1').update(productLink || productName).digest('hex').slice(0, 20)}`);
-                    batchIds.push(id);
-                }
-                const uniqueBatchIds = Array.from(new Set(batchIds));
-                for (let ci = 0; ci < uniqueBatchIds.length; ci += 200) {
-                    const chunk = uniqueBatchIds.slice(ci, ci + 200);
-                    const placeholders = chunk.map(() => '?').join(',');
-                    const rows = await new Promise((resolve) => {
-                        db.all(
-                            `SELECT id, images, attributes, variations, description FROM local_shopee_offers WHERE username = ? AND id IN (${placeholders})`,
-                            [username, ...chunk],
-                            (err, r) => resolve(!err && Array.isArray(r) ? r : [])
-                        );
-                    });
-                    for (const r of rows) {
-                        let imgs = [];
-                        let attrs = [];
-                        let vars = [];
-                        try { imgs = JSON.parse(r.images || '[]'); } catch (_) {}
-                        try { attrs = JSON.parse(r.attributes || '[]'); } catch (_) {}
-                        try { vars = JSON.parse(r.variations || '[]'); } catch (_) {}
-                        existingDetailMap.set(r.id, {
-                            images: Array.isArray(imgs) ? imgs : [],
-                            attributes: Array.isArray(attrs) ? attrs : [],
-                            variations: Array.isArray(vars) ? vars : [],
-                            description: typeof r.description === 'string' ? r.description : '',
+                    const norm = normalizeIncomingOffer(raw);
+                    if (!norm) continue;
+                    const groupKey = norm.item_id ? `item:${norm.item_id}` : `id:${norm.id}`;
+                    const prev = batchMap.get(groupKey);
+                    if (!prev) {
+                        batchMap.set(groupKey, norm);
+                    } else {
+                        const prevScore = rankShopeeOfferRecord(prev);
+                        const normScore = rankShopeeOfferRecord(norm);
+                        const primary = normScore >= prevScore ? norm : prev;
+                        const secondary = normScore >= prevScore ? prev : norm;
+                        const merged = mergeTwoShopeeOfferDbRows(primary, secondary, {
+                            replaceImages: norm._replaceImages || prev._replaceImages
                         });
+                        merged.id = (merged.shop_id && merged.item_id)
+                            ? `offer_${merged.shop_id}_${merged.item_id}`
+                            : merged.id;
+                        merged._replaceImages = norm._replaceImages || prev._replaceImages;
+                        batchMap.set(groupKey, merged);
                     }
                 }
             }
 
-            const savedCount = (Array.isArray(offers) && offers.length > 0) ? await new Promise((resolve, reject) => {
+            const dedupedBatch = Array.from(batchMap.values());
+
+            // Bước 2: Đọc trước toàn bộ bản ghi hiện có khớp theo id HOẶC item_id để gộp thông minh và loại bỏ bản sao cũ
+            const existingById = new Map();
+            const existingByItemId = new Map();
+            if (dedupedBatch.length > 0) {
+                const batchIds = Array.from(new Set(dedupedBatch.map((x) => x.id).filter(Boolean)));
+                const batchItemIds = Array.from(new Set(dedupedBatch.map((x) => x.item_id).filter(Boolean)));
+                const recordExisting = (rows) => {
+                    for (const r of rows) {
+                        existingById.set(r.id, r);
+                        const iid = String(r.item_id || '').trim();
+                        if (iid) {
+                            const arr = existingByItemId.get(iid);
+                            if (arr) {
+                                if (!arr.some((x) => x.id === r.id)) arr.push(r);
+                            } else {
+                                existingByItemId.set(iid, [r]);
+                            }
+                        }
+                    }
+                };
+                for (let ci = 0; ci < batchIds.length; ci += 200) {
+                    const chunk = batchIds.slice(ci, ci + 200);
+                    const ph = chunk.map(() => '?').join(',');
+                    const rows = await new Promise((resolve) => {
+                        db.all(
+                            `SELECT * FROM local_shopee_offers WHERE username = ? AND id IN (${ph})`,
+                            [username, ...chunk],
+                            (err, r) => resolve(!err && Array.isArray(r) ? r : [])
+                        );
+                    });
+                    recordExisting(rows);
+                }
+                for (let ci = 0; ci < batchItemIds.length; ci += 200) {
+                    const chunk = batchItemIds.slice(ci, ci + 200);
+                    const ph = chunk.map(() => '?').join(',');
+                    const rows = await new Promise((resolve) => {
+                        db.all(
+                            `SELECT * FROM local_shopee_offers WHERE username = ? AND item_id IN (${ph})`,
+                            [username, ...chunk],
+                            (err, r) => resolve(!err && Array.isArray(r) ? r : [])
+                        );
+                    });
+                    recordExisting(rows);
+                }
+            }
+
+            // Bước 3: Hợp nhất bản ghi mới với mọi bản ghi trùng item_id cũ và lập danh sách sibling cần xóa
+            const rowsToUpsert = [];
+            const siblingIdsToDelete = new Set();
+            for (const incoming of dedupedBatch) {
+                const matchedMap = new Map();
+                if (incoming.id && existingById.has(incoming.id)) {
+                    matchedMap.set(incoming.id, existingById.get(incoming.id));
+                }
+                if (incoming.item_id && existingByItemId.has(incoming.item_id)) {
+                    for (const er of existingByItemId.get(incoming.item_id)) {
+                        matchedMap.set(er.id, er);
+                    }
+                }
+                const matchedList = Array.from(matchedMap.values());
+                let finalRow = incoming;
+                if (matchedList.length > 0) {
+                    const sortedExisting = [...matchedList].sort((a, b) => rankShopeeOfferRecord(b) - rankShopeeOfferRecord(a));
+                    let existingBase = sortedExisting[0];
+                    for (let i = 1; i < sortedExisting.length; i++) {
+                        existingBase = mergeTwoShopeeOfferDbRows(existingBase, sortedExisting[i]);
+                    }
+                    finalRow = mergeTwoShopeeOfferDbRows(incoming, existingBase, {
+                        replaceImages: incoming._replaceImages === true
+                    });
+                    finalRow.synced_at = now;
+                    finalRow.updated_at = now;
+                    finalRow.id = (finalRow.shop_id && finalRow.item_id)
+                        ? `offer_${finalRow.shop_id}_${finalRow.item_id}`
+                        : (incoming.id || existingBase.id);
+                    for (const er of matchedList) {
+                        if (er.id !== finalRow.id) {
+                            siblingIdsToDelete.add(er.id);
+                        }
+                    }
+                }
+                rowsToUpsert.push(finalRow);
+            }
+
+            const savedCount = rowsToUpsert.length > 0 ? await new Promise((resolve, reject) => {
                 db.serialize(() => {
                     db.run('BEGIN TRANSACTION');
-                    const stmt = db.prepare(`
-                        INSERT INTO local_shopee_offers (
-                            id, item_id, shop_id, username, product_name, shop_name,
-                            price, price_min, price_max, original_price,
-                            commission_rate, commission_amount, seller_commission_rate, shopee_commission_rate,
-                            extra_commission_rate, product_commission_rate, is_exclusive, exclusive_rate, exclusive_commission_amount,
-                            video_url, video_urls,
-                            sales, rating_star, image_url, images, attributes, variations, description,
-                            product_link, offer_link, short_link,
-                            category_id, category_name, offer_id, offer_type,
-                            period_start_time, period_end_time, source_url,
-                            synced_at, created_at, updated_at
-                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                        ON CONFLICT(id) DO UPDATE SET
-                            product_name = CASE WHEN excluded.product_name != '' THEN excluded.product_name ELSE local_shopee_offers.product_name END,
-                            shop_name = CASE WHEN excluded.shop_name != '' THEN excluded.shop_name ELSE local_shopee_offers.shop_name END,
-                            price = CASE WHEN excluded.price > 0 THEN excluded.price ELSE local_shopee_offers.price END,
-                            price_min = CASE WHEN excluded.price_min > 0 THEN excluded.price_min ELSE local_shopee_offers.price_min END,
-                            price_max = CASE WHEN excluded.price_max > 0 THEN excluded.price_max ELSE local_shopee_offers.price_max END,
-                            original_price = CASE WHEN excluded.original_price > 0 THEN excluded.original_price ELSE local_shopee_offers.original_price END,
-                            commission_rate = CASE WHEN excluded.commission_rate > 0 THEN excluded.commission_rate ELSE local_shopee_offers.commission_rate END,
-                            commission_amount = CASE WHEN excluded.commission_amount > 0 THEN excluded.commission_amount ELSE local_shopee_offers.commission_amount END,
-                            seller_commission_rate = CASE WHEN excluded.seller_commission_rate > 0 THEN excluded.seller_commission_rate ELSE local_shopee_offers.seller_commission_rate END,
-                            shopee_commission_rate = CASE WHEN excluded.shopee_commission_rate > 0 THEN excluded.shopee_commission_rate ELSE local_shopee_offers.shopee_commission_rate END,
-                            extra_commission_rate = CASE WHEN excluded.extra_commission_rate > 0 THEN excluded.extra_commission_rate ELSE local_shopee_offers.extra_commission_rate END,
-                            product_commission_rate = CASE WHEN excluded.product_commission_rate > 0 THEN excluded.product_commission_rate ELSE local_shopee_offers.product_commission_rate END,
-                            is_exclusive = CASE WHEN excluded.is_exclusive != 0 THEN excluded.is_exclusive ELSE local_shopee_offers.is_exclusive END,
-                            exclusive_rate = CASE WHEN excluded.exclusive_rate > 0 THEN excluded.exclusive_rate ELSE local_shopee_offers.exclusive_rate END,
-                            exclusive_commission_amount = CASE WHEN excluded.exclusive_commission_amount > 0 THEN excluded.exclusive_commission_amount ELSE local_shopee_offers.exclusive_commission_amount END,
-                            video_url = CASE WHEN excluded.video_url != '' THEN excluded.video_url ELSE local_shopee_offers.video_url END,
-                            video_urls = CASE WHEN excluded.video_urls != '' AND excluded.video_urls != '[]' THEN excluded.video_urls ELSE local_shopee_offers.video_urls END,
-                            sales = CASE WHEN excluded.sales > 0 THEN excluded.sales ELSE local_shopee_offers.sales END,
-                            rating_star = CASE WHEN excluded.rating_star > 0 THEN excluded.rating_star ELSE local_shopee_offers.rating_star END,
-                            image_url = ${shouldReplaceAllImages ? 'excluded.image_url' : "CASE WHEN excluded.image_url != '' THEN excluded.image_url ELSE local_shopee_offers.image_url END"},
-                            images = ${shouldReplaceAllImages ? 'excluded.images' : "CASE WHEN excluded.images != '' AND excluded.images != '[]' THEN excluded.images ELSE local_shopee_offers.images END"},
-                            attributes = CASE WHEN excluded.attributes != '' AND excluded.attributes != '[]' THEN excluded.attributes ELSE local_shopee_offers.attributes END,
-                            variations = CASE WHEN excluded.variations != '' AND excluded.variations != '[]' THEN excluded.variations ELSE local_shopee_offers.variations END,
-                            description = CASE WHEN length(excluded.description) > length(COALESCE(local_shopee_offers.description, '')) THEN excluded.description ELSE local_shopee_offers.description END,
-                            product_link = CASE WHEN excluded.product_link != '' THEN excluded.product_link ELSE local_shopee_offers.product_link END,
-                            offer_link = CASE
-                                WHEN (excluded.offer_link LIKE '%s.shopee.vn/%' OR excluded.offer_link LIKE '%shope.ee/%' OR excluded.offer_link LIKE '%shp.ee/%' OR excluded.offer_link LIKE '%utm_source=an_%' OR excluded.offer_link LIKE '%utm_medium=affiliates%') THEN excluded.offer_link
-                                WHEN (local_shopee_offers.offer_link LIKE '%s.shopee.vn/%' OR local_shopee_offers.offer_link LIKE '%shope.ee/%' OR local_shopee_offers.offer_link LIKE '%shp.ee/%' OR local_shopee_offers.offer_link LIKE '%utm_source=an_%' OR local_shopee_offers.offer_link LIKE '%utm_medium=affiliates%') THEN local_shopee_offers.offer_link
-                                WHEN excluded.offer_link != '' THEN excluded.offer_link
-                                ELSE local_shopee_offers.offer_link
-                            END,
-                            short_link = CASE
-                                WHEN (excluded.short_link LIKE '%s.shopee.vn/%' OR excluded.short_link LIKE '%shope.ee/%' OR excluded.short_link LIKE '%shp.ee/%' OR excluded.short_link LIKE '%utm_source=an_%') THEN excluded.short_link
-                                WHEN excluded.short_link != '' AND COALESCE(local_shopee_offers.short_link, '') = '' THEN excluded.short_link
-                                ELSE local_shopee_offers.short_link
-                            END,
-                            category_id = CASE WHEN excluded.category_id != '' THEN excluded.category_id ELSE local_shopee_offers.category_id END,
-                            category_name = CASE WHEN excluded.category_name != '' THEN excluded.category_name ELSE local_shopee_offers.category_name END,
-                            offer_id = CASE WHEN excluded.offer_id != '' THEN excluded.offer_id ELSE local_shopee_offers.offer_id END,
-                            offer_type = CASE WHEN excluded.offer_type != '' THEN excluded.offer_type ELSE local_shopee_offers.offer_type END,
-                            period_start_time = CASE WHEN excluded.period_start_time > 0 THEN excluded.period_start_time ELSE local_shopee_offers.period_start_time END,
-                            period_end_time = CASE WHEN excluded.period_end_time > 0 THEN excluded.period_end_time ELSE local_shopee_offers.period_end_time END,
-                            source_url = excluded.source_url,
-                            synced_at = excluded.synced_at,
-                            updated_at = excluded.updated_at
-                    `);
-
-                    const isRealAffiliateUrl = (u) => {
-                        const s = String(u || '').trim().toLowerCase();
-                        return /^https?:\/\//.test(s) && (
-                            s.includes('s.shopee.vn/') ||
-                            s.includes('shope.ee/') ||
-                            s.includes('shp.ee/') ||
-                            s.includes('utm_source=an_') ||
-                            s.includes('utm_medium=affiliates') ||
-                            s.includes('mmp_pid=an_')
-                        );
-                    };
-
-                    let count = 0;
-                    for (const raw of offers) {
-                        if (!raw || typeof raw !== 'object') continue;
-                        const itemId = String(raw.item_id || raw.itemId || '').trim();
-                        const shopId = String(raw.shop_id || raw.shopId || '').trim();
-                        const productName = String(raw.product_name || raw.productName || raw.name || '').trim();
-                        const productLink = String(raw.product_link || raw.productLink || '').trim() ||
-                            (shopId && itemId ? `https://shopee.vn/product/${shopId}/${itemId}` : '');
-                        const rawShortLink = String(raw.short_link || raw.shortLink || '').trim();
-                        const rawOfferLink = String(raw.offer_link || raw.offerLink || '').trim();
-                        const cleanShortLink = isRealAffiliateUrl(rawShortLink) ? rawShortLink : '';
-                        const offerLink = cleanShortLink || (isRealAffiliateUrl(rawOfferLink) ? rawOfferLink : '');
-                        if (!itemId && !productName && !productLink) continue;
-
-                        const id = String(raw._id || raw.id || '').trim() ||
-                            (itemId ? (shopId ? `offer_${shopId}_${itemId}` : `offer_${itemId}`) : `offer_h_${crypto.createHash('sha1').update(productLink || productName).digest('hex').slice(0, 20)}`);
-
-                        const prevDetail = existingDetailMap.get(id) || { images: [], attributes: [], variations: [], description: '' };
-                        const rawImagesArr = Array.isArray(raw.images) ? raw.images : [];
-                        const imgUrlStr = String(raw.image_url || raw.imageUrl || '').trim();
-                        const shouldReplaceOfferImages = shouldReplaceAllImages || raw.replaceImages === true;
-                        const mergedImages = shouldReplaceOfferImages
-                            ? mergeShopeeImageList(rawImagesArr, [], imgUrlStr)
-                            : mergeShopeeImageList(rawImagesArr, prevDetail.images, imgUrlStr);
-                        const finalImgUrlStr = shouldReplaceOfferImages
-                            ? (imgUrlStr || mergedImages[0] || '')
-                            : imgUrlStr;
-                        const mergedAttrs = (Array.isArray(raw.attributes) && raw.attributes.length > 0)
-                            ? raw.attributes.slice(0, 40)
-                            : prevDetail.attributes;
-                        const mergedVars = (Array.isArray(raw.variations) && raw.variations.length > 0)
-                            ? raw.variations.slice(0, 10)
-                            : prevDetail.variations;
-                        const incomingDesc = typeof raw.description === 'string' ? raw.description.trim().slice(0, 8000) : '';
-                        const mergedDesc = incomingDesc.length >= prevDetail.description.length ? incomingDesc : prevDetail.description;
-
-                        stmt.run(
-                            id,
-                            itemId,
-                            shopId,
-                            username,
-                            productName || `Sản phẩm Shopee #${itemId}`,
-                            String(raw.shop_name || raw.shopName || '').trim(),
-                            Number(raw.price) || 0,
-                            Number(raw.price_min ?? raw.priceMin ?? raw.price) || 0,
-                            Number(raw.price_max ?? raw.priceMax ?? raw.price) || 0,
-                            Number(raw.original_price ?? raw.originalPrice) || 0,
-                            Number(raw.commission_rate ?? raw.commissionRate) || 0,
-                            Number(raw.commission_amount ?? raw.commissionAmount) || 0,
-                            Number(raw.seller_commission_rate ?? raw.sellerCommissionRate ?? raw.extra_commission_rate) || 0,
-                            Number(raw.shopee_commission_rate ?? raw.shopeeCommissionRate) || 0,
-                            Number(raw.extra_commission_rate ?? raw.extraCommissionRate ?? raw.seller_commission_rate) || 0,
-                            Number(raw.product_commission_rate ?? raw.productCommissionRate ?? raw.shop_commission_rate) || 0,
-                            raw.is_exclusive ? 1 : (Number(raw.exclusive_rate ?? raw.exclusiveRate) > 0 ? 1 : 0),
-                            Number(raw.exclusive_rate ?? raw.exclusiveRate ?? raw.exclusive_commission_rate) || 0,
-                            Number(raw.exclusive_commission_amount ?? raw.exclusiveCommissionAmount) || 0,
-                            String(raw.video_url || raw.videoUrl || (Array.isArray(raw.video_urls) && raw.video_urls[0]) || '').trim(),
-                            JSON.stringify(Array.isArray(raw.video_urls) ? raw.video_urls : (raw.video_url ? [raw.video_url] : [])),
-                            Math.max(0, Math.round(Number(raw.sales) || 0)),
-                            Number(raw.rating_star ?? raw.ratingStar) || 0,
-                            finalImgUrlStr,
-                            JSON.stringify(mergedImages),
-                            JSON.stringify(mergedAttrs),
-                            JSON.stringify(mergedVars),
-                            mergedDesc,
-                            productLink,
-                            offerLink,
-                            cleanShortLink,
-                            String(raw.category_id || raw.categoryId || '').trim(),
-                            String(raw.category_name || raw.categoryName || '').trim(),
-                            String(raw.offer_id || raw.offerId || '').trim(),
-                            String(raw.offer_type || raw.offerType || 'product_offer').trim(),
-                            Math.max(0, Math.round(Number(raw.period_start_time ?? raw.periodStartTime) || 0)),
-                            Math.max(0, Math.round(Number(raw.period_end_time ?? raw.periodEndTime) || 0)),
-                            String(raw.source_url || sourceUrl || '').trim(),
-                            now,
-                            raw.createdAt || raw.created_at || now,
-                            now
-                        );
-                        count += 1;
+                    if (siblingIdsToDelete.size > 0) {
+                        const delDupStmt = db.prepare('DELETE FROM local_shopee_offers WHERE id = ? AND username = ?');
+                        for (const dupId of siblingIdsToDelete) {
+                            delDupStmt.run(dupId, username);
+                        }
+                        delDupStmt.finalize();
                     }
-
+                    const stmt = db.prepare(SHOPEE_OFFER_UPSERT_SQL(shouldReplaceAllImages));
+                    for (const row of rowsToUpsert) {
+                        bindShopeeOfferRow(stmt, row);
+                    }
                     stmt.finalize((finErr) => {
                         if (finErr) {
                             db.run('ROLLBACK');
@@ -6893,7 +7440,7 @@ function registerLocalArticlesHandlers() {
                         }
                         db.run('COMMIT', (comErr) => {
                             if (comErr) return reject(comErr);
-                            resolve(count);
+                            resolve(rowsToUpsert.length);
                         });
                     });
                 });
@@ -6901,13 +7448,38 @@ function registerLocalArticlesHandlers() {
 
             let pruned = 0;
             if (shouldReconcile) {
-                const activeSet = new Set(activeIds.map((x) => String(x || '').trim()).filter(Boolean));
                 const existingRows = await new Promise((resolve) => {
-                    db.all('SELECT id FROM local_shopee_offers WHERE username = ?', [username], (err, rows) => {
-                        resolve(!err && rows ? rows : []);
-                    });
+                    db.all(
+                        'SELECT id, item_id, shop_id, offer_type, source_url FROM local_shopee_offers WHERE username = ?',
+                        [username],
+                        (err, rows) => resolve(!err && rows ? rows : [])
+                    );
                 });
-                const staleIds = existingRows.map((r) => r.id).filter((id) => !activeSet.has(id));
+                const staleIds = existingRows
+                    .filter((r) => {
+                        if (!isSyncedShopeeCatalogUrl(r.source_url)) {
+                            // Luôn giữ nguyên sản phẩm do người dùng gắn link thủ công ngoài danh mục Affiliate
+                            return false;
+                        }
+                        const rItemId = String(r.item_id || '').trim();
+                        const rShopId = String(r.shop_id || '').trim();
+                        const isActiveProduct = activeIdSet.has(r.id) || (rItemId && activeItemIdSet.has(rItemId));
+                        if (cleanScope === 'shop') {
+                            return rShopId === cleanReconcileShopId && !isActiveProduct;
+                        }
+                        if (cleanScope === 'shops_list') {
+                            return isXtraShopeeOfferRow(r) && rShopId !== '' && !activeShopIdSet.has(rShopId);
+                        }
+                        if (cleanScope === 'commission_xtra') {
+                            return isXtraShopeeOfferRow(r) && !isActiveProduct;
+                        }
+                        if (cleanScope === 'product_offer') {
+                            return /\/offer\/product_offer/i.test(String(r.source_url || '')) && !isXtraShopeeOfferRow(r) && !isActiveProduct;
+                        }
+                        return !isActiveProduct;
+                    })
+                    .map((r) => r.id);
+
                 if (staleIds.length > 0) {
                     await new Promise((resolve, reject) => {
                         db.serialize(() => {
@@ -6935,7 +7507,7 @@ function registerLocalArticlesHandlers() {
                 });
             });
 
-            return { success: true, saved: savedCount, pruned, totalInDb };
+            return { success: true, saved: savedCount, deduped: siblingIdsToDelete.size, pruned, totalInDb };
         } catch (e) {
             console.error('[save-local-shopee-offers] Lỗi:', e);
             return { success: false, error: e.message };
@@ -6949,6 +7521,7 @@ function registerLocalArticlesHandlers() {
         try {
             const username = (payload && payload.username) || getActiveLocalUsername();
             const db = getArticlesDatabase(username);
+            await ensureShopeeOffersDeduplicated(db, username);
             const rows = await new Promise((resolve) => {
                 db.all(
                     `SELECT category_id, category_name, COUNT(*) as cnt
@@ -6987,7 +7560,72 @@ function registerLocalArticlesHandlers() {
     /**
      * Đếm số sản phẩm chưa có danh mục trong kho Shopee Offer cục bộ
      */
-    ipcMain.handle('count-local-shopee-offer-uncategorized', async (event, payload) => {
+        /**
+     * Lấy danh sách thương hiệu / Shop trong kho Shopee Offer cục bộ
+     */
+    ipcMain.handle('list-local-shopee-offer-shops', async (event, payload) => {
+        try {
+            const username = (payload && payload.username) || getActiveLocalUsername();
+            const db = getArticlesDatabase(username);
+            await ensureShopeeOffersDeduplicated(db, username);
+            const rows = await new Promise((resolve) => {
+                db.all(
+                    "SELECT id, item_id, shop_id, shop_name FROM local_shopee_offers WHERE username = ? AND TRIM(COALESCE(shop_name, '')) != ''",
+                    [username],
+                    (err, resultRows) => resolve(!err && Array.isArray(resultRows) ? resultRows : []),
+                );
+            });
+            const shopGroups = new Map();
+            for (const r of rows) {
+                const displayName = normalizeShopeeShopName(r.shop_name);
+                const key = displayName.toLowerCase();
+                if (!key) continue;
+                const itemKey = String(r.item_id || '').trim() || String(r.id || '').trim();
+                const sid = String(r.shop_id || '').trim();
+                let g = shopGroups.get(key);
+                if (!g) {
+                    g = {
+                        nameCounts: new Map(),
+                        shopIdCounts: new Map(),
+                        itemKeys: new Set(),
+                    };
+                    shopGroups.set(key, g);
+                }
+                g.nameCounts.set(displayName, (g.nameCounts.get(displayName) || 0) + 1);
+                if (sid) {
+                    g.shopIdCounts.set(sid, (g.shopIdCounts.get(sid) || 0) + 1);
+                }
+                if (itemKey) {
+                    g.itemKeys.add(itemKey);
+                }
+            }
+            const data = [...shopGroups.values()]
+                .map((g) => {
+                    const bestName = [...g.nameCounts.entries()]
+                        .sort((a, b) => {
+                            if (b[1] !== a[1]) return b[1] - a[1];
+                            const aUpper = (a[0].match(/[A-ZÀ-Ỹ]/g) || []).length;
+                            const bUpper = (b[0].match(/[A-ZÀ-Ỹ]/g) || []).length;
+                            return bUpper - aUpper || a[0].localeCompare(b[0], 'vi');
+                        })[0][0];
+                    const bestShopId = g.shopIdCounts.size > 0
+                        ? [...g.shopIdCounts.entries()].sort((a, b) => b[1] - a[1])[0][0]
+                        : '';
+                    return {
+                        id: bestShopId,
+                        name: bestName,
+                        count: g.itemKeys.size,
+                    };
+                })
+                .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name, 'vi'));
+            return { success: true, data };
+        } catch (e) {
+            console.error('[list-local-shopee-offer-shops] Lỗi:', e);
+            return { success: false, error: e?.message || '', data: [] };
+        }
+    });
+
+ipcMain.handle('count-local-shopee-offer-uncategorized', async (event, payload) => {
         try {
             const username = (payload && payload.username) || getActiveLocalUsername();
             const db = getArticlesDatabase(username);
@@ -7014,6 +7652,8 @@ function registerLocalArticlesHandlers() {
                 keyword = '',
                 categoryId = '',
                 categoryName = '',
+                shopName = '',
+                shopId = '',
                 uncategorized = false,
                 sortBy = 'updatedAt',
                 page = {}
@@ -7021,6 +7661,7 @@ function registerLocalArticlesHandlers() {
             const pageNumber = Math.max(0, parseInt(page.pageNumber, 10) || 0);
             const size = Math.min(500, Math.max(1, parseInt(page.size, 10) || 50));
             const db = getArticlesDatabase(username);
+            await ensureShopeeOffersDeduplicated(db, username);
 
             const orderMap = {
                 commission_rate: 'commission_rate DESC, sales DESC',
@@ -7032,13 +7673,29 @@ function registerLocalArticlesHandlers() {
             };
             const orderClause = orderMap[sortBy] || 'updated_at DESC';
 
-            const trimmedKw = String(keyword || '').trim().toLowerCase();
+            const normalizeOfferSearchText = (val) =>
+                String(val ?? '')
+                    .replace(/\u00a0/g, ' ')
+                    .replace(/\s+/g, ' ')
+                    .normalize('NFD')
+                    .replace(/[\u0300-\u036f]/g, '')
+                    .replace(/đ/g, 'd')
+                    .replace(/Đ/g, 'D')
+                    .toLowerCase()
+                    .trim();
+
+            const kwTokens = String(keyword || '').trim()
+                ? normalizeOfferSearchText(keyword).split(/\s+/).filter(Boolean)
+                : [];
+            const trimmedShopName = String(shopName || '').trim();
+            const normShopName = trimmedShopName ? normalizeOfferSearchText(trimmedShopName) : '';
+            const trimmedShopId = String(shopId || '').trim();
+
             const whereParts = ['username = ?'];
             const params = [username];
-            if (trimmedKw) {
-                whereParts.push('(LOWER(product_name) LIKE ? OR LOWER(shop_name) LIKE ? OR item_id LIKE ? OR LOWER(product_link) LIKE ?)');
-                const likeVal = `%${trimmedKw}%`;
-                params.push(likeVal, likeVal, likeVal, likeVal);
+            if (!normShopName && trimmedShopId) {
+                whereParts.push('shop_id = ?');
+                params.push(trimmedShopId);
             }
             const trimmedCategoryId = String(categoryId || '').trim();
             const trimmedCategoryName = String(categoryName || '').trim();
@@ -7058,19 +7715,52 @@ function registerLocalArticlesHandlers() {
             }
             const whereSql = whereParts.join(' AND ');
 
-            const totalDocs = await new Promise((resolve) => {
-                db.get(`SELECT COUNT(*) as cnt FROM local_shopee_offers WHERE ${whereSql}`, params, (err, row) => {
-                    resolve(!err && row ? row.cnt : 0);
-                });
-            });
+            let totalDocs = 0;
+            let rows = [];
 
-            const rows = await new Promise((resolve, reject) => {
-                db.all(
-                    `SELECT * FROM local_shopee_offers WHERE ${whereSql} ORDER BY ${orderClause} LIMIT ? OFFSET ?`,
-                    [...params, size, pageNumber * size],
-                    (err, resultRows) => (err ? reject(err) : resolve(resultRows || []))
-                );
-            });
+            if (kwTokens.length > 0 || normShopName) {
+                // SQLite LOWER()/LIKE chỉ xử lý ASCII (không phân biệt Đ/đ, Ô/ô...) -> lọc không dấu tiếng Việt chuẩn xác trên JS
+                const allRows = await new Promise((resolve, reject) => {
+                    db.all(
+                        `SELECT * FROM local_shopee_offers WHERE ${whereSql} ORDER BY ${orderClause}`,
+                        params,
+                        (err, resultRows) => (err ? reject(err) : resolve(resultRows || []))
+                    );
+                });
+                const filtered = allRows.filter((r) => {
+                    if (normShopName || trimmedShopId) {
+                        const rowShopNorm = normalizeOfferSearchText(r.shop_name || '');
+                        const rowShopId = String(r.shop_id || '').trim();
+                        const matchShop =
+                            (normShopName && rowShopNorm === normShopName) ||
+                            (trimmedShopId && rowShopId === trimmedShopId);
+                        if (!matchShop) return false;
+                    }
+                    if (kwTokens.length > 0) {
+                        const haystack = normalizeOfferSearchText(
+                            `${r.product_name || ''} ${r.shop_name || ''} ${r.category_name || ''} ${r.item_id || ''} ${r.shop_id || ''} ${r.product_link || ''}`
+                        );
+                        if (!kwTokens.every((t) => haystack.includes(t))) return false;
+                    }
+                    return true;
+                });
+                totalDocs = filtered.length;
+                rows = filtered.slice(pageNumber * size, pageNumber * size + size);
+            } else {
+                totalDocs = await new Promise((resolve) => {
+                    db.get(`SELECT COUNT(*) as cnt FROM local_shopee_offers WHERE ${whereSql}`, params, (err, row) => {
+                        resolve(!err && row ? row.cnt : 0);
+                    });
+                });
+
+                rows = await new Promise((resolve, reject) => {
+                    db.all(
+                        `SELECT * FROM local_shopee_offers WHERE ${whereSql} ORDER BY ${orderClause} LIMIT ? OFFSET ?`,
+                        [...params, size, pageNumber * size],
+                        (err, resultRows) => (err ? reject(err) : resolve(resultRows || []))
+                    );
+                });
+            }
 
             const docs = rows.map(formatLocalShopeeOfferRow);
 

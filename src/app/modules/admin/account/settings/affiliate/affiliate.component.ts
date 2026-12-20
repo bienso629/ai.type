@@ -51,6 +51,11 @@ export class SettingsAffiliateComponent implements OnInit, OnDestroy {
     offerCategory = '';
     offerCategories: Array<{ id: string; name: string; count: number }> = [];
     offerCategoriesLoading = false;
+    offerShop = '';
+    offerShopSearchKeyword = '';
+    offerShops: Array<{ id: string; name: string; count: number }> = [];
+    filteredOfferShops: Array<{ id: string; name: string; count: number }> = [];
+    offerShopsLoading = false;
     readonly offerUncategorizedValue = '__uncategorized__';
     offerPage = 0;
     readonly offerPageSize = 50;
@@ -220,6 +225,7 @@ export class SettingsAffiliateComponent implements OnInit, OnDestroy {
     private readonly _onOffersSynced = () => {
         this._ngZone.run(() => {
             this.loadShopeeOfferCategories();
+            this.loadShopeeOfferShops();
             this.loadShopeeOffers(true);
         });
     };
@@ -308,6 +314,7 @@ export class SettingsAffiliateComponent implements OnInit, OnDestroy {
                 this._cdr.markForCheck();
                 if (user?.name && this._userService.canAccessAffiliate(user)) {
                     this.loadShopeeOfferCategories();
+                    this.loadShopeeOfferShops();
                     this.loadLazadaOfferCategories();
                     this.loadShopeeOffers(true);
                     this.loadLazadaOffers(true);
@@ -566,11 +573,14 @@ export class SettingsAffiliateComponent implements OnInit, OnDestroy {
             }
 
             const shopeeCat = this.getOfferCategoryFilter();
+            const selectedShop = (this.offerShops || []).find((s) => s.name === this.offerShop);
             const res = await this._shopeeOffersService.listOffers({
                 username,
                 keyword: this.offerKeyword,
                 categoryId: shopeeCat.categoryId,
                 categoryName: shopeeCat.categoryName,
+                shopName: this.offerShop,
+                shopId: selectedShop?.id || '',
                 uncategorized: shopeeCat.uncategorized,
                 sortBy: this.offerSortBy,
                 pageNumber: this.offerPage,
@@ -627,6 +637,87 @@ export class SettingsAffiliateComponent implements OnInit, OnDestroy {
             this.offerCategoriesLoading = false;
             this._cdr.markForCheck();
         }
+    }
+
+    async loadShopeeOfferShops(): Promise<void> {
+        this.offerShopsLoading = true;
+        this._cdr.markForCheck();
+        try {
+            const username =
+                this.user?.name ||
+                this._multiAccountService.getItem('username') ||
+                localStorage.getItem('username') ||
+                'admin';
+            const shops = await this._shopeeOffersService.listLocalOfferShops(username);
+            this.offerShops = Array.isArray(shops) ? shops : [];
+            this.updateFilteredOfferShops();
+        } catch (_) {
+            this.offerShops = [];
+            this.filteredOfferShops = [];
+        } finally {
+            this.offerShopsLoading = false;
+            this._cdr.markForCheck();
+        }
+    }
+
+    private _normalizeVietnameseSearch(val: string): string {
+        return String(val || '')
+            .normalize('NFD')
+            .replace(/[\u0300-\u036f]/g, '')
+            .replace(/đ/g, 'd')
+            .replace(/Đ/g, 'D')
+            .toLowerCase()
+            .trim();
+    }
+
+    updateFilteredOfferShops(): void {
+        const tokens = this._normalizeVietnameseSearch(this.offerShopSearchKeyword)
+            .split(/\s+/)
+            .filter(Boolean);
+        if (tokens.length === 0) {
+            this.filteredOfferShops = [...this.offerShops];
+        } else {
+            this.filteredOfferShops = this.offerShops.filter((s) => {
+                if (!s.name) return false;
+                const normName = this._normalizeVietnameseSearch(s.name);
+                return tokens.every((t) => normName.includes(t));
+            });
+        }
+        this._cdr.markForCheck();
+    }
+
+    onShopeeShopSearchInput(keyword: string): void {
+        this.offerShopSearchKeyword = keyword;
+        this.updateFilteredOfferShops();
+    }
+
+    onShopeeShopSelected(shopName: string): void {
+        this.offerShop = (shopName || '').trim();
+        this.offerShopSearchKeyword = this.offerShop;
+        this.loadShopeeOffers(true);
+    }
+
+    clearShopeeShopFilter(): void {
+        this.offerShop = '';
+        this.offerShopSearchKeyword = '';
+        this.updateFilteredOfferShops();
+        this.loadShopeeOffers(true);
+    }
+
+    onShopeeOfferShopChange(): void {
+        this.loadShopeeOffers(true);
+    }
+
+    filterByShop(shopName: string, event?: Event): void {
+        if (event) {
+            event.stopPropagation();
+            event.preventDefault();
+        }
+        if (!shopName) return;
+        this.offerShop = shopName;
+        this.offerShopSearchKeyword = shopName;
+        this.updateFilteredOfferShops();
+        this.loadShopeeOffers(true);
     }
 
     getOfferCategoryFilter(): { categoryId: string; categoryName: string; uncategorized: boolean } {
@@ -697,12 +788,14 @@ export class SettingsAffiliateComponent implements OnInit, OnDestroy {
         if (!this._ensureAffiliateAccess(true)) return;
         if (this.shopeeSyncState?.isSyncing) return;
 
-        // Mở Web Tools tới trang Shopee Product Offer
+        // Mở Web Tools tới Shopee Affiliate (giữ nguyên trang hiện tại nếu người dùng đang mở Commissions XTRA / Brand Offer / Shop Offer)
         window.dispatchEvent(
             new CustomEvent('open-web-tool', {
                 detail: {
+                    id: 'affiliate.shopee.vn',
                     name: 'Shopee Affiliate',
                     url: 'https://affiliate.shopee.vn/offer/product_offer',
+                    keepCurrentUrl: true,
                 },
             }),
         );
@@ -3361,7 +3454,7 @@ export class SettingsAffiliateComponent implements OnInit, OnDestroy {
             });
             if (!targetWv || typeof targetWv.executeJavaScript !== 'function') return null;
 
-            const data = await targetWv.executeJavaScript(this._buildShopeeWebToolsReadScript());
+            const data = await targetWv.executeJavaScript(this._buildShopeeWebToolsReadScript()).catch(() => null);
             if (data && data.ready && !data.waitingAuth) {
                 if (cleanItemId && data.item_id && String(data.item_id) !== cleanItemId) {
                     return null;
@@ -3434,7 +3527,7 @@ export class SettingsAffiliateComponent implements OnInit, OnDestroy {
                 });
                 if (!targetWv || typeof targetWv.executeJavaScript !== 'function') return;
 
-                const data = await targetWv.executeJavaScript(readShopeeScript);
+                const data = await targetWv.executeJavaScript(readShopeeScript).catch(() => null);
                 if (data && data.ready) {
                     if (data.shop_id && !this.shopeeAttachForm.shop_id) this.shopeeAttachForm.shop_id = data.shop_id;
                     if (data.item_id && !this.shopeeAttachForm.item_id) this.shopeeAttachForm.item_id = data.item_id;

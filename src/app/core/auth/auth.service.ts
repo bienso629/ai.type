@@ -192,6 +192,16 @@ export class AuthService {
      * Sign out
      */
     signOut(): Observable<any> {
+        // Thu hồi phiên OTP phía máy chủ (best-effort) trước khi xóa khỏi local
+        try {
+            const serverSessionToken = String(this.multiAccountService.getItem('serverSessionToken') || '').trim();
+            const serverKey = this._userService.user?.server || 'vn.s3';
+            if (serverSessionToken) {
+                this._forumService.logoutServerSession(serverSessionToken, serverKey);
+            }
+            this.multiAccountService.setItem('serverSessionToken', null);
+        } catch (_) {}
+
         // Hủy session active trong IndexedDB và xóa RAM cache
         this._authenticated = false;
         this.accessToken = null;

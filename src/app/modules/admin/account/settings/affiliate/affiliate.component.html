@@ -147,29 +147,6 @@
                                     <mat-label class="ml-2">Gắn link</mat-label>
                                 </button>
 
-                                @if (reloadingAllShopeeOffers) {
-                                    <button
-                                        type="button"
-                                        mat-flat-button
-                                        color="warn"
-                                        (click)="stopReloadAllShopeeOffers()"
-                                        matTooltip="Bấm để dừng làm mới lại dữ liệu sản phẩm"
-                                    >
-                                        <mat-icon class="icon-size-4 animate-spin" [svgIcon]="'feather:loader'"></mat-icon>
-                                        <mat-label class="ml-2">Dừng làm mới ({{ reloadAllProgress.current }}/{{ reloadAllProgress.total }})</mat-label>
-                                    </button>
-                                } @else {
-                                    <button
-                                        type="button"
-                                        mat-stroked-button
-                                        (click)="reloadAllShopeeOffers()"
-                                        [disabled]="offerLoading || shopeeOffers.length === 0"
-                                        matTooltip="Tự động duyệt và lấy lại giá, hình ảnh, video, thông số mới nhất của toàn bộ sản phẩm trong danh sách"
-                                    >
-                                        <mat-icon class="icon-size-4" [svgIcon]="'feather:refresh-cw'"></mat-icon>
-                                        <mat-label class="ml-2">Làm mới dữ liệu SP</mat-label>
-                                    </button>
-                                }
                                 @if (shopeeSyncState?.isSyncing) {
                                     <button
                                         type="button"
@@ -230,12 +207,17 @@
                         @if (shopeeSyncState?.isSyncing || shopeeSyncState?.statusText) {
                             <div class="mb-4 px-3 py-2 rounded-lg bg-orange-50 dark:bg-orange-950/30 border border-orange-200 dark:border-orange-800 text-lg text-orange-800 dark:text-orange-200 flex items-center justify-between gap-2">
                                 <span>{{ shopeeSyncState.statusText }}</span>
-                                <span class="font-semibold shrink-0">Đã lưu: {{ shopeeSyncState.savedServerCount || shopeeSyncState.savedLocalCount }}</span>
+                                <span class="font-semibold shrink-0">
+                                    Đã lưu: {{ shopeeSyncState.savedLocalCount || shopeeSyncState.savedServerCount }}
+                                    @if (shopeeSyncState.savedLocalCount && shopeeSyncState.savedServerCount && shopeeSyncState.savedLocalCount !== shopeeSyncState.savedServerCount) {
+                                        <span class="text-sm font-normal opacity-80">(máy: {{ shopeeSyncState.savedLocalCount }} / server: {{ shopeeSyncState.savedServerCount }})</span>
+                                    }
+                                </span>
                             </div>
                         }
 
                         <!-- Thanh tìm kiếm, danh mục & sắp xếp -->
-                        <div class="grid grid-cols-1 md:grid-cols-4 gap-3 mb-4">
+                        <div class="grid grid-cols-1 md:grid-cols-5 gap-3 mb-4">
                             <mat-form-field
                                 class="md:col-span-2 w-full fuse-mat-dense"
                                 [subscriptSizing]="'dynamic'"
@@ -279,6 +261,62 @@
                                         </mat-option>
                                     }
                                 </mat-select>
+                            </mat-form-field>
+
+                            <mat-form-field
+                                class="w-full fuse-mat-dense"
+                                [subscriptSizing]="'dynamic'"
+                            >
+                                <mat-label>Thương hiệu / Shop</mat-label>
+                                <input
+                                    type="text"
+                                    matInput
+                                    [matAutocomplete]="shopAuto"
+                                    [(ngModel)]="offerShopSearchKeyword"
+                                    [ngModelOptions]="{ standalone: true }"
+                                    (input)="onShopeeShopSearchInput($any($event.target).value)"
+                                    (focus)="updateFilteredOfferShops()"
+                                    [placeholder]="offerShops.length > 0 ? 'Tìm trong ' + offerShops.length + ' shop...' : 'Gõ để tìm Shop/Brand...'"
+                                />
+                                @if (offerShop || offerShopSearchKeyword) {
+                                    <button
+                                        type="button"
+                                        mat-icon-button
+                                        matSuffix
+                                        (click)="clearShopeeShopFilter()"
+                                        matTooltip="Xóa lọc theo thương hiệu"
+                                    >
+                                        <mat-icon class="icon-size-4" [svgIcon]="'feather:x'"></mat-icon>
+                                    </button>
+                                } @else {
+                                    <mat-icon class="icon-size-4 text-secondary" matSuffix [svgIcon]="'feather:chevron-down'"></mat-icon>
+                                }
+                                <mat-autocomplete
+                                    #shopAuto="matAutocomplete"
+                                    class="shopee-shop-autocomplete-panel"
+                                    panelWidth="auto"
+                                    (optionSelected)="onShopeeShopSelected($event.option.value)"
+                                    [autoActiveFirstOption]="true"
+                                >
+                                    <mat-option value="">
+                                        <div class="w-full flex items-center justify-between gap-3 text-secondary">
+                                            <span class="truncate">Tất cả thương hiệu</span>
+                                            <span class="px-2 py-0.5 rounded bg-gray-100 dark:bg-gray-800 text-secondary text-xs font-semibold shrink-0 whitespace-nowrap">
+                                                {{ offerShops.length | number }} shop
+                                            </span>
+                                        </div>
+                                    </mat-option>
+                                    @for (shop of filteredOfferShops; track shop.name + '_' + (shop.id || '')) {
+                                        <mat-option [value]="shop.name">
+                                            <div class="w-full flex items-center justify-between gap-3 min-w-0">
+                                                <span class="flex-1 min-w-0 truncate font-medium text-slate-800 dark:text-slate-100" [title]="shop.name">{{ shop.name }}</span>
+                                                <span class="px-2 py-0.5 rounded bg-orange-50 dark:bg-orange-950/40 text-orange-600 dark:text-orange-400 text-xs font-semibold shrink-0 whitespace-nowrap">
+                                                    {{ shop.count }} SP
+                                                </span>
+                                            </div>
+                                        </mat-option>
+                                    }
+                                </mat-autocomplete>
                             </mat-form-field>
 
                             <mat-form-field
@@ -404,7 +442,14 @@
                                                 <span>Đã bán {{ item.sales | number }}</span>
                                             }
                                             @if (item.shop_name) {
-                                                <span class="truncate max-w-[200px]" [title]="item.shop_name">{{ item.shop_name }}</span>
+                                                <span
+                                                    class="truncate max-w-[200px] inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-xs font-medium bg-gray-100 hover:bg-orange-100 dark:bg-gray-800 dark:hover:bg-orange-950/40 text-secondary hover:text-orange-600 transition-colors cursor-pointer"
+                                                    [title]="'Lọc sản phẩm của thương hiệu: ' + item.shop_name"
+                                                    (click)="filterByShop(item.shop_name, $event)"
+                                                >
+                                                    <svg class="w-3 h-3 text-orange-500 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M19 21V5a2 2 0 00-2-2H7a2 2 0 00-2 2v16m14 0h2m-2 0h-5m-9 0H3m2 0h5M9 7h1m-1 4h1m4-4h1m-1 4h1m-5 10v-5a1 1 0 011-1h2a1 1 0 011 1v5m-4 0h4"/></svg>
+                                                    <span>{{ item.shop_name }}</span>
+                                                </span>
                                             }
                                             @if (isRealAffiliateLink(item)) {
                                                 <span
