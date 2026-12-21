@@ -559,6 +559,38 @@ function getArticlesDatabase(username) {
         dbInstance.run(`ALTER TABLE local_shopee_offers ADD COLUMN video_urls TEXT DEFAULT '[]'`, () => {});
 
         dbInstance.run(`
+            CREATE TABLE IF NOT EXISTS local_shopee_brand_shops (
+                id TEXT PRIMARY KEY,
+                shop_id TEXT DEFAULT '',
+                offer_id TEXT DEFAULT '',
+                username TEXT DEFAULT 'admin',
+                name TEXT DEFAULT '',
+                commission_rate REAL DEFAULT 0,
+                seller_commission_rate REAL DEFAULT 0,
+                category_name TEXT DEFAULT '',
+                trace TEXT DEFAULT '',
+                detail_url TEXT DEFAULT '',
+                sync_status TEXT DEFAULT 'pending',
+                last_product_count INTEGER DEFAULT 0,
+                last_error TEXT DEFAULT '',
+                last_synced_at TEXT DEFAULT '',
+                created_at TEXT,
+                updated_at TEXT
+            )
+        `);
+        dbInstance.run(`CREATE INDEX IF NOT EXISTS idx_local_shopee_brand_shops_user ON local_shopee_brand_shops(username)`);
+        dbInstance.run(`CREATE INDEX IF NOT EXISTS idx_local_shopee_brand_shops_status ON local_shopee_brand_shops(username, sync_status)`);
+
+        dbInstance.run(`
+            CREATE TABLE IF NOT EXISTS local_shopee_sync_meta (
+                key TEXT PRIMARY KEY,
+                username TEXT DEFAULT 'admin',
+                value TEXT DEFAULT '',
+                updated_at TEXT
+            )
+        `);
+
+        dbInstance.run(`
             CREATE TABLE IF NOT EXISTS local_tiktok_offers (
                 id TEXT PRIMARY KEY,
                 item_id TEXT,
@@ -7510,6 +7542,312 @@ function registerLocalArticlesHandlers() {
             return { success: true, saved: savedCount, deduped: siblingIdsToDelete.size, pruned, totalInDb };
         } catch (e) {
             console.error('[save-local-shopee-offers] Lỗi:', e);
+            return { success: false, error: e.message };
+        }
+    });
+
+    /**
+     * Lưu bền vững danh sách shop brand_offer (kèm link chi tiết /offer/brand_offer/{id}?trace=...)
+     * vào database SQLite riêng của từng user (bảng local_shopee_brand_shops + local_shopee_sync_meta).
+     */
+    ipcMain.handle('save-local-shopee-brand-shops', async (event, payload) => {
+        try {
+            const username = (payload && payload.username) || getActiveLocalUsername();
+            const shops = Array.isArray(payload && payload.shops) ? payload.shops : [];
+            const hasCatalogCompleted = typeof (payload && payload.catalogCompleted) === 'boolean';
+            const catalogCompleted = hasCatalogCompleted ? payload.catalogCompleted : false;
+            const resetProgress = Boolean(payload && payload.resetProgress);
+            const db = getArticlesDatabase(username);
+            const now = new Date().toISOString();
+
+            const normalizeDetailUrl = (raw) => {
+                const rawUrl = String((raw && (raw.detailUrl || raw.detail_url)) || '').trim();
+                if (rawUrl && /\/offer\/(?:brand_offer|shop_offer)\/\d+/i.test(rawUrl)) {
+                    return rawUrl.startsWith('http')
+                        ? rawUrl
+                        : `https://affiliate.shopee.vn${rawUrl.startsWith('/') ? '' : '/'}${rawUrl}`;
+                }
+                const idPart = String((raw && (raw.offerId || raw.offer_id || raw.shopId || raw.shop_id || raw.id)) || '').trim();
+                if (!/^\d{3,14}$/.test(idPart)) return '';
+                const trace = String((raw && raw.trace) || '').trim();
+                return `https://affiliate.shopee.vn/offer/brand_offer/${idPart}${trace ? `?trace=${encodeURIComponent(trace)}` : ''}`;
+            };
+
+            const dedup = new Map();
+            for (const s of shops) {
+                if (!s || typeof s !== 'object') continue;
+                const detailUrl = normalizeDetailUrl(s);
+                const m = detailUrl.match(/\/offer\/(?:brand_offer|shop_offer)\/(\d+)/i);
+                const offerId = String(s.offerId || s.offer_id || (m ? m[1] : '') || '').trim();
+                const shopId = String(s.shopId || s.shop_id || '').trim();
+                const id = String(offerId || (m ? m[1] : '') || shopId || s.id || '').trim();
+                if (!id) continue;
+                let trace = String(s.trace || '').trim();
+                if (!trace && detailUrl) {
+                    try {
+                        trace = new URL(detailUrl).searchParams.get('trace') || '';
+                    } catch (_) {}
+                }
+                const name = String(s.name || s.shop_name || `Shop ${id}`).trim();
+                const rate = Number(s.rate ?? s.commission_rate ?? 0) || 0;
+                const sellerRate = Number(s.sellerRate ?? s.seller_commission_rate ?? rate) || 0;
+                const categoryName = String(s.categoryName || s.category_name || '').trim();
+                const syncStatus = ['pending', 'completed', 'error'].includes(String(s.syncStatus || s.sync_status || ''))
+                    ? String(s.syncStatus || s.sync_status)
+                    : '';
+                const prev = dedup.get(id);
+                if (!prev) {
+                    dedup.set(id, {
+                        id,
+                        shop_id: shopId || id,
+                        offer_id: offerId || id,
+                        name,
+                        commission_rate: rate,
+                        seller_commission_rate: sellerRate,
+                        category_name: categoryName,
+                        trace,
+                        detail_url: detailUrl,
+                        sync_status: syncStatus,
+                        last_product_count: Number(s.lastProductCount ?? s.last_product_count ?? 0) || 0,
+                    });
+                } else {
+                    const bestUrl = detailUrl.includes('trace=')
+                        ? detailUrl
+                        : (prev.detail_url.includes('trace=') ? prev.detail_url : (detailUrl || prev.detail_url));
+                    const bestName = (name && !/^Shop \d+$/.test(name)) ? name : prev.name;
+                    dedup.set(id, {
+                        ...prev,
+                        shop_id: shopId || prev.shop_id,
+                        offer_id: offerId || prev.offer_id,
+                        name: bestName,
+                        commission_rate: Math.max(rate, prev.commission_rate),
+                        seller_commission_rate: Math.max(sellerRate, prev.seller_commission_rate),
+                        category_name: categoryName || prev.category_name,
+                        trace: trace || prev.trace,
+                        detail_url: bestUrl,
+                        sync_status: syncStatus || prev.sync_status,
+                        last_product_count: Math.max(Number(s.lastProductCount ?? s.last_product_count ?? 0) || 0, prev.last_product_count),
+                    });
+                }
+            }
+
+            const rows = Array.from(dedup.values());
+            await new Promise((resolve, reject) => {
+                db.serialize(() => {
+                    db.run('BEGIN TRANSACTION');
+                    if (resetProgress) {
+                        db.run(
+                            `UPDATE local_shopee_brand_shops SET sync_status = 'pending', last_error = '', updated_at = ? WHERE username = ?`,
+                            [now, username],
+                        );
+                    }
+                    if (rows.length > 0) {
+                        const stmt = db.prepare(`
+                            INSERT INTO local_shopee_brand_shops (
+                                id, shop_id, offer_id, username, name,
+                                commission_rate, seller_commission_rate, category_name,
+                                trace, detail_url, sync_status, last_product_count,
+                                last_error, last_synced_at, created_at, updated_at
+                            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, ?)
+                            ON CONFLICT(id) DO UPDATE SET
+                                shop_id = CASE WHEN excluded.shop_id != '' THEN excluded.shop_id ELSE local_shopee_brand_shops.shop_id END,
+                                offer_id = CASE WHEN excluded.offer_id != '' THEN excluded.offer_id ELSE local_shopee_brand_shops.offer_id END,
+                                username = excluded.username,
+                                name = CASE
+                                    WHEN excluded.name != '' AND excluded.name NOT GLOB 'Shop [0-9]*' THEN excluded.name
+                                    WHEN COALESCE(local_shopee_brand_shops.name, '') = '' THEN excluded.name
+                                    ELSE local_shopee_brand_shops.name
+                                END,
+                                commission_rate = CASE WHEN excluded.commission_rate > local_shopee_brand_shops.commission_rate THEN excluded.commission_rate ELSE local_shopee_brand_shops.commission_rate END,
+                                seller_commission_rate = CASE WHEN excluded.seller_commission_rate > local_shopee_brand_shops.seller_commission_rate THEN excluded.seller_commission_rate ELSE local_shopee_brand_shops.seller_commission_rate END,
+                                category_name = CASE WHEN excluded.category_name != '' THEN excluded.category_name ELSE local_shopee_brand_shops.category_name END,
+                                trace = CASE WHEN excluded.trace != '' THEN excluded.trace ELSE local_shopee_brand_shops.trace END,
+                                detail_url = CASE
+                                    WHEN excluded.detail_url LIKE '%trace=%' THEN excluded.detail_url
+                                    WHEN local_shopee_brand_shops.detail_url LIKE '%trace=%' THEN local_shopee_brand_shops.detail_url
+                                    WHEN excluded.detail_url != '' THEN excluded.detail_url
+                                    ELSE local_shopee_brand_shops.detail_url
+                                END,
+                                sync_status = CASE
+                                    WHEN excluded.sync_status = 'completed' THEN 'completed'
+                                    WHEN local_shopee_brand_shops.sync_status = 'completed' THEN 'completed'
+                                    WHEN excluded.sync_status != '' THEN excluded.sync_status
+                                    ELSE local_shopee_brand_shops.sync_status
+                                END,
+                                last_product_count = CASE WHEN excluded.last_product_count > 0 THEN excluded.last_product_count ELSE local_shopee_brand_shops.last_product_count END,
+                                updated_at = excluded.updated_at
+                        `);
+                        for (const r of rows) {
+                            stmt.run(
+                                r.id,
+                                r.shop_id,
+                                r.offer_id,
+                                username,
+                                r.name,
+                                r.commission_rate,
+                                r.seller_commission_rate,
+                                r.category_name,
+                                r.trace,
+                                r.detail_url,
+                                r.sync_status || 'pending',
+                                r.last_product_count,
+                                r.sync_status === 'completed' ? now : '',
+                                now,
+                                now,
+                            );
+                        }
+                        stmt.finalize();
+                    }
+                    if (hasCatalogCompleted) {
+                        db.run(
+                            `INSERT INTO local_shopee_sync_meta (key, username, value, updated_at)
+                             VALUES (?, ?, ?, ?)
+                             ON CONFLICT(key) DO UPDATE SET username = excluded.username, value = excluded.value, updated_at = excluded.updated_at`,
+                            [`brand_catalog_completed::${sanitizeUsername(username)}`, username, catalogCompleted ? '1' : '0', now],
+                        );
+                    }
+                    db.run('COMMIT', (err) => {
+                        if (err) {
+                            db.run('ROLLBACK', () => reject(err));
+                        } else {
+                            resolve();
+                        }
+                    });
+                });
+            });
+
+            const totalInDb = await new Promise((resolve) => {
+                db.get('SELECT COUNT(*) as cnt FROM local_shopee_brand_shops WHERE username = ?', [username], (err, row) => {
+                    resolve(!err && row ? row.cnt : 0);
+                });
+            });
+            return { success: true, saved: rows.length, totalInDb };
+        } catch (e) {
+            console.error('[save-local-shopee-brand-shops] Lỗi:', e);
+            return { success: false, error: e.message };
+        }
+    });
+
+    ipcMain.handle('list-local-shopee-brand-shops', async (event, payload) => {
+        try {
+            const username = (payload && payload.username) || getActiveLocalUsername();
+            const db = getArticlesDatabase(username);
+            const rows = await new Promise((resolve) => {
+                db.all(
+                    `SELECT id, shop_id, offer_id, name, commission_rate, seller_commission_rate,
+                            category_name, trace, detail_url, sync_status, last_product_count,
+                            last_error, last_synced_at, updated_at
+                     FROM local_shopee_brand_shops
+                     WHERE username = ?
+                     ORDER BY updated_at DESC`,
+                    [username],
+                    (err, resultRows) => resolve(!err && Array.isArray(resultRows) ? resultRows : []),
+                );
+            });
+            const metaRow = await new Promise((resolve) => {
+                db.get(
+                    `SELECT value, updated_at FROM local_shopee_sync_meta WHERE key = ?`,
+                    [`brand_catalog_completed::${sanitizeUsername(username)}`],
+                    (err, row) => resolve(!err && row ? row : null),
+                );
+            });
+            const shops = rows.map((r) => ({
+                id: r.id,
+                shopId: r.shop_id || r.id,
+                offerId: r.offer_id || r.id,
+                name: r.name || `Shop ${r.id}`,
+                rate: Number(r.commission_rate) || 0,
+                sellerRate: Number(r.seller_commission_rate) || 0,
+                categoryName: r.category_name || '',
+                trace: r.trace || '',
+                detailUrl: r.detail_url || '',
+                syncStatus: r.sync_status || 'pending',
+                lastProductCount: Number(r.last_product_count) || 0,
+                lastError: r.last_error || '',
+                lastSyncedAt: r.last_synced_at || '',
+            }));
+            const completedShopIds = shops.filter((s) => s.syncStatus === 'completed').map((s) => s.id);
+            return {
+                success: true,
+                shops,
+                catalogCompleted: Boolean(metaRow && metaRow.value === '1'),
+                catalogUpdatedAt: metaRow ? metaRow.updated_at : '',
+                completedShopIds,
+                totalInDb: shops.length,
+            };
+        } catch (e) {
+            console.error('[list-local-shopee-brand-shops] Lỗi:', e);
+            return { success: false, shops: [], completedShopIds: [], catalogCompleted: false, totalInDb: 0, error: e.message };
+        }
+    });
+
+    ipcMain.handle('mark-local-shopee-brand-shop-status', async (event, payload) => {
+        try {
+            const username = (payload && payload.username) || getActiveLocalUsername();
+            const shopId = String((payload && (payload.shopId || payload.id)) || '').trim();
+            if (!shopId) return { success: false, error: 'Thiếu shopId' };
+            const syncStatus = ['pending', 'completed', 'error'].includes(String(payload && payload.syncStatus))
+                ? String(payload.syncStatus)
+                : 'completed';
+            const productCount = Math.max(0, Number(payload && payload.productCount) || 0);
+            const lastError = String((payload && payload.error) || '').trim().slice(0, 500);
+            const db = getArticlesDatabase(username);
+            const now = new Date().toISOString();
+            await new Promise((resolve, reject) => {
+                db.run(
+                    `UPDATE local_shopee_brand_shops
+                     SET sync_status = ?,
+                         last_product_count = CASE WHEN ? > 0 THEN ? ELSE last_product_count END,
+                         last_error = ?,
+                         last_synced_at = ?,
+                         updated_at = ?
+                     WHERE id = ? AND username = ?`,
+                    [syncStatus, productCount, productCount, lastError, now, now, shopId, username],
+                    (err) => (err ? reject(err) : resolve()),
+                );
+            });
+            return { success: true };
+        } catch (e) {
+            console.error('[mark-local-shopee-brand-shop-status] Lỗi:', e);
+            return { success: false, error: e.message };
+        }
+    });
+
+    ipcMain.handle('clear-local-shopee-brand-shops-progress', async (event, payload) => {
+        try {
+            const username = (payload && payload.username) || getActiveLocalUsername();
+            const clearCatalog = Boolean(payload && payload.clearCatalog);
+            const db = getArticlesDatabase(username);
+            const now = new Date().toISOString();
+            await new Promise((resolve, reject) => {
+                db.serialize(() => {
+                    db.run('BEGIN TRANSACTION');
+                    if (clearCatalog) {
+                        db.run(`DELETE FROM local_shopee_brand_shops WHERE username = ?`, [username]);
+                    } else {
+                        db.run(
+                            `UPDATE local_shopee_brand_shops SET sync_status = 'pending', last_error = '', updated_at = ? WHERE username = ?`,
+                            [now, username],
+                        );
+                    }
+                    db.run(
+                        `INSERT INTO local_shopee_sync_meta (key, username, value, updated_at)
+                         VALUES (?, ?, '0', ?)
+                         ON CONFLICT(key) DO UPDATE SET username = excluded.username, value = '0', updated_at = excluded.updated_at`,
+                        [`brand_catalog_completed::${sanitizeUsername(username)}`, username, now],
+                    );
+                    db.run('COMMIT', (err) => {
+                        if (err) {
+                            db.run('ROLLBACK', () => reject(err));
+                        } else {
+                            resolve();
+                        }
+                    });
+                });
+            });
+            return { success: true };
+        } catch (e) {
+            console.error('[clear-local-shopee-brand-shops-progress] Lỗi:', e);
             return { success: false, error: e.message };
         }
     });

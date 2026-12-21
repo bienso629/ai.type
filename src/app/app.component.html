@@ -621,11 +621,15 @@
                         white-space: nowrap;
                     "
                     [style.color]="
-                        shopeeSyncState.error
-                            ? '#fca5a5'
-                            : shopeeSyncState.isSyncing
-                              ? '#fcd34d'
-                              : '#86efac'
+                        shopeeSyncState.waitingManualVerify
+                            ? '#fbbf24'
+                            : shopeeSyncState.error
+                              ? '#fca5a5'
+                              : shopeeSyncState.reconnecting
+                                ? '#fb923c'
+                                : shopeeSyncState.isSyncing
+                                  ? '#fcd34d'
+                                  : '#86efac'
                     "
                     [title]="
                         shopeeSyncState.error ||
@@ -640,6 +644,25 @@
                     }}
                 </span>
                 @if (!shopeeSyncState.isSyncing) {
+                    @if (shopeeSyncState.waitingManualVerify || shopeeSyncState.error || (shopeeSyncState.remainingShops || 0) > 0) {
+                        <button
+                            (click)="resumeSyncShopeeOffers()"
+                            title="Tiếp tục đồng bộ từ checkpoint đã lưu (tự bỏ qua các shop đã hoàn tất)"
+                            style="
+                                background: #059669;
+                                border: 1px solid rgba(16, 185, 129, 0.7);
+                                color: #fff;
+                                cursor: pointer;
+                                padding: 2px 9px;
+                                border-radius: 4px;
+                                font-size: 11px;
+                                font-weight: 600;
+                                white-space: nowrap;
+                            "
+                        >
+                            Tiếp tục{{ (shopeeSyncState.remainingShops || 0) > 0 ? ' (' + shopeeSyncState.remainingShops + ' shop)' : '' }}
+                        </button>
+                    }
                     <button
                         (click)="openShopeeOffersInSettings()"
                         style="

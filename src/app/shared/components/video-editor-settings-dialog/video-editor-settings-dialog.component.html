@@ -262,21 +262,6 @@
                 Hủy
             </button>
 
-            @if (hasVideoProject) {
-                <button
-                    type="button"
-                    mat-stroked-button
-                    [color]="'primary'"
-                    (click)="submit('script')"
-                >
-                    <mat-icon
-                        class="icon-size-4"
-                        [svgIcon]="'heroicons_outline:document-text'"
-                    ></mat-icon>
-                    <span class="ml-2">{{ "app.auto_script_1" | transloco }}</span>
-                </button>
-            }
-
             <button
                 type="button"
                 mat-flat-button

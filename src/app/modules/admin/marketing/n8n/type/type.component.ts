@@ -24,6 +24,7 @@ import { MXHAutoService } from 'app/_services/mxhauto';
 import { N8nService } from 'app/_services/n8n.service';
 import { MultiAccountService } from 'app/_services/multi-account.service';
 import { GenaiService } from 'app/genai.service';
+import { StorefrontSyncService } from 'app/_services/storefront-sync.service';
 import { CrawlService } from 'app/_services/crawl';
 import { BlogService } from 'app/_services/blog';
 import { Page, PageInfo } from 'app/core/navigation/navigation.types';
@@ -78,6 +79,7 @@ export class AMXHTypeComponent extends AMXHScriptAppComponent implements OnInit,
         n8nService: N8nService,
         multiAccountService: MultiAccountService,
         genaiService: GenaiService,
+        storefrontSyncService: StorefrontSyncService,
         public crawlService: CrawlService
     ) {
         super(
@@ -93,7 +95,8 @@ export class AMXHTypeComponent extends AMXHScriptAppComponent implements OnInit,
             matDialog,
             n8nService,
             multiAccountService,
-            genaiService
+            genaiService,
+            storefrontSyncService
         );
         this.platform = 'type';
     }

@@ -60,6 +60,22 @@ export interface StorefrontSceneSyncPayload {
     owner_username?: string;
 }
 
+export interface StorefrontLivestreamSyncPayload {
+    room_id?: string;
+    id?: string;
+    unique_id?: string;
+    nickname?: string;
+    title?: string;
+    cover_url?: string;
+    avatar_url?: string;
+    hls_url?: string;
+    room_url?: string;
+    viewer_count?: number;
+    is_live?: boolean;
+    platform?: StorefrontPlatform;
+    owner_username?: string;
+}
+
 const DEFAULT_BASE_URL = 'https://s.type.vn';
 const DEFAULT_SYNC_KEY = 'stype_sync_2026_aff_scene_8f4c2a9b1e7d';
 const CONFIG_STORAGE_KEY = 'ai_type_storefront_sync_config_v1';
@@ -398,6 +414,8 @@ export class StorefrontSyncService {
             offer_link: item.offer_link || '',
             product_link: item.product_link || '',
             source_url: item.source_url || '',
+            video_url: item.video_url || '',
+            preview_3d_url: item.preview_3d_url || '',
             owner_username: ownerUsername || 'admin',
         };
     }
@@ -535,6 +553,26 @@ export class StorefrontSyncService {
         return Boolean(data.deleted);
     }
 
+    async updateProductMedia(
+        productId: string,
+        media: { video_url?: string; preview_3d_url?: string; content_type?: string }
+    ): Promise<{ ok: boolean; notFound?: boolean; product?: any }> {
+        const { baseUrl } = this.getConfig();
+        const resp = await fetch(`${baseUrl}/api/sync/products/${encodeURIComponent(productId)}/media`, {
+            method: 'PATCH',
+            headers: this._authHeaders({ 'Content-Type': 'application/json' }),
+            body: JSON.stringify(media || {}),
+        });
+        if (resp.status === 404) {
+            return { ok: false, notFound: true };
+        }
+        const data = await resp.json().catch(() => ({}));
+        if (!resp.ok || !data?.success) {
+            throw new Error(data?.error || `Cập nhật Video/3D thất bại (HTTP ${resp.status})`);
+        }
+        return { ok: true, product: data.product };
+    }
+
     async uploadBase64Media(
         base64OrDataUrl: string,
         filename: string,
@@ -626,6 +664,45 @@ export class StorefrontSyncService {
             throw new Error(data?.error || `Xóa scene thất bại (HTTP ${resp.status})`);
         }
         await this.refreshStatus();
+        return Boolean(data.deleted);
+    }
+
+    async syncLivestreams(
+        livestreams: StorefrontLivestreamSyncPayload[],
+        ownerUsername = 'admin',
+        replace = true
+    ): Promise<{ syncedCount: number; items: any[] }> {
+        const { baseUrl } = this.getConfig();
+        const list = Array.isArray(livestreams) ? livestreams : [];
+        const resp = await fetch(`${baseUrl}/api/sync/livestreams`, {
+            method: 'POST',
+            headers: this._authHeaders({ 'Content-Type': 'application/json' }),
+            body: JSON.stringify({
+                owner_username: ownerUsername || 'admin',
+                replace,
+                livestreams: list,
+            }),
+        });
+        const data = await resp.json().catch(() => ({}));
+        if (!resp.ok || !data?.success) {
+            throw new Error(data?.error || `Đồng bộ livestream thất bại (HTTP ${resp.status})`);
+        }
+        return {
+            syncedCount: Number(data.syncedCount) || list.length,
+            items: Array.isArray(data.items) ? data.items : [],
+        };
+    }
+
+    async deleteLivestream(livestreamId: string): Promise<boolean> {
+        const { baseUrl } = this.getConfig();
+        const resp = await fetch(`${baseUrl}/api/sync/livestreams/${encodeURIComponent(livestreamId)}`, {
+            method: 'DELETE',
+            headers: this._authHeaders(),
+        });
+        const data = await resp.json().catch(() => ({}));
+        if (!resp.ok || !data?.success) {
+            throw new Error(data?.error || `Gỡ livestream thất bại (HTTP ${resp.status})`);
+        }
         return Boolean(data.deleted);
     }
 }

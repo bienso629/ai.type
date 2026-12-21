@@ -38,9 +38,11 @@
                         (click)="!item.isLoading && changeEvent(item)"
                         class="flex flex-row w-full h-full items-center justify-center transition-all shadow-2xs hover:brightness-105 rounded-md box-border"
                         [style.background-color]="
-                            item.isMonthlyTotalBar || item.isGroup
-                                ? '#4f46e5'
-                                : null
+                            item.isMonthlyTotalBar || item.isTotalSummaryRow
+                                ? 'var(--fuse-primary, #2563eb)'
+                                : item.isGroup
+                                  ? '#4f46e5'
+                                  : null
                         "
                         [ngClass]="{
                             'px-1.5 py-0 schedule-item-loading cursor-wait':

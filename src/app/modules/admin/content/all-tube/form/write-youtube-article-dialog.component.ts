@@ -8,7 +8,7 @@ import {
     ViewEncapsulation,
 } from '@angular/core';
 import { MAT_DIALOG_DATA, MatDialog, MatDialogRef } from '@angular/material/dialog';
-import { Title } from '@angular/platform-browser';
+import { DomSanitizer, SafeResourceUrl, Title } from '@angular/platform-browser';
 import { Router } from '@angular/router';
 import { firstValueFrom } from 'rxjs';
 import { ToastrService } from 'ngx-toastr';
@@ -101,6 +101,7 @@ export class WriteYoutubeArticleDialogComponent implements OnInit {
     thumbnailUrl: string = '';
     username: string = 'admin';
     channelKey: string = '';
+    safeEmbedUrl: SafeResourceUrl | null = null;
 
     existingPostUuid: string = '';
     isPostAlreadyCreated: boolean = false;
@@ -204,6 +205,7 @@ export class WriteYoutubeArticleDialogComponent implements OnInit {
         private _projectStore: ProjectStoreService,
         private _multiAccountService: MultiAccountService,
         private _titleService: Title,
+        private _sanitizer: DomSanitizer,
         private _ngZone: NgZone,
     ) {
         this.videoId = String(data?.videoId || '').trim();
@@ -220,6 +222,17 @@ export class WriteYoutubeArticleDialogComponent implements OnInit {
             (this.videoId ? `https://i.ytimg.com/vi/${this.videoId}/hqdefault.jpg` : '');
         this.existingPostUuid = String(data?.existingPostUuid || '').trim();
         this.isPostAlreadyCreated = Boolean(data?.isPostCreated || this.existingPostUuid);
+        this._updateSafeEmbedUrl();
+    }
+
+    private _updateSafeEmbedUrl(): void {
+        const id = (this.videoId || '').trim();
+        if (!id) {
+            this.safeEmbedUrl = null;
+            return;
+        }
+        const embed = `https://www.youtube-nocookie.com/embed/${encodeURIComponent(id)}?rel=0&enablejsapi=1`;
+        this.safeEmbedUrl = this._sanitizer.bypassSecurityTrustResourceUrl(embed);
     }
 
     ngOnInit(): void {

@@ -1,4 +1,4 @@
-import { ChangeDetectorRef, Component, OnDestroy, OnInit, ViewChild, ViewEncapsulation, AfterViewInit, AfterViewChecked, ElementRef, NgZone, ChangeDetectionStrategy, TemplateRef, Input, HostListener } from '@angular/core';
+import { ChangeDetectorRef, Component, OnDestroy, OnInit, ViewChild, ViewEncapsulation, AfterViewInit, AfterViewChecked, ElementRef, NgZone, ChangeDetectionStrategy, TemplateRef, Input, HostListener, inject } from '@angular/core';
 import { Title } from '@angular/platform-browser';
 import { UserService } from 'app/core/user/user.service';
 import { User } from 'app/core/user/user.types';
@@ -25,6 +25,7 @@ import { AppConfig } from 'app/core/config/app.config';
 import { BlogService } from 'app/_services/blog';
 import { ToastrService } from 'ngx-toastr';
 import { MXHAutoService } from 'app/_services/mxhauto';
+import { LivestreamWatchService } from 'app/_services/livestream-watch.service';
 import { MatSelectionList } from "@angular/material/list";
 import { MatSlideToggleChange } from '@angular/material/slide-toggle';
 import { ColumnMode, SelectionType, DatatableComponent } from '@swimlane/ngx-datatable';
@@ -36,6 +37,7 @@ import Hls from 'hls.js';
 // --- IMPORT SERVICE N8N ---
 import { N8nService } from 'app/_services/n8n.service';
 import { MultiAccountService } from 'app/_services/multi-account.service';
+import { StorefrontLivestreamSyncPayload, StorefrontSyncService } from 'app/_services/storefront-sync.service';
 
 interface CommentGroup {
     key: string;
@@ -87,6 +89,7 @@ export class AMXHScriptAppComponent implements OnInit, OnDestroy, AfterViewInit,
     turnOffLiveStream = false;
     isProfileRunning = false;
     platform: string = 'tiktok';
+    protected _livestreamWatchService = inject(LivestreamWatchService);
 
     // AI Chat Assistant State & Profile Mention Popup (@)
     @ViewChild('scriptChatInput') scriptChatInputRef?: ElementRef<HTMLInputElement>;
@@ -1844,7 +1847,8 @@ Hãy cập nhật kết quả phân tích theo thời gian thực:
         protected _matDialog: MatDialog,
         protected _n8nService: N8nService, // Inject N8nService
         protected multiAccountService: MultiAccountService,
-        protected _genaiService: GenaiService
+        protected _genaiService: GenaiService,
+        protected _storefrontSyncService: StorefrontSyncService
     ) {
         this.titleService.setTitle(`lên kịch bản | ai.type - công cụ tạo content`);
 
@@ -1882,6 +1886,29 @@ Hãy cập nhật kết quả phân tích theo thời gian thực:
             .pipe(takeUntil(this._unsubscribeAll))
             .subscribe((config: AppConfig) => {
                 this.config = config;
+            });
+
+        this.countdown$ = this._livestreamWatchService.countdown$;
+        this._livestreamWatchService.state$
+            .pipe(takeUntil(this._unsubscribeAll))
+            .subscribe((st) => {
+                this.turnOffLiveStream = st.isRunning || st.isStarting;
+                this.cd.markForCheck();
+            });
+        this._livestreamWatchService.rooms$
+            .pipe(takeUntil(this._unsubscribeAll))
+            .subscribe((rooms) => {
+                if (Array.isArray(rooms) && rooms.length > 0) {
+                    this.updateRoomsList(rooms);
+                    this.cd.markForCheck();
+                }
+            });
+        this._livestreamWatchService.stopped$
+            .pipe(takeUntil(this._unsubscribeAll))
+            .subscribe(() => {
+                this.job = null;
+                this.syncRoomsToStorefront(true);
+                this.cd.markForCheck();
             });
 
         this.getProfiles();
@@ -1926,7 +1953,7 @@ Hãy cập nhật kết quả phân tích theo thời gian thực:
         this.sttCaptionUnsubscribe = undefined;
         this._unsubscribeAll.next(null);
         this._unsubscribeAll.complete();
-        this.liveStop$.next();
+        // Giữ nguyên livestream watch chạy nền trong LivestreamWatchService khi người dùng chuyển màn hình
         this.liveStop$.complete();
     }
 
@@ -2553,12 +2580,15 @@ Hãy cập nhật kết quả phân tích theo thời gian thực:
                 if (res && res.results && Array.isArray(res.results)) {
                     const p = res.results.find((x: any) => x.profile === targetProfile || x.name === targetProfile);
                     this.isProfileRunning = !!(p && (p.running || p.launched_new || p.ok));
+                    if (!this.isProfileRunning && this.turnOffLiveStream) {
+                        const watchState = this._livestreamWatchService.currentState;
+                        if (!watchState.profile || watchState.profile === targetProfile) {
+                            this._livestreamWatchService.syncProfileStopped();
+                        }
+                        this.turnOffLiveStream = false;
+                    }
                 } else {
                     this.isProfileRunning = false;
-                }
-                if (!this.isProfileRunning && this.turnOffLiveStream) {
-                    this.turnOffLiveStream = false;
-                    this.liveStop$.next();
                 }
                 this.cd.markForCheck();
             },
@@ -2665,8 +2695,14 @@ Hãy cập nhật kết quả phân tích theo thời gian thực:
         }
 
         if (!this.rooms || !this.rooms.length) {
-            this.rooms = newRooms.map(r => ({ ...r, is_live: true, miss_count: 0 }));
+            this.rooms = newRooms.map(r => ({
+                ...r,
+                is_live: true,
+                miss_count: 0,
+                block_stype: this.isRoomBlockedFromStorefront(r),
+            }));
             this.rebuildGridRows();
+            this.syncRoomsToStorefront();
             return;
         }
 
@@ -2694,7 +2730,8 @@ Hãy cập nhật kết quả phân tích theo thời gian thực:
                     miss_count: 0,
                     is_analyzing: wasAnalyzing,
                     is_selected: wasSelected,
-                    _hovering: wasHovering
+                    _hovering: wasHovering,
+                    block_stype: this.isRoomBlockedFromStorefront(room),
                 });
             } else {
                 room.miss_count = (room.miss_count || 0) + 1;
@@ -2702,6 +2739,7 @@ Hãy cập nhật kết quả phân tích theo thời gian thực:
                 room.is_analyzing = wasAnalyzing;
                 room.is_selected = wasSelected;
                 room._hovering = wasHovering;
+                room.block_stype = this.isRoomBlockedFromStorefront(room);
             }
         }
 
@@ -2714,7 +2752,12 @@ Hãy cập nhật kết quả phân tích theo thời gian thực:
             });
 
             if (!exists) {
-                this.rooms.unshift({ ...newRoom, is_live: true, miss_count: 0 });
+                this.rooms.unshift({
+                    ...newRoom,
+                    is_live: true,
+                    miss_count: 0,
+                    block_stype: this.isRoomBlockedFromStorefront(newRoom),
+                });
             }
         }
 
@@ -2727,11 +2770,173 @@ Hãy cập nhật kết quả phân tích theo thời gian thực:
         });
 
         this.rebuildGridRows();
+        this.syncRoomsToStorefront();
+    }
+
+    private readonly STYPE_LIVE_BLOCKED_STORAGE = 'AMXH_STYPE_LIVE_BLOCKED_KEYS_V1';
+    storefrontBlockedKeys: Set<string> = this.loadStorefrontBlockedKeys();
+    private lastLivestreamSyncAt = 0;
+    private hasSyncedEmptyStorefront = false;
+
+    private loadStorefrontBlockedKeys(): Set<string> {
+        try {
+            const raw = localStorage.getItem(this.STYPE_LIVE_BLOCKED_STORAGE);
+            if (!raw) return new Set<string>();
+            const arr = JSON.parse(raw);
+            if (!Array.isArray(arr)) return new Set<string>();
+            return new Set<string>(
+                arr.map(x => String(x || '').replace(/^@/, '').trim().toLowerCase()).filter(Boolean)
+            );
+        } catch {
+            return new Set<string>();
+        }
+    }
+
+    private saveStorefrontBlockedKeys(): void {
+        try {
+            localStorage.setItem(this.STYPE_LIVE_BLOCKED_STORAGE, JSON.stringify(Array.from(this.storefrontBlockedKeys)));
+        } catch {}
+    }
+
+    getStorefrontRoomKey(room: any): string {
+        return String(
+            room?.unique_id ||
+            room?.owner?.unique_id ||
+            room?.id ||
+            room?.room_id ||
+            room?.nickname ||
+            room?.owner?.nickname ||
+            ''
+        ).replace(/^@/, '').trim().toLowerCase();
+    }
+
+    isRoomBlockedFromStorefront(room: any): boolean {
+        const key = this.getStorefrontRoomKey(room);
+        return Boolean(key && this.storefrontBlockedKeys.has(key));
+    }
+
+    get storefrontBlockedCount(): number {
+        return (this.rooms || []).filter(r => r && r.is_live !== false && this.isRoomBlockedFromStorefront(r)).length;
+    }
+
+    toggleRoomBlockFromStorefront(room: any, checked?: boolean): void {
+        if (!room) return;
+        const key = this.getStorefrontRoomKey(room);
+        if (!key) return;
+        const next = typeof checked === 'boolean' ? checked : !this.storefrontBlockedKeys.has(key);
+        if (next) {
+            this.storefrontBlockedKeys.add(key);
+        } else {
+            this.storefrontBlockedKeys.delete(key);
+        }
+        this.saveStorefrontBlockedKeys();
+        for (const r of (this.rooms || [])) {
+            if (this.getStorefrontRoomKey(r) === key) {
+                r.block_stype = next;
+            }
+        }
+        const label = room.nickname || room.unique_id || key;
+        if (next) {
+            this.toastr.warning(`Đã cấm phát @${label} trên s.type.vn.`);
+        } else {
+            this.toastr.success(`Đã mở lại phát @${label} trên s.type.vn.`);
+        }
+        this.syncRoomsToStorefront(false, true);
+        this.cd.markForCheck();
+    }
+
+    private syncRoomsToStorefront(forceEmpty = false, forceImmediate = false): void {
+        const owner = this.user?.name || 'admin';
+        if (forceEmpty) {
+            this.lastLivestreamSyncAt = Date.now();
+            this.hasSyncedEmptyStorefront = true;
+            void this._storefrontSyncService.syncLivestreams([], owner, true).catch(() => {});
+            return;
+        }
+        const allowedRooms = (this.rooms || []).filter(
+            r => r && r.is_live !== false && !this.isRoomBlockedFromStorefront(r)
+        );
+        if (!allowedRooms.length) {
+            if (forceImmediate || !this.hasSyncedEmptyStorefront) {
+                this.lastLivestreamSyncAt = Date.now();
+                this.hasSyncedEmptyStorefront = true;
+                void this._storefrontSyncService.syncLivestreams([], owner, true).catch((err) => {
+                    if (forceImmediate) {
+                        this.toastr.error(err?.message || 'Đồng bộ s.type.vn thất bại.');
+                    }
+                });
+            }
+            return;
+        }
+
+        const now = Date.now();
+        if (!forceImmediate && now - this.lastLivestreamSyncAt < 15000) return;
+
+        const mapped: StorefrontLivestreamSyncPayload[] = allowedRooms
+            .map(r => {
+                const uniqueId = String(r.unique_id || r.owner?.unique_id || '').replace(/^@/, '').trim();
+                const nickname = String(r.nickname || r.owner?.nickname || uniqueId || 'Streamer').trim();
+                const roomId = String(r.id || r.room_id || uniqueId || nickname).trim();
+                const coverUrl = String(r?.cover?.url_list?.[0] || r?.owner?.avatar_large?.url_list?.[0] || r?.owner?.avatar_thumb?.url_list?.[0] || '').trim();
+                const avatarUrl = String(r?.owner?.avatar_thumb?.url_list?.[0] || coverUrl || '').trim();
+                const hlsUrl = this.pickHlsUrlFromRoom(r) || '';
+                const roomUrl = String(r.room_url || r.share_url || (uniqueId ? `https://www.tiktok.com/@${uniqueId}/live` : '')).trim();
+                return {
+                    room_id: roomId,
+                    unique_id: uniqueId,
+                    nickname,
+                    title: String(r.title || `Livestream ${nickname}`).trim(),
+                    cover_url: coverUrl,
+                    avatar_url: avatarUrl,
+                    hls_url: hlsUrl,
+                    room_url: roomUrl,
+                    viewer_count: this.getRoomViewerCount(r),
+                    is_live: true,
+                    platform: 'tiktok' as const,
+                    owner_username: owner,
+                };
+            })
+            .filter(it => Boolean(it.room_id && (it.hls_url || it.room_url || it.cover_url)))
+            .sort((a, b) => {
+                const aHls = a.hls_url ? 1 : 0;
+                const bHls = b.hls_url ? 1 : 0;
+                if (aHls !== bHls) return bHls - aHls;
+                return (b.viewer_count || 0) - (a.viewer_count || 0);
+            })
+            .slice(0, 40);
+
+        if (!mapped.length) {
+            if (forceImmediate || !this.hasSyncedEmptyStorefront) {
+                this.lastLivestreamSyncAt = now;
+                this.hasSyncedEmptyStorefront = true;
+                void this._storefrontSyncService.syncLivestreams([], owner, true).catch(() => {});
+            }
+            return;
+        }
+        this.hasSyncedEmptyStorefront = false;
+        this.lastLivestreamSyncAt = now;
+        void this._storefrontSyncService.syncLivestreams(mapped, owner, true).catch((err) => {
+            if (forceImmediate) {
+                this.toastr.error(err?.message || 'Đồng bộ s.type.vn thất bại.');
+            }
+        });
     }
 
     listLiveStream() { this._mxhautoService.listLiveStreasm({ "profile": this.getProfileName(), "profiles_root": this.getProfilesRoot(), "launch_if_needed": true, "live_url": "https://www.tiktok.com/live", "timeout": 0, "max_items": 500, "idle_sec": 10, "max_duration": 60, "username": this.user?.name || "admin" }); }
-    liveWatchStart() { this._mxhautoService.liveWatchStart({ "profile": this.getProfileName(), "profiles_root": this.getProfilesRoot(), "launch_if_needed": true, "live_url": "https://www.tiktok.com/live", "interval_sec": 30 }).pipe(takeUntil(this._unsubscribeAll)).subscribe({ next: async (result: any) => { if (result && result.ok && result.watch_id) { this.toastr.success("Mở danh sách LiveStream."); localStorage.setItem('tiktok_watch_id', result.watch_id); this.liveStop$.next(); const totalSec = this.REFRESH_MS / 1000; const tick$ = timer(0, this.REFRESH_MS).pipe(shareReplay({ bufferSize: 1, refCount: true })); const data$ = tick$.pipe(switchMap(() => this.listLiveStream$().pipe(catchError(() => of({ rooms: [] })))), shareReplay({ bufferSize: 1, refCount: true })); data$.pipe(takeUntil(this.liveStop$), takeUntil(this._unsubscribeAll)).subscribe((res: any) => { if (res?.rooms && res.rooms.length > 0) { this.updateRoomsList(res.rooms); } }); this.countdown$ = data$.pipe(switchMap(() => interval(1000).pipe(startWith(0), map(i => Math.max(0, totalSec - i)), take(totalSec + 1))), shareReplay({ bufferSize: 1, refCount: true }), takeUntil(this.liveStop$), takeUntil(this._unsubscribeAll)) as Observable<number>; } }, error: () => { }, complete: () => { } }); }
-    liveWatchStop(autorun?: boolean) { this.liveStop$.next(); this._mxhautoService.liveWatchStop({ "watch_id": localStorage.getItem('tiktok_watch_id'), "username": this.user?.name || "admin" }).pipe(takeUntil(this._unsubscribeAll)).subscribe({ next: async (result: any) => { if (result && result.ok) { this.job = null; this.toastr.warning("Tắt danh sách LiveStream."); if (autorun) { this.liveWatchStart(); } } }, error: () => { }, complete: () => { } }); }
+    liveWatchStart() {
+        this._livestreamWatchService.start({
+            profile: this.getProfileName(),
+            profiles_root: this.getProfilesRoot(),
+            username: this.user?.name || 'admin',
+            refreshMs: this.REFRESH_MS,
+        });
+    }
+    liveWatchStop(autorun?: boolean) {
+        this._livestreamWatchService.stop({
+            username: this.user?.name || 'admin',
+            autorun,
+        });
+    }
     listLiveStream$() { return this._mxhautoService.listLiveStreasm({ "profile": this.getProfileName(), "profiles_root": this.getProfilesRoot(), "launch_if_needed": true, "live_url": "https://www.tiktok.com/live", "timeout": 0, "max_items": 500, "idle_sec": 10, "max_duration": 60, "username": this.user?.name || "admin" }); }
     activeHoverHls?: Hls;
     activeHoverRoom?: any;

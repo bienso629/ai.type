@@ -31,8 +31,39 @@ import {
     ScannedChromeApp,
 } from './import-chrome-apps-dialog.component';
 import { WebToolSessionDialog } from './web-tool-session-dialog.component';
+import { Router } from '@angular/router';
 import { ToastrService } from 'ngx-toastr';
-import { SHOPEE_OFFER_HOOK_SCRIPT } from 'app/_services/shopee-offers.service';
+import {
+    SHOPEE_OFFER_HOOK_SCRIPT,
+    ShopeeOffersService,
+    ShopeeOfferSyncState,
+} from 'app/_services/shopee-offers.service';
+import {
+    LazadaOffersService,
+    LazadaOfferSyncState,
+} from 'app/_services/lazada-offers.service';
+import {
+    GoogleFlowWebToolsService,
+    FlowBackgroundTaskState,
+} from 'app/_services/google-flow-webtools.service';
+import {
+    AppUpdateService,
+    AppUpdateState,
+} from 'app/_services/app-update.service';
+import {
+    LivestreamWatchService,
+    LivestreamWatchState,
+} from 'app/_services/livestream-watch.service';
+
+export interface OpenWebviewInfo {
+    toolId: string;
+    name: string;
+    url: string;
+    favicon: string;
+    isVisible: boolean;
+    busyLabel: string;
+    tool?: ToolItem;
+}
 
 export interface ChromeAppMetadata {
     appId?: string;
@@ -107,6 +138,14 @@ export class QuickChatComponent implements OnInit, AfterViewInit, OnDestroy {
     tools: ToolItem[] = [];
     selectedTool: ToolItem | null = null;
     opened: boolean = false;
+    activeTab: 'tools' | 'tasks' = 'tools';
+
+    shopeeSyncState: ShopeeOfferSyncState | null = null;
+    lazadaSyncState: LazadaOfferSyncState | null = null;
+    flowTaskState: FlowBackgroundTaskState | null = null;
+    appUpdateState: AppUpdateState | null = null;
+    livestreamWatchState: LivestreamWatchState | null = null;
+    openWebviews: OpenWebviewInfo[] = [];
 
     @ViewChild('addDialogTemplate') addDialogTemplate: any;
     private dialogRef: MatDialogRef<any>;
@@ -118,6 +157,8 @@ export class QuickChatComponent implements OnInit, AfterViewInit, OnDestroy {
 
     isZaloRunningBackground: boolean = false;
     private _intervalId: any;
+    private _tasksRefreshTimer: any;
+    private _lastOpenWebviewsSig: string = '';
     private _openWebToolListener: (e: any) => void;
     private _unsubSessionImported: (() => void) | null = null;
     private _partitionUaCache: Record<string, string> = {};
@@ -140,6 +181,12 @@ export class QuickChatComponent implements OnInit, AfterViewInit, OnDestroy {
         private _userService: UserService,
         private _matDialog: MatDialog,
         private _toastr: ToastrService,
+        private _router: Router,
+        private _shopeeOffersService: ShopeeOffersService,
+        private _lazadaOffersService: LazadaOffersService,
+        private _googleFlowService: GoogleFlowWebToolsService,
+        private _appUpdateService: AppUpdateService,
+        private _livestreamWatchService: LivestreamWatchService,
         private cd: ChangeDetectorRef,
     ) {}
 
@@ -178,6 +225,65 @@ export class QuickChatComponent implements OnInit, AfterViewInit, OnDestroy {
                 }
             });
 
+        this._shopeeOffersService.syncState$
+            .pipe(takeUntil(this._unsubscribeAll))
+            .subscribe((st) => {
+                this._ngZone.run(() => {
+                    this.shopeeSyncState = st;
+                    if (this.opened && this.activeTab === 'tasks') {
+                        this.refreshOpenWebviews(false);
+                    }
+                    this.cd.markForCheck();
+                    this.cd.detectChanges();
+                });
+            });
+
+        this._lazadaOffersService.syncState$
+            .pipe(takeUntil(this._unsubscribeAll))
+            .subscribe((st) => {
+                this._ngZone.run(() => {
+                    this.lazadaSyncState = st;
+                    if (this.opened && this.activeTab === 'tasks') {
+                        this.refreshOpenWebviews(false);
+                    }
+                    this.cd.markForCheck();
+                    this.cd.detectChanges();
+                });
+            });
+
+        this._googleFlowService.taskState$
+            .pipe(takeUntil(this._unsubscribeAll))
+            .subscribe((st) => {
+                this._ngZone.run(() => {
+                    this.flowTaskState = st;
+                    if (this.opened && this.activeTab === 'tasks') {
+                        this.refreshOpenWebviews(false);
+                    }
+                    this.cd.markForCheck();
+                    this.cd.detectChanges();
+                });
+            });
+
+        this._appUpdateService.state$
+            .pipe(takeUntil(this._unsubscribeAll))
+            .subscribe((st) => {
+                this._ngZone.run(() => {
+                    this.appUpdateState = st;
+                    this.cd.markForCheck();
+                    this.cd.detectChanges();
+                });
+            });
+
+        this._livestreamWatchService.state$
+            .pipe(takeUntil(this._unsubscribeAll))
+            .subscribe((st) => {
+                this._ngZone.run(() => {
+                    this.livestreamWatchState = st;
+                    this.cd.markForCheck();
+                    this.cd.detectChanges();
+                });
+            });
+
         this._ngZone.runOutsideAngular(() => {
             this.checkZaloStatus();
 
@@ -185,6 +291,18 @@ export class QuickChatComponent implements OnInit, AfterViewInit, OnDestroy {
             this._intervalId = setInterval(() => {
                 this.checkZaloStatus();
             }, 15000);
+
+            this._tasksRefreshTimer = setInterval(() => {
+                if (this.opened && this.activeTab === 'tasks') {
+                    const changed = this.refreshOpenWebviews(true);
+                    if (changed) {
+                        this._ngZone.run(() => {
+                            this.cd.markForCheck();
+                            this.cd.detectChanges();
+                        });
+                    }
+                }
+            }, 2000);
         });
 
         this.syncToolRegistryToMain();
@@ -1313,6 +1431,9 @@ export class QuickChatComponent implements OnInit, AfterViewInit, OnDestroy {
         if (this._intervalId) {
             clearInterval(this._intervalId);
         }
+        if (this._tasksRefreshTimer) {
+            clearInterval(this._tasksRefreshTimer);
+        }
         if (this._openWebToolListener) {
             (window as any).removeEventListener(
                 'open-web-tool',
@@ -1341,8 +1462,446 @@ export class QuickChatComponent implements OnInit, AfterViewInit, OnDestroy {
     }
 
     toggle(): void {
-        if (this.opened) this.close();
-        else this.open();
+        if (this.opened) {
+            this.close();
+        } else {
+            this.activeTab = 'tools';
+            this.open();
+        }
+    }
+
+    openTasksPanel(): void {
+        if (this.opened && this.activeTab === 'tasks') {
+            this.close();
+            return;
+        }
+        this.activeTab = 'tasks';
+        this.refreshOpenWebviews(false);
+        this.open();
+        this.cd.markForCheck();
+        this.cd.detectChanges();
+    }
+
+    switchTab(tab: 'tools' | 'tasks'): void {
+        this.activeTab = tab;
+        if (tab === 'tasks') {
+            this.refreshOpenWebviews(false);
+        }
+        this.cd.markForCheck();
+        this.cd.detectChanges();
+    }
+
+    get canAccessAffiliate(): boolean {
+        return this._userService.canAccessAffiliate(this._userService.user);
+    }
+
+    get shopeeProgressPercent(): number {
+        const st = this.shopeeSyncState;
+        if (!st) return 0;
+        if ((st.totalShops || 0) > 0) {
+            return Math.min(100, Math.round(((st.completedShops || 0) / (st.totalShops || 1)) * 100));
+        }
+        if ((st.totalPages || 0) > 0) {
+            return Math.min(100, Math.round(((st.currentPage || 0) / (st.totalPages || 1)) * 100));
+        }
+        return 0;
+    }
+
+    get lazadaProgressPercent(): number {
+        const st = this.lazadaSyncState;
+        if (!st || !(st.totalPages || 0)) return 0;
+        return Math.min(100, Math.round(((st.currentPage || 0) / (st.totalPages || 1)) * 100));
+    }
+
+    get isUpdateActive(): boolean {
+        const stage = this.appUpdateState?.stage;
+        return (
+            stage === 'checking' ||
+            stage === 'downloading' ||
+            stage === 'verifying' ||
+            stage === 'downloaded' ||
+            stage === 'installing' ||
+            stage === 'error'
+        );
+    }
+
+    get showShopeeCard(): boolean {
+        const st = this.shopeeSyncState;
+        if (!st) return false;
+        return Boolean(
+            st.isSyncing ||
+                st.waitingManualVerify ||
+                st.error ||
+                st.lastFinishedMessage ||
+                (st.remainingShops || 0) > 0 ||
+                (this.canAccessAffiliate && this.findShopeeTool()),
+        );
+    }
+
+    get showLazadaCard(): boolean {
+        const st = this.lazadaSyncState;
+        if (!st) return false;
+        return Boolean(
+            st.isSyncing ||
+                st.error ||
+                st.lastFinishedMessage ||
+                (this.canAccessAffiliate && this.findLazadaTool()),
+        );
+    }
+
+    get showFlowCard(): boolean {
+        const st = this.flowTaskState;
+        if (!st) return false;
+        return Boolean(st.isBusy || st.error || st.lastFinishedMessage);
+    }
+
+    get showLivestreamCard(): boolean {
+        const st = this.livestreamWatchState;
+        if (!st) return false;
+        return Boolean(
+            st.isRunning ||
+                st.isStarting ||
+                st.isStopping ||
+                st.error ||
+                st.lastFinishedMessage,
+        );
+    }
+
+    get livestreamProgressPercent(): number {
+        const st = this.livestreamWatchState;
+        if (!st || !st.isRunning || !st.refreshIntervalSec) return 0;
+        const elapsed = Math.max(0, st.refreshIntervalSec - (st.countdownSec || 0));
+        return Math.min(100, Math.round((elapsed / st.refreshIntervalSec) * 100));
+    }
+
+    get runningTasksCount(): number {
+        let count = 0;
+        if (this.shopeeSyncState?.isSyncing) count += 1;
+        if (this.lazadaSyncState?.isSyncing) count += 1;
+        if (this.flowTaskState?.isBusy) count += 1;
+        if (this.livestreamWatchState?.isRunning || this.livestreamWatchState?.isStarting) count += 1;
+        const stage = this.appUpdateState?.stage;
+        if (
+            stage === 'checking' ||
+            stage === 'downloading' ||
+            stage === 'verifying' ||
+            stage === 'installing'
+        ) {
+            count += 1;
+        }
+        return count;
+    }
+
+    get needsAttentionCount(): number {
+        let count = 0;
+        if (this.shopeeSyncState?.waitingManualVerify || this.shopeeSyncState?.error) count += 1;
+        if (this.lazadaSyncState?.error) count += 1;
+        if (this.flowTaskState?.error) count += 1;
+        if (this.livestreamWatchState?.error) count += 1;
+        if (this.appUpdateState?.stage === 'error') count += 1;
+        return count;
+    }
+
+    findShopeeTool(): ToolItem | null {
+        return (
+            this.tools.find((t) => {
+                const u = String(t?.url || '').toLowerCase();
+                const n = String(t?.name || '').toLowerCase();
+                return u.includes('affiliate.shopee.') || u.includes('shopee.vn/offer') || n.includes('shopee affiliate');
+            }) || null
+        );
+    }
+
+    findLazadaTool(): ToolItem | null {
+        return (
+            this.tools.find((t) => {
+                const u = String(t?.url || '').toLowerCase();
+                const n = String(t?.name || '').toLowerCase();
+                return u.includes('adsense.lazada.') || u.includes('affiliate.lazada.') || n.includes('lazada affiliate');
+            }) || null
+        );
+    }
+
+    findGoogleFlowTool(): ToolItem | null {
+        return (
+            this.tools.find((t) => {
+                const u = String(t?.url || '').toLowerCase();
+                const n = String(t?.name || '').toLowerCase();
+                return u.includes('flow.google.com') || u.includes('labs.google') || n.includes('google flow');
+            }) || null
+        );
+    }
+
+    findZaloTool(): ToolItem | null {
+        return this.tools.find((t) => this.isZaloTool(t)) || null;
+    }
+
+    openShopeeTool(): void {
+        const tool = this.findShopeeTool();
+        if (tool) {
+            this.openTool(tool);
+        } else {
+            this._toastr.warning('Chưa có thẻ Shopee Affiliate trong Web Tools.');
+        }
+    }
+
+    openLazadaTool(): void {
+        const tool = this.findLazadaTool();
+        if (tool) {
+            this.openTool(tool);
+        } else {
+            this._toastr.warning('Chưa có thẻ Lazada Affiliate trong Web Tools.');
+        }
+    }
+
+    openGoogleFlowTool(): void {
+        const tool = this.findGoogleFlowTool();
+        if (tool) {
+            this.openTool(tool);
+        } else {
+            this._toastr.warning('Chưa có thẻ Google Flow trong Web Tools.');
+        }
+    }
+
+    openZaloTool(): void {
+        const tool = this.findZaloTool();
+        if (tool) {
+            this.openTool(tool);
+        } else {
+            this._toastr.warning('Chưa có thẻ Zalo trong Web Tools.');
+        }
+    }
+
+    openAffiliateWarehouse(): void {
+        if (!this.canAccessAffiliate) {
+            this._toastr.warning('Chỉ tài khoản thuộc nhóm "nhóm-làm-affiliate" mới được phép truy cập Affiliate.');
+            return;
+        }
+        this.close();
+        window.dispatchEvent(new CustomEvent('toggle-gemini', { detail: { forceClose: true } }));
+        this._router.navigate(['/settings'], { queryParams: { tab: 'affiliate' } });
+    }
+
+    stopShopeeSync(): void {
+        this._shopeeOffersService.stopSync(!!this.shopeeSyncState?.stopping);
+    }
+
+    resumeShopeeSync(): void {
+        if (!this.canAccessAffiliate) {
+            this._toastr.warning('Chỉ tài khoản thuộc nhóm "nhóm-làm-affiliate" mới được phép sử dụng tính năng Affiliate.');
+            return;
+        }
+        const webview = this._shopeeOffersService.findShopeeAffiliateWebview();
+        if (!webview) {
+            const tool = this.findShopeeTool();
+            if (tool) {
+                this.openTool(tool);
+                this._toastr.info('Đang mở Shopee Affiliate — chờ trang tải xong rồi bấm Tiếp tục.');
+            } else {
+                this._toastr.warning('Vui lòng thêm và mở Shopee Affiliate trong Web Tools trước.');
+            }
+            return;
+        }
+        this._shopeeOffersService.syncAllFromWebview(webview, {
+            mode: this.shopeeSyncState?.mode || 'multi_category',
+            keepExisting: true,
+        });
+    }
+
+    restartShopeeSync(): void {
+        const webview = this._shopeeOffersService.findShopeeAffiliateWebview();
+        if (!webview) {
+            this._shopeeOffersService.forceStopSync('', true);
+            this.openShopeeTool();
+            return;
+        }
+        this._shopeeOffersService.restartSyncFromWebview(webview, true);
+    }
+
+    dismissShopeeSync(): void {
+        this._shopeeOffersService.dismissStatusMessage();
+    }
+
+    stopLazadaSync(): void {
+        this._lazadaOffersService.stopSync(!!this.lazadaSyncState?.stopping);
+    }
+
+    startLazadaSync(): void {
+        if (!this.canAccessAffiliate) {
+            this._toastr.warning('Chỉ tài khoản thuộc nhóm "nhóm-làm-affiliate" mới được phép sử dụng tính năng Affiliate.');
+            return;
+        }
+        const webview = this._lazadaOffersService.findLazadaAffiliateWebview();
+        if (!webview) {
+            const tool = this.findLazadaTool();
+            if (tool) {
+                this.openTool(tool);
+                this._toastr.info('Đang mở Lazada Affiliate — chờ trang tải xong rồi bấm Bắt đầu.');
+            } else {
+                this._toastr.warning('Vui lòng thêm và mở Lazada Affiliate trong Web Tools trước.');
+            }
+            return;
+        }
+        this._lazadaOffersService.syncAllFromWebview(webview);
+    }
+
+    restartLazadaSync(): void {
+        const webview = this._lazadaOffersService.findLazadaAffiliateWebview();
+        if (!webview) {
+            this._lazadaOffersService.forceStopSync('', true);
+            this.openLazadaTool();
+            return;
+        }
+        this._lazadaOffersService.restartSyncFromWebview(webview);
+    }
+
+    dismissLazadaSync(): void {
+        this._lazadaOffersService.dismissStatusMessage();
+    }
+
+    dismissFlowTask(): void {
+        this._googleFlowService.dismissTaskState();
+    }
+
+    openLivestreamScreen(): void {
+        this.close();
+        this._router.navigate(['/amxh'], { queryParams: { tab: 'script' } });
+    }
+
+    refreshLivestreamNow(): void {
+        this._livestreamWatchService.refreshNow();
+    }
+
+    stopLivestreamWatch(): void {
+        this._livestreamWatchService.stop({
+            username: this.getCurrentUsername() || 'admin',
+        });
+    }
+
+    dismissLivestreamWatch(): void {
+        this._livestreamWatchService.dismissStatus();
+    }
+
+    openUpdateModal(): void {
+        this.close();
+        this._appUpdateService.openModal();
+    }
+
+    refreshOpenWebviews(checkDiffOnly = false): boolean {
+        const container = document.getElementById('webview-container-div');
+        const popupEl = document.querySelector('.gemini-popup') as HTMLElement | null;
+        const popupVisible = Boolean(
+            popupEl &&
+                popupEl.style.display !== 'none' &&
+                popupEl.getBoundingClientRect().height > 60,
+        );
+        const list: OpenWebviewInfo[] = [];
+        if (container) {
+            const nodes = Array.from(container.querySelectorAll('webview')) as any[];
+            for (const wv of nodes) {
+                const toolId = String(wv.getAttribute('data-tool-id') || '').trim();
+                const tool = this.tools.find((t) => t.id === toolId);
+                let liveUrl = '';
+                try {
+                    liveUrl =
+                        (typeof wv.getURL === 'function' ? String(wv.getURL() || '') : '') ||
+                        String(wv.getAttribute('src') || '');
+                } catch (_) {
+                    liveUrl = String(wv.getAttribute('src') || '');
+                }
+                const lowerUrl = liveUrl.toLowerCase();
+                let busyLabel = '';
+                if (
+                    this.shopeeSyncState?.isSyncing &&
+                    (lowerUrl.includes('affiliate.shopee.') || lowerUrl.includes('shopee.vn/offer'))
+                ) {
+                    busyLabel = 'Đang đồng bộ Shopee';
+                } else if (
+                    this.lazadaSyncState?.isSyncing &&
+                    (lowerUrl.includes('adsense.lazada.') || lowerUrl.includes('affiliate.lazada.'))
+                ) {
+                    busyLabel = 'Đang đồng bộ Lazada';
+                } else if (
+                    this.flowTaskState?.isBusy &&
+                    (lowerUrl.includes('flow.google.com') || lowerUrl.includes('labs.google'))
+                ) {
+                    busyLabel = 'Đang chạy Google Flow';
+                }
+                const isVisible = popupVisible && wv.style.display !== 'none';
+                list.push({
+                    toolId,
+                    name: tool?.name || toolId || 'Web Tool',
+                    url: liveUrl || tool?.url || '',
+                    favicon: tool ? this.getFavicon(tool) : './assets/images/logo/favicon.svg',
+                    isVisible,
+                    busyLabel,
+                    tool,
+                });
+            }
+        }
+        const sig = JSON.stringify(
+            list.map((i) => [i.toolId, i.url, i.isVisible, i.busyLabel]),
+        );
+        if (checkDiffOnly && sig === this._lastOpenWebviewsSig) {
+            return false;
+        }
+        this._lastOpenWebviewsSig = sig;
+        this.openWebviews = list;
+        return true;
+    }
+
+    focusOpenWebview(item: OpenWebviewInfo): void {
+        if (item.tool) {
+            this.openTool(item.tool);
+            return;
+        }
+        const container = document.getElementById('webview-container-div');
+        if (!container) return;
+        container.querySelectorAll('webview').forEach((wv: any) => {
+            wv.style.display = wv.getAttribute('data-tool-id') === item.toolId ? 'flex' : 'none';
+        });
+        window.dispatchEvent(
+            new CustomEvent('toggle-gemini', {
+                detail: { forceOpen: true, title: item.name, url: item.url },
+            }),
+        );
+        this.close();
+    }
+
+    reloadOpenWebview(item: OpenWebviewInfo): void {
+        if (item.busyLabel) {
+            this._toastr.warning(`Không nên tải lại khi "${item.name}" đang chạy (${item.busyLabel}).`);
+            return;
+        }
+        const container = document.getElementById('webview-container-div');
+        const wv = container?.querySelector(`webview[data-tool-id="${item.toolId}"]`) as any;
+        if (wv && typeof wv.reload === 'function') {
+            try {
+                wv.reload();
+            } catch (_) {}
+        }
+    }
+
+    closeOpenWebview(item: OpenWebviewInfo): void {
+        if (item.busyLabel) {
+            this._toastr.warning(`Hãy dừng tiến trình "${item.busyLabel}" trước khi đóng thẻ nền này.`);
+            return;
+        }
+        const container = document.getElementById('webview-container-div');
+        const wv = container?.querySelector(`webview[data-tool-id="${item.toolId}"]`) as any;
+        if (wv && wv.parentNode) {
+            wv.parentNode.removeChild(wv);
+            this.refreshOpenWebviews(false);
+            this.cd.markForCheck();
+            this.cd.detectChanges();
+        }
+    }
+
+    formatUpdateBytes(bytes: number): string {
+        if (!bytes || bytes <= 0) return '0 B';
+        const units = ['B', 'KB', 'MB', 'GB'];
+        const i = Math.min(units.length - 1, Math.floor(Math.log(bytes) / Math.log(1024)));
+        return `${(bytes / Math.pow(1024, i)).toFixed(i === 0 ? 0 : 1)} ${units[i]}`;
     }
 
     trackByFn(index: number, item: any): any {

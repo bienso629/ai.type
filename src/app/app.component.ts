@@ -565,6 +565,10 @@ export class AppComponent implements OnInit, OnDestroy, AfterViewInit {
         this._shopeeOffersService.syncAllFromWebview(webview, { mode, keepExisting: true });
     }
 
+    resumeSyncShopeeOffers(): void {
+        this.toggleSyncShopeeOffers('multi_category');
+    }
+
     // Dừng ngay tiến trình đồng bộ đang lag/treo và khởi động lại từ trang 1
     restartSyncShopeeOffers(): void {
         const activeUser = this.user || this._userService.user;
@@ -1106,6 +1110,13 @@ export class AppComponent implements OnInit, OnDestroy, AfterViewInit {
             }
             if (e && e.detail && e.detail.forceOpen) {
                 this.isWebviewVisible = true;
+                if (this.isWebviewMinimized) {
+                    this.isWebviewMinimized = false;
+                    const popupEl = document.querySelector('.gemini-popup') as HTMLElement;
+                    if (popupEl) {
+                        this.applyMaximizedWebviewStyles(popupEl, this.isWebviewMaximized);
+                    }
+                }
                 if (e.detail.title) {
                     this.popupTitle = e.detail.title;
                 }

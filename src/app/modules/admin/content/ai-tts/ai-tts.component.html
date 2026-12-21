@@ -56,6 +56,21 @@
                     ></mat-icon>
                 </button>
 
+                @if (videoProject) {
+                    <button
+                        mat-icon-button
+                        type="button"
+                        class="!rounded-none p-0 text-gray-700 hover:bg-gray-100 flex items-center justify-center"
+                        (click)="openTimelineDialog(videoProject)"
+                        [matTooltip]="'app.auto_script_1' | transloco"
+                    >
+                        <mat-icon
+                            class="icon-size-5 text-emerald-600"
+                            [svgIcon]="'heroicons_outline:document-text'"
+                        ></mat-icon>
+                    </button>
+                }
+
                 @if (audioList.length > 0) {
                     <button
                         mat-icon-button

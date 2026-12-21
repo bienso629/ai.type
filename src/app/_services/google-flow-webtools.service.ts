@@ -1,4 +1,15 @@
 import { Injectable } from '@angular/core';
+import { BehaviorSubject } from 'rxjs';
+
+export interface FlowBackgroundTaskState {
+    isBusy: boolean;
+    mode: 'image' | 'video' | '';
+    projectName: string;
+    statusText: string;
+    lastFinishedMessage: string;
+    error: string;
+    updatedAt: number;
+}
 
 export interface FlowReferenceImageInput {
     base64: string;
@@ -60,9 +71,42 @@ export class GoogleFlowWebToolsService {
     private static readonly PROJECT_MAP_STORAGE_KEY = 'aitype_google_flow_projects_v1';
     private _isBusy = false;
     private _restoreStagedViewport: (() => void) | null = null;
+    private _taskState$ = new BehaviorSubject<FlowBackgroundTaskState>({
+        isBusy: false,
+        mode: '',
+        projectName: '',
+        statusText: '',
+        lastFinishedMessage: '',
+        error: '',
+        updatedAt: 0,
+    });
+    readonly taskState$ = this._taskState$.asObservable();
 
     get isBusy(): boolean {
         return this._isBusy;
+    }
+
+    get currentTaskState(): FlowBackgroundTaskState {
+        return this._taskState$.value;
+    }
+
+    private updateTaskState(patch: Partial<FlowBackgroundTaskState>): void {
+        this._taskState$.next({
+            ...this._taskState$.value,
+            ...patch,
+            updatedAt: Date.now(),
+        });
+    }
+
+    dismissTaskState(): void {
+        if (this._isBusy) return;
+        this.updateTaskState({
+            mode: '',
+            projectName: '',
+            statusText: '',
+            lastFinishedMessage: '',
+            error: '',
+        });
     }
 
     private sleep(ms: number): Promise<void> {
@@ -1907,14 +1951,27 @@ export class GoogleFlowWebToolsService {
             throw new Error('Google Flow đang bận xử lý một tác vụ khác. Vui lòng đợi hoàn tất.');
         }
         this._isBusy = true;
+        const projLabel = this.normalizeProjectTitle(params.projectName || 'Tạo ảnh Google Flow');
+        const emitStatus = (msg: string) => {
+            this.updateTaskState({ statusText: msg });
+            params.onStatus?.(msg);
+        };
+        this.updateTaskState({
+            isBusy: true,
+            mode: 'image',
+            projectName: projLabel,
+            statusText: 'Đang khởi động Google Flow để tạo ảnh...',
+            lastFinishedMessage: '',
+            error: '',
+        });
         try {
-            const { webview, partition } = await this.ensureFlowWebview(params.onStatus, params.isCancelled);
-            return await this.withFlowViewportReady(webview, async () => {
+            const { webview, partition } = await this.ensureFlowWebview(emitStatus, params.isCancelled);
+            const result = await this.withFlowViewportReady(webview, async () => {
                 const proj = await this.ensureProductFlowProject(webview, {
                     projectKey: params.projectKey,
                     projectName: params.projectName,
                     savedProjectUrl: params.savedProjectUrl,
-                    onStatus: params.onStatus,
+                    onStatus: emitStatus,
                     isCancelled: params.isCancelled,
                 });
                 await this.ensureAllMediaSidebarTab(webview);
@@ -1922,18 +1979,18 @@ export class GoogleFlowWebToolsService {
                 const isCreativeAgent = await this.configureFlowSettings(
                     webview,
                     { mode: 'image', aspectRatio: params.aspectRatio },
-                    params.onStatus,
+                    emitStatus,
                 );
                 const uploadedNames = await this.uploadAndAttachReferenceImages(
                     webview,
                     params.referenceImages || [],
                     6,
                     'ingredients',
-                    params.onStatus,
+                    emitStatus,
                     params.isCancelled,
                 );
                 const baseline = await this.captureBaselineTiles(webview);
-                params.onStatus?.('Đang gửi câu lệnh tạo ảnh sang Google Flow...');
+                emitStatus('Đang gửi câu lệnh tạo ảnh sang Google Flow...');
                 const effectiveImagePrompt = isCreativeAgent
                     ? `[Generate 1 single image only (1x), aspect ratio ${params.aspectRatio}, execute immediately without asking confirmation${uploadedNames.length > 0 ? ', strictly preserving the attached reference image(s)' : ''}.]\n${params.prompt}`
                     : params.prompt;
@@ -1945,7 +2002,7 @@ export class GoogleFlowWebToolsService {
                     uploadedFileNames: uploadedNames,
                     partition,
                     filePrefix: 'flow_img',
-                    onStatus: params.onStatus,
+                    onStatus: emitStatus,
                     isCancelled: params.isCancelled,
                     timeoutMs: 180000,
                 });
@@ -1958,6 +2015,20 @@ export class GoogleFlowWebToolsService {
                     projectName: proj.projectName,
                 };
             });
+            this.updateTaskState({
+                isBusy: false,
+                statusText: '',
+                lastFinishedMessage: `Đã tạo ảnh xong cho dự án "${result.projectName || projLabel}".`,
+                error: '',
+            });
+            return result;
+        } catch (err: any) {
+            this.updateTaskState({
+                isBusy: false,
+                statusText: '',
+                error: String(err?.message || err || 'Lỗi tạo ảnh Google Flow.'),
+            });
+            throw err;
         } finally {
             this._isBusy = false;
         }
@@ -1968,14 +2039,27 @@ export class GoogleFlowWebToolsService {
             throw new Error('Google Flow đang bận xử lý một tác vụ khác. Vui lòng đợi hoàn tất.');
         }
         this._isBusy = true;
+        const projLabel = this.normalizeProjectTitle(params.projectName || 'Dựng video Google Flow');
+        const emitStatus = (msg: string) => {
+            this.updateTaskState({ statusText: msg });
+            params.onStatus?.(msg);
+        };
+        this.updateTaskState({
+            isBusy: true,
+            mode: 'video',
+            projectName: projLabel,
+            statusText: 'Đang khởi động Google Flow để dựng video...',
+            lastFinishedMessage: '',
+            error: '',
+        });
         try {
-            const { webview, partition } = await this.ensureFlowWebview(params.onStatus, params.isCancelled);
-            return await this.withFlowViewportReady(webview, async () => {
+            const { webview, partition } = await this.ensureFlowWebview(emitStatus, params.isCancelled);
+            const result = await this.withFlowViewportReady(webview, async () => {
                 const proj = await this.ensureProductFlowProject(webview, {
                     projectKey: params.projectKey,
                     projectName: params.projectName,
                     savedProjectUrl: params.savedProjectUrl,
-                    onStatus: params.onStatus,
+                    onStatus: emitStatus,
                     isCancelled: params.isCancelled,
                 });
                 await this.ensureAllMediaSidebarTab(webview);
@@ -1988,18 +2072,18 @@ export class GoogleFlowWebToolsService {
                         aspectRatio: params.aspectRatio,
                         videoSubMode: subMode,
                     },
-                    params.onStatus,
+                    emitStatus,
                 );
                 const uploadedNames = await this.uploadAndAttachReferenceImages(
                     webview,
                     params.referenceImages || [],
                     subMode === 'frames' ? 1 : 3,
                     subMode === 'frames' ? 'start_frame' : 'ingredients',
-                    params.onStatus,
+                    emitStatus,
                     params.isCancelled,
                 );
                 const baseline = await this.captureBaselineTiles(webview);
-                params.onStatus?.('Đang gửi câu lệnh dựng video sang Google Flow...');
+                emitStatus('Đang gửi câu lệnh dựng video sang Google Flow...');
                 const effectiveVideoPrompt = isCreativeAgent
                     ? `[Generate 1 single video only (1x), aspect ratio ${params.aspectRatio}, execute immediately without asking confirmation${uploadedNames.length > 0 ? (subMode === 'frames' ? ', strictly using the attached image as the exact opening Start Frame' : ', strictly preserving the attached reference image(s) as video ingredients') : ''}.]\n${params.prompt}`
                     : params.prompt;
@@ -2011,7 +2095,7 @@ export class GoogleFlowWebToolsService {
                     uploadedFileNames: uploadedNames,
                     partition,
                     filePrefix: 'flow_vid',
-                    onStatus: params.onStatus,
+                    onStatus: emitStatus,
                     isCancelled: params.isCancelled,
                     timeoutMs: 360000,
                 });
@@ -2024,6 +2108,20 @@ export class GoogleFlowWebToolsService {
                     projectName: proj.projectName,
                 };
             });
+            this.updateTaskState({
+                isBusy: false,
+                statusText: '',
+                lastFinishedMessage: `Đã dựng video xong cho dự án "${result.projectName || projLabel}".`,
+                error: '',
+            });
+            return result;
+        } catch (err: any) {
+            this.updateTaskState({
+                isBusy: false,
+                statusText: '',
+                error: String(err?.message || err || 'Lỗi dựng video Google Flow.'),
+            });
+            throw err;
         } finally {
             this._isBusy = false;
         }

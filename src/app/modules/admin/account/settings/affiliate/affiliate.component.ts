@@ -68,6 +68,18 @@ export class SettingsAffiliateComponent implements OnInit, OnDestroy {
     reloadingAllShopeeOffers = false;
     reloadAllProgress = { current: 0, total: 0 };
 
+    // Gắn link YouTube & shortlink công cụ 3D cho sản phẩm trên s.type.vn
+    @ViewChild('productMediaDialog') productMediaDialog?: TemplateRef<any>;
+    private _productMediaDialogRef: MatDialogRef<any> | null = null;
+    productMediaSaving = false;
+    productMediaError = '';
+    productMediaTargetItem: ShopeeOfferItem | null = null;
+    productMediaTargetPlatform: StorefrontPlatform = 'shopee';
+    productMediaForm = {
+        video_url: '',
+        preview_3d_url: '',
+    };
+
     // Gắn link sản phẩm Shopee Affiliate thủ công
     @ViewChild('attachShopeeLinkDialog') attachShopeeLinkDialog?: TemplateRef<any>;
     private _attachShopeeDialogRef: MatDialogRef<any> | null = null;
@@ -4918,7 +4930,111 @@ export class SettingsAffiliateComponent implements OnInit, OnDestroy {
         }
     }
 
+    hasOfferMedia(item: Partial<ShopeeOfferItem> | null | undefined): boolean {
+        return Boolean(String(item?.video_url || '').trim() || String(item?.preview_3d_url || '').trim());
+    }
+
+    get productMediaSummary(): string {
+        const hasVid = Boolean(String(this.productMediaForm.video_url || '').trim());
+        const has3d = Boolean(String(this.productMediaForm.preview_3d_url || '').trim());
+        const platLabel =
+            this.productMediaTargetPlatform === 'tiktok'
+                ? 'TikTok'
+                : this.productMediaTargetPlatform === 'lazada'
+                  ? 'Lazada'
+                  : 'Shopee';
+        const parts = [platLabel];
+        if (hasVid) parts.push('Video');
+        if (has3d) parts.push('3D');
+        if (!hasVid && !has3d) parts.push('Ẩn nút Video / 3D trên s.type.vn');
+        return parts.join(' · ');
+    }
+
+    openProductMediaDialog(item: ShopeeOfferItem, platform: StorefrontPlatform): void {
+        if (!item || !this.productMediaDialog) return;
+        this.productMediaTargetItem = item;
+        this.productMediaTargetPlatform = platform;
+        this.productMediaError = '';
+        this.productMediaForm = {
+            video_url: String(item.video_url || '').trim(),
+            preview_3d_url: String(item.preview_3d_url || '').trim(),
+        };
+        this._productMediaDialogRef = this._matDialog.open(this.productMediaDialog, {
+            width: '680px',
+            maxWidth: '94vw',
+            maxHeight: '90vh',
+            panelClass: 'custom-dialog-bulk',
+            autoFocus: false,
+        });
+        this._productMediaDialogRef.afterClosed().subscribe(() => {
+            this._productMediaDialogRef = null;
+            this.productMediaTargetItem = null;
+            this.productMediaError = '';
+            this._cdr.markForCheck();
+        });
+        this._cdr.markForCheck();
+    }
+
+    closeProductMediaDialog(): void {
+        if (this._productMediaDialogRef) {
+            this._productMediaDialogRef.close();
+            this._productMediaDialogRef = null;
+        }
+        this.productMediaTargetItem = null;
+        this.productMediaError = '';
+        this._cdr.markForCheck();
+    }
+
+    async saveProductMedia(): Promise<void> {
+        const item = this.productMediaTargetItem;
+        if (!item || this.productMediaSaving) return;
+        const videoUrl = String(this.productMediaForm.video_url || '').trim();
+        const preview3dUrl = String(this.productMediaForm.preview_3d_url || '').trim();
+        const isValidUrl = (u: string) => !u || /^https?:\/\//i.test(u) || u.startsWith('/scene/');
+        if (!isValidUrl(videoUrl)) {
+            this.productMediaError = 'Link video YouTube / MP4 phải bắt đầu bằng http:// hoặc https://.';
+            this._cdr.markForCheck();
+            return;
+        }
+        if (!isValidUrl(preview3dUrl)) {
+            this.productMediaError = 'Shortlink công cụ 3D phải bắt đầu bằng http://, https:// hoặc /scene/.';
+            this._cdr.markForCheck();
+            return;
+        }
+        this.productMediaSaving = true;
+        this.productMediaError = '';
+        this._cdr.markForCheck();
+        try {
+            const platform = this.productMediaTargetPlatform;
+            const username = this._getActiveUsername();
+            item.video_url = videoUrl;
+            item.preview_3d_url = preview3dUrl;
+            const stableId = this._storefrontSyncService.buildStableProductId(item, platform);
+            const res = await this._storefrontSyncService.updateProductMedia(stableId, {
+                video_url: videoUrl,
+                preview_3d_url: preview3dUrl,
+            });
+            if (res.notFound) {
+                await this._storefrontSyncService.syncProducts([item], platform, username);
+            } else {
+                await this._storefrontSyncService.refreshStatus();
+            }
+            this._toastr.success(
+                videoUrl || preview3dUrl
+                    ? `Đã gắn Video / 3D cho "${item.product_name}" lên s.type.vn!`
+                    : `Đã gỡ Video / 3D khỏi "${item.product_name}".`
+            );
+            this.closeProductMediaDialog();
+        } catch (err: any) {
+            this.productMediaError = err?.message || 'Không thể lưu link Video / 3D.';
+        } finally {
+            this.productMediaSaving = false;
+            this._cdr.markForCheck();
+        }
+    }
+
     ngOnDestroy(): void {
+        this.closeProductMediaDialog();
         this.closeAttachShopeeLinkDialog();
         this.closeAttachLazadaLinkDialog();
         this.closeAttachTiktokLinkDialog();

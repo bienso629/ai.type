@@ -512,6 +512,23 @@
                                         <button
                                             type="button"
                                             mat-icon-button
+                                            (click)="openProductMediaDialog(item, 'shopee')"
+                                            [matTooltip]="
+                                                hasOfferMedia(item)
+                                                    ? 'Chỉnh sửa link Video YouTube / 3D (đã gắn)'
+                                                    : 'Gắn link Video YouTube / shortlink 3D cho s.type.vn'
+                                            "
+                                            aria-label="Gắn Video YouTube hoặc 3D"
+                                        >
+                                            <mat-icon
+                                                class="icon-size-4"
+                                                [ngClass]="hasOfferMedia(item) ? 'text-rose-600' : 'text-gray-400'"
+                                                [svgIcon]="'feather:box'"
+                                            ></mat-icon>
+                                        </button>
+                                        <button
+                                            type="button"
+                                            mat-icon-button
                                             class="relative"
                                             (click)="openLivestreamScriptDialog(item)"
                                             [matTooltip]="
@@ -1024,6 +1041,23 @@
                                         <button
                                             type="button"
                                             mat-icon-button
+                                            (click)="openProductMediaDialog(item, 'lazada')"
+                                            [matTooltip]="
+                                                hasOfferMedia(item)
+                                                    ? 'Chỉnh sửa link Video YouTube / 3D (đã gắn)'
+                                                    : 'Gắn link Video YouTube / shortlink 3D cho s.type.vn'
+                                            "
+                                            aria-label="Gắn Video YouTube hoặc 3D"
+                                        >
+                                            <mat-icon
+                                                class="icon-size-4"
+                                                [ngClass]="hasOfferMedia(item) ? 'text-rose-600' : 'text-gray-400'"
+                                                [svgIcon]="'feather:box'"
+                                            ></mat-icon>
+                                        </button>
+                                        <button
+                                            type="button"
+                                            mat-icon-button
                                             class="relative"
                                             (click)="openLazadaLivestreamDialog(item)"
                                             [matTooltip]="
@@ -1413,6 +1447,23 @@
                                                               ? 'feather:globe'
                                                               : 'feather:upload-cloud'
                                                     "
+                                                ></mat-icon>
+                                            </button>
+                                            <button
+                                                type="button"
+                                                mat-icon-button
+                                                (click)="openProductMediaDialog(item, 'tiktok')"
+                                                [matTooltip]="
+                                                    hasOfferMedia(item)
+                                                        ? 'Chỉnh sửa link Video YouTube / 3D (đã gắn)'
+                                                        : 'Gắn link Video YouTube / shortlink 3D cho s.type.vn'
+                                                "
+                                                aria-label="Gắn Video YouTube hoặc 3D"
+                                            >
+                                                <mat-icon
+                                                    class="icon-size-4"
+                                                    [ngClass]="hasOfferMedia(item) ? 'text-rose-600' : 'text-gray-400'"
+                                                    [svgIcon]="'feather:box'"
                                                 ></mat-icon>
                                             </button>
                                             <button
@@ -2275,6 +2326,131 @@
                 <mat-icon class="icon-size-4 !text-white" [svgIcon]="'feather:check'"></mat-icon>
                 <span class="ml-2">{{ lazadaAttachSaving ? 'Đang lưu...' : (lazadaAttachEditingId ? 'Cập nhật sản phẩm' : 'Lưu sản phẩm') }}</span>
             </button>
+        </div>
+    </div>
+</ng-template>
+
+<!-- Hộp thoại gắn link Video YouTube & shortlink công cụ 3D lên s.type.vn -->
+<ng-template #productMediaDialog>
+    <div class="flex flex-col bg-card rounded-xl overflow-hidden w-full max-h-[90vh]">
+        <!-- Header -->
+        <div class="flex items-center justify-between px-6 py-4 border-b border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800/60 shrink-0">
+            <div class="flex items-center gap-3 min-w-0 pr-3">
+                <div class="w-9 h-9 rounded-lg bg-primary-100 dark:bg-primary-900/40 flex items-center justify-center shrink-0">
+                    <mat-icon
+                        class="icon-size-5 text-primary-600 dark:text-primary-400"
+                        [svgIcon]="'heroicons_outline:film'"
+                    ></mat-icon>
+                </div>
+                <div class="min-w-0">
+                    <h2 class="text-[18px] font-bold text-gray-900 dark:text-gray-100 m-0 leading-tight truncate">
+                        Gắn Video YouTube / Shortlink 3D
+                    </h2>
+                    <p class="text-[13px] text-gray-500 dark:text-gray-400 truncate mt-0.5 mb-0">
+                        {{ productMediaTargetItem?.product_name || 'Sản phẩm' }}
+                    </p>
+                </div>
+            </div>
+            <button
+                type="button"
+                mat-icon-button
+                (click)="closeProductMediaDialog()"
+                [disabled]="productMediaSaving"
+                matTooltip="Đóng"
+            >
+                <mat-icon [svgIcon]="'feather:x'"></mat-icon>
+            </button>
+        </div>
+
+        <!-- Body -->
+        <div class="flex-1 overflow-y-auto p-6 flex flex-col gap-5 min-h-0">
+            <!-- Video YouTube / MP4 -->
+            <div class="flex flex-col gap-1.5">
+                <div class="flex items-center justify-between">
+                    <span class="text-[14px] font-semibold text-gray-700 dark:text-gray-200">
+                        Link Video YouTube (hoặc URL video .mp4)
+                    </span>
+                    @if (productMediaForm.video_url?.trim()) {
+                        <button
+                            type="button"
+                            (click)="productMediaForm.video_url = ''"
+                            class="text-[13px] text-red-500 hover:text-red-600 font-medium cursor-pointer bg-transparent border-0 p-0"
+                        >
+                            Xóa link
+                        </button>
+                    }
+                </div>
+                <input
+                    type="url"
+                    [(ngModel)]="productMediaForm.video_url"
+                    placeholder="https://www.youtube.com/watch?v=... hoặc https://youtu.be/..."
+                    class="w-full px-3.5 py-2.5 rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 text-[14px] leading-relaxed text-gray-800 dark:text-gray-100 placeholder:text-gray-400 focus:outline-none focus:border-emerald-500"
+                />
+                <span class="text-[12px] text-gray-400 dark:text-gray-500">
+                    Hỗ trợ YouTube watch, youtu.be, Shorts hoặc đường dẫn tệp video trực tiếp.
+                </span>
+            </div>
+
+            <!-- Shortlink 3D -->
+            <div class="flex flex-col gap-1.5">
+                <div class="flex items-center justify-between">
+                    <span class="text-[14px] font-semibold text-gray-700 dark:text-gray-200">
+                        Shortlink công cụ 3D (xuất từ AI Type)
+                    </span>
+                    @if (productMediaForm.preview_3d_url?.trim()) {
+                        <button
+                            type="button"
+                            (click)="productMediaForm.preview_3d_url = ''"
+                            class="text-[13px] text-red-500 hover:text-red-600 font-medium cursor-pointer bg-transparent border-0 p-0"
+                        >
+                            Xóa link
+                        </button>
+                    }
+                </div>
+                <input
+                    type="url"
+                    [(ngModel)]="productMediaForm.preview_3d_url"
+                    placeholder="https://s.type.vn/scene/... hoặc shortlink 3D thực tế"
+                    class="w-full px-3.5 py-2.5 rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 text-[14px] leading-relaxed text-gray-800 dark:text-gray-100 placeholder:text-gray-400 focus:outline-none focus:border-emerald-500"
+                />
+                <span class="text-[12px] text-gray-400 dark:text-gray-500">
+                    Dùng link cảnh 3D đã đồng bộ từ AI Type để người mua mở xem thực tế.
+                </span>
+            </div>
+
+            @if (productMediaError) {
+                <div class="px-3.5 py-2.5 rounded-lg bg-red-50 dark:bg-red-950/40 text-red-600 dark:text-red-300 text-[13px] font-medium">
+                    {{ productMediaError }}
+                </div>
+            }
+        </div>
+
+        <!-- Footer -->
+        <div class="flex items-center justify-between gap-3 px-6 py-5 border-t border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800/60 shrink-0">
+            <div class="text-[13px] text-gray-500 dark:text-gray-400 truncate">
+                {{ productMediaSummary }}
+            </div>
+
+            <div class="flex items-center gap-2 shrink-0">
+                <button
+                    type="button"
+                    mat-button
+                    (click)="closeProductMediaDialog()"
+                    [disabled]="productMediaSaving"
+                >
+                    Hủy
+                </button>
+                <button
+                    type="button"
+                    mat-flat-button
+                    [color]="'primary'"
+                    [disabled]="productMediaSaving"
+                    (click)="saveProductMedia()"
+                >
+                    <mat-icon class="icon-size-4 !text-white" [svgIcon]="'feather:check'"></mat-icon>
+                    <span class="ml-2">{{ productMediaSaving ? 'Đang lưu...' : 'Lưu & Đồng bộ' }}</span>
+                </button>
+            </div>
         </div>
     </div>
 </ng-template>

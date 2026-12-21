@@ -1023,8 +1023,8 @@ export class ScanVideoLinkFormComponent implements OnInit, AfterViewInit, OnDest
         }
 
         const dialogRef = this._matDialog.open(WriteYoutubeArticleDialogComponent, {
-            width: '960px',
-            maxWidth: '95vw',
+            width: '1280px',
+            maxWidth: '96vw',
             maxHeight: '92vh',
             panelClass: 'custom-dialog-bulk',
             disableClose: false,

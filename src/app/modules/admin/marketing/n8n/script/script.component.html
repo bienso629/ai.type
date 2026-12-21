@@ -513,6 +513,24 @@
                 </div>
             </div>
             <div class="flex items-center gap-3">
+                <span
+                    class="flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold whitespace-nowrap"
+                    [class.bg-red-50]="storefrontBlockedCount > 0"
+                    [class.text-red-700]="storefrontBlockedCount > 0"
+                    [class.bg-gray-100]="storefrontBlockedCount === 0"
+                    [class.text-gray-500]="storefrontBlockedCount === 0"
+                    matTooltip="Số livestream đang bị cấm phát trên s.type.vn"
+                >
+                    <mat-icon
+                        class="icon-size-3.5"
+                        [svgIcon]="
+                            storefrontBlockedCount > 0
+                                ? 'feather:check-square'
+                                : 'feather:square'
+                        "
+                    ></mat-icon>
+                    Cấm s.type.vn: {{ storefrontBlockedCount }}
+                </span>
                 <div
                     class="flex items-center gap-1 bg-gray-100/90 p-1 rounded-full border border-gray-200/40"
                 >
@@ -605,6 +623,18 @@
                                                 "
                                                 [class.ring-teal-500]="
                                                     selectedRoom === room
+                                                "
+                                                [class.ring-2]="
+                                                    selectedRoom !== room &&
+                                                    isRoomBlockedFromStorefront(
+                                                        room
+                                                    )
+                                                "
+                                                [class.ring-red-400]="
+                                                    selectedRoom !== room &&
+                                                    isRoomBlockedFromStorefront(
+                                                        room
+                                                    )
                                                 "
                                             >
                                                 <div
@@ -700,35 +730,97 @@
                                                             }}
                                                         </span>
                                                     </div>
-                                                    <!-- Bottom Handle Info & Circular 3-Dot Button -->
+                                                    <!-- Bottom Handle Info, s.type.vn Check & Circular 3-Dot Button -->
                                                     <div
-                                                        class="absolute bottom-2 left-2 right-2 flex items-end justify-between z-10 pointer-events-none"
+                                                        class="absolute bottom-2 left-2 right-2 flex items-end justify-between gap-1 z-10 pointer-events-none"
                                                     >
                                                         <span
-                                                            class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-black/60 text-white truncate max-w-[70%] backdrop-blur-xs"
+                                                            class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-black/60 text-white truncate max-w-[58%] backdrop-blur-xs"
                                                         >
                                                             &#64;{{
                                                                 room["nickname"]
                                                             }}
                                                         </span>
-                                                        <button
-                                                            mat-icon-button
-                                                            [matMenuTriggerFor]="
-                                                                roomMenu
-                                                            "
-                                                            [matMenuTriggerData]="{
-                                                                room: room,
-                                                            }"
-                                                            (click)="
-                                                                $event.stopPropagation()
-                                                            "
-                                                            class="w-7 h-7 min-w-7 min-h-7 rounded-full bg-white/80 hover:bg-white text-gray-800 backdrop-blur-xs flex items-center justify-center transition-colors pointer-events-auto p-0 border-0"
+                                                        <div
+                                                            class="flex items-center gap-1 pointer-events-auto"
                                                         >
-                                                            <mat-icon
-                                                                class="icon-size-3.5 text-gray-800"
-                                                                [svgIcon]="'feather:more-vertical'"
-                                                            ></mat-icon>
-                                                        </button>
+                                                            <button
+                                                                type="button"
+                                                                (click)="
+                                                                    toggleRoomBlockFromStorefront(
+                                                                        room
+                                                                    );
+                                                                    $event.stopPropagation()
+                                                                "
+                                                                [matTooltip]="
+                                                                    isRoomBlockedFromStorefront(
+                                                                        room
+                                                                    )
+                                                                        ? 'Đang cấm phát trên s.type.vn (bấm để mở lại)'
+                                                                        : 'Cấm phát trên s.type.vn'
+                                                                "
+                                                                class="w-7 h-7 min-w-7 min-h-7 rounded-full backdrop-blur-xs flex items-center justify-center transition-colors p-0 border-0 cursor-pointer"
+                                                                [class.bg-red-600]="
+                                                                    isRoomBlockedFromStorefront(
+                                                                        room
+                                                                    )
+                                                                "
+                                                                [class.hover:bg-red-700]="
+                                                                    isRoomBlockedFromStorefront(
+                                                                        room
+                                                                    )
+                                                                "
+                                                                [class.bg-white/80]="
+                                                                    !isRoomBlockedFromStorefront(
+                                                                        room
+                                                                    )
+                                                                "
+                                                                [class.hover:bg-white]="
+                                                                    !isRoomBlockedFromStorefront(
+                                                                        room
+                                                                    )
+                                                                "
+                                                            >
+                                                                <mat-icon
+                                                                    class="icon-size-3.5"
+                                                                    [class.text-white]="
+                                                                        isRoomBlockedFromStorefront(
+                                                                            room
+                                                                        )
+                                                                    "
+                                                                    [class.text-gray-700]="
+                                                                        !isRoomBlockedFromStorefront(
+                                                                            room
+                                                                        )
+                                                                    "
+                                                                    [svgIcon]="
+                                                                        isRoomBlockedFromStorefront(
+                                                                            room
+                                                                        )
+                                                                            ? 'feather:check'
+                                                                            : 'feather:square'
+                                                                    "
+                                                                ></mat-icon>
+                                                            </button>
+                                                            <button
+                                                                mat-icon-button
+                                                                [matMenuTriggerFor]="
+                                                                    roomMenu
+                                                                "
+                                                                [matMenuTriggerData]="{
+                                                                    room: room,
+                                                                }"
+                                                                (click)="
+                                                                    $event.stopPropagation()
+                                                                "
+                                                                class="w-7 h-7 min-w-7 min-h-7 rounded-full bg-white/80 hover:bg-white text-gray-800 backdrop-blur-xs flex items-center justify-center transition-colors p-0 border-0"
+                                                            >
+                                                                <mat-icon
+                                                                    class="icon-size-3.5 text-gray-800"
+                                                                    [svgIcon]="'feather:more-vertical'"
+                                                                ></mat-icon>
+                                                            </button>
+                                                        </div>
                                                     </div>
                                                 </div>
                                             </div>
@@ -898,6 +990,39 @@
                                 </div>
                             </ng-template>
                         </ngx-datatable-column>
+                        <!-- Column Cấm phát trên s.type.vn -->
+                        <ngx-datatable-column
+                            name="Cấm s.type.vn"
+                            [width]="100"
+                            [sortable]="false"
+                            [canAutoResize]="false"
+                            [draggable]="false"
+                            [resizeable]="false"
+                        >
+                            <ng-template
+                                let-row="row"
+                                ngx-datatable-cell-template
+                            >
+                                <div
+                                    class="flex items-center justify-center h-full"
+                                >
+                                    <mat-checkbox
+                                        color="warn"
+                                        [checked]="
+                                            isRoomBlockedFromStorefront(row)
+                                        "
+                                        (change)="
+                                            toggleRoomBlockFromStorefront(
+                                                row,
+                                                $event.checked
+                                            )
+                                        "
+                                        (click)="$event.stopPropagation()"
+                                        matTooltip="Cấm phát trên s.type.vn"
+                                    ></mat-checkbox>
+                                </div>
+                            </ng-template>
+                        </ngx-datatable-column>
                         <!-- Column Thao tác -->
                         <ngx-datatable-column
                             name="Thao tác"
@@ -977,6 +1102,23 @@
                 [svgIcon]="'feather:check-circle'"
             ></mat-icon>
             <span>Chọn video này</span>
+        </button>
+        <button mat-menu-item (click)="toggleRoomBlockFromStorefront(room)">
+            <mat-icon
+                class="icon-size-4"
+                [class.text-red-600]="isRoomBlockedFromStorefront(room)"
+                [class.text-gray-400]="!isRoomBlockedFromStorefront(room)"
+                [svgIcon]="
+                    isRoomBlockedFromStorefront(room)
+                        ? 'feather:check-square'
+                        : 'feather:square'
+                "
+            ></mat-icon>
+            <span
+                [class.text-red-600]="isRoomBlockedFromStorefront(room)"
+                [class.font-semibold]="isRoomBlockedFromStorefront(room)"
+                >Cấm phát trên s.type.vn</span
+            >
         </button>
         <button mat-menu-item (click)="loadAnalysisHistoryForRoom(room)">
             <mat-icon
