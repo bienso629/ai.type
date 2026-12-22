@@ -1730,6 +1730,18 @@ export class CrawlService {
     }
 
     public createLinkCollection(dataForm: any): Observable<any> {
+        const isAutoSaveLocal = isAutoSaveLocalEnabled();
+        const electron = (window as any).electron;
+        if (isAutoSaveLocal && electron && electron.saveLocalLinkCollection) {
+            return from(electron.saveLocalLinkCollection({
+                ...dataForm,
+                username: dataForm?.username || this.user?.name || 'admin'
+            })).pipe(
+                map((result: any) => result),
+                catchError(this.handleError('saveLocalLinkCollection', { success: false }))
+            );
+        }
+
         let activeInfo = this.multiAccountService.getItem('active_info'); if (!activeInfo) {return of(null);}
         activeInfo = AuthUtils._getActiveInfo(activeInfo); if (!activeInfo) return of(null);
 
@@ -1755,6 +1767,18 @@ export class CrawlService {
     }
 
     public storeLinkCollection(dataForm: any): Observable<any> {
+        const isAutoSaveLocal = isAutoSaveLocalEnabled();
+        const electron = (window as any).electron;
+        if (isAutoSaveLocal && electron && electron.storeLocalLinkCollection) {
+            return from(electron.storeLocalLinkCollection({
+                ...dataForm,
+                username: dataForm?.username || this.user?.name || 'admin'
+            })).pipe(
+                map((result: any) => result),
+                catchError(this.handleError('storeLocalLinkCollection', { success: false }))
+            );
+        }
+
         let activeInfo = this.multiAccountService.getItem('active_info'); if (!activeInfo) {return of(null);}
         activeInfo = AuthUtils._getActiveInfo(activeInfo); if (!activeInfo) return of(null);
 
@@ -1780,6 +1804,18 @@ export class CrawlService {
     }
 
     public removeLinkCollection(dataForm: any): Observable<any> {
+        const isAutoSaveLocal = isAutoSaveLocalEnabled();
+        const electron = (window as any).electron;
+        if (isAutoSaveLocal && electron && electron.removeLocalLinkCollection) {
+            return from(electron.removeLocalLinkCollection({
+                ...dataForm,
+                username: dataForm?.username || this.user?.name || 'admin'
+            })).pipe(
+                map((result: any) => result),
+                catchError(this.handleError('removeLocalLinkCollection', { success: false }))
+            );
+        }
+
         let activeInfo = this.multiAccountService.getItem('active_info'); if (!activeInfo) {return of(null);}
         activeInfo = AuthUtils._getActiveInfo(activeInfo); if (!activeInfo) return of(null);
 

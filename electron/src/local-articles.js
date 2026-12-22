@@ -557,6 +557,10 @@ function getArticlesDatabase(username) {
         dbInstance.run(`ALTER TABLE local_shopee_offers ADD COLUMN exclusive_commission_amount REAL DEFAULT 0`, () => {});
         dbInstance.run(`ALTER TABLE local_shopee_offers ADD COLUMN video_url TEXT DEFAULT ''`, () => {});
         dbInstance.run(`ALTER TABLE local_shopee_offers ADD COLUMN video_urls TEXT DEFAULT '[]'`, () => {});
+        dbInstance.run(`ALTER TABLE local_shopee_offers ADD COLUMN last_seen_at TEXT DEFAULT ''`, () => {});
+        dbInstance.run(`ALTER TABLE local_shopee_offers ADD COLUMN missed_runs INTEGER DEFAULT 0`, () => {});
+        dbInstance.run(`ALTER TABLE local_shopee_offers ADD COLUMN is_active INTEGER DEFAULT 1`, () => {});
+        dbInstance.run(`CREATE INDEX IF NOT EXISTS idx_local_shopee_offers_active ON local_shopee_offers(username, is_active)`, () => {});
 
         dbInstance.run(`
             CREATE TABLE IF NOT EXISTS local_shopee_brand_shops (
@@ -580,6 +584,10 @@ function getArticlesDatabase(username) {
         `);
         dbInstance.run(`CREATE INDEX IF NOT EXISTS idx_local_shopee_brand_shops_user ON local_shopee_brand_shops(username)`);
         dbInstance.run(`CREATE INDEX IF NOT EXISTS idx_local_shopee_brand_shops_status ON local_shopee_brand_shops(username, sync_status)`);
+        dbInstance.run(`ALTER TABLE local_shopee_brand_shops ADD COLUMN last_seen_at TEXT DEFAULT ''`, () => {});
+        dbInstance.run(`ALTER TABLE local_shopee_brand_shops ADD COLUMN missed_runs INTEGER DEFAULT 0`, () => {});
+        dbInstance.run(`ALTER TABLE local_shopee_brand_shops ADD COLUMN is_active INTEGER DEFAULT 1`, () => {});
+        dbInstance.run(`CREATE INDEX IF NOT EXISTS idx_local_shopee_brand_shops_active_sync ON local_shopee_brand_shops(username, is_active, last_synced_at)`, () => {});
 
         dbInstance.run(`
             CREATE TABLE IF NOT EXISTS local_shopee_sync_meta (
@@ -4622,10 +4630,17 @@ function registerLocalArticlesHandlers() {
                 const colRow = await new Promise((resolve) => {
                     db.get('SELECT ids_json FROM local_link_collections WHERE id = ?', [id], (err, r) => resolve(r));
                 });
-                if (colRow && colRow.ids_json) {
+                if (!colRow) {
+                    return { success: true, data: [], total: 0 };
+                }
+                if (colRow.ids_json) {
                     try {
-                        targetIds = JSON.parse(colRow.ids_json);
+                        const parsed = JSON.parse(colRow.ids_json);
+                        targetIds = Array.isArray(parsed) ? parsed.filter(Boolean) : [];
                     } catch (e) {}
+                }
+                if (targetIds.length === 0) {
+                    return { success: true, data: [], total: 0 };
                 }
             }
 
@@ -4665,6 +4680,202 @@ function registerLocalArticlesHandlers() {
         } catch (error) {
             console.error('[get-local-links-in-collection] Lỗi:', error);
             return { success: false, data: [], error: error.message };
+        }
+    });
+
+    /**
+     * Tạo mới bộ sưu tập liên kết (Link Collection) vào SQLite cục bộ
+     */
+    ipcMain.handle('save-local-link-collection', async (event, payload) => {
+        try {
+            const targetUser = (payload && payload.username) || getActiveLocalUsername();
+            const title = String((payload && payload.title) || '').trim();
+            if (!title) {
+                return { success: false, message: 'Tiêu đề bộ sưu tập link không được để trống.' };
+            }
+            const colId = String((payload && (payload._id || payload.id)) || crypto.randomUUID()).trim();
+            const rawIds = payload && payload.ids;
+            const idsList = Array.from(
+                new Set(
+                    (Array.isArray(rawIds) ? rawIds : (rawIds ? [rawIds] : []))
+                        .map((x) => String(x || '').trim())
+                        .filter(Boolean),
+                ),
+            );
+            const db = getArticlesDatabase(targetUser);
+            const now = new Date().toISOString();
+
+            await new Promise((resolve, reject) => {
+                db.run(
+                    `INSERT INTO local_link_collections (id, title, ids_json, username, created_at, updated_at)
+                     VALUES (?, ?, ?, ?, ?, ?)
+                     ON CONFLICT(id) DO UPDATE SET
+                        title = excluded.title,
+                        ids_json = excluded.ids_json,
+                        updated_at = excluded.updated_at`,
+                    [colId, title, JSON.stringify(idsList), targetUser, now, now],
+                    (err) => (err ? reject(err) : resolve()),
+                );
+            });
+
+            return {
+                success: true,
+                data: {
+                    _id: colId,
+                    id: colId,
+                    title,
+                    ids: idsList,
+                    createdAt: now,
+                    updatedAt: now,
+                },
+            };
+        } catch (error) {
+            console.error('[save-local-link-collection] Lỗi:', error);
+            return { success: false, error: error.message };
+        }
+    });
+
+    /**
+     * Cập nhật một hoặc nhiều bộ sưu tập liên kết (Link Collections) vào SQLite cục bộ
+     */
+    ipcMain.handle('store-local-link-collection', async (event, payload) => {
+        try {
+            const targetUser = (payload && payload.username) || getActiveLocalUsername();
+            const items = Array.isArray(payload && payload.collections)
+                ? payload.collections
+                : (payload && (payload._id || payload.id) ? [payload] : []);
+            if (items.length === 0) {
+                return { success: false, message: 'Không có bộ sưu tập link nào để cập nhật.' };
+            }
+
+            const db = getArticlesDatabase(targetUser);
+            const now = new Date().toISOString();
+            const updatedList = [];
+
+            for (const item of items) {
+                if (!item || typeof item !== 'object') continue;
+                const colId = String(item._id || item.id || crypto.randomUUID()).trim();
+                const existing = await new Promise((resolve) => {
+                    db.get('SELECT * FROM local_link_collections WHERE id = ?', [colId], (err, r) => resolve(r || null));
+                });
+
+                const title = String(
+                    item.title !== undefined && item.title !== null && String(item.title).trim()
+                        ? item.title
+                        : (existing && existing.title) || '',
+                ).trim();
+                if (!title) continue;
+
+                let existingIds = [];
+                if (existing && existing.ids_json) {
+                    try {
+                        const parsed = JSON.parse(existing.ids_json);
+                        existingIds = Array.isArray(parsed) ? parsed : [];
+                    } catch (e) {}
+                }
+                const incomingIds = Array.isArray(item.ids) ? item.ids : (item.ids ? [item.ids] : existingIds);
+                const mergedIds = Array.from(
+                    new Set(
+                        incomingIds
+                            .map((x) => String(x || '').trim())
+                            .filter(Boolean),
+                    ),
+                );
+                const createdAt = (existing && existing.created_at) || item.createdAt || now;
+
+                await new Promise((resolve, reject) => {
+                    db.run(
+                        `INSERT INTO local_link_collections (id, title, ids_json, username, created_at, updated_at)
+                         VALUES (?, ?, ?, ?, ?, ?)
+                         ON CONFLICT(id) DO UPDATE SET
+                            title = excluded.title,
+                            ids_json = excluded.ids_json,
+                            updated_at = excluded.updated_at`,
+                        [colId, title, JSON.stringify(mergedIds), targetUser, createdAt, now],
+                        (err) => (err ? reject(err) : resolve()),
+                    );
+                });
+
+                updatedList.push({
+                    _id: colId,
+                    id: colId,
+                    title,
+                    ids: mergedIds,
+                    createdAt,
+                    updatedAt: now,
+                });
+            }
+
+            return {
+                success: true,
+                data: updatedList,
+            };
+        } catch (error) {
+            console.error('[store-local-link-collection] Lỗi:', error);
+            return { success: false, error: error.message };
+        }
+    });
+
+    /**
+     * Xóa link khỏi bộ sưu tập liên kết hoặc xóa cả bộ sưu tập trong SQLite cục bộ
+     */
+    ipcMain.handle('remove-local-link-collection', async (event, payload) => {
+        try {
+            const targetUser = (payload && payload.username) || getActiveLocalUsername();
+            const colId = String((payload && (payload._id || payload.id)) || '').trim();
+            if (!colId) {
+                return { success: false, message: 'Thiếu ID bộ sưu tập link.' };
+            }
+            const db = getArticlesDatabase(targetUser);
+            const rawRemoveIds = payload && (payload.ids || payload.linkId || payload.uuid);
+            const removeIds = Array.isArray(rawRemoveIds)
+                ? rawRemoveIds.map((x) => String(x || '').trim()).filter(Boolean)
+                : (rawRemoveIds ? [String(rawRemoveIds).trim()] : []);
+
+            if (removeIds.length === 0) {
+                await new Promise((resolve, reject) => {
+                    db.run('DELETE FROM local_link_collections WHERE id = ?', [colId], (err) => (err ? reject(err) : resolve()));
+                });
+                return { success: true, id: colId };
+            }
+
+            const existing = await new Promise((resolve) => {
+                db.get('SELECT * FROM local_link_collections WHERE id = ?', [colId], (err, r) => resolve(r || null));
+            });
+            if (!existing) {
+                return { success: false, message: 'Không tìm thấy bộ sưu tập link.' };
+            }
+            let currentIds = [];
+            try {
+                const parsed = existing.ids_json ? JSON.parse(existing.ids_json) : [];
+                currentIds = Array.isArray(parsed) ? parsed : [];
+            } catch (e) {}
+            const removeSet = new Set(removeIds);
+            const nextIds = currentIds.filter((x) => !removeSet.has(String(x || '').trim()));
+            const now = new Date().toISOString();
+
+            await new Promise((resolve, reject) => {
+                db.run(
+                    'UPDATE local_link_collections SET ids_json = ?, updated_at = ? WHERE id = ?',
+                    [JSON.stringify(nextIds), now, colId],
+                    (err) => (err ? reject(err) : resolve()),
+                );
+            });
+
+            return {
+                success: true,
+                data: {
+                    _id: colId,
+                    id: colId,
+                    title: existing.title,
+                    ids: nextIds,
+                    createdAt: existing.created_at,
+                    updatedAt: now,
+                },
+            };
+        } catch (error) {
+            console.error('[remove-local-link-collection] Lỗi:', error);
+            return { success: false, error: error.message };
         }
     });
 
@@ -6626,7 +6837,7 @@ function registerLocalArticlesHandlers() {
         }
     };
 
-    const isSyncedShopeeCatalogUrl = (src) => /affiliate\.shopee\.[^/]+\/offer\//i.test(String(src || ''));
+    const isSyncedShopeeCatalogUrl = (src) => /(affiliate\.shopee\.[^/]+\/(?:offer|api\/v3\/offer)\/|\/api\/v3\/offer\/)/i.test(String(src || ''));
 
     const isXtraShopeeOfferRow = (row) => {
         const typeLower = String(row?.offer_type || '').trim().toLowerCase();
@@ -6861,6 +7072,9 @@ function registerLocalArticlesHandlers() {
             period_end_time = CASE WHEN excluded.period_end_time > 0 THEN excluded.period_end_time ELSE local_shopee_offers.period_end_time END,
             source_url = CASE WHEN excluded.source_url != '' THEN excluded.source_url ELSE local_shopee_offers.source_url END,
             created_at = CASE WHEN excluded.created_at != '' AND (COALESCE(local_shopee_offers.created_at, '') = '' OR excluded.created_at < local_shopee_offers.created_at) THEN excluded.created_at ELSE local_shopee_offers.created_at END,
+            last_seen_at = excluded.synced_at,
+            missed_runs = 0,
+            is_active = 1,
             synced_at = excluded.synced_at,
             updated_at = excluded.updated_at
     `;
@@ -7211,6 +7425,15 @@ function registerLocalArticlesHandlers() {
         offer_type: r.offer_type,
         period_start_time: r.period_start_time,
         period_end_time: r.period_end_time,
+        is_expired: (() => {
+            const end = Number(r.period_end_time) || 0;
+            if (end <= 0) return false;
+            const endMs = end > 1e12 ? end : end * 1000;
+            return endMs < Date.now();
+        })(),
+        last_seen_at: r.last_seen_at || r.synced_at || r.updated_at || '',
+        missed_runs: Number(r.missed_runs) || 0,
+        is_active: r.is_active === 0 ? false : true,
         source_url: r.source_url,
         syncedAt: r.synced_at,
         createdAt: r.created_at,
@@ -7513,28 +7736,59 @@ function registerLocalArticlesHandlers() {
                     .map((r) => r.id);
 
                 if (staleIds.length > 0) {
-                    await new Promise((resolve, reject) => {
-                        db.serialize(() => {
-                            db.run('BEGIN TRANSACTION');
-                            const delStmt = db.prepare('DELETE FROM local_shopee_offers WHERE id = ? AND username = ?');
-                            for (const sid of staleIds) {
-                                delStmt.run(sid, username);
-                            }
-                            delStmt.finalize((finErr) => {
-                                if (finErr) {
-                                    db.run('ROLLBACK');
-                                    return reject(finErr);
+                    if (cleanScope === 'shop') {
+                        // Đối soát mềm theo từng shop: vắng mặt 1 lần chỉ tăng missed_runs, >= 2 lần ẩn (is_active = 0), >= 4 lần mới xóa cứng
+                        await new Promise((resolve, reject) => {
+                            db.serialize(() => {
+                                db.run('BEGIN TRANSACTION');
+                                const markStmt = db.prepare(
+                                    `UPDATE local_shopee_offers
+                                     SET missed_runs = COALESCE(missed_runs, 0) + 1,
+                                         is_active = CASE WHEN COALESCE(missed_runs, 0) + 1 >= 2 THEN 0 ELSE COALESCE(is_active, 1) END,
+                                         updated_at = ?
+                                     WHERE id = ? AND username = ?`,
+                                );
+                                for (const sid of staleIds) {
+                                    markStmt.run(now, sid, username);
                                 }
-                                db.run('COMMIT', (comErr) => (comErr ? reject(comErr) : resolve()));
+                                markStmt.finalize((finErr) => {
+                                    if (finErr) {
+                                        db.run('ROLLBACK');
+                                        return reject(finErr);
+                                    }
+                                    db.run(
+                                        `DELETE FROM local_shopee_offers WHERE username = ? AND shop_id = ? AND COALESCE(missed_runs, 0) >= 4`,
+                                        [username, cleanReconcileShopId],
+                                    );
+                                    db.run('COMMIT', (comErr) => (comErr ? reject(comErr) : resolve()));
+                                });
                             });
                         });
-                    });
-                    pruned = staleIds.length;
+                        pruned = staleIds.length;
+                    } else {
+                        await new Promise((resolve, reject) => {
+                            db.serialize(() => {
+                                db.run('BEGIN TRANSACTION');
+                                const delStmt = db.prepare('DELETE FROM local_shopee_offers WHERE id = ? AND username = ?');
+                                for (const sid of staleIds) {
+                                    delStmt.run(sid, username);
+                                }
+                                delStmt.finalize((finErr) => {
+                                    if (finErr) {
+                                        db.run('ROLLBACK');
+                                        return reject(finErr);
+                                    }
+                                    db.run('COMMIT', (comErr) => (comErr ? reject(comErr) : resolve()));
+                                });
+                            });
+                        });
+                        pruned = staleIds.length;
+                    }
                 }
             }
 
             const totalInDb = await new Promise((resolve) => {
-                db.get('SELECT COUNT(*) as cnt FROM local_shopee_offers WHERE username = ?', [username], (err, row) => {
+                db.get('SELECT COUNT(*) as cnt FROM local_shopee_offers WHERE username = ? AND COALESCE(is_active, 1) = 1', [username], (err, row) => {
                     resolve(!err && row ? row.cnt : 0);
                 });
             });
@@ -7557,6 +7811,10 @@ function registerLocalArticlesHandlers() {
             const hasCatalogCompleted = typeof (payload && payload.catalogCompleted) === 'boolean';
             const catalogCompleted = hasCatalogCompleted ? payload.catalogCompleted : false;
             const resetProgress = Boolean(payload && payload.resetProgress);
+            const sweepMissing = Boolean(payload && payload.sweepMissing);
+            const activeShopIds = Array.isArray(payload && payload.activeShopIds)
+                ? payload.activeShopIds.map((x) => String(x || '').trim()).filter(Boolean)
+                : [];
             const db = getArticlesDatabase(username);
             const now = new Date().toISOString();
 
@@ -7675,6 +7933,9 @@ function registerLocalArticlesHandlers() {
                                     ELSE local_shopee_brand_shops.sync_status
                                 END,
                                 last_product_count = CASE WHEN excluded.last_product_count > 0 THEN excluded.last_product_count ELSE local_shopee_brand_shops.last_product_count END,
+                                last_seen_at = excluded.updated_at,
+                                missed_runs = 0,
+                                is_active = 1,
                                 updated_at = excluded.updated_at
                         `);
                         for (const r of rows) {
@@ -7697,6 +7958,20 @@ function registerLocalArticlesHandlers() {
                             );
                         }
                         stmt.finalize();
+                    }
+                    if (sweepMissing && activeShopIds.length >= 50) {
+                        const uniqActive = Array.from(new Set(activeShopIds));
+                        const placeholders = uniqActive.map(() => '?').join(',');
+                        db.run(
+                            `UPDATE local_shopee_brand_shops
+                             SET missed_runs = COALESCE(missed_runs, 0) + 1,
+                                 is_active = CASE WHEN COALESCE(missed_runs, 0) + 1 >= 3 THEN 0 ELSE COALESCE(is_active, 1) END,
+                                 updated_at = ?
+                             WHERE username = ?
+                               AND id NOT IN (${placeholders})
+                               AND COALESCE(shop_id, '') NOT IN (${placeholders})`,
+                            [now, username, ...uniqActive, ...uniqActive],
+                        );
                     }
                     if (hasCatalogCompleted) {
                         db.run(
@@ -7736,10 +8011,14 @@ function registerLocalArticlesHandlers() {
                 db.all(
                     `SELECT id, shop_id, offer_id, name, commission_rate, seller_commission_rate,
                             category_name, trace, detail_url, sync_status, last_product_count,
-                            last_error, last_synced_at, updated_at
+                            last_error, last_synced_at, last_seen_at, missed_runs, is_active, updated_at
                      FROM local_shopee_brand_shops
                      WHERE username = ?
-                     ORDER BY updated_at DESC`,
+                     ORDER BY COALESCE(is_active, 1) DESC,
+                              CASE WHEN sync_status = 'completed' THEN 1 ELSE 0 END ASC,
+                              CASE WHEN COALESCE(last_synced_at, '') = '' THEN 0 ELSE 1 END ASC,
+                              last_synced_at ASC,
+                              id ASC`,
                     [username],
                     (err, resultRows) => resolve(!err && Array.isArray(resultRows) ? resultRows : []),
                 );
@@ -7765,8 +8044,11 @@ function registerLocalArticlesHandlers() {
                 lastProductCount: Number(r.last_product_count) || 0,
                 lastError: r.last_error || '',
                 lastSyncedAt: r.last_synced_at || '',
+                lastSeenAt: r.last_seen_at || '',
+                missedRuns: Number(r.missed_runs) || 0,
+                isActive: r.is_active === 0 ? false : true,
             }));
-            const completedShopIds = shops.filter((s) => s.syncStatus === 'completed').map((s) => s.id);
+            const completedShopIds = shops.filter((s) => s.syncStatus === 'completed' && s.isActive !== false).map((s) => s.id);
             return {
                 success: true,
                 shops,
@@ -7800,9 +8082,12 @@ function registerLocalArticlesHandlers() {
                          last_product_count = CASE WHEN ? > 0 THEN ? ELSE last_product_count END,
                          last_error = ?,
                          last_synced_at = ?,
+                         last_seen_at = CASE WHEN ? = 'completed' THEN ? ELSE last_seen_at END,
+                         missed_runs = CASE WHEN ? = 'completed' THEN 0 ELSE missed_runs END,
+                         is_active = CASE WHEN ? = 'completed' THEN 1 ELSE is_active END,
                          updated_at = ?
                      WHERE id = ? AND username = ?`,
-                    [syncStatus, productCount, productCount, lastError, now, now, shopId, username],
+                    [syncStatus, productCount, productCount, lastError, now, syncStatus, now, syncStatus, syncStatus, now, shopId, username],
                     (err) => (err ? reject(err) : resolve()),
                 );
             });
@@ -7993,6 +8278,8 @@ ipcMain.handle('count-local-shopee-offer-uncategorized', async (event, payload) 
                 shopName = '',
                 shopId = '',
                 uncategorized = false,
+                includeInactive = false,
+                hideExpired = false,
                 sortBy = 'updatedAt',
                 page = {}
             } = payload || {};
@@ -8031,6 +8318,13 @@ ipcMain.handle('count-local-shopee-offer-uncategorized', async (event, payload) 
 
             const whereParts = ['username = ?'];
             const params = [username];
+            if (!includeInactive) {
+                whereParts.push('COALESCE(is_active, 1) = 1');
+            }
+            if (hideExpired) {
+                whereParts.push('(COALESCE(period_end_time, 0) <= 0 OR (CASE WHEN period_end_time > 1000000000000 THEN period_end_time ELSE period_end_time * 1000 END) >= ?)');
+                params.push(Date.now());
+            }
             if (!normShopName && trimmedShopId) {
                 whereParts.push('shop_id = ?');
                 params.push(trimmedShopId);
