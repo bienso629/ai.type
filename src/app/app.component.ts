@@ -1144,12 +1144,22 @@ export class AppComponent implements OnInit, OnDestroy, AfterViewInit {
                 this.isWebviewVisible = true;
                 this.cdr.detectChanges();
 
-                const webview: any = document.querySelector(
+                const url = 'https://labs.google/fx/tools/flow';
+                const container = document.getElementById('webview-container-div');
+                let webview: any = document.querySelector(
                     '#webview-container-div webview',
                 );
+                let isNew = false;
+                if (!webview && container) {
+                    webview = this._createPopupWebview('flow.google.com', url);
+                    container.appendChild(webview);
+                    isNew = true;
+                }
                 if (webview) {
-                    const url = 'https://labs.google/fx/tools/flow';
-                    const currentUrl = webview.getURL();
+                    const currentUrl =
+                        !isNew && typeof webview.getURL === 'function'
+                            ? String(webview.getURL() || '')
+                            : '';
 
                     const injectScript = () => {
                         const safePrompt = prompt
@@ -1183,7 +1193,18 @@ export class AppComponent implements OnInit, OnDestroy, AfterViewInit {
                         `);
                     };
 
-                    if (!currentUrl.includes('labs.google/fx/tools/flow')) {
+                    if (isNew) {
+                        webview.addEventListener(
+                            'did-stop-loading',
+                            function handler() {
+                                webview.removeEventListener(
+                                    'did-stop-loading',
+                                    handler,
+                                );
+                                injectScript();
+                            },
+                        );
+                    } else if (!currentUrl.includes('labs.google/fx/tools/flow')) {
                         webview.loadURL(url);
                         webview.addEventListener(
                             'did-stop-loading',
@@ -1220,12 +1241,19 @@ export class AppComponent implements OnInit, OnDestroy, AfterViewInit {
                 'https://colab.research.google.com/img/colab_favicon_256px.png';
             this.cdr.detectChanges();
 
-            const webview: any =
+            const targetUrl =
+                'https://colab.research.google.com/#create=true';
+            const container = document.getElementById('webview-container-div');
+            let webview: any =
                 document.querySelector('#webview-container-div webview') ||
                 document.querySelector('webview');
+            let isNewColabWebview = false;
+            if (!webview && container) {
+                webview = this._createPopupWebview('colab-gpu', targetUrl);
+                container.appendChild(webview);
+                isNewColabWebview = true;
+            }
             if (webview) {
-                const targetUrl =
-                    'https://colab.research.google.com/#create=true';
 
                 const pyCode = `# === AI.TYPE GPU BRIDGE & OMNIVOICE RUNNER ===
 import os, sys, time, subprocess, json, base64, threading, io, traceback, re, shutil
@@ -1578,7 +1606,9 @@ if tunnel_url:
                     `);
                 };
 
-                webview.loadURL(targetUrl);
+                if (!isNewColabWebview && typeof webview.loadURL === 'function') {
+                    webview.loadURL(targetUrl);
+                }
                 webview.addEventListener(
                     'did-stop-loading',
                     function handler() {
@@ -1850,170 +1880,154 @@ if tunnel_url:
         }
     }
 
+    private _createPopupWebview(toolId: string, initialUrl: string): any {
+        const webview = document.createElement('webview');
+        webview.setAttribute('data-tool-id', toolId);
+        // Tách phân vùng riêng để không ảnh hưởng cookie của toàn app
+        webview.setAttribute('partition', 'persist:gemini-webview');
+        webview.setAttribute('src', initialUrl);
+        webview.setAttribute('allowpopups', 'true');
+        webview.setAttribute('plugins', 'true');
+        webview.setAttribute(
+            'webpreferences',
+            'plugins=yes, autoplayPolicy=no-user-gesture-required',
+        );
+        webview.setAttribute(
+            'allow',
+            'encrypted-media; autoplay; fullscreen; picture-in-picture; clipboard-read; clipboard-write; microphone; camera; geolocation; midi',
+        );
+        // Không ghi đè thuộc tính useragent bằng navigator.userAgent của Electron
+        // để webview kế thừa nguyên vẹn User-Agent của Chrome thật từ partition persist:gemini-webview
+
+        webview.style.width = '100%';
+        webview.style.height = '100%';
+        webview.style.border = 'none';
+        webview.style.display = 'flex';
+        webview.style.flex = '1';
+        webview.style.opacity = '0';
+        webview.style.transition = 'opacity 0.2s ease-in-out';
+
+        setTimeout(() => {
+            webview.style.opacity = '1';
+        }, 1000);
+
+        webview.addEventListener('dom-ready', () => {
+            const scrollbarCSS = `
+                ::-webkit-scrollbar { width: 6px; height: 6px; }
+                ::-webkit-scrollbar-track { background: transparent; }
+                ::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, 0.2); border-radius: 10px; }
+                ::-webkit-scrollbar-thumb:hover { background: rgba(255, 255, 255, 0.4); }
+            `;
+            try {
+                (webview as any).insertCSS(scrollbarCSS);
+            } catch (e) {
+                console.warn('Không thể inject CSS vào webview:', e);
+            }
+            setTimeout(() => {
+                webview.style.opacity = '1';
+            }, 50);
+        });
+
+        return webview;
+    }
+
     ngAfterViewInit() {
-        // Khởi tạo thẻ webview bằng Javascript nguyên thuỷ (Native DOM) để không bị xích mích với Compiler của Angular
+        // Không khởi tạo sẵn webview Gemini ngầm khi mở app (tránh chạy nền accounts.google.com và hiện thẻ rác "1").
+        // Webview chỉ được tạo theo nhu cầu khi người dùng mở một Web Tool hoặc tính năng tương ứng.
         setTimeout(() => {
             const container = document.getElementById('webview-container-div');
-            if (container) {
-                const webview = document.createElement('webview');
-                webview.setAttribute('data-tool-id', '1'); // Gắn ID mặc định cho Gemini
-                // Tách phân vùng riêng để không ảnh hưởng cookie của toàn app
-                webview.setAttribute('partition', 'persist:gemini-webview');
-                webview.setAttribute(
-                    'src',
-                    'https://gemini.google.com/app?hl=vi',
-                );
-                webview.setAttribute('allowpopups', 'true');
-                webview.setAttribute('plugins', 'true');
-                webview.setAttribute(
-                    'webpreferences',
-                    'plugins=yes, autoplayPolicy=no-user-gesture-required',
-                );
-                webview.setAttribute(
-                    'allow',
-                    'encrypted-media; autoplay; fullscreen; picture-in-picture; clipboard-read; clipboard-write; microphone; camera; geolocation; midi',
-                );
-                // Không ghi đè thuộc tính useragent bằng navigator.userAgent của Electron
-                // để webview kế thừa nguyên vẹn User-Agent của Chrome thật từ partition persist:gemini-webview
+            if (!container) return;
 
-                webview.style.width = '100%';
-                webview.style.height = '100%';
-                webview.style.border = 'none';
-                webview.style.display = 'flex';
-                webview.style.flex = '1';
-                webview.style.opacity = '0';
-                webview.style.transition = 'opacity 0.2s ease-in-out';
-
-                // Fallback hiển thị sau 1s nếu dom-ready quá lâu
-                setTimeout(() => {
-                    webview.style.opacity = '1';
-                }, 1000);
-
-                webview.addEventListener('console-message', (e: any) => {
-                    console.log(
-                        `[Webview Console] level ${e.level}: ${e.message}`,
-                    );
+            const setAllWebviewsPointerEvents = (value: string) => {
+                container.querySelectorAll('webview').forEach((wv: any) => {
+                    wv.style.pointerEvents = value;
                 });
+            };
 
-                webview.addEventListener('dom-ready', () => {
-                    // Inject CSS để làm đẹp thanh cuộn cho webview (dark theme phù hợp với Gemini)
-                    const scrollbarCSS = `
-                        ::-webkit-scrollbar {
-                            width: 6px;
-                            height: 6px;
-                        }
-                        ::-webkit-scrollbar-track {
-                            background: transparent;
-                        }
-                        ::-webkit-scrollbar-thumb {
-                            background: rgba(255, 255, 255, 0.2);
-                            border-radius: 10px;
-                        }
-                        ::-webkit-scrollbar-thumb:hover {
-                            background: rgba(255, 255, 255, 0.4);
-                        }
-                    `;
-                    try {
-                        (webview as any).insertCSS(scrollbarCSS);
-                    } catch (e) {
-                        console.warn('Không thể inject CSS vào webview:', e);
-                    }
-
-                    // Hiện webview sau khi đã tiêm CSS
-                    setTimeout(() => {
-                        webview.style.opacity = '1';
-                    }, 50);
-                });
-
-                container.appendChild(webview);
-
-                const electronApi = (window as any).electron;
-                if (electronApi?.onGoogleAuthSynced) {
-                    electronApi.onGoogleAuthSynced(() => {
-                        container.querySelectorAll('webview').forEach((wv: any) => {
-                            try {
-                                if (wv.reloadIgnoringCache) {
-                                    wv.reloadIgnoringCache();
-                                } else if (wv.reload) {
-                                    wv.reload();
-                                }
-                            } catch (e) {}
-                        });
-                    });
-                }
-
-                // Xử lý chống lag mượt mà khi kéo viền (resize) hoặc kéo thanh tiêu đề (drag)
-                const popupEl = document.querySelector(
-                    '.gemini-popup',
-                ) as HTMLElement;
-                if (popupEl) {
-                    // Giữ mousedown chung để tắt pointer-events khi kéo thanh tiêu đề
-                    popupEl.addEventListener('mousedown', () => {
-                        webview.style.pointerEvents = 'none';
-                    });
-
-                    // Logic Custom Resize bắt theo chuỗi sự kiện chuột toàn cục
-                    const resizeHandle = document.querySelector(
-                        '.gemini-resize-handle',
-                    ) as HTMLElement;
-                    if (resizeHandle) {
-                        let isResizing = false;
-                        let startX = 0;
-                        let startY = 0;
-                        let startWidth = 0;
-                        let startHeight = 0;
-
-                        resizeHandle.addEventListener(
-                            'mousedown',
-                            (e: MouseEvent) => {
-                                isResizing = true;
-                                startX = e.clientX;
-                                startY = e.clientY;
-                                startWidth = popupEl.offsetWidth;
-                                startHeight = popupEl.offsetHeight;
-
-                                webview.style.pointerEvents = 'none';
-                                document.body.style.cursor = 'nwse-resize';
-                                document.body.style.userSelect = 'none'; // Ngăn bôi đen chữ khi kéo nhanh
-
-                                e.preventDefault();
-                                e.stopPropagation();
-                            },
-                        );
-
-                        window.addEventListener(
-                            'mousemove',
-                            (e: MouseEvent) => {
-                                if (!isResizing) return;
-
-                                const newWidth = Math.max(
-                                    300,
-                                    startWidth + (e.clientX - startX),
-                                );
-                                const newHeight = Math.max(
-                                    400,
-                                    startHeight + (e.clientY - startY),
-                                );
-
-                                popupEl.style.width = newWidth + 'px';
-                                popupEl.style.height = newHeight + 'px';
-                            },
-                        );
-
-                        window.addEventListener('mouseup', () => {
-                            if (isResizing) {
-                                isResizing = false;
-                                document.body.style.cursor = '';
-                                document.body.style.userSelect = '';
+            const electronApi = (window as any).electron;
+            if (electronApi?.onGoogleAuthSynced) {
+                electronApi.onGoogleAuthSynced(() => {
+                    container.querySelectorAll('webview').forEach((wv: any) => {
+                        try {
+                            if (wv.reloadIgnoringCache) {
+                                wv.reloadIgnoringCache();
+                            } else if (wv.reload) {
+                                wv.reload();
                             }
-                        });
-                    }
-                }
-                window.addEventListener('mouseup', () => {
-                    webview.style.pointerEvents = 'auto';
+                        } catch (e) {}
+                    });
                 });
             }
-        }, 500); // Đợi DOM sẵn sàng chút xíu
+
+            // Xử lý chống lag mượt mà khi kéo viền (resize) hoặc kéo thanh tiêu đề (drag)
+            const popupEl = document.querySelector(
+                '.gemini-popup',
+            ) as HTMLElement;
+            if (popupEl) {
+                popupEl.addEventListener('mousedown', () => {
+                    setAllWebviewsPointerEvents('none');
+                });
+
+                const resizeHandle = document.querySelector(
+                    '.gemini-resize-handle',
+                ) as HTMLElement;
+                if (resizeHandle) {
+                    let isResizing = false;
+                    let startX = 0;
+                    let startY = 0;
+                    let startWidth = 0;
+                    let startHeight = 0;
+
+                    resizeHandle.addEventListener(
+                        'mousedown',
+                        (e: MouseEvent) => {
+                            isResizing = true;
+                            startX = e.clientX;
+                            startY = e.clientY;
+                            startWidth = popupEl.offsetWidth;
+                            startHeight = popupEl.offsetHeight;
+
+                            setAllWebviewsPointerEvents('none');
+                            document.body.style.cursor = 'nwse-resize';
+                            document.body.style.userSelect = 'none';
+
+                            e.preventDefault();
+                            e.stopPropagation();
+                        },
+                    );
+
+                    window.addEventListener(
+                        'mousemove',
+                        (e: MouseEvent) => {
+                            if (!isResizing) return;
+
+                            const newWidth = Math.max(
+                                300,
+                                startWidth + (e.clientX - startX),
+                            );
+                            const newHeight = Math.max(
+                                400,
+                                startHeight + (e.clientY - startY),
+                            );
+
+                            popupEl.style.width = newWidth + 'px';
+                            popupEl.style.height = newHeight + 'px';
+                        },
+                    );
+
+                    window.addEventListener('mouseup', () => {
+                        if (isResizing) {
+                            isResizing = false;
+                            document.body.style.cursor = '';
+                            document.body.style.userSelect = '';
+                        }
+                    });
+                }
+            }
+            window.addEventListener('mouseup', () => {
+                setAllWebviewsPointerEvents('auto');
+            });
+        }, 500);
     }
 
     private _verifyPurchasedGroupMembership(force = false, minCooldownMs = 10000): void {

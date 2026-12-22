@@ -3701,15 +3701,15 @@ export class ShopeeOffersService {
         let pending = targetItems.filter((it) => !this.getBestAffiliateLink(it));
         const activeWebview = options?.webview || this.findShopeeAffiliateWebview();
         if (pending.length > 0 && activeWebview && !signal?.aborted && !this._cancelRequested) {
-            const CHUNK = 15;
-            const LINK_GEN_COOLDOWNS_MS = [18000, 35000];
+            const CHUNK = 40;
+            const LINK_GEN_COOLDOWNS_MS = [8000, 18000];
             for (let i = 0; i < pending.length; i += CHUNK) {
                 if (signal?.aborted || this._cancelRequested) {
                     stopIpcFallback = true;
                     break;
                 }
                 const slice = pending.slice(i, i + CHUNK);
-                onStatus?.(`Đang tạo link Affiliate chậm (${i + 1}-${Math.min(pending.length, i + slice.length)}/${pending.length})...`);
+                onStatus?.(`Đang tạo link Affiliate nhanh (${i + 1}-${Math.min(pending.length, i + slice.length)}/${pending.length})...`);
 
                 let wvRes = await this.generateAffiliateLinksInWebview(activeWebview, slice, cfg.shopeeSubId, signal);
                 let retryIdx = 0;
@@ -3763,7 +3763,7 @@ export class ShopeeOffersService {
                     break;
                 }
                 if (i + CHUNK < pending.length && !signal?.aborted && !this._cancelRequested) {
-                    await this.sleep(2500 + Math.round(Math.random() * 1500), signal);
+                    await this.sleep(350 + Math.round(Math.random() * 350), signal);
                 }
             }
         }
@@ -4823,10 +4823,10 @@ async listLocalOfferCategories(username?: string): Promise<Array<{ id: string; n
                 loading = false;
             }
             if (!loading) {
-                await this.sleep(350, signal);
+                await this.sleep(120, signal);
                 return;
             }
-            await this.sleep(250, signal);
+            await this.sleep(120, signal);
         }
     }
 
@@ -4849,7 +4849,7 @@ async listLocalOfferCategories(username?: string): Promise<Array<{ id: string; n
         const requestedMode: 'multi_category' | 'current_view' = options?.mode || 'multi_category';
         const keepExisting = options?.keepExisting !== false;
         const maxSlices = Math.max(1, Math.min(60, options?.maxSlices || 40));
-        const maxShopsPerRun = Math.max(10, Math.min(300, options?.maxShopsPerRun || 60));
+        const maxShopsPerRun = Math.max(10, Math.min(500, options?.maxShopsPerRun || 250));
 
         const username = this.getUsername();
         this.clearStopWatchdog();
@@ -4946,7 +4946,9 @@ async listLocalOfferCategories(username?: string): Promise<Array<{ id: string; n
         };
 
         const brandShopCatalog = new Map<string, BrandShopCatalogEntry>();
+        const dirtyBrandShopIds = new Set<string>();
         let brandShopCatalogCompleted = false;
+        let lastSavedCatalogCompleted: boolean | null = null;
         const electronBridge = (window as any).electron;
         const hasBrandShopDbBridge =
             typeof electronBridge?.saveLocalShopeeBrandShops === 'function' &&
@@ -4984,13 +4986,25 @@ async listLocalOfferCategories(username?: string): Promise<Array<{ id: string; n
             } catch (_) {}
         };
 
-        const saveBrandShopCatalog = (completed = brandShopCatalogCompleted): void => {
+        const saveBrandShopCatalog = (completed = brandShopCatalogCompleted, forceFull = false): void => {
             brandShopCatalogCompleted = completed;
-            const snapshot = Array.from(brandShopCatalog.values()).map((s) => ({
-                ...s,
-                syncStatus: completedShopSet.has(s.id) ? 'completed' : 'pending',
-            }));
             if (hasBrandShopDbBridge) {
+                const targetIds = forceFull
+                    ? Array.from(brandShopCatalog.keys())
+                    : Array.from(dirtyBrandShopIds);
+                const completionChanged = lastSavedCatalogCompleted !== completed;
+                if (!forceFull && targetIds.length === 0 && !completionChanged) {
+                    return;
+                }
+                const snapshot = targetIds
+                    .map((id) => brandShopCatalog.get(id))
+                    .filter((s): s is BrandShopCatalogEntry => Boolean(s))
+                    .map((s) => ({
+                        ...s,
+                        syncStatus: completedShopSet.has(s.id) ? 'completed' : 'pending',
+                    }));
+                dirtyBrandShopIds.clear();
+                lastSavedCatalogCompleted = completed;
                 const saveOp = Promise.resolve(
                     electronBridge.saveLocalShopeeBrandShops({
                         username,
@@ -5005,6 +5019,10 @@ async listLocalOfferCategories(username?: string): Promise<Array<{ id: string; n
                 lastCatalogSavePromise = lastCatalogSavePromise.then(() => saveOp);
                 return;
             }
+            const snapshot = Array.from(brandShopCatalog.values()).map((s) => ({
+                ...s,
+                syncStatus: completedShopSet.has(s.id) ? 'completed' : 'pending',
+            }));
             try {
                 localStorage.setItem(
                     brandShopCatalogKey,
@@ -5043,6 +5061,8 @@ async listLocalOfferCategories(username?: string): Promise<Array<{ id: string; n
 
         const clearBrandShopProgressOnly = (): void => {
             brandShopCatalogCompleted = false;
+            lastSavedCatalogCompleted = false;
+            dirtyBrandShopIds.clear();
             if (typeof electronBridge?.clearLocalShopeeBrandShopsProgress === 'function') {
                 electronBridge
                     .clearLocalShopeeBrandShopsProgress({
@@ -5091,13 +5111,14 @@ async listLocalOfferCategories(username?: string): Promise<Array<{ id: string; n
                         trace: String(s?.trace || traceFromUrl || '').trim(),
                         detailUrl,
                     });
+                    dirtyBrandShopIds.add(key);
                     added += 1;
                 } else {
                     const bestUrl = detailUrl.includes('trace=')
                         ? detailUrl
                         : (prev.detailUrl.includes('trace=') ? prev.detailUrl : (detailUrl || prev.detailUrl));
                     const nextName = String(s?.name || '').trim();
-                    brandShopCatalog.set(key, {
+                    const merged: BrandShopCatalogEntry = {
                         ...prev,
                         shopId: String(s?.shopId || prev.shopId || key).trim(),
                         offerId: String(s?.offerId || prev.offerId || key).trim(),
@@ -5107,7 +5128,20 @@ async listLocalOfferCategories(username?: string): Promise<Array<{ id: string; n
                         categoryName: String(s?.categoryName || prev.categoryName || '').trim(),
                         trace: String(s?.trace || traceFromUrl || prev.trace || '').trim(),
                         detailUrl: bestUrl,
-                    });
+                    };
+                    if (
+                        merged.shopId !== prev.shopId ||
+                        merged.offerId !== prev.offerId ||
+                        merged.name !== prev.name ||
+                        merged.rate !== prev.rate ||
+                        merged.sellerRate !== prev.sellerRate ||
+                        merged.categoryName !== prev.categoryName ||
+                        merged.trace !== prev.trace ||
+                        merged.detailUrl !== prev.detailUrl
+                    ) {
+                        brandShopCatalog.set(key, merged);
+                        dirtyBrandShopIds.add(key);
+                    }
                 }
             }
             return added;
@@ -5177,7 +5211,9 @@ async listLocalOfferCategories(username?: string): Promise<Array<{ id: string; n
                 if (dbRes?.success && dbShops.length > 0) {
                     brandShopCatalog.clear();
                     mergeBrandShops(dbShops);
+                    dirtyBrandShopIds.clear();
                     brandShopCatalogCompleted = Boolean(dbRes.catalogCompleted);
+                    lastSavedCatalogCompleted = brandShopCatalogCompleted;
                     totalDiscoveredShops = Math.max(totalDiscoveredShops, brandShopCatalog.size);
                     completedShopSet.clear();
                     for (const cid of (dbRes.completedShopIds || [])) {
@@ -5195,7 +5231,7 @@ async listLocalOfferCategories(username?: string): Promise<Array<{ id: string; n
             const legacyCompleted = loadShopCheckpoint();
             if (brandShopCatalog.size > 0 || legacyCompleted.size > 0) {
                 for (const cid of legacyCompleted) completedShopSet.add(cid);
-                saveBrandShopCatalog(brandShopCatalogCompleted);
+                saveBrandShopCatalog(brandShopCatalogCompleted, true);
                 await flushBrandShopCatalogSave();
                 try {
                     localStorage.removeItem(brandShopCatalogKey);
@@ -5226,7 +5262,7 @@ async listLocalOfferCategories(username?: string): Promise<Array<{ id: string; n
         };
 
         // Giữ kết nối/phiên đồng bộ khi gặp lỗi mạng tạm thời, timeout, 429 hoặc "Page Unavailable" (TUYỆT ĐỐI dừng chờ người dùng nếu gặp captcha/login/401/403)
-        const KEEP_ALIVE_COOLDOWNS_MS = [20000, 45000, 90000];
+        const KEEP_ALIVE_COOLDOWNS_MS = [8000, 20000, 45000];
         const waitForTransientRecovery = async (
             contextLabel: string,
             attemptIdx: number,
@@ -5320,14 +5356,14 @@ async listLocalOfferCategories(username?: string): Promise<Array<{ id: string; n
 
         const flushPendingLinkGen = async (force = false) => {
             if (!isCurrentRun() || this._cancelRequested || shopRateLimited || pendingManualVerify || pendingLinkGenQueue.size === 0) return;
-            if (!force && pendingLinkGenQueue.size < 50) return;
-            const batch = Array.from(pendingLinkGenQueue.values()).slice(0, 50);
+            if (!force && pendingLinkGenQueue.size < 80) return;
+            const batch = Array.from(pendingLinkGenQueue.values()).slice(0, 80);
             batch.forEach((it) => {
                 if (it.id) pendingLinkGenQueue.delete(it.id);
             });
             try {
                 safeUpdateState({
-                    statusText: `Đang tạo link Affiliate Shopee (s.shopee.vn) chậm cho lô ${batch.length} sản phẩm...`,
+                    statusText: `Đang tạo link Affiliate Shopee (s.shopee.vn) nhanh cho lô ${batch.length} sản phẩm...`,
                 });
                 const lgRes = await this.raceWithAbortAndTimeout(
                     this.generateAffiliateLinks(batch, {
@@ -5384,7 +5420,7 @@ async listLocalOfferCategories(username?: string): Promise<Array<{ id: string; n
 
         const flushPending = async (force = false, skipLinkGen = false, skipEnrich = false) => {
             if (!isCurrentRun() || pendingQueue.size === 0) return;
-            if (!force && pendingQueue.size < 40) return;
+            if (!force && pendingQueue.size < 80) return;
 
             const electron = (window as any).electron;
             const hasLocalBridge = typeof electron?.saveLocalShopeeOffers === 'function';
@@ -5393,9 +5429,9 @@ async listLocalOfferCategories(username?: string): Promise<Array<{ id: string; n
 
             // BƯỚC 1: Lưu NGAY dữ liệu thô vừa quét vào SQLite cục bộ & Server trước khi chạy làm giàu ảnh/tạo link chậm
             // (đảm bảo không bao giờ mất sản phẩm nếu người dùng dừng giữa chừng hoặc Shopee phản hồi chậm)
-            for (let i = 0; i < batchAll.length; i += 100) {
+            for (let i = 0; i < batchAll.length; i += 200) {
                 if (!isCurrentRun()) return;
-                const slice = batchAll.slice(i, i + 100);
+                const slice = batchAll.slice(i, i + 200);
                 const res = await this.persistBatch(
                     slice,
                     username,
@@ -5469,9 +5505,9 @@ async listLocalOfferCategories(username?: string): Promise<Array<{ id: string; n
                         if (it.id) pendingEnrichIds.add(it.id);
                     });
                     safeUpdateState({
-                        statusText: `Đang cập nhật giá, ảnh và video cho ${needsEnrich.length} sản phẩm (${Math.min(needsEnrich.length, 2)} luồng nhẹ)...`,
+                        statusText: `Đang cập nhật giá, ảnh và video cho ${needsEnrich.length} sản phẩm (${Math.min(needsEnrich.length, 6)} luồng nhanh)...`,
                     });
-                    const CONCURRENCY = 2;
+                    const CONCURRENCY = 6;
                     for (let ei = 0; ei < needsEnrich.length; ei += CONCURRENCY) {
                         if (!isCurrentRun() || this._cancelRequested) break;
                         const chunk = needsEnrich.slice(ei, ei + CONCURRENCY);
@@ -5539,7 +5575,7 @@ async listLocalOfferCategories(username?: string): Promise<Array<{ id: string; n
                             }),
                         );
                         if (ei + CONCURRENCY < needsEnrich.length && isCurrentRun() && !this._cancelRequested) {
-                            await waitHuman(1800, 2800);
+                            await waitHuman(150, 350);
                         }
                     }
                 }
@@ -5730,7 +5766,7 @@ async listLocalOfferCategories(username?: string): Promise<Array<{ id: string; n
             let beginRes: any = await this.execJsWithTimeout(webview, SHOPEE_BEGIN_SYNC_SCRIPT, 12000, signal);
             if (beginRes?.jumpedToFirst) {
                 safeUpdateState({ statusText: `${prefix}Đang quay về trang 1...` });
-                await this.sleep(1500, signal);
+                await this.sleep(450, signal);
             }
 
             const MAX_PAGES_PER_SLICE = 200;
@@ -5753,9 +5789,9 @@ async listLocalOfferCategories(username?: string): Promise<Array<{ id: string; n
 
                 // Nếu trang vừa tự reload khiến hook bị mất -> tự động cài lại hook và quét lại 1 lần
                 if (snap?.error && String(snap.error).includes('Hook')) {
-                    await this.waitForWebviewIdle(webview, 5000, signal);
+                    await this.waitForWebviewIdle(webview, 4000, signal);
                     await this.installWebviewHook(webview, signal);
-                    await this.sleep(600, signal);
+                    await this.sleep(250, signal);
                     snap = await this.execJsWithTimeout(webview, SHOPEE_EXTRACT_PAGE_SCRIPT, 15000, signal);
                 }
 
@@ -5792,9 +5828,9 @@ async listLocalOfferCategories(username?: string): Promise<Array<{ id: string; n
                 let addedNow = absorbOffers(snap.deltaOffers, ctx.assignCategoryName || '', ctx.assignShopContext);
                 let currentShopsCount = Math.max(beforeShopsCount, Number(snap.capturedShopsCount || 0));
 
-                // Nếu trang đầu của lát cắt chưa có dữ liệu sản phẩm hay shop nào -> đợi trang render xong thêm 1.8s rồi quét lại 1 lần
+                // Nếu trang đầu của lát cắt chưa có dữ liệu sản phẩm hay shop nào -> đợi trang render xong thêm 650ms rồi quét lại 1 lần
                 if (loopStep === 1 && addedNow === 0 && currentShopsCount === beforeShopsCount && (snap.deltaOffers?.length || 0) === 0 && !this._cancelRequested) {
-                    await this.sleep(1800, signal);
+                    await this.sleep(650, signal);
                     if (!this._cancelRequested && isCurrentRun()) {
                         const retrySnap: any = await this.execJsWithTimeout(webview, SHOPEE_EXTRACT_PAGE_SCRIPT, 15000, signal);
                         if (retrySnap && !retrySnap.error && !retrySnap.blocked) {
@@ -5895,11 +5931,11 @@ async listLocalOfferCategories(username?: string): Promise<Array<{ id: string; n
                     }
 
                     if (adv?.mode === 'pagination' && adv.clicked) {
-                        for (let wait = 0; wait < 26; wait++) {
+                        for (let wait = 0; wait < 40; wait++) {
                             if (this._cancelRequested || !isCurrentRun()) break;
-                            await this.sleep(600, signal);
+                            await this.sleep(220, signal);
                             if (this._cancelRequested || !isCurrentRun()) break;
-                            const probe: any = await this.execJsWithTimeout(webview, SHOPEE_PAGE_PROBE_SCRIPT, 8000, signal);
+                            const probe: any = await this.execJsWithTimeout(webview, SHOPEE_PAGE_PROBE_SCRIPT, 6000, signal);
                             if (probe?.blocked) {
                                 blockedDuringAdvance = probe;
                                 break;
@@ -5913,13 +5949,14 @@ async listLocalOfferCategories(username?: string): Promise<Array<{ id: string; n
                                     (probe.pageSignature && probe.pageSignature !== prevSig))
                             ) {
                                 advanced = true;
-                                await waitHuman(1800, 2800);
+                                noteCleanPage();
+                                await waitHuman(180, 380);
                                 break;
                             }
                         }
                     } else if (adv?.mode === 'scroll') {
                         usedScrollMode = true;
-                        await waitHuman(2600, 3600);
+                        await waitHuman(650, 1000);
                         if (this._cancelRequested || !isCurrentRun()) break;
                         const afterScrollSnap: any = await this.execJsWithTimeout(webview, SHOPEE_EXTRACT_PAGE_SCRIPT, 15000, signal);
                         if (afterScrollSnap?.blocked) {
@@ -5985,9 +6022,9 @@ async listLocalOfferCategories(username?: string): Promise<Array<{ id: string; n
 
                 if (ctx.restEveryPages && loopStep > 0 && loopStep % ctx.restEveryPages === 0 && !this._cancelRequested && isCurrentRun()) {
                     safeUpdateState({
-                        statusText: `${prefix}Đã quét ${loopStep} trang — tạm nghỉ chậm để giữ phiên ổn định...`,
+                        statusText: `${prefix}Đã quét ${loopStep} trang — nghỉ nhịp ngắn để giữ phiên ổn định...`,
                     });
-                    await waitHuman(6000, 9000);
+                    await waitHuman(1200, 2000);
                 }
 
                 loopStep += 1;
@@ -6155,15 +6192,15 @@ async listLocalOfferCategories(username?: string): Promise<Array<{ id: string; n
                 if (!startedNav) {
                     return { ok: false, error: 'Không thể điều hướng Webview tới link shop.' };
                 }
-                await this.sleep(1200, signal);
-                await this.waitForWebviewIdle(webview, 12000, signal);
+                await this.sleep(250, signal);
+                await this.waitForWebviewIdle(webview, 7000, signal);
                 if (expectedPath && readLivePath() !== expectedPath) {
                     console.info('[ShopeeSync] Fallback JS navigation:', contextLabel, readLivePath(), '->', expectedPath);
                     await triggerNav(true);
-                    await this.sleep(1400, signal);
-                    await this.waitForWebviewIdle(webview, 12000, signal);
+                    await this.sleep(300, signal);
+                    await this.waitForWebviewIdle(webview, 7000, signal);
                 }
-                await this.sleep(1400, signal);
+                await this.sleep(180, signal);
                 if (!isCurrentRun() || this._cancelRequested) throw new Error('SYNC_ABORTED');
                 await this.installWebviewHook(webview, signal);
 
@@ -6172,9 +6209,9 @@ async listLocalOfferCategories(username?: string): Promise<Array<{ id: string; n
                     return { ok: false, error: `Chưa chuyển được sang ${expectedPath} (hiện ở ${livePath}).` };
                 }
 
-                for (let wait = 0; wait < 14; wait++) {
+                for (let wait = 0; wait < 22; wait++) {
                     if (!isCurrentRun() || this._cancelRequested) throw new Error('SYNC_ABORTED');
-                    const probe: any = await this.execJsWithTimeout(webview, SHOPEE_PAGE_PROBE_SCRIPT, 8000, signal).catch(() => null);
+                    const probe: any = await this.execJsWithTimeout(webview, SHOPEE_PAGE_PROBE_SCRIPT, 4000, signal).catch(() => null);
                     if (probe?.blocked) {
                         return { ok: false, blocked: probe };
                     }
@@ -6185,10 +6222,10 @@ async listLocalOfferCategories(username?: string): Promise<Array<{ id: string; n
                             probe.hasPaginationBar ||
                             Boolean(probe.pageSignature))
                     ) {
-                        await this.sleep(700, signal);
+                        await this.sleep(150, signal);
                         return { ok: true };
                     }
-                    await this.sleep(600, signal);
+                    await this.sleep(220, signal);
                 }
                 return { ok: true };
             };
@@ -6249,7 +6286,7 @@ async listLocalOfferCategories(username?: string): Promise<Array<{ id: string; n
                     allowEarlySkip: false,
                     skipLinkGenDuringScan: true,
                     skipEnrichDuringScan: true,
-                    restEveryPages: 8,
+                    restEveryPages: 40,
                     onBrandShopsCaptured: (shops) => {
                         const added = mergeBrandShops(shops);
                         if (added > 0) {
@@ -6315,7 +6352,7 @@ async listLocalOfferCategories(username?: string): Promise<Array<{ id: string; n
                         if (sRes.hasMore === false || (Number(sRes.shopsSeen || 0) === 0 && Number(sRes.offersFound || 0) === 0) || xNoProg >= 6) {
                             break;
                         }
-                        await waitHuman(1800, 2800);
+                        await waitHuman(220, 480);
                     }
                 }
                 for (const s of brandShopCatalog.values()) {
@@ -6344,8 +6381,8 @@ async listLocalOfferCategories(username?: string): Promise<Array<{ id: string; n
                 skippedResumeShops = Math.max(0, uniqueShopList.length - (pendingAll.length > 0 ? pendingAll.length : uniqueShopList.length));
 
                 const MAX_AUTO_RECOVER_ROUNDS = 3;
-                const AUTO_CONTINUE_COOLDOWNS_MS = [45000, 90000, 150000];
-                const BATCH_BREAK_COOLDOWN_MS = 25000;
+                const AUTO_CONTINUE_COOLDOWNS_MS = [15000, 30000, 60000];
+                const BATCH_BREAK_COOLDOWN_MS = 3000;
                 let autoRecoverRound = 0;
 
                 while (isCurrentRun() && !this._cancelRequested && !blockedLater && !pendingManualVerify) {
@@ -6423,7 +6460,7 @@ async listLocalOfferCategories(username?: string): Promise<Array<{ id: string; n
                             skipEnrichDuringScan: true,
                             collectActiveIds: shopActiveIds,
                             collectActiveItemIds: shopActiveItemIds,
-                            restEveryPages: 8,
+                            restEveryPages: 40,
                         });
 
                         if (shopRes.blocked) {
@@ -6496,23 +6533,24 @@ async listLocalOfferCategories(username?: string): Promise<Array<{ id: string; n
                         }
 
                         await flushPending(true, true, true);
-                        if (pendingLinkGenQueue.size >= 50 && !shopRateLimited && !pendingManualVerify && !this._cancelRequested && isCurrentRun()) {
+                        if (pendingLinkGenQueue.size >= 80 && !shopRateLimited && !pendingManualVerify && !this._cancelRequested && isCurrentRun()) {
                             await flushPendingLinkGen(false);
                             if (pendingManualVerify) {
                                 blockedLater = pendingManualVerify;
                                 break;
                             }
-                            await waitHuman(2500, 4000);
+                            await waitHuman(350, 650);
                         }
 
                         slicesCompleted += 1;
-                        if (shopSlicesTried > 0 && shopSlicesTried % 10 === 0) {
+                        noteCleanPage();
+                        if (shopSlicesTried > 0 && shopSlicesTried % 40 === 0) {
                             safeUpdateState({
-                                statusText: `[Đã quét ${completedShopSet.size}/${uniqueShopList.length} shop] Tạm nghỉ chậm để Shopee không giới hạn tốc độ...`,
+                                statusText: `[Đã quét ${completedShopSet.size}/${uniqueShopList.length} shop] Nghỉ nhịp ngắn để giữ kết nối ổn định...`,
                             });
-                            await waitHuman(8000, 12000);
+                            await waitHuman(1800, 3000);
                         } else {
-                            await waitHuman(2800, 4200);
+                            await waitHuman(200, 420);
                         }
                     }
 
@@ -6599,15 +6637,17 @@ async listLocalOfferCategories(username?: string): Promise<Array<{ id: string; n
                     safeUpdateState({ statusText: 'Đang mở trang https://affiliate.shopee.vn/offer/product_offer...' });
                     if (typeof webview.loadURL === 'function') {
                         webview.loadURL('https://affiliate.shopee.vn/offer/product_offer');
-                        await this.sleep(1200, signal);
-                        await this.waitForWebviewIdle(webview, 8000, signal);
-                        await this.sleep(1400, signal);
+                        await this.sleep(400, signal);
+                        await this.waitForWebviewIdle(webview, 6000, signal);
+                        await this.sleep(400, signal);
                         if (!isCurrentRun() || this._cancelRequested) throw new Error('SYNC_ABORTED');
                         await this.installWebviewHook(webview, signal);
                     }
                 }
 
                 // Pha 1: Quét toàn bộ các trang của danh sách hiện tại
+                // Chỉ cập nhật danh mục brand_offer tổng khi chạy "Đồng bộ đa danh mục"; bấm "Quét trang này" giữ nguyên danh mục SQLite và cờ hoàn tất
+                const syncBrandCatalogHere = isOnBrandOfferList && effectiveMode === 'multi_category';
                 firstRes = await scanActiveViewPages({
                     label: isOnSubOfferPage
                         ? 'Commissions XTRA'
@@ -6618,10 +6658,11 @@ async listLocalOfferCategories(username?: string): Promise<Array<{ id: string; n
                     totalSlices: 1,
                     assignCategoryName: '',
                     allowEarlySkip: false,
-                    ...(isOnBrandOfferList
+                    ...(syncBrandCatalogHere
                         ? {
                               skipLinkGenDuringScan: true,
                               skipEnrichDuringScan: true,
+                              restEveryPages: 40,
                               onBrandShopsCaptured: (shops: any[]) => {
                                   const added = mergeBrandShops(shops);
                                   if (added > 0) saveBrandShopCatalog(false);
@@ -6629,7 +6670,7 @@ async listLocalOfferCategories(username?: string): Promise<Array<{ id: string; n
                           }
                         : {}),
                 });
-                if (isOnBrandOfferList && brandShopCatalog.size > 0) {
+                if (syncBrandCatalogHere && brandShopCatalog.size > 0) {
                     await flushBrandShopCatalogSave();
                 }
 
@@ -6712,11 +6753,11 @@ async listLocalOfferCategories(username?: string): Promise<Array<{ id: string; n
 
                     // Đợi trang Shopee tải dữ liệu của danh mục/bộ lọc mới
                     let sliceLoaded = false;
-                    for (let wait = 0; wait < 16; wait++) {
+                    for (let wait = 0; wait < 22; wait++) {
                         if (!isCurrentRun() || this._cancelRequested) break;
-                        await this.sleep(450, signal);
+                        await this.sleep(200, signal);
                         if (!isCurrentRun() || this._cancelRequested) break;
-                        const probe: any = await this.execJsWithTimeout(webview, SHOPEE_PAGE_PROBE_SCRIPT, 8000, signal).catch(() => null);
+                        const probe: any = await this.execJsWithTimeout(webview, SHOPEE_PAGE_PROBE_SCRIPT, 6000, signal).catch(() => null);
                         if (probe?.blocked) {
                             blockedLater = probe;
                             break;
@@ -6728,14 +6769,14 @@ async listLocalOfferCategories(username?: string): Promise<Array<{ id: string; n
                                 (probe.pageSignature && probe.pageSignature !== act.beforeSig))
                         ) {
                             sliceLoaded = true;
-                            await waitHuman(1500, 2200);
+                            await waitHuman(250, 480);
                             break;
                         }
                     }
 
                     if (blockedLater || !isCurrentRun() || this._cancelRequested) break;
                     if (!sliceLoaded) {
-                        await waitHuman(1800, 2600);
+                        await waitHuman(350, 600);
                     }
 
                     const sliceRes = await scanActiveViewPages({
@@ -6757,7 +6798,7 @@ async listLocalOfferCategories(username?: string): Promise<Array<{ id: string; n
                         stoppedByTimeout = false;
                     }
 
-                    await waitHuman(2400, 3600);
+                    await waitHuman(350, 650);
                 }
 
                 // Pha 2A-XTRA: Phân trang toàn bộ danh sách Thương hiệu / Shop Commissions XTRA qua API (để không sót bất kỳ shop nào như Đông A ở các trang sâu)
@@ -6903,13 +6944,13 @@ async listLocalOfferCategories(username?: string): Promise<Array<{ id: string; n
                             break;
                         }
 
-                        if ((xPage + 1) % 8 === 0) {
+                        if ((xPage + 1) % 30 === 0) {
                             safeUpdateState({
-                                statusText: `[Commissions XTRA] Đã quét ${xPage + 1} trang thương hiệu — tạm nghỉ chậm để tránh mất kết nối...`,
+                                statusText: `[Commissions XTRA] Đã quét ${xPage + 1} trang thương hiệu — nghỉ nhịp ngắn...`,
                             });
-                            await waitHuman(6000, 9000);
+                            await waitHuman(1200, 2000);
                         } else {
-                            await waitHuman(1800, 2800);
+                            await waitHuman(200, 420);
                         }
                     }
                     if (xtraEndedCleanly && !this._cancelRequested && isCurrentRun()) {
@@ -6939,7 +6980,7 @@ async listLocalOfferCategories(username?: string): Promise<Array<{ id: string; n
                 if (latestShopsState?.lastProductListApi) lastProductListApi = latestShopsState.lastProductListApi;
                 if (latestShopsState?.lastListApi) lastListApi = latestShopsState.lastListApi;
 
-                if (Array.isArray(latestShopsState?.shops)) {
+                if (effectiveMode === 'multi_category' && Array.isArray(latestShopsState?.shops)) {
                     mergeBrandShops(latestShopsState.shops);
                     if (brandShopCatalog.size > 0) saveBrandShopCatalog(false);
                 }
@@ -7030,8 +7071,8 @@ async listLocalOfferCategories(username?: string): Promise<Array<{ id: string; n
                         const grandTotalSlices = nonShopOffset + uniqueShopList.length;
                         const MAX_CONSECUTIVE_SHOP_FAILURES = 8;
                         const MAX_AUTO_RECOVER_ROUNDS = 3;
-                        const AUTO_CONTINUE_COOLDOWNS_MS = [45000, 90000, 150000];
-                        const BATCH_BREAK_COOLDOWN_MS = 25000;
+                        const AUTO_CONTINUE_COOLDOWNS_MS = [15000, 30000, 60000];
+                        const BATCH_BREAK_COOLDOWN_MS = 3000;
                         let autoRecoverRound = 0;
                         let lastShopFailureReason = '';
                         let isFirstWave = true;
@@ -7249,9 +7290,9 @@ async listLocalOfferCategories(username?: string): Promise<Array<{ id: string; n
                                     }
 
                                     if (variant.shopId) {
-                                        await waitHuman(1800, 2800);
+                                        await waitHuman(200, 420);
                                     } else {
-                                        await waitHuman(2000, 3000);
+                                        await waitHuman(250, 500);
                                     }
                                 }
 
@@ -7277,13 +7318,13 @@ async listLocalOfferCategories(username?: string): Promise<Array<{ id: string; n
                                     }
                                 }
                                 await flushPending(true, true, true);
-                                if (pendingLinkGenQueue.size >= 50 && !shopRateLimited && !pendingManualVerify && !needsAutoPause && !this._cancelRequested && isCurrentRun()) {
+                                if (pendingLinkGenQueue.size >= 80 && !shopRateLimited && !pendingManualVerify && !needsAutoPause && !this._cancelRequested && isCurrentRun()) {
                                     await flushPendingLinkGen(false);
                                     if (pendingManualVerify) {
                                         blockedLater = pendingManualVerify;
                                         break;
                                     }
-                                    await waitHuman(2500, 4000);
+                                    await waitHuman(350, 650);
                                 }
 
                                 // Lưu checkpoint ngay sau mỗi shop hoàn tất để có thể tiếp tục tức thì nếu Shopee ngắt kết nối giữa chừng
@@ -7359,15 +7400,15 @@ async listLocalOfferCategories(username?: string): Promise<Array<{ id: string; n
                                 if (apiBlocked) {
                                     break;
                                 }
-                                if (variant.shopId && shopSlicesTried > 0 && shopSlicesTried % 10 === 0) {
+                                if (variant.shopId && shopSlicesTried > 0 && shopSlicesTried % 40 === 0) {
                                     safeUpdateState({
-                                        statusText: `[Đã quét ${shopSlicesTried} shop] Tạm nghỉ chậm để Shopee không giới hạn tốc độ...`,
+                                        statusText: `[Đã quét ${shopSlicesTried} shop] Nghỉ nhịp ngắn để giữ kết nối ổn định...`,
                                     });
-                                    await waitHuman(8000, 12000);
+                                    await waitHuman(1800, 3000);
                                 } else if (variant.shopId) {
-                                    await waitHuman(2800, 4200);
+                                    await waitHuman(200, 420);
                                 } else {
-                                    await waitHuman(2000, 3000);
+                                    await waitHuman(250, 500);
                                 }
                             }
 
@@ -7463,7 +7504,7 @@ async listLocalOfferCategories(username?: string): Promise<Array<{ id: string; n
                 while (pendingLinkGenQueue.size > 0 && !this._cancelRequested && !shopRateLimited && !pendingManualVerify && isCurrentRun()) {
                     await flushPendingLinkGen(true);
                     if (pendingLinkGenQueue.size > 0 && !this._cancelRequested && !shopRateLimited && !pendingManualVerify && isCurrentRun()) {
-                        await waitHuman(2500, 4000);
+                        await waitHuman(350, 650);
                     }
                 }
             }
