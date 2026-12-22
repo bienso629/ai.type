@@ -25,6 +25,7 @@ import { AppConfig } from 'app/core/config/app.config';
 import { FuseConfigService } from '@fuse/services/config/config.service';
 import { ForumService } from 'app/_services/forum';
 import { GoLoginService } from 'app/_services/gologin';
+import { ElectronToolsDispatcherService } from 'app/_services/electron-tools-dispatcher.service';
 import { MatDialog } from '@angular/material/dialog';
 import { DialogLinksProfile } from 'app/modules/admin/marketing/gologin/dialogs/dialog-links-profile';
 
@@ -640,6 +641,7 @@ export class ProfilesComponent implements OnInit, OnDestroy, AfterViewInit {
         private _fuseConfirmationService: FuseConfirmationService,
         private router: Router,
         private cd: ChangeDetectorRef,
+        private _electronTools: ElectronToolsDispatcherService,
     ) {
         this.titleService.setTitle(
             `kéo view cho website | ai.type - công cụ tạo content`,
@@ -666,21 +668,19 @@ export class ProfilesComponent implements OnInit, OnDestroy, AfterViewInit {
         this.page.pageNumber = 0;
         this.page.size = 300;
 
-        // Nhận phản hồi, theo dõi hoạt động từ main process
-        if ((window as any).electron) {
-        this.unsubscribeRes = (window as any).electron.onToolsResponse(
-            (data: any) => {
-                console.log('Crawl Facebook thành công:', data);
-            },
-        ); }
+        // Nhận phản hồi, theo dõi hoạt động từ main process qua dispatcher tập trung
+        this._electronTools
+            .onAction('facebook-crawl', 'get-facebook-cookies', 'website-crawl')
+            .pipe(takeUntil(this._unsubscribeAll))
+            .subscribe((data: any) => {
+                console.log('GoLogin IPC event:', data);
+            });
 
-        // Nhận phản hồi
-        if ((window as any).electron) {
-        this.unsubscribeLog = (window as any).electron.onToolsLog(
-            (msg: any) => {
+        this._electronTools.log$
+            .pipe(takeUntil(this._unsubscribeAll))
+            .subscribe((msg: any) => {
                 console.log('Log từ main:', msg);
-            },
-        ); }
+            });
     }
 
     ngAfterViewInit() {

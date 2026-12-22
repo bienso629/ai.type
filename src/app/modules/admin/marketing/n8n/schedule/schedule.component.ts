@@ -1,6 +1,7 @@
 import { ChangeDetectorRef, Component, ElementRef, HostListener, Injectable, NgZone, OnDestroy, OnInit, TemplateRef, ViewChild, ViewEncapsulation, AfterViewInit, AfterViewChecked, ChangeDetectionStrategy, Input } from '@angular/core';
 import { Title, DomSanitizer, SafeUrl } from '@angular/platform-browser';
 import { PdfTextService } from 'app/_services/pdf-text.service';
+import { BackgroundTaskRegistryService } from 'app/_services/background-task-registry.service';
 import { UserService } from 'app/core/user/user.service';
 import { DomainService } from 'app/_services/domain';
 import { TasksService } from 'app/_services/tasks';
@@ -1342,7 +1343,8 @@ YÊU CẦU BẮT BUỘC:
         private monthRangeState: ScheduleMonthRangeState,
         private sanitizer: DomSanitizer,
         private _pdfTextService: PdfTextService,
-        private _userSettingsService: UserSettingsService
+        private _userSettingsService: UserSettingsService,
+        private _taskRegistry: BackgroundTaskRegistryService
     ) {
         this.titleService.setTitle(`lên kịch bản | ai.type - công cụ tạo content`);
         this.updateTimelineMonthRange(this.month, this.year);
@@ -4364,19 +4366,40 @@ NGÀY BỊ VÔ HIỆU HÓA: ${disabledStr ? disabledStr : 'Không có'}. KHÔNG 
         let deletedCount = 0;
         const chunkSize = 5;
 
-        for (let i = 0; i < uniqueTasks.length; i += chunkSize) {
-            const chunk = uniqueTasks.slice(i, i + chunkSize);
-            await Promise.all(chunk.map(task => {
-                return firstValueFrom(this._tasksService.delete({ username: this.user.name, task: task }))
-                    .then(() => { deletedCount++; })
-                    .catch(err => { console.warn('Lỗi xóa task CSDL:', err); });
-            }));
+        return this._taskRegistry.runTask(
+            {
+                id: 'schedule-batch-delete',
+                order: 68,
+                title: 'Xóa hàng loạt công việc lịch',
+                initialMessage: `Đang xóa ${uniqueTasks.length} công việc...`,
+                progressTone: 'orange',
+            },
+            async (ctx) => {
+                for (let i = 0; i < uniqueTasks.length; i += chunkSize) {
+                    const chunk = uniqueTasks.slice(i, i + chunkSize);
+                    await Promise.all(chunk.map(task => {
+                        return firstValueFrom(this._tasksService.delete({ username: this.user.name, task: task }))
+                            .then(() => { deletedCount++; })
+                            .catch(err => { console.warn('Lỗi xóa task CSDL:', err); });
+                    }));
 
-            if (i + chunkSize < uniqueTasks.length) {
-                await new Promise(resolve => setTimeout(resolve, 300));
-            }
-        }
-        return deletedCount;
+                    const processed = Math.min(uniqueTasks.length, i + chunk.length);
+                    ctx.setProgress(
+                        Math.round((processed / uniqueTasks.length) * 100),
+                        `Đã xử lý ${processed}/${uniqueTasks.length} công việc...`,
+                        [{ label: 'Đã xóa', value: `${deletedCount}/${uniqueTasks.length}` }],
+                    );
+
+                    if (i + chunkSize < uniqueTasks.length) {
+                        await new Promise(resolve => setTimeout(resolve, 300));
+                    }
+                }
+                ctx.setProgress(100, `Đã xóa xong ${deletedCount}/${uniqueTasks.length} công việc.`, [
+                    { label: 'Đã xóa', value: `${deletedCount}/${uniqueTasks.length}` },
+                ]);
+                return deletedCount;
+            },
+        );
     }
 
     resetCurrentMonth(targetMonthParam?: number, targetYearParam?: number, fromChat: boolean = false) {

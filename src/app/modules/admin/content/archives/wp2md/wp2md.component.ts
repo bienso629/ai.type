@@ -16,6 +16,7 @@ import {
     SelectionType,
 } from '@swimlane/ngx-datatable';
 import { UserService } from 'app/core/user/user.service';
+import { BackgroundTaskRegistryService } from 'app/_services/background-task-registry.service';
 import { User } from 'app/core/user/user.types';
 import { Subject, takeUntil } from 'rxjs';
 import { ToastrService } from 'ngx-toastr';
@@ -566,19 +567,49 @@ export class WP2MDComponent implements OnInit, OnDestroy {
         };
 
         if (isAutoSaveLocal && (window as any).electron?.convertLocalWp2md) {
-            (window as any).electron
-                .convertLocalWp2md({ id: node._id || node.id })
-                .then((result: any) => {
-                    if (result && result.success && result.data) {
-                        openResultDialog(result.data.result);
-                    }
-                })
+            this._taskRegistry
+                .runTask(
+                    {
+                        id: 'wp2md-convert',
+                        order: 66,
+                        title: 'Chuyển đổi WordPress sang Markdown',
+                        initialMessage: 'Đang chuyển đổi dữ liệu cục bộ...',
+                        progressTone: 'blue',
+                    },
+                    async (ctx) => {
+                        const result = await (window as any).electron.convertLocalWp2md({
+                            id: node._id || node.id,
+                        });
+                        if (result && result.success && result.data) {
+                            ctx.setProgress(100, 'Đã chuyển đổi sang Markdown.');
+                            openResultDialog(result.data.result);
+                        } else {
+                            throw new Error('Không thể chuyển đổi nội dung sang Markdown.');
+                        }
+                    },
+                )
                 .catch((err: any) => {
                     console.error('Lỗi khi chuyển đổi Markdown cục bộ:', err);
                 });
             return;
         }
 
+        const taskId = 'wp2md-convert';
+        this._taskRegistry.upsert({
+            id: taskId,
+            order: 66,
+            title: 'Chuyển đổi WordPress sang Markdown',
+            visible: true,
+            isActive: true,
+            needsAttention: false,
+            status: 'running',
+            statusLabel: 'Đang chạy',
+            badgeTone: 'amber',
+            progressPercent: null,
+            progressTone: 'blue',
+            message: 'Đang gửi yêu cầu chuyển đổi lên máy chủ...',
+            messageTone: 'neutral',
+        });
         this._wp2mdService
             .convert({
                 id: node._id,
@@ -588,10 +619,55 @@ export class WP2MDComponent implements OnInit, OnDestroy {
             .subscribe({
                 next: async (result) => {
                     if (result && result.success && result.data) {
+                        this._taskRegistry.upsert({
+                            id: taskId,
+                            order: 66,
+                            title: 'Chuyển đổi WordPress sang Markdown',
+                            visible: true,
+                            isActive: false,
+                            needsAttention: false,
+                            status: 'done',
+                            statusLabel: 'Hoàn tất',
+                            badgeTone: 'emerald',
+                            progressPercent: 100,
+                            progressTone: 'blue',
+                            message: 'Đã chuyển đổi sang Markdown.',
+                            messageTone: 'neutral',
+                            actions: [
+                                {
+                                    id: 'dismiss',
+                                    label: 'Ẩn',
+                                    variant: 'ghost',
+                                    handler: () => this._taskRegistry.remove(taskId),
+                                },
+                            ],
+                        });
                         openResultDialog(result.data.result);
                     }
                 },
-                error: () => {},
+                error: (err) => {
+                    this._taskRegistry.upsert({
+                        id: taskId,
+                        order: 66,
+                        title: 'Chuyển đổi WordPress sang Markdown',
+                        visible: true,
+                        isActive: false,
+                        needsAttention: true,
+                        status: 'error',
+                        statusLabel: 'Lỗi',
+                        badgeTone: 'red',
+                        message: err?.message || 'Lỗi chuyển đổi Markdown.',
+                        messageTone: 'danger',
+                        actions: [
+                            {
+                                id: 'dismiss',
+                                label: 'Ẩn',
+                                variant: 'ghost',
+                                handler: () => this._taskRegistry.remove(taskId),
+                            },
+                        ],
+                    });
+                },
                 complete: () => {
                     // lam moi lai giao dien
                     this.cd.markForCheck();
@@ -745,6 +821,7 @@ export class WP2MDComponent implements OnInit, OnDestroy {
         public dialog: MatDialog,
         private cd: ChangeDetectorRef,
         private _h: HelperService,
+        private _taskRegistry: BackgroundTaskRegistryService,
     ) {
         this.titleService.setTitle(
             `node từ wordpress | ai.type - công cụ tạo content`,

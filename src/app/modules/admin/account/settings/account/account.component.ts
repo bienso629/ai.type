@@ -8,6 +8,7 @@ import { FuseConfigService } from '@fuse/services/config';
 import { AppConfig } from 'app/core/config/app.config';
 import { LicenseStateService } from 'app/core/auth/license-state.service';
 import { UserService } from 'app/core/user/user.service';
+import { ElectronToolsDispatcherService } from 'app/_services/electron-tools-dispatcher.service';
 import { User } from 'app/core/user/user.types';
 import { MultiAccountService } from 'app/_services/multi-account.service';
 import { UserClientService } from 'app/_services/user';
@@ -530,6 +531,7 @@ export class SettingsAccountComponent implements OnInit {
         private _translocoService: TranslocoService,
         private _licenseStateService: LicenseStateService,
         private _router: Router,
+        private _electronTools: ElectronToolsDispatcherService,
     ) {
         this.titleService.setTitle(`cấu hình tài khoản | ai.type - công cụ tạo content`);
         this.isPro = this._licenseStateService.isPro();
@@ -576,38 +578,38 @@ export class SettingsAccountComponent implements OnInit {
                 }
             });
 
-        // Nhận phản hồi nếu ở môi trường Electron
+        // Nhận phản hồi nếu ở môi trường Electron qua dispatcher tập trung
         if (this.isElectron && (window as any).electron) {
-            if ((window as any).electron.onToolsResponse) {
-                this.unsubscribeRes = (window as any).electron.onToolsResponse((data: any) => {
+            this._electronTools
+                .onAction(
+                    'get-facebook-cookies',
+                    'facebook-login',
+                    'facebook-crawl',
+                    'zalo-crawl',
+                )
+                .pipe(takeUntil(this._unsubscribeAll))
+                .subscribe((data: any) => {
                     if (data.action === 'get-facebook-cookies' && data.success) {
-                        console.log('Cookies:', data.cookies); // Array cookie
-                        console.log('Đã lưu file:', data.file); // Đường dẫn file .json trong Documents
-                        // ...xử lý hiển thị hoặc lưu trữ tuỳ ý
+                        console.log('Cookies:', data.cookies);
+                        console.log('Đã lưu file:', data.file);
                     } else if (data.action === 'facebook-login' && data.success) {
                         console.log('Đăng nhập Facebook thành công:', data.cookies);
-                        // this.downloadCookie(); // Tải cookie về
-                        // this.toastr.success('Đăng nhập Facebook thành công!');
-                    }
-                    else if (data.action === 'facebook-crawl' && data.success) {
+                    } else if (data.action === 'facebook-crawl' && data.success) {
                         console.log('Crawl Facebook thành công:', data);
-                        // this.toastr.success('Crawl Facebook thành công!');
                     } else if (data.action === 'zalo-crawl' && data.success) {
                         this.toastr.success(`Đã trích xuất dữ liệu Zalo (UID: ${data.uid})`);
                         console.log('File saved at:', data.path);
-                    }
-                    else {
+                    } else if (data.success === false) {
                         console.error('Lỗi:', data);
-                        this.toastr.error('Đã xảy ra lỗi trong quá trình xử lý.');
+                        this.toastr.error(data.error || 'Đã xảy ra lỗi trong quá trình xử lý.');
                     }
                 });
-            }
 
-            if ((window as any).electron.onToolsLog) {
-                this.unsubscribeLog = (window as any).electron.onToolsLog((msg: any) => {
+            this._electronTools.log$
+                .pipe(takeUntil(this._unsubscribeAll))
+                .subscribe((msg: any) => {
                     console.log('Log từ main:', msg);
                 });
-            }
         }
     }
 

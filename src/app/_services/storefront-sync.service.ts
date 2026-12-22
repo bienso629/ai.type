@@ -2,6 +2,7 @@ import { Injectable } from '@angular/core';
 import { BehaviorSubject } from 'rxjs';
 import { resolveShopeeCategoryName, ShopeeOfferItem } from 'app/_services/shopee-offers.service';
 import { getSettings, saveSettingsPartial } from 'app/_services/user-settings.service';
+import { BackgroundTaskRegistryService } from 'app/_services/background-task-registry.service';
 
 export type StorefrontPlatform = 'shopee' | 'tiktok' | 'lazada' | 'other';
 
@@ -106,7 +107,7 @@ export class StorefrontSyncService {
     });
     readonly config$ = this._config$.asObservable();
 
-    constructor() {
+    constructor(private _taskRegistry: BackgroundTaskRegistryService) {
         const initial = this.getConfig();
         this._config$.next(initial);
     }
@@ -512,31 +513,56 @@ export class StorefrontSyncService {
         let syncedCount = 0;
         const allReturned: Array<{ id: string; slug: string; url: string }> = [];
 
-        for (let i = 0; i < normalized.length; i += batchSize) {
-            const batch = normalized.slice(i, i + batchSize);
-            const resp = await fetch(`${baseUrl}/api/sync/products`, {
-                method: 'POST',
-                headers: this._authHeaders({ 'Content-Type': 'application/json' }),
-                body: JSON.stringify({
-                    owner_username: ownerUsername,
-                    products: batch,
-                }),
-            });
-            const data = await resp.json().catch(() => ({}));
-            if (!resp.ok || !data?.success) {
-                throw new Error(data?.error || `Đồng bộ thất bại (HTTP ${resp.status})`);
-            }
-            syncedCount += Number(data.syncedCount) || batch.length;
-            if (Array.isArray(data.items)) {
-                allReturned.push(...data.items);
-            }
-            if (onProgress) {
-                onProgress(Math.min(normalized.length, i + batch.length), normalized.length);
-            }
-        }
+        return this._taskRegistry.runTask(
+            {
+                id: 'storefront-sync',
+                order: 60,
+                title: 'Đồng bộ Storefront',
+                subtitle: `Đích: ${this.extractDomainHost(baseUrl)}`,
+                initialMessage: `Đang chuẩn bị đồng bộ ${normalized.length} sản phẩm...`,
+                progressTone: 'sky',
+                resourceKeys: [`storefront:${this.extractDomainHost(baseUrl)}`],
+            },
+            async (ctx) => {
+                for (let i = 0; i < normalized.length; i += batchSize) {
+                    const batch = normalized.slice(i, i + batchSize);
+                    const done = Math.min(normalized.length, i + batch.length);
+                    const resp = await fetch(`${baseUrl}/api/sync/products`, {
+                        method: 'POST',
+                        headers: this._authHeaders({ 'Content-Type': 'application/json' }),
+                        body: JSON.stringify({
+                            owner_username: ownerUsername,
+                            products: batch,
+                        }),
+                    });
+                    const data = await resp.json().catch(() => ({}));
+                    if (!resp.ok || !data?.success) {
+                        throw new Error(data?.error || `Đồng bộ thất bại (HTTP ${resp.status})`);
+                    }
+                    syncedCount += Number(data.syncedCount) || batch.length;
+                    if (Array.isArray(data.items)) {
+                        allReturned.push(...data.items);
+                    }
+                    const pct = Math.round((done / normalized.length) * 100);
+                    ctx.setProgress(
+                        pct,
+                        done >= normalized.length
+                            ? `Đã đồng bộ xong ${syncedCount}/${normalized.length} sản phẩm.`
+                            : `Đang đồng bộ ${done}/${normalized.length} sản phẩm...`,
+                        [
+                            { label: 'Đã gửi', value: `${done}/${normalized.length}` },
+                            { label: 'Thành công', value: syncedCount },
+                        ],
+                    );
+                    if (onProgress) {
+                        onProgress(done, normalized.length);
+                    }
+                }
 
-        await this.refreshStatus();
-        return { syncedCount, items: allReturned };
+                await this.refreshStatus();
+                return { syncedCount, items: allReturned };
+            },
+        );
     }
 
     async deleteProduct(productId: string): Promise<boolean> {

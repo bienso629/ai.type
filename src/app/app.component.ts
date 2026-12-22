@@ -41,6 +41,7 @@ import {
     AppUpdateService,
     AppUpdateState,
 } from './_services/app-update.service';
+import { ElectronToolsDispatcherService } from './_services/electron-tools-dispatcher.service';
 import {
     POLICY_CONSENT_VERSION,
     getConsentDeviceLabel,
@@ -943,6 +944,7 @@ export class AppComponent implements OnInit, OnDestroy, AfterViewInit {
         private _lazadaOffersService: LazadaOffersService,
         private _licenseStateService: LicenseStateService,
         public appUpdateService: AppUpdateService,
+        private _electronTools: ElectronToolsDispatcherService,
     ) {
         // Khôi phục tài khoản đang Active và chờ DB nạp xong trước khi đọc settings
         // [Fix 2026-11-10] loadActiveAccount là async (nạp IndexedDB mất vài trăm ms).
@@ -1090,15 +1092,18 @@ export class AppComponent implements OnInit, OnDestroy, AfterViewInit {
                 this._enforceLicenseAccess(true);
             });
 
-            (window as any).electron.onToolsResponse((data: any) => {
-                if (data && data.action === 'toggle-gemini-webview') {
-                    this.toggleWebview();
-                    this.cdr.detectChanges();
-                } else if (data && data.action === 'hide-gemini-webview') {
-                    this.isWebviewVisible = false;
-                    this.cdr.detectChanges();
-                }
-            });
+            this._electronTools
+                .onAction('toggle-gemini-webview', 'hide-gemini-webview')
+                .pipe(takeUntil(this._unsubscribeAll))
+                .subscribe((data: any) => {
+                    if (data.action === 'toggle-gemini-webview') {
+                        this.toggleWebview();
+                        this.cdr.detectChanges();
+                    } else if (data.action === 'hide-gemini-webview') {
+                        this.isWebviewVisible = false;
+                        this.cdr.detectChanges();
+                    }
+                });
         }
 
         // Lắng nghe sự kiện qua DOM event từ chuỗi button bên Layout

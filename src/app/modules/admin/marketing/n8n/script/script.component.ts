@@ -1,6 +1,7 @@
 import { ChangeDetectorRef, Component, OnDestroy, OnInit, ViewChild, ViewEncapsulation, AfterViewInit, AfterViewChecked, ElementRef, NgZone, ChangeDetectionStrategy, TemplateRef, Input, HostListener, inject } from '@angular/core';
 import { Title } from '@angular/platform-browser';
 import { UserService } from 'app/core/user/user.service';
+import { BackgroundTaskRegistryService } from 'app/_services/background-task-registry.service';
 import { User } from 'app/core/user/user.types';
 import {
     catchError,
@@ -57,6 +58,7 @@ import { getSettings } from 'app/_services/user-settings.service';
     standalone: false
 })
 export class AMXHScriptAppComponent implements OnInit, OnDestroy, AfterViewInit, AfterViewChecked {
+    protected _taskRegistry = inject(BackgroundTaskRegistryService);
     config: AppConfig;
     user: User;
     settings: any;
@@ -1569,6 +1571,30 @@ Nhiệm vụ của bạn:
         room._hovering = true;
         this.cd.markForCheck();
 
+        this._taskRegistry.upsert({
+            id: `live-analysis-${roomId}`,
+            order: 15,
+            title: `Phân tích Livestream @${nickname}`,
+            visible: true,
+            isActive: true,
+            needsAttention: false,
+            status: 'running',
+            statusLabel: 'Realtime',
+            badgeTone: 'rose',
+            progressPercent: null,
+            progressTone: 'rose',
+            message: 'Đang duy trì phát luồng video và phân tích trực tiếp...',
+            messageTone: 'neutral',
+            actions: [
+                {
+                    id: 'stop',
+                    label: 'Dừng',
+                    variant: 'danger',
+                    handler: () => this.stopContinuousAnalysis(room),
+                },
+            ],
+        });
+
         this.toastr.success(`Đã bật Phân tích Realtime cho @${nickname}`);
 
         this.chatMessages.push({
@@ -1710,6 +1736,7 @@ Hãy cập nhật kết quả phân tích theo thời gian thực:
         });
 
         const roomId = String(room.id || room.unique_id || nickname);
+        this._taskRegistry.remove(`live-analysis-${roomId}`);
         if (this.analysisIntervals.has(roomId)) {
             clearInterval(this.analysisIntervals.get(roomId));
             this.analysisIntervals.delete(roomId);
@@ -1949,6 +1976,11 @@ Hãy cập nhật kết quả phân tích theo thời gian thực:
     ngOnDestroy(): void {
         this.analysisIntervals.forEach(intervalId => clearInterval(intervalId));
         this.analysisIntervals.clear();
+        for (const t of this._taskRegistry.currentTasks) {
+            if (t.id.startsWith('live-analysis-')) {
+                this._taskRegistry.remove(t.id);
+            }
+        }
         this.sttCaptionUnsubscribe?.();
         this.sttCaptionUnsubscribe = undefined;
         this._unsubscribeAll.next(null);

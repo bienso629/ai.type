@@ -403,452 +403,71 @@
                         </div>
                     </div>
 
-                    <!-- Thẻ Tự động lấy danh sách Livestream -->
-                    @if (showLivestreamCard && livestreamWatchState) {
+                    <!-- Danh sách thẻ tiến trình chạy ngầm được render động từ BackgroundTaskRegistryService -->
+                    @for (task of visibleTasks; track task.id) {
                         <div class="bg-card rounded-2xl border p-4 flex flex-col gap-3 shrink-0">
                             <div class="flex items-center justify-between gap-2">
-                                <div class="font-semibold text-[15px] truncate">Lấy danh sách Livestream</div>
+                                <div class="font-semibold text-[15px] truncate">{{ task.title }}</div>
                                 <span
                                     class="px-2.5 py-0.5 rounded-full text-[13px] font-semibold whitespace-nowrap shrink-0"
-                                    [ngClass]="{
-                                        'bg-rose-100 text-rose-700 dark:bg-rose-900/40 dark:text-rose-200': livestreamWatchState.isRunning && !livestreamWatchState.isStopping,
-                                        'bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-200': livestreamWatchState.isStarting,
-                                        'bg-red-100 text-red-700 dark:bg-red-900/40 dark:text-red-200': livestreamWatchState.isStopping || !!livestreamWatchState.error,
-                                        'bg-gray-100 text-gray-600 dark:bg-white/10 dark:text-gray-300': !livestreamWatchState.isRunning && !livestreamWatchState.isStarting && !livestreamWatchState.isStopping && !livestreamWatchState.error,
-                                    }"
+                                    [ngClass]="badgeToneClass(task.badgeTone)"
                                 >
-                                    {{
-                                        livestreamWatchState.isStopping
-                                            ? 'Đang dừng'
-                                            : livestreamWatchState.isStarting
-                                              ? 'Khởi động'
-                                              : livestreamWatchState.isRunning
-                                                ? 'Đang chạy'
-                                                : livestreamWatchState.error
-                                                  ? 'Lỗi'
-                                                  : 'Đã tắt'
-                                    }}
+                                    {{ task.statusLabel }}
                                 </span>
                             </div>
 
-                            @if (livestreamWatchState.isRunning) {
-                                <div class="w-full h-2 rounded-full bg-gray-200 dark:bg-white/10 overflow-hidden">
-                                    <div
-                                        class="h-full rounded-full bg-rose-500 transition-all duration-500"
-                                        [style.width.%]="livestreamProgressPercent"
-                                    ></div>
-                                </div>
-                            }
-
-                            @if (livestreamWatchState.error || livestreamWatchState.statusText || livestreamWatchState.lastFinishedMessage) {
-                                <div
-                                    class="text-[15px] leading-snug break-words"
-                                    [ngClass]="livestreamWatchState.error ? 'text-red-600 dark:text-red-300' : 'text-gray-600 dark:text-gray-300'"
-                                >
-                                    {{ livestreamWatchState.error || livestreamWatchState.statusText || livestreamWatchState.lastFinishedMessage }}
-                                </div>
-                            }
-
-                            <div class="flex items-center gap-3 flex-wrap text-[15px] text-gray-500">
-                                @if (livestreamWatchState.roomsCount > 0 || livestreamWatchState.isRunning) {
-                                    <span>Phòng LIVE: <b>{{ livestreamWatchState.roomsCount }}</b></span>
-                                }
-                                @if (livestreamWatchState.profile) {
-                                    <span>Profile: <b>{{ livestreamWatchState.profile }}</b></span>
-                                }
-                            </div>
-
-                            <div class="flex items-center gap-2 flex-wrap pt-1">
-                                <button
-                                    type="button"
-                                    (click)="openLivestreamScreen()"
-                                    class="px-3 py-1.5 rounded-lg text-[15px] font-medium bg-gray-100 hover:bg-gray-200 dark:bg-white/10 dark:hover:bg-white/15 text-gray-800 dark:text-gray-100"
-                                >
-                                    Mở xem
-                                </button>
-                                @if (livestreamWatchState.isRunning) {
-                                    <button
-                                        type="button"
-                                        (click)="refreshLivestreamNow()"
-                                        class="px-3 py-1.5 rounded-lg text-[15px] font-medium bg-gray-100 hover:bg-gray-200 dark:bg-white/10 dark:hover:bg-white/15 text-gray-800 dark:text-gray-100"
-                                    >
-                                        Làm mới
-                                    </button>
-                                }
-                                @if (livestreamWatchState.isRunning || livestreamWatchState.isStarting) {
-                                    <button
-                                        type="button"
-                                        (click)="stopLivestreamWatch()"
-                                        class="px-3 py-1.5 rounded-lg text-[15px] font-semibold bg-red-600 hover:bg-red-700 text-white"
-                                    >
-                                        Dừng
-                                    </button>
-                                } @else {
-                                    <button
-                                        type="button"
-                                        (click)="dismissLivestreamWatch()"
-                                        class="px-3 py-1.5 rounded-lg text-[15px] font-medium text-gray-500 hover:text-gray-800 dark:hover:text-gray-200"
-                                    >
-                                        Ẩn
-                                    </button>
-                                }
-                            </div>
-                        </div>
-                    }
-
-                    <!-- Thẻ tiến trình Shopee Affiliate -->
-                    @if (showShopeeCard && shopeeSyncState) {
-                        <div class="bg-card rounded-2xl border p-4 flex flex-col gap-3 shrink-0">
-                            <div class="flex items-center justify-between gap-2">
-                                <div class="font-semibold text-[15px] truncate">Đồng bộ Shopee Affiliate</div>
-                                <span
-                                    class="px-2.5 py-0.5 rounded-full text-[13px] font-semibold whitespace-nowrap shrink-0"
-                                    [ngClass]="{
-                                        'bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-200': shopeeSyncState.isSyncing && !shopeeSyncState.stopping && !shopeeSyncState.reconnecting,
-                                        'bg-orange-100 text-orange-800 dark:bg-orange-900/40 dark:text-orange-200': shopeeSyncState.reconnecting,
-                                        'bg-yellow-100 text-yellow-800 dark:bg-yellow-900/40 dark:text-yellow-200': shopeeSyncState.waitingManualVerify,
-                                        'bg-red-100 text-red-700 dark:bg-red-900/40 dark:text-red-200': !shopeeSyncState.waitingManualVerify && (shopeeSyncState.stopping || !!shopeeSyncState.error),
-                                        'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-200': !shopeeSyncState.isSyncing && !shopeeSyncState.error && !shopeeSyncState.waitingManualVerify && !!shopeeSyncState.lastFinishedMessage,
-                                        'bg-gray-100 text-gray-600 dark:bg-white/10 dark:text-gray-300': !shopeeSyncState.isSyncing && !shopeeSyncState.error && !shopeeSyncState.waitingManualVerify && !shopeeSyncState.lastFinishedMessage,
-                                    }"
-                                >
-                                    {{
-                                        shopeeSyncState.stopping
-                                            ? 'Đang dừng'
-                                            : shopeeSyncState.reconnecting
-                                              ? 'Đếm ngược'
-                                              : shopeeSyncState.isSyncing
-                                                ? 'Đang chạy'
-                                                : shopeeSyncState.waitingManualVerify
-                                                  ? 'Cần xác minh'
-                                                  : shopeeSyncState.error
-                                                    ? 'Tạm dừng'
-                                                    : shopeeSyncState.lastFinishedMessage
-                                                      ? 'Hoàn tất'
-                                                      : (shopeeSyncState.remainingShops || 0) > 0
-                                                        ? 'Chờ tiếp tục'
-                                                        : 'Sẵn sàng'
-                                    }}
-                                </span>
-                            </div>
-
-                            @if (shopeeSyncState.isSyncing || shopeeProgressPercent > 0) {
+                            @if (task.progressPercent !== null && task.progressPercent !== undefined) {
                                 <div class="w-full h-2 rounded-full bg-gray-200 dark:bg-white/10 overflow-hidden">
                                     <div
                                         class="h-full rounded-full transition-all duration-300"
-                                        [ngClass]="shopeeSyncState.reconnecting ? 'bg-orange-500' : 'bg-amber-500'"
-                                        [style.width.%]="shopeeProgressPercent || 10"
+                                        [ngClass]="progressToneClass(task.progressTone || task.badgeTone)"
+                                        [style.width.%]="task.progressPercent"
                                     ></div>
                                 </div>
                             }
 
-                            @if (shopeeSyncState.error || shopeeSyncState.statusText || shopeeSyncState.lastFinishedMessage) {
-                                <div
-                                    class="text-[15px] leading-snug break-words"
-                                    [ngClass]="{
-                                        'text-amber-700 dark:text-amber-300': shopeeSyncState.waitingManualVerify,
-                                        'text-red-600 dark:text-red-300': !shopeeSyncState.waitingManualVerify && !!shopeeSyncState.error,
-                                        'text-gray-600 dark:text-gray-300': !shopeeSyncState.error,
-                                    }"
-                                >
-                                    {{ shopeeSyncState.error || shopeeSyncState.statusText || shopeeSyncState.lastFinishedMessage }}
-                                </div>
-                            }
-
-                            <div class="flex items-center gap-3 flex-wrap text-[15px] text-gray-500">
-                                @if ((shopeeSyncState.totalShops || 0) > 0) {
-                                    <span>Shop: <b>{{ shopeeSyncState.completedShops || 0 }}/{{ shopeeSyncState.totalShops }}</b></span>
-                                }
-                                @if (shopeeSyncState.collectedCount > 0) {
-                                    <span>Thu: <b>{{ shopeeSyncState.collectedCount }}</b></span>
-                                }
-                                @if (shopeeSyncState.savedLocalCount > 0 || shopeeSyncState.savedServerCount > 0) {
-                                    <span>Lưu: <b>{{ shopeeSyncState.savedLocalCount || shopeeSyncState.savedServerCount }}</b></span>
-                                }
-                                @if (shopeeSyncState.totalInDb > 0) {
-                                    <span>Kho: <b>{{ shopeeSyncState.totalInDb }}</b></span>
-                                }
-                            </div>
-
-                            <div class="flex items-center gap-2 flex-wrap pt-1">
-                                <button
-                                    type="button"
-                                    (click)="openShopeeTool()"
-                                    class="px-3 py-1.5 rounded-lg text-[15px] font-medium bg-gray-100 hover:bg-gray-200 dark:bg-white/10 dark:hover:bg-white/15 text-gray-800 dark:text-gray-100"
-                                >
-                                    Mở xem
-                                </button>
-                                @if (canAccessAffiliate) {
-                                    <button
-                                        type="button"
-                                        (click)="openAffiliateWarehouse()"
-                                        class="px-3 py-1.5 rounded-lg text-[15px] font-medium bg-gray-100 hover:bg-gray-200 dark:bg-white/10 dark:hover:bg-white/15 text-gray-800 dark:text-gray-100"
-                                    >
-                                        Xem kho
-                                    </button>
-                                }
-                                @if (shopeeSyncState.isSyncing) {
-                                    <button
-                                        type="button"
-                                        (click)="stopShopeeSync()"
-                                        class="px-3 py-1.5 rounded-lg text-[15px] font-semibold bg-red-600 hover:bg-red-700 text-white"
-                                    >
-                                        {{ shopeeSyncState.stopping ? 'Ép dừng' : 'Dừng' }}
-                                    </button>
-                                    <button
-                                        type="button"
-                                        (click)="restartShopeeSync()"
-                                        class="px-3 py-1.5 rounded-lg text-[15px] font-semibold bg-amber-600 hover:bg-amber-700 text-white"
-                                    >
-                                        Chạy lại
-                                    </button>
-                                } @else {
-                                    <button
-                                        type="button"
-                                        (click)="resumeShopeeSync()"
-                                        class="px-3 py-1.5 rounded-lg text-[15px] font-semibold bg-emerald-600 hover:bg-emerald-700 text-white"
-                                    >
-                                        {{
-                                            shopeeSyncState.waitingManualVerify || shopeeSyncState.error || (shopeeSyncState.remainingShops || 0) > 0
-                                                ? 'Tiếp tục' + ((shopeeSyncState.remainingShops || 0) > 0 ? ' (' + shopeeSyncState.remainingShops + ')' : '')
-                                                : 'Bắt đầu'
-                                        }}
-                                    </button>
-                                    @if (shopeeSyncState.error || shopeeSyncState.lastFinishedMessage) {
-                                        <button
-                                            type="button"
-                                            (click)="dismissShopeeSync()"
-                                            class="px-3 py-1.5 rounded-lg text-[15px] font-medium text-gray-500 hover:text-gray-800 dark:hover:text-gray-200"
-                                        >
-                                            Ẩn
-                                        </button>
-                                    }
-                                }
-                            </div>
-                        </div>
-                    }
-
-                    <!-- Thẻ tiến trình Lazada Affiliate -->
-                    @if (showLazadaCard && lazadaSyncState) {
-                        <div class="bg-card rounded-2xl border p-4 flex flex-col gap-3 shrink-0">
-                            <div class="flex items-center justify-between gap-2">
-                                <div class="font-semibold text-[15px] truncate">Đồng bộ Lazada Affiliate</div>
-                                <span
-                                    class="px-2.5 py-0.5 rounded-full text-[13px] font-semibold whitespace-nowrap shrink-0"
-                                    [ngClass]="{
-                                        'bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-200': lazadaSyncState.isSyncing && !lazadaSyncState.stopping,
-                                        'bg-red-100 text-red-700 dark:bg-red-900/40 dark:text-red-200': lazadaSyncState.stopping || !!lazadaSyncState.error,
-                                        'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-200': !lazadaSyncState.isSyncing && !lazadaSyncState.error && !!lazadaSyncState.lastFinishedMessage,
-                                        'bg-gray-100 text-gray-600 dark:bg-white/10 dark:text-gray-300': !lazadaSyncState.isSyncing && !lazadaSyncState.error && !lazadaSyncState.lastFinishedMessage,
-                                    }"
-                                >
-                                    {{
-                                        lazadaSyncState.stopping
-                                            ? 'Đang dừng'
-                                            : lazadaSyncState.isSyncing
-                                              ? 'Đang chạy'
-                                              : lazadaSyncState.error
-                                                ? 'Lỗi'
-                                                : lazadaSyncState.lastFinishedMessage
-                                                  ? 'Hoàn tất'
-                                                  : 'Sẵn sàng'
-                                    }}
-                                </span>
-                            </div>
-
-                            @if (lazadaSyncState.isSyncing && lazadaProgressPercent > 0) {
-                                <div class="w-full h-2 rounded-full bg-gray-200 dark:bg-white/10 overflow-hidden">
-                                    <div
-                                        class="h-full rounded-full bg-indigo-600 transition-all duration-300"
-                                        [style.width.%]="lazadaProgressPercent"
-                                    ></div>
-                                </div>
-                            }
-
-                            @if (lazadaSyncState.error || lazadaSyncState.statusText || lazadaSyncState.lastFinishedMessage) {
-                                <div
-                                    class="text-[15px] leading-snug break-words"
-                                    [ngClass]="lazadaSyncState.error ? 'text-red-600 dark:text-red-300' : 'text-gray-600 dark:text-gray-300'"
-                                >
-                                    {{ lazadaSyncState.error || lazadaSyncState.statusText || lazadaSyncState.lastFinishedMessage }}
-                                </div>
-                            }
-
-                            <div class="flex items-center gap-3 flex-wrap text-[15px] text-gray-500">
-                                @if (lazadaSyncState.currentPage > 0) {
-                                    <span>Trang: <b>{{ lazadaSyncState.currentPage }}{{ lazadaSyncState.totalPages ? '/' + lazadaSyncState.totalPages : '' }}</b></span>
-                                }
-                                @if (lazadaSyncState.collectedCount > 0) {
-                                    <span>Thu: <b>{{ lazadaSyncState.collectedCount }}</b></span>
-                                }
-                                @if (lazadaSyncState.totalInDb > 0) {
-                                    <span>Kho: <b>{{ lazadaSyncState.totalInDb }}</b></span>
-                                }
-                            </div>
-
-                            <div class="flex items-center gap-2 flex-wrap pt-1">
-                                <button
-                                    type="button"
-                                    (click)="openLazadaTool()"
-                                    class="px-3 py-1.5 rounded-lg text-[15px] font-medium bg-gray-100 hover:bg-gray-200 dark:bg-white/10 dark:hover:bg-white/15 text-gray-800 dark:text-gray-100"
-                                >
-                                    Mở xem
-                                </button>
-                                @if (canAccessAffiliate) {
-                                    <button
-                                        type="button"
-                                        (click)="openAffiliateWarehouse()"
-                                        class="px-3 py-1.5 rounded-lg text-[15px] font-medium bg-gray-100 hover:bg-gray-200 dark:bg-white/10 dark:hover:bg-white/15 text-gray-800 dark:text-gray-100"
-                                    >
-                                        Xem kho
-                                    </button>
-                                }
-                                @if (lazadaSyncState.isSyncing) {
-                                    <button
-                                        type="button"
-                                        (click)="stopLazadaSync()"
-                                        class="px-3 py-1.5 rounded-lg text-[15px] font-semibold bg-red-600 hover:bg-red-700 text-white"
-                                    >
-                                        {{ lazadaSyncState.stopping ? 'Ép dừng' : 'Dừng' }}
-                                    </button>
-                                    <button
-                                        type="button"
-                                        (click)="restartLazadaSync()"
-                                        class="px-3 py-1.5 rounded-lg text-[15px] font-semibold bg-amber-600 hover:bg-amber-700 text-white"
-                                    >
-                                        Chạy lại
-                                    </button>
-                                } @else {
-                                    <button
-                                        type="button"
-                                        (click)="startLazadaSync()"
-                                        class="px-3 py-1.5 rounded-lg text-[15px] font-semibold bg-emerald-600 hover:bg-emerald-700 text-white"
-                                    >
-                                        Bắt đầu
-                                    </button>
-                                    @if (lazadaSyncState.error || lazadaSyncState.lastFinishedMessage) {
-                                        <button
-                                            type="button"
-                                            (click)="dismissLazadaSync()"
-                                            class="px-3 py-1.5 rounded-lg text-[15px] font-medium text-gray-500 hover:text-gray-800 dark:hover:text-gray-200"
-                                        >
-                                            Ẩn
-                                        </button>
-                                    }
-                                }
-                            </div>
-                        </div>
-                    }
-
-                    <!-- Thẻ Google Flow -->
-                    @if (showFlowCard && flowTaskState) {
-                        <div class="bg-card rounded-2xl border p-4 flex flex-col gap-3 shrink-0">
-                            <div class="flex items-center justify-between gap-2">
-                                <div class="font-semibold text-[15px] truncate">
-                                    Google Flow {{ flowTaskState.mode === 'video' ? '(Video)' : flowTaskState.mode === 'image' ? '(Ảnh)' : '' }}
-                                </div>
-                                <span
-                                    class="px-2.5 py-0.5 rounded-full text-[13px] font-semibold whitespace-nowrap shrink-0"
-                                    [ngClass]="{
-                                        'bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-200': flowTaskState.isBusy,
-                                        'bg-red-100 text-red-700 dark:bg-red-900/40 dark:text-red-200': !flowTaskState.isBusy && !!flowTaskState.error,
-                                        'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-200': !flowTaskState.isBusy && !flowTaskState.error && !!flowTaskState.lastFinishedMessage,
-                                    }"
-                                >
-                                    {{ flowTaskState.isBusy ? 'Đang chạy' : flowTaskState.error ? 'Lỗi' : 'Hoàn tất' }}
-                                </span>
-                            </div>
-                            @if (flowTaskState.projectName) {
+                            @if (task.subtitle) {
                                 <div class="text-[15px] text-gray-500 truncate">
-                                    Dự án: <b>{{ flowTaskState.projectName }}</b>
+                                    {{ task.subtitle }}
                                 </div>
                             }
-                            <div
-                                class="text-[15px] leading-snug break-words"
-                                [ngClass]="flowTaskState.error ? 'text-red-600 dark:text-red-300' : 'text-gray-600 dark:text-gray-300'"
-                            >
-                                {{ flowTaskState.error || flowTaskState.statusText || flowTaskState.lastFinishedMessage }}
-                            </div>
-                            <div class="flex items-center gap-2 flex-wrap pt-1">
-                                <button
-                                    type="button"
-                                    (click)="openGoogleFlowTool()"
-                                    class="px-3 py-1.5 rounded-lg text-[15px] font-medium bg-gray-100 hover:bg-gray-200 dark:bg-white/10 dark:hover:bg-white/15 text-gray-800 dark:text-gray-100"
-                                >
-                                    Mở Google Flow
-                                </button>
-                                @if (!flowTaskState.isBusy) {
-                                    <button
-                                        type="button"
-                                        (click)="dismissFlowTask()"
-                                        class="px-3 py-1.5 rounded-lg text-[15px] font-medium text-gray-500 hover:text-gray-800 dark:hover:text-gray-200"
-                                    >
-                                        Ẩn
-                                    </button>
-                                }
-                            </div>
-                        </div>
-                    }
 
-                    <!-- Thẻ Cập nhật ứng dụng -->
-                    @if (isUpdateActive && appUpdateState) {
-                        <div class="bg-card rounded-2xl border p-4 flex flex-col gap-3 shrink-0">
-                            <div class="flex items-center justify-between gap-2">
-                                <div class="font-semibold text-[15px] truncate">Cập nhật AI.Type</div>
-                                <span
-                                    class="px-2.5 py-0.5 rounded-full text-[13px] font-semibold whitespace-nowrap shrink-0"
-                                    [ngClass]="
-                                        appUpdateState.stage === 'error'
-                                            ? 'bg-red-100 text-red-700 dark:bg-red-900/40 dark:text-red-200'
-                                            : 'bg-sky-100 text-sky-800 dark:bg-sky-900/40 dark:text-sky-200'
-                                    "
+                            @if (task.message) {
+                                <div
+                                    class="text-[15px] leading-snug break-words"
+                                    [ngClass]="{
+                                        'text-amber-700 dark:text-amber-300': task.messageTone === 'warn',
+                                        'text-red-600 dark:text-red-300': task.messageTone === 'danger',
+                                        'text-gray-600 dark:text-gray-300': !task.messageTone || task.messageTone === 'neutral',
+                                    }"
                                 >
-                                    {{ appUpdateState.stage === 'downloaded' ? 'Sẵn sàng cài' : appUpdateState.stage === 'error' ? 'Lỗi' : appUpdateState.percent + '%' }}
-                                </span>
-                            </div>
-                            @if (appUpdateState.stage === 'downloading') {
-                                <div class="w-full h-2 rounded-full bg-gray-200 dark:bg-white/10 overflow-hidden">
-                                    <div
-                                        class="h-full rounded-full bg-sky-500 transition-all duration-300"
-                                        [style.width.%]="appUpdateState.percent"
-                                    ></div>
+                                    {{ task.message }}
                                 </div>
                             }
-                            <div class="text-[15px] text-gray-600 dark:text-gray-300 break-words leading-snug">
-                                {{ appUpdateState.error || appUpdateState.message || ('Phiên bản mới: ' + (appUpdateState.remoteVersion || '')) }}
-                            </div>
-                            @if (appUpdateState.totalBytes > 0) {
-                                <div class="text-[15px] text-gray-500">
-                                    {{ formatUpdateBytes(appUpdateState.downloadedBytes) }} / {{ formatUpdateBytes(appUpdateState.totalBytes) }}
-                                </div>
-                            }
-                            <div class="flex items-center gap-2 pt-1">
-                                <button
-                                    type="button"
-                                    (click)="openUpdateModal()"
-                                    class="px-3 py-1.5 rounded-lg text-[15px] font-medium bg-sky-600 hover:bg-sky-700 text-white"
-                                >
-                                    Mở cập nhật
-                                </button>
-                            </div>
-                        </div>
-                    }
 
-                    <!-- Thẻ Zalo chạy ngầm -->
-                    @if (isZaloRunningBackground) {
-                        <div class="bg-card rounded-2xl border p-4 flex items-center justify-between gap-3 shrink-0">
-                            <div class="min-w-0">
-                                <div class="font-semibold text-[15px] truncate">Plugin Zalo tự động trả lời</div>
-                                <div class="text-[15px] text-emerald-600 dark:text-emerald-400 mt-0.5">Đang bật chạy ngầm</div>
-                            </div>
-                            @if (findZaloTool()) {
-                                <button
-                                    type="button"
-                                    (click)="openZaloTool()"
-                                    class="px-3 py-1.5 rounded-lg text-[15px] font-medium bg-gray-100 hover:bg-gray-200 dark:bg-white/10 dark:hover:bg-white/15 text-gray-800 dark:text-gray-100 shrink-0"
-                                >
-                                    Mở Zalo
-                                </button>
+                            @if (task.metrics && task.metrics.length > 0) {
+                                <div class="flex items-center gap-3 flex-wrap text-[15px] text-gray-500">
+                                    @for (metric of task.metrics; track metric.label) {
+                                        <span [ngClass]="metric.tone === 'danger' ? 'text-red-600 dark:text-red-300' : ''">
+                                            {{ metric.label }}: <b>{{ metric.value }}</b>
+                                        </span>
+                                    }
+                                </div>
+                            }
+
+                            @if (task.actions && task.actions.length > 0) {
+                                <div class="flex items-center gap-2 flex-wrap pt-1">
+                                    @for (action of task.actions; track action.id) {
+                                        <button
+                                            type="button"
+                                            [disabled]="!!action.disabled"
+                                            (click)="action.handler()"
+                                            [ngClass]="actionVariantClass(action.variant)"
+                                        >
+                                            {{ action.label }}
+                                        </button>
+                                    }
+                                </div>
                             }
                         </div>
                     }
@@ -917,7 +536,7 @@
                         </div>
                     </div>
 
-                    @if (!showLivestreamCard && !showShopeeCard && !showLazadaCard && !showFlowCard && !isUpdateActive && !isZaloRunningBackground && openWebviews.length === 0) {
+                    @if (visibleTasks.length === 0 && openWebviews.length === 0) {
                         <div class="p-6 text-center text-[15px] text-gray-500 italic">
                             Hiện chưa có tiến trình chạy ngầm nào hoạt động.
                         </div>

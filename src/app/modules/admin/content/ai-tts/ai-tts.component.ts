@@ -8,6 +8,8 @@ import {
     ChangeDetectionStrategy,
 } from '@angular/core';
 import { Title, DomSanitizer, SafeUrl } from '@angular/platform-browser';
+import { BackgroundTaskRegistryService } from 'app/_services/background-task-registry.service';
+import { ElectronToolsDispatcherService } from 'app/_services/electron-tools-dispatcher.service';
 import { CdkDragDrop, moveItemInArray } from '@angular/cdk/drag-drop';
 import {
     filter,
@@ -313,17 +315,32 @@ export class Voice2videoComponent implements OnInit, OnDestroy, AfterViewInit {
         );
 
         try {
-            const res = await (window as any).electron.invoke(
-                'download-rvc-models',
-                {},
+            await this._taskRegistry.runTask(
+                {
+                    id: 'tts-model-download',
+                    order: 61,
+                    title: 'Tải Model giọng Yenai (RVC)',
+                    initialMessage: 'Đang kiểm tra và tải Model Yenai...',
+                    progressTone: 'indigo',
+                },
+                async (ctx) => {
+                    const res = await (window as any).electron.invoke(
+                        'download-rvc-models',
+                        {},
+                    );
+                    if (res.success) {
+                        ctx.setProgress(100, 'Đã tải/cập nhật xong Giọng Yenai.');
+                        this.toastr.success('Đã tải/cập nhật xong Giọng Yenai!');
+                    } else {
+                        this.error('Lỗi tải Model: ' + res.error);
+                        throw new Error(res.error || 'Lỗi tải Model');
+                    }
+                },
             );
-            if (res.success) {
-                this.toastr.success('Đã tải/cập nhật xong Giọng Yenai!');
-            } else {
-                this.error('Lỗi tải Model: ' + res.error);
-            }
         } catch (e: any) {
-            this.error('Ngoại lệ: ' + e.message);
+            if (!String(e?.message || '').includes('Lỗi tải Model')) {
+                this.error('Ngoại lệ: ' + e.message);
+            }
         } finally {
             this.isDownloadingModel = false;
             this.cd.markForCheck();
@@ -373,41 +390,70 @@ export class Voice2videoComponent implements OnInit, OnDestroy, AfterViewInit {
         );
 
         try {
+            const totalClips = pendingClips.length;
             let currentIndex = 0;
+            let doneCount = 0;
 
-            // Tạo hàm Worker xử lý liên tục
-            const worker = async () => {
-                while (currentIndex < pendingClips.length) {
-                    if (this.isCancelled) {
-                        console.log(
-                            'Tiến trình worker đã dừng do người dùng hủy.',
-                        );
-                        break;
+            await this._taskRegistry.runTask(
+                {
+                    id: 'tts-batch-generate',
+                    order: 62,
+                    title: 'Tạo giọng đọc hàng loạt',
+                    subtitle: this.projectTitle ? `Dự án: ${this.projectTitle}` : undefined,
+                    initialMessage: `Đang xử lý ${totalClips} đoạn thoại (${concurrencyLimit} luồng)...`,
+                    progressTone: 'blue',
+                    onCancel: () => {
+                        this.isCancelled = true;
+                        this.cd.markForCheck();
+                    },
+                },
+                async (ctx) => {
+                    const worker = async () => {
+                        while (currentIndex < pendingClips.length) {
+                            if (this.isCancelled) {
+                                console.log(
+                                    'Tiến trình worker đã dừng do người dùng hủy.',
+                                );
+                                break;
+                            }
+
+                            const taskIndex = currentIndex++;
+                            const clip = pendingClips[taskIndex];
+                            const globalIndex = this.audioList.indexOf(clip);
+
+                            await this.generateAudio(clip, globalIndex);
+                            doneCount += 1;
+                            ctx.setProgress(
+                                Math.round((doneCount / Math.max(1, totalClips)) * 100),
+                                `Đang tạo giọng đọc ${doneCount}/${totalClips}...`,
+                                [{ label: 'Đã xử lý', value: `${doneCount}/${totalClips}` }],
+                            );
+
+                            // Lưu dữ liệu ngay sau khi xong 1 clip
+                            this.saveToLocal();
+                        }
+                    };
+
+                    const workers = [];
+                    for (let i = 0; i < concurrencyLimit; i++) {
+                        workers.push(worker());
                     }
 
-                    const taskIndex = currentIndex++;
-                    const clip = pendingClips[taskIndex];
-                    const globalIndex = this.audioList.indexOf(clip); // Lấy vị trí thật trong mảng tổng
+                    await Promise.all(workers);
 
-                    await this.generateAudio(clip, globalIndex);
-
-                    // Lưu dữ liệu ngay sau khi xong 1 clip
-                    this.saveToLocal();
-                }
-            };
-
-            // Kích hoạt các workers chạy cùng lúc
-            const workers = [];
-            for (let i = 0; i < concurrencyLimit; i++) {
-                workers.push(worker());
-            }
-
-            await Promise.all(workers);
-
-            if (!this.isCancelled) {
-                this.toastr.success('Đã hoàn tất toàn bộ danh sách!');
-                this.update(); // Tự động lưu lên server sau khi tạo xong
-            }
+                    if (this.isCancelled) {
+                        ctx.setMessage(`Đã hủy ở đoạn ${doneCount}/${totalClips}.`, [
+                            { label: 'Đã xử lý', value: `${doneCount}/${totalClips}` },
+                        ]);
+                    } else {
+                        ctx.setProgress(100, `Hoàn tất ${totalClips} đoạn thoại.`, [
+                            { label: 'Hoàn tất', value: `${doneCount}/${totalClips}` },
+                        ]);
+                        this.toastr.success('Đã hoàn tất toàn bộ danh sách!');
+                        this.update();
+                    }
+                },
+            );
         } catch (err) {
             console.error('Concurrency processing error:', err);
             this.toastr.error('Có lỗi xảy ra trong quá trình xử lý liên tục.');
@@ -3370,6 +3416,23 @@ export class Voice2videoComponent implements OnInit, OnDestroy, AfterViewInit {
             filter((res) => res.done),
             take(1),
         );
+        const taskId = 'tts-audio-merge';
+        this._taskRegistry.upsert({
+            id: taskId,
+            order: 63,
+            title: 'Ghép file Audio',
+            visible: true,
+            isActive: true,
+            needsAttention: false,
+            status: 'running',
+            statusLabel: 'Đang ghép',
+            badgeTone: 'amber',
+            progressPercent: null,
+            progressTone: 'indigo',
+            message: 'Server đang ghép các file audio...',
+            messageTone: 'neutral',
+            metrics: [{ label: 'Job', value: jobId }],
+        });
         polling$.subscribe({
             next: (res: any) => {
                 const url = window.URL.createObjectURL(res.blob);
@@ -3384,9 +3447,55 @@ export class Voice2videoComponent implements OnInit, OnDestroy, AfterViewInit {
                 a.click();
                 document.body.removeChild(a);
                 window.URL.revokeObjectURL(url);
+                this._taskRegistry.upsert({
+                    id: taskId,
+                    order: 63,
+                    title: 'Ghép file Audio',
+                    visible: true,
+                    isActive: false,
+                    needsAttention: false,
+                    status: 'done',
+                    statusLabel: 'Hoàn tất',
+                    badgeTone: 'emerald',
+                    progressPercent: 100,
+                    progressTone: 'indigo',
+                    message: `Đã tải xuống ${safeTitle}_merged.wav`,
+                    messageTone: 'neutral',
+                    actions: [
+                        {
+                            id: 'dismiss',
+                            label: 'Ẩn',
+                            variant: 'ghost',
+                            handler: () => this._taskRegistry.remove(taskId),
+                        },
+                    ],
+                });
                 this.toastr.success('Ghép file thành công!');
             },
-            error: () => this.toastr.error('Lỗi ghép file.'),
+            error: () => {
+                this._taskRegistry.upsert({
+                    id: taskId,
+                    order: 63,
+                    title: 'Ghép file Audio',
+                    visible: true,
+                    isActive: false,
+                    needsAttention: true,
+                    status: 'error',
+                    statusLabel: 'Lỗi',
+                    badgeTone: 'red',
+                    message: 'Lỗi ghép file audio trên server.',
+                    messageTone: 'danger',
+                    actions: [
+                        {
+                            id: 'dismiss',
+                            label: 'Ẩn',
+                            variant: 'ghost',
+                            handler: () => this._taskRegistry.remove(taskId),
+                        },
+                    ],
+                });
+                this.toastr.error('Lỗi ghép file.');
+            },
         });
     }
 
@@ -3745,22 +3854,38 @@ export class Voice2videoComponent implements OnInit, OnDestroy, AfterViewInit {
 
         this.toastr.info('Đang đóng gói dự án...', 'Export');
         try {
-            const res = await (window as any).electron.invoke(
-                'export-project',
+            await this._taskRegistry.runTask(
                 {
-                    projectJSON: jsonStr,
-                    mediaPaths,
-                    username: this.user?.name || 'admin',
+                    id: 'tts-export-project',
+                    order: 64,
+                    title: 'Xuất dự án Video / Audio',
+                    subtitle: this.projectTitle || undefined,
+                    initialMessage: `Đang đóng gói dự án (${mediaPaths.length} tệp media)...`,
+                    progressTone: 'sky',
+                },
+                async (ctx) => {
+                    const res = await (window as any).electron.invoke(
+                        'export-project',
+                        {
+                            projectJSON: jsonStr,
+                            mediaPaths,
+                            username: this.user?.name || 'admin',
+                        },
+                    );
+                    if (res.success) {
+                        ctx.setProgress(100, `Đã xuất: ${res.filePath}`);
+                        this.toastr.success(
+                            `Đã xuất thành công: ${res.filePath}`,
+                            'Export',
+                        );
+                    } else if (!res.canceled) {
+                        this.toastr.error(`Lỗi xuất dự án: ${res.error}`, 'Export');
+                        throw new Error(res.error || 'Lỗi xuất dự án');
+                    } else {
+                        ctx.setMessage('Đã hủy xuất dự án.');
+                    }
                 },
             );
-            if (res.success) {
-                this.toastr.success(
-                    `Đã xuất thành công: ${res.filePath}`,
-                    'Export',
-                );
-            } else if (!res.canceled) {
-                this.toastr.error(`Lỗi xuất dự án: ${res.error}`, 'Export');
-            }
         } catch (error) {
             console.error(error);
             this.toastr.error('Có lỗi xảy ra khi gọi hàm xuất dự án', 'Export');
@@ -3985,7 +4110,7 @@ export class Voice2videoComponent implements OnInit, OnDestroy, AfterViewInit {
         this.copy(prompt);
 
         const uniqueID = Math.random().toString(36).substr(2, 9);
-        await (window as any).electron.tools({
+        await this._electronTools.invoke({
             url: url,
             command: 'dreamina.capcut',
             uniqueID,
@@ -4545,6 +4670,8 @@ export class Voice2videoComponent implements OnInit, OnDestroy, AfterViewInit {
         private http: HttpClient,
         private _fuseConfirmationService: FuseConfirmationService,
         private _genaiService: GenaiService,
+        private _taskRegistry: BackgroundTaskRegistryService,
+        private _electronTools: ElectronToolsDispatcherService,
     ) {
         this.titleService.setTitle(`chương trình làm video | ai.type`);
 

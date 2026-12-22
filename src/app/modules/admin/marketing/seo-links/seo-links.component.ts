@@ -2,6 +2,7 @@ import { ChangeDetectionStrategy, ChangeDetectorRef, Component, inject, OnDestro
 
 import { MatDrawerContainer } from '@angular/material/sidenav';
 import { Subject, takeUntil } from 'rxjs';
+import { BackgroundTaskRegistryService } from 'app/_services/background-task-registry.service';
 
 // import { FuseMediaWatcherService } from '@fuse/services/media-watcher';
 import { ToastrService } from 'ngx-toastr';
@@ -479,6 +480,23 @@ export class LinksComponent implements OnInit, OnDestroy {
     }
 
     crawl(link: string) {
+        const taskId = 'seo-links-crawl';
+        this._taskRegistry.upsert({
+            id: taskId,
+            order: 96,
+            title: 'Quét dữ liệu Link SEO',
+            visible: true,
+            isActive: true,
+            needsAttention: false,
+            status: 'running',
+            statusLabel: 'Đang quét',
+            badgeTone: 'amber',
+            progressPercent: null,
+            progressTone: 'blue',
+            subtitle: link,
+            message: 'Đang phân tích cấu trúc trang...',
+            messageTone: 'neutral',
+        });
         this._logService.crawl({
             url: link,
             request: 'h1|body\nh2|body\nh3|body\nh4|body\nh5|body\np|body\nspan|body\nlabel|body\ntable|body\nimg,data-lazy-src+title+alt|body\niframe,data-lazy-src|body\na,href+title|body\nli|body\ntitle|html > head\nmeta,content:name|html > head\nmeta,content:property|html > head',
@@ -488,12 +506,80 @@ export class LinksComponent implements OnInit, OnDestroy {
             .subscribe({
                 next: async (result) => {
                     if (result && result.title) {
+                        this._taskRegistry.upsert({
+                            id: taskId,
+                            order: 96,
+                            title: 'Quét dữ liệu Link SEO',
+                            visible: true,
+                            isActive: false,
+                            needsAttention: false,
+                            status: 'done',
+                            statusLabel: 'Hoàn tất',
+                            badgeTone: 'emerald',
+                            progressPercent: 100,
+                            progressTone: 'blue',
+                            subtitle: link,
+                            message: `Đã phân tích: ${result.title}`,
+                            messageTone: 'neutral',
+                            actions: [
+                                {
+                                    id: 'dismiss',
+                                    label: 'Ẩn',
+                                    variant: 'ghost',
+                                    handler: () => this._taskRegistry.remove(taskId),
+                                },
+                            ],
+                        });
                         this.storeNodeNoRequest(link, result);
                     } else {
+                        this._taskRegistry.upsert({
+                            id: taskId,
+                            order: 96,
+                            title: 'Quét dữ liệu Link SEO',
+                            visible: true,
+                            isActive: false,
+                            needsAttention: true,
+                            status: 'error',
+                            statusLabel: 'Lỗi',
+                            badgeTone: 'red',
+                            subtitle: link,
+                            message: 'Link không được phân tích.',
+                            messageTone: 'danger',
+                            actions: [
+                                {
+                                    id: 'dismiss',
+                                    label: 'Ẩn',
+                                    variant: 'ghost',
+                                    handler: () => this._taskRegistry.remove(taskId),
+                                },
+                            ],
+                        });
                         this.toastr.error('Link không được phân tích', `đang quét lại`);
                     }
                 },
                 error: (e: any) => {
+                    this._taskRegistry.upsert({
+                        id: taskId,
+                        order: 96,
+                        title: 'Quét dữ liệu Link SEO',
+                        visible: true,
+                        isActive: false,
+                        needsAttention: true,
+                        status: 'error',
+                        statusLabel: 'Lỗi',
+                        badgeTone: 'red',
+                        subtitle: link,
+                        message: e?.message || 'Không thể kiểm tra link.',
+                        messageTone: 'danger',
+                        actions: [
+                            {
+                                id: 'dismiss',
+                                label: 'Ẩn',
+                                variant: 'ghost',
+                                handler: () => this._taskRegistry.remove(taskId),
+                            },
+                        ],
+                    });
                     this.toastr.error(`Không thể kiểm tra.`);
                 },
                 complete: () => {
@@ -653,6 +739,7 @@ export class LinksComponent implements OnInit, OnDestroy {
         private _fuseConfigService: FuseConfigService,
         private _fuseConfirmationService: FuseConfirmationService,
         private router: Router,
+        private _taskRegistry: BackgroundTaskRegistryService,
         // private _fuseMediaWatcherService: FuseMediaWatcherService
     ) {
         this.titleService.setTitle(`link tốt | ai.type - công cụ tạo content`);

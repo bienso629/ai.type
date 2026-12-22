@@ -3,6 +3,7 @@ import { FuseConfirmationService } from '@fuse/services/confirmation/confirmatio
 import { ToastrService } from 'ngx-toastr';
 import { MultiAccountService } from 'app/_services/multi-account.service';
 import { UserClientService } from 'app/_services/user';
+import { BackgroundTaskRegistryService } from 'app/_services/background-task-registry.service';
 import { UserService } from 'app/core/user/user.service';
 import { User } from 'app/core/user/user.types';
 import { Subject, takeUntil } from 'rxjs';
@@ -71,7 +72,8 @@ export class SettingsPluginsComponent implements OnInit, OnDestroy {
         private cd: ChangeDetectorRef,
         private multiAccountService: MultiAccountService,
         private _userService: UserService,
-        private _userClientService: UserClientService
+        private _userClientService: UserClientService,
+        private _taskRegistry: BackgroundTaskRegistryService
     ) {
         this.titleService.setTitle(`plugins | ai.type - công cụ tạo content`);
     }
@@ -249,15 +251,27 @@ export class SettingsPluginsComponent implements OnInit, OnDestroy {
         }
         
         try {
-            const res = await (window as any).electronAPI.installPlugin(plugin.id);
-            if (res && res.success) {
-                this.toastr.success(res.message || 'Cài đặt plugin thành công!');
-                this.getPluginsStatus();
-            } else {
-                this.toastr.error(res?.error || 'Cài đặt plugin thất bại.');
-            }
-        } catch (err) {
-            this.toastr.error('Lỗi cài đặt plugin: ' + err.message);
+            await this._taskRegistry.runTask(
+                {
+                    id: `plugin-install-${plugin.id}`,
+                    order: 81,
+                    title: `Cài đặt Plugin: ${plugin.name || plugin.id}`,
+                    initialMessage: 'Đang tải và cài đặt plugin...',
+                    progressTone: 'sky',
+                },
+                async (ctx) => {
+                    const res = await (window as any).electronAPI.installPlugin(plugin.id);
+                    if (res && res.success) {
+                        ctx.setProgress(100, res.message || 'Cài đặt plugin thành công.');
+                        this.toastr.success(res.message || 'Cài đặt plugin thành công!');
+                        this.getPluginsStatus();
+                    } else {
+                        throw new Error(res?.error || 'Cài đặt plugin thất bại.');
+                    }
+                },
+            );
+        } catch (err: any) {
+            this.toastr.error('Lỗi cài đặt plugin: ' + (err?.message || err));
         }
     }
 
@@ -282,15 +296,27 @@ export class SettingsPluginsComponent implements OnInit, OnDestroy {
                 }
                 
                 try {
-                    const res = await (window as any).electronAPI.uninstallPlugin(plugin.id);
-                    if (res && res.success) {
-                        this.toastr.success('Đã gỡ cài đặt plugin.');
-                        this.getPluginsStatus();
-                    } else {
-                        this.toastr.error(res?.error || 'Gỡ cài đặt plugin thất bại.');
-                    }
-                } catch (err) {
-                    this.toastr.error('Lỗi gỡ cài đặt: ' + err.message);
+                    await this._taskRegistry.runTask(
+                        {
+                            id: `plugin-uninstall-${plugin.id}`,
+                            order: 82,
+                            title: `Gỡ cài đặt Plugin: ${plugin.name || plugin.id}`,
+                            initialMessage: 'Đang gỡ cài đặt plugin...',
+                            progressTone: 'orange',
+                        },
+                        async (ctx) => {
+                            const res = await (window as any).electronAPI.uninstallPlugin(plugin.id);
+                            if (res && res.success) {
+                                ctx.setProgress(100, 'Đã gỡ cài đặt plugin.');
+                                this.toastr.success('Đã gỡ cài đặt plugin.');
+                                this.getPluginsStatus();
+                            } else {
+                                throw new Error(res?.error || 'Gỡ cài đặt plugin thất bại.');
+                            }
+                        },
+                    );
+                } catch (err: any) {
+                    this.toastr.error('Lỗi gỡ cài đặt: ' + (err?.message || err));
                 }
             }
         });
@@ -1018,16 +1044,28 @@ export class SettingsPluginsComponent implements OnInit, OnDestroy {
         this.isColabStarting = true;
         this.toastr.info('Đang khởi tạo máy ảo GPU Tesla T4 trên Colab...');
         try {
-            const res = await (window as any).electronAPI.startColabGpu();
-            if (res && res.success) {
-                this.toastr.success(res.message || 'Đã kết nối GPU Colab thành công!');
-                this.checkColabStatus();
-                setTimeout(() => this.checkColabStatus(), 2000);
-            } else {
-                this.toastr.error(this.formatErrorMessage(res?.error || 'Không thể khởi tạo GPU Colab.'));
-            }
-        } catch(e) {
-            this.toastr.error(this.formatErrorMessage('Lỗi: ' + e.message));
+            await this._taskRegistry.runTask(
+                {
+                    id: 'colab-gpu',
+                    order: 83,
+                    title: 'Máy ảo GPU Colab (Tesla T4)',
+                    initialMessage: 'Đang khởi tạo máy ảo GPU Tesla T4 trên Colab...',
+                    progressTone: 'emerald',
+                },
+                async (ctx) => {
+                    const res = await (window as any).electronAPI.startColabGpu();
+                    if (res && res.success) {
+                        ctx.setProgress(100, res.message || 'Đã kết nối GPU Colab thành công.');
+                        this.toastr.success(res.message || 'Đã kết nối GPU Colab thành công!');
+                        this.checkColabStatus();
+                        setTimeout(() => this.checkColabStatus(), 2000);
+                    } else {
+                        throw new Error(this.formatErrorMessage(res?.error || 'Không thể khởi tạo GPU Colab.'));
+                    }
+                },
+            );
+        } catch(e: any) {
+            this.toastr.error(this.formatErrorMessage('Lỗi: ' + (e?.message || e)));
         } finally {
             this.isColabStarting = false;
             this.cd.detectChanges();
@@ -1038,21 +1076,33 @@ export class SettingsPluginsComponent implements OnInit, OnDestroy {
         if (!this._ensurePluginAccess(true)) return;
         if (!(window as any).electronAPI || !(window as any).electronAPI.stopColabGpu) return;
         try {
-            const res = await (window as any).electronAPI.stopColabGpu();
-            if (res && res.success) {
-                this.stopColabModelsPolling();
-                this.colabModels = [];
-                this.colabGpuMemory = null;
-                this.colabActiveGpuTask = null;
-                this.colabModelsError = '';
-                this.colabModelsLegacyServer = false;
-                this.toastr.success('Đã giải phóng máy ảo Colab GPU.');
-                this.checkColabStatus();
-            } else {
-                this.toastr.error(this.formatErrorMessage(res?.error || 'Không thể dừng GPU.'));
-            }
-        } catch(e) {
-            this.toastr.error(this.formatErrorMessage('Lỗi: ' + e.message));
+            await this._taskRegistry.runTask(
+                {
+                    id: 'colab-gpu',
+                    order: 83,
+                    title: 'Máy ảo GPU Colab (Tesla T4)',
+                    initialMessage: 'Đang giải phóng máy ảo GPU Colab...',
+                    progressTone: 'orange',
+                },
+                async (ctx) => {
+                    const res = await (window as any).electronAPI.stopColabGpu();
+                    if (res && res.success) {
+                        this.stopColabModelsPolling();
+                        this.colabModels = [];
+                        this.colabGpuMemory = null;
+                        this.colabActiveGpuTask = null;
+                        this.colabModelsError = '';
+                        this.colabModelsLegacyServer = false;
+                        ctx.setProgress(100, 'Đã giải phóng máy ảo Colab GPU.');
+                        this.toastr.success('Đã giải phóng máy ảo Colab GPU.');
+                        this.checkColabStatus();
+                    } else {
+                        throw new Error(this.formatErrorMessage(res?.error || 'Không thể dừng GPU.'));
+                    }
+                },
+            );
+        } catch(e: any) {
+            this.toastr.error(this.formatErrorMessage('Lỗi: ' + (e?.message || e)));
         }
         this.cd.detectChanges();
     }

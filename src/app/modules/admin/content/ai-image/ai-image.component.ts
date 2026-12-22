@@ -1,4 +1,6 @@
 import { Media } from '@capacitor-community/media';
+import { ElectronToolsDispatcherService } from 'app/_services/electron-tools-dispatcher.service';
+import { BackgroundTaskRegistryService } from 'app/_services/background-task-registry.service';
 import { Filesystem, Directory } from '@capacitor/filesystem';
 import { Capacitor } from '@capacitor/core';
 import {
@@ -1063,9 +1065,22 @@ export class AIImageComponent
                 });
             }
 
-            // 2. Gọi API thông qua GenaiService (Routing tự động)
-            const response =
-                await this._genaiService.generateContent(generateOptions);
+            // 2. Gọi API thông qua GenaiService (Routing tự động) và hiển thị trên Tiến trình Web Tools
+            const response = await this._taskRegistry.runTask(
+                {
+                    id: 'ai-image-generate',
+                    order: 56,
+                    title: 'Tạo hình ảnh AI',
+                    subtitle: promptValue.trim().slice(0, 60),
+                    initialMessage: 'Đang tạo hình ảnh AI...',
+                    progressTone: 'indigo',
+                },
+                async (ctx) => {
+                    const res = await this._genaiService.generateContent(generateOptions);
+                    ctx.setProgress(100, 'Đã tạo xong hình ảnh AI.');
+                    return res;
+                },
+            );
 
             // 3. Rà soát Logic phản hồi
             const candidates = response.candidates;
@@ -1317,7 +1332,7 @@ export class AIImageComponent
 
     async createImgWithDreamina(url: string) {
         const uniqueID = Math.random().toString(36).substr(2, 9);
-        await (window as any).electron.tools({
+        await this._electronTools.invoke({
             url: url,
             command: 'dreamina.capcut',
             uniqueID,
@@ -1412,6 +1427,8 @@ export class AIImageComponent
         private _wordpressService: WordpressService,
         private _licenseStateService: LicenseStateService,
         private _googleFlowService: GoogleFlowWebToolsService,
+        private _electronTools: ElectronToolsDispatcherService,
+        private _taskRegistry: BackgroundTaskRegistryService,
     ) {
         this.titleService.setTitle(`tạo hình | ai.type - công cụ tạo content`);
 
@@ -1450,32 +1467,24 @@ export class AIImageComponent
                 this.cd.markForCheck();
             });
 
-        if ((window as any).electron) {
-            this.unsubscribeRes = (window as any).electron.onToolsResponse(
-            (data: {
-                action: string;
-                success: any;
-                cookies: any;
-                file: any;
-            }) => {
-                if (data.action === 'dreamina.capcut') {
-                    console.log('data:', data);
-                } else {
-                    console.error('Lỗi:', data);
-                    this.toastr.error('Đã xảy ra lỗi trong quá trình xử lý.');
+        this._electronTools
+            .onAction('dreamina.capcut', 'dreamina-downloaded')
+            .pipe(takeUntil(this._unsubscribeAll))
+            .subscribe((data) => {
+                console.log('Dreamina data:', data);
+                if (data.success === false) {
+                    this.toastr.error(data.error || 'Đã xảy ra lỗi khi chạy Dreamina.');
                 }
-            },
-        ); }
+            });
 
-        if ((window as any).electron) {
-            this.unsubscribeLog = (window as any).electron.onToolsLog(
-            (msg: any) => {
+        this._electronTools.log$
+            .pipe(takeUntil(this._unsubscribeAll))
+            .subscribe((msg: any) => {
                 console.log('Log từ main:', msg);
-                if (msg.indexOf('Đã tải') > -1) {
+                if (typeof msg === 'string' && msg.indexOf('Đã tải') > -1) {
                     this.fetch();
                 }
-            },
-        ); }
+            });
     }
 
     ngAfterViewInit() {

@@ -11,6 +11,7 @@ import {
 import { FuseConfigService } from '@fuse/services/config/config.service';
 import { AppConfig } from 'app/core/config/app.config';
 import { UserService } from 'app/core/user/user.service';
+import { BackgroundTaskRegistryService } from 'app/_services/background-task-registry.service';
 import { User } from 'app/core/user/user.types';
 import { Subject, takeUntil } from 'rxjs';
 
@@ -629,6 +630,22 @@ export class ScanVideoLinkFormComponent implements OnInit, AfterViewInit, OnDest
                             this.items = []; // clear dữ liệu cũ để quét mới
                             this.selected = [];
                             this.applyVideoFilter(true);
+                            this._taskRegistry.upsert({
+                                id: 'youtube-channel-scan',
+                                order: 65,
+                                title: 'Quét kênh YouTube',
+                                visible: true,
+                                isActive: true,
+                                needsAttention: false,
+                                status: 'running',
+                                statusLabel: 'Đang quét',
+                                badgeTone: 'amber',
+                                progressPercent: null,
+                                progressTone: 'rose',
+                                subtitle: info.channelTitle || channelUrl,
+                                message: 'Đang lấy danh sách video từ kênh...',
+                                messageTone: 'neutral',
+                            });
                             this.crawling(targetPlaylistId, null, runId);
                         } else {
                             this.isScanning = false;
@@ -677,17 +694,58 @@ export class ScanVideoLinkFormComponent implements OnInit, AfterViewInit, OnDest
                         }
 
                         if (links.nextPageToken) {
+                            this._taskRegistry.upsert({
+                                id: 'youtube-channel-scan',
+                                order: 65,
+                                title: 'Quét kênh YouTube',
+                                visible: true,
+                                isActive: true,
+                                needsAttention: false,
+                                status: 'running',
+                                statusLabel: 'Đang quét',
+                                badgeTone: 'amber',
+                                progressPercent: null,
+                                progressTone: 'rose',
+                                subtitle: this._pendingChannelMeta?.channelTitle || channelid,
+                                message: `Đã thu thập ${this.items.length} video, đang tải trang tiếp theo...`,
+                                messageTone: 'neutral',
+                                metrics: [{ label: 'Video', value: this.items.length }],
+                            });
                             this.cd.detectChanges();
                             this.crawling(channelid, links.nextPageToken, runId);
                         } else {
                             this.selected = [];
                             this.isScanning = false;
                             const saved = await this.persistCurrentScanToDb(true);
-                            this.toastr.success(
-                                saved
-                                    ? `Quét xong ${this.items.length} video và đã lưu vào CSDL.`
-                                    : `Quét dữ liệu xong (${this.items.length} video).`,
-                            );
+                            const msg = saved
+                                ? `Quét xong ${this.items.length} video và đã lưu vào CSDL.`
+                                : `Quét dữ liệu xong (${this.items.length} video).`;
+                            this._taskRegistry.upsert({
+                                id: 'youtube-channel-scan',
+                                order: 65,
+                                title: 'Quét kênh YouTube',
+                                visible: true,
+                                isActive: false,
+                                needsAttention: false,
+                                status: 'done',
+                                statusLabel: 'Hoàn tất',
+                                badgeTone: 'emerald',
+                                progressPercent: 100,
+                                progressTone: 'rose',
+                                subtitle: this._pendingChannelMeta?.channelTitle || channelid,
+                                message: msg,
+                                messageTone: 'neutral',
+                                metrics: [{ label: 'Video', value: this.items.length }],
+                                actions: [
+                                    {
+                                        id: 'dismiss',
+                                        label: 'Ẩn',
+                                        variant: 'ghost',
+                                        handler: () => this._taskRegistry.remove('youtube-channel-scan'),
+                                    },
+                                ],
+                            });
+                            this.toastr.success(msg);
                             this.recalculateTable();
                         }
                     } else {
@@ -696,16 +754,61 @@ export class ScanVideoLinkFormComponent implements OnInit, AfterViewInit, OnDest
                             if (this.items.length > 0) {
                                 await this.persistCurrentScanToDb(false);
                             }
+                            this._taskRegistry.upsert({
+                                id: 'youtube-channel-scan',
+                                order: 65,
+                                title: 'Quét kênh YouTube',
+                                visible: true,
+                                isActive: false,
+                                needsAttention: true,
+                                status: 'error',
+                                statusLabel: 'Lỗi',
+                                badgeTone: 'red',
+                                message: `Lỗi YouTube API: ${links.errorMessage}`,
+                                messageTone: 'danger',
+                                actions: [
+                                    {
+                                        id: 'dismiss',
+                                        label: 'Ẩn',
+                                        variant: 'ghost',
+                                        handler: () => this._taskRegistry.remove('youtube-channel-scan'),
+                                    },
+                                ],
+                            });
                             this.toastr.error(`Lỗi YouTube API: ${links.errorMessage}`);
                         } else if (this.items.length === 0) {
+                            this._taskRegistry.remove('youtube-channel-scan');
                             this.toastr.warning(`Không tìm thấy video.`);
                         } else {
                             const saved = await this.persistCurrentScanToDb(true);
-                            this.toastr.success(
-                                saved
-                                    ? `Quét xong ${this.items.length} video và đã lưu vào CSDL.`
-                                    : `Quét dữ liệu xong (${this.items.length} video).`,
-                            );
+                            const msg = saved
+                                ? `Quét xong ${this.items.length} video và đã lưu vào CSDL.`
+                                : `Quét dữ liệu xong (${this.items.length} video).`;
+                            this._taskRegistry.upsert({
+                                id: 'youtube-channel-scan',
+                                order: 65,
+                                title: 'Quét kênh YouTube',
+                                visible: true,
+                                isActive: false,
+                                needsAttention: false,
+                                status: 'done',
+                                statusLabel: 'Hoàn tất',
+                                badgeTone: 'emerald',
+                                progressPercent: 100,
+                                progressTone: 'rose',
+                                message: msg,
+                                messageTone: 'neutral',
+                                metrics: [{ label: 'Video', value: this.items.length }],
+                                actions: [
+                                    {
+                                        id: 'dismiss',
+                                        label: 'Ẩn',
+                                        variant: 'ghost',
+                                        handler: () => this._taskRegistry.remove('youtube-channel-scan'),
+                                    },
+                                ],
+                            });
+                            this.toastr.success(msg);
                         }
                         this.recalculateTable();
                     }
@@ -1091,6 +1194,7 @@ export class ScanVideoLinkFormComponent implements OnInit, AfterViewInit, OnDest
         private cd: ChangeDetectorRef,
         private _genaiService: GenaiService,
         private _matDialog: MatDialog,
+        private _taskRegistry: BackgroundTaskRegistryService,
     ) {
         // Subscribe to user changes
         this._userService.user$

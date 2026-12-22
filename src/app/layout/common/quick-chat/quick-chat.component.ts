@@ -17,8 +17,8 @@ import {
 } from '@angular/core';
 
 import { ScrollStrategy, ScrollStrategyOptions } from '@angular/cdk/overlay';
-import { Subject } from 'rxjs';
-import { takeUntil } from 'rxjs/operators';
+import { BehaviorSubject, combineLatest, Subject } from 'rxjs';
+import { map, startWith, takeUntil } from 'rxjs/operators';
 import { MultiAccountService } from 'app/_services/multi-account.service';
 import { UserSettingsService, getSettings, saveSettingsPartial } from 'app/_services/user-settings.service';
 import { UserService } from 'app/core/user/user.service';
@@ -54,6 +54,17 @@ import {
     LivestreamWatchService,
     LivestreamWatchState,
 } from 'app/_services/livestream-watch.service';
+import {
+    TrendCrawlService,
+    TrendCrawlState,
+} from 'app/_services/trend-crawl.service';
+import {
+    BackgroundTaskActionVariant,
+    BackgroundTaskMetric,
+    BackgroundTaskRegistryService,
+    BackgroundTaskSnapshot,
+    BackgroundTaskTone,
+} from 'app/_services/background-task-registry.service';
 
 export interface OpenWebviewInfo {
     toolId: string;
@@ -140,11 +151,9 @@ export class QuickChatComponent implements OnInit, AfterViewInit, OnDestroy {
     opened: boolean = false;
     activeTab: 'tools' | 'tasks' = 'tools';
 
-    shopeeSyncState: ShopeeOfferSyncState | null = null;
-    lazadaSyncState: LazadaOfferSyncState | null = null;
-    flowTaskState: FlowBackgroundTaskState | null = null;
-    appUpdateState: AppUpdateState | null = null;
-    livestreamWatchState: LivestreamWatchState | null = null;
+    visibleTasks: BackgroundTaskSnapshot[] = [];
+    runningTasksCount: number = 0;
+    needsAttentionCount: number = 0;
     openWebviews: OpenWebviewInfo[] = [];
 
     @ViewChild('addDialogTemplate') addDialogTemplate: any;
@@ -159,6 +168,8 @@ export class QuickChatComponent implements OnInit, AfterViewInit, OnDestroy {
     private _intervalId: any;
     private _tasksRefreshTimer: any;
     private _lastOpenWebviewsSig: string = '';
+    private _taskUnregisters: Array<() => void> = [];
+    private _taskContextTick$ = new BehaviorSubject<number>(0);
     private _openWebToolListener: (e: any) => void;
     private _unsubSessionImported: (() => void) | null = null;
     private _partitionUaCache: Record<string, string> = {};
@@ -187,6 +198,8 @@ export class QuickChatComponent implements OnInit, AfterViewInit, OnDestroy {
         private _googleFlowService: GoogleFlowWebToolsService,
         private _appUpdateService: AppUpdateService,
         private _livestreamWatchService: LivestreamWatchService,
+        private _trendCrawlService: TrendCrawlService,
+        private _taskRegistry: BackgroundTaskRegistryService,
         private cd: ChangeDetectorRef,
     ) {}
 
@@ -216,6 +229,8 @@ export class QuickChatComponent implements OnInit, AfterViewInit, OnDestroy {
                     const ensured = this.ensureDefaultWebTools(cleaned);
                     this.tools = ensured.list;
                     this.multiAccountService.setItem('tools_urls', ensured.list);
+                    this._taskContextTick$.next(this._taskContextTick$.value + 1);
+                    this._syncZaloPluginTask(this.isZaloRunningBackground);
                     this.cd.detectChanges();
                 } else if (settings && Object.keys(settings).length > 0 && !Array.isArray(settings.tools_urls)) {
                     // Nếu tài khoản trên server chưa có tools_urls nhưng máy đang có danh sách riêng -> đẩy lên server luôn
@@ -225,60 +240,17 @@ export class QuickChatComponent implements OnInit, AfterViewInit, OnDestroy {
                 }
             });
 
-        this._shopeeOffersService.syncState$
+        this._registerBackgroundTaskSources();
+        this._taskRegistry.tasks$
             .pipe(takeUntil(this._unsubscribeAll))
-            .subscribe((st) => {
+            .subscribe((tasks) => {
                 this._ngZone.run(() => {
-                    this.shopeeSyncState = st;
+                    this.visibleTasks = tasks.filter((t) => t.visible);
+                    this.runningTasksCount = tasks.filter((t) => t.isActive).length;
+                    this.needsAttentionCount = tasks.filter((t) => t.needsAttention).length;
                     if (this.opened && this.activeTab === 'tasks') {
                         this.refreshOpenWebviews(false);
                     }
-                    this.cd.markForCheck();
-                    this.cd.detectChanges();
-                });
-            });
-
-        this._lazadaOffersService.syncState$
-            .pipe(takeUntil(this._unsubscribeAll))
-            .subscribe((st) => {
-                this._ngZone.run(() => {
-                    this.lazadaSyncState = st;
-                    if (this.opened && this.activeTab === 'tasks') {
-                        this.refreshOpenWebviews(false);
-                    }
-                    this.cd.markForCheck();
-                    this.cd.detectChanges();
-                });
-            });
-
-        this._googleFlowService.taskState$
-            .pipe(takeUntil(this._unsubscribeAll))
-            .subscribe((st) => {
-                this._ngZone.run(() => {
-                    this.flowTaskState = st;
-                    if (this.opened && this.activeTab === 'tasks') {
-                        this.refreshOpenWebviews(false);
-                    }
-                    this.cd.markForCheck();
-                    this.cd.detectChanges();
-                });
-            });
-
-        this._appUpdateService.state$
-            .pipe(takeUntil(this._unsubscribeAll))
-            .subscribe((st) => {
-                this._ngZone.run(() => {
-                    this.appUpdateState = st;
-                    this.cd.markForCheck();
-                    this.cd.detectChanges();
-                });
-            });
-
-        this._livestreamWatchService.state$
-            .pipe(takeUntil(this._unsubscribeAll))
-            .subscribe((st) => {
-                this._ngZone.run(() => {
-                    this.livestreamWatchState = st;
                     this.cd.markForCheck();
                     this.cd.detectChanges();
                 });
@@ -340,8 +312,11 @@ export class QuickChatComponent implements OnInit, AfterViewInit, OnDestroy {
         if (nextStatus !== this.isZaloRunningBackground) {
             this._ngZone.run(() => {
                 this.isZaloRunningBackground = nextStatus;
+                this._syncZaloPluginTask(nextStatus);
                 this.cd.detectChanges();
             });
+        } else {
+            this._syncZaloPluginTask(nextStatus);
         }
     }
 
@@ -1446,6 +1421,12 @@ export class QuickChatComponent implements OnInit, AfterViewInit, OnDestroy {
             } catch (_) {}
             this._unsubSessionImported = null;
         }
+        for (const unreg of this._taskUnregisters) {
+            try {
+                unreg();
+            } catch (_) {}
+        }
+        this._taskUnregisters = [];
         this._mutationObserver.disconnect();
         this._unsubscribeAll.next(null);
         this._unsubscribeAll.complete();
@@ -1495,40 +1476,319 @@ export class QuickChatComponent implements OnInit, AfterViewInit, OnDestroy {
         return this._userService.canAccessAffiliate(this._userService.user);
     }
 
-    get shopeeProgressPercent(): number {
-        const st = this.shopeeSyncState;
-        if (!st) return 0;
-        if ((st.totalShops || 0) > 0) {
-            return Math.min(100, Math.round(((st.completedShops || 0) / (st.totalShops || 1)) * 100));
-        }
-        if ((st.totalPages || 0) > 0) {
-            return Math.min(100, Math.round(((st.currentPage || 0) / (st.totalPages || 1)) * 100));
-        }
-        return 0;
+    get canAccessDataCollection(): boolean {
+        return this._userService.canAccessDataCollection(this._userService.user);
     }
 
-    get lazadaProgressPercent(): number {
-        const st = this.lazadaSyncState;
-        if (!st || !(st.totalPages || 0)) return 0;
-        return Math.min(100, Math.round(((st.currentPage || 0) / (st.totalPages || 1)) * 100));
-    }
-
-    get isUpdateActive(): boolean {
-        const stage = this.appUpdateState?.stage;
-        return (
-            stage === 'checking' ||
-            stage === 'downloading' ||
-            stage === 'verifying' ||
-            stage === 'downloaded' ||
-            stage === 'installing' ||
-            stage === 'error'
+    private _registerBackgroundTaskSources(): void {
+        const userCtx$ = this._userService.user$.pipe(
+            startWith(this._userService.user),
         );
+
+        this._taskUnregisters.push(
+            this._taskRegistry.registerSource(
+                'livestream-watch',
+                this._livestreamWatchService.state$.pipe(
+                    map((st) => this._mapLivestreamTask(st)),
+                ),
+            ),
+            this._taskRegistry.registerSource(
+                'trend-crawl',
+                combineLatest([
+                    this._trendCrawlService.state$,
+                    userCtx$,
+                    this._taskContextTick$,
+                ]).pipe(map(([st]) => this._mapTrendTask(st))),
+            ),
+            this._taskRegistry.registerSource(
+                'shopee-sync',
+                combineLatest([
+                    this._shopeeOffersService.syncState$,
+                    userCtx$,
+                    this._taskContextTick$,
+                ]).pipe(map(([st]) => this._mapShopeeTask(st))),
+            ),
+            this._taskRegistry.registerSource(
+                'lazada-sync',
+                combineLatest([
+                    this._lazadaOffersService.syncState$,
+                    userCtx$,
+                    this._taskContextTick$,
+                ]).pipe(map(([st]) => this._mapLazadaTask(st))),
+            ),
+            this._taskRegistry.registerSource(
+                'google-flow',
+                this._googleFlowService.taskState$.pipe(
+                    map((st) => this._mapFlowTask(st)),
+                ),
+            ),
+            this._taskRegistry.registerSource(
+                'app-update',
+                this._appUpdateService.state$.pipe(
+                    map((st) => this._mapAppUpdateTask(st)),
+                ),
+            ),
+        );
+
+        this._syncZaloPluginTask(this.isZaloRunningBackground);
     }
 
-    get showShopeeCard(): boolean {
-        const st = this.shopeeSyncState;
-        if (!st) return false;
-        return Boolean(
+    private _syncZaloPluginTask(enabled: boolean): void {
+        if (!enabled) {
+            this._taskRegistry.remove('zalo-plugin');
+            return;
+        }
+        const zaloTool = this.findZaloTool();
+        this._taskRegistry.upsert({
+            id: 'zalo-plugin',
+            order: 80,
+            title: 'Plugin Zalo tự động trả lời',
+            visible: true,
+            isActive: false,
+            needsAttention: false,
+            status: 'running',
+            statusLabel: 'Đang bật',
+            badgeTone: 'emerald',
+            message: 'Đang bật chạy ngầm',
+            messageTone: 'neutral',
+            actions: zaloTool
+                ? [
+                      {
+                          id: 'open',
+                          label: 'Mở Zalo',
+                          variant: 'secondary',
+                          handler: () => this.openZaloTool(),
+                      },
+                  ]
+                : [],
+        });
+    }
+
+    private _mapLivestreamTask(st: LivestreamWatchState | null): BackgroundTaskSnapshot | null {
+        if (!st) return null;
+        const visible = Boolean(
+            st.isRunning ||
+                st.isStarting ||
+                st.isStopping ||
+                st.error ||
+                st.lastFinishedMessage,
+        );
+        if (!visible) return null;
+        const progressPercent =
+            st.isRunning && st.refreshIntervalSec
+                ? Math.min(
+                      100,
+                      Math.round(
+                          (Math.max(0, st.refreshIntervalSec - (st.countdownSec || 0)) /
+                              st.refreshIntervalSec) *
+                              100,
+                      ),
+                  )
+                : null;
+        const metrics: BackgroundTaskMetric[] = [];
+        if (st.roomsCount > 0 || st.isRunning) {
+            metrics.push({ label: 'Phòng LIVE', value: st.roomsCount });
+        }
+        if (st.profile) {
+            metrics.push({ label: 'Profile', value: st.profile });
+        }
+        const actions = [
+            {
+                id: 'open',
+                label: 'Mở xem',
+                variant: 'secondary' as BackgroundTaskActionVariant,
+                handler: () => this.openLivestreamScreen(),
+            },
+        ];
+        if (st.isRunning) {
+            actions.push({
+                id: 'refresh',
+                label: 'Làm mới',
+                variant: 'secondary',
+                handler: () => this.refreshLivestreamNow(),
+            });
+        }
+        if (st.isRunning || st.isStarting) {
+            actions.push({
+                id: 'stop',
+                label: 'Dừng',
+                variant: 'danger',
+                handler: () => this.stopLivestreamWatch(),
+            });
+        } else {
+            actions.push({
+                id: 'dismiss',
+                label: 'Ẩn',
+                variant: 'ghost',
+                handler: () => this.dismissLivestreamWatch(),
+            });
+        }
+        return {
+            id: 'livestream-watch',
+            order: 10,
+            title: 'Lấy danh sách Livestream',
+            visible: true,
+            isActive: Boolean(st.isRunning || st.isStarting),
+            needsAttention: Boolean(st.error),
+            status: st.isStopping
+                ? 'stopping'
+                : st.isStarting
+                  ? 'loading'
+                  : st.isRunning
+                    ? 'running'
+                    : st.error
+                      ? 'error'
+                      : 'idle',
+            statusLabel: st.isStopping
+                ? 'Đang dừng'
+                : st.isStarting
+                  ? 'Khởi động'
+                  : st.isRunning
+                    ? 'Đang chạy'
+                    : st.error
+                      ? 'Lỗi'
+                      : 'Đã tắt',
+            badgeTone: st.isStopping || st.error
+                ? 'red'
+                : st.isStarting
+                  ? 'amber'
+                  : st.isRunning
+                    ? 'rose'
+                    : 'neutral',
+            progressPercent,
+            progressTone: 'rose',
+            message: st.error || st.statusText || st.lastFinishedMessage || '',
+            messageTone: st.error ? 'danger' : 'neutral',
+            metrics,
+            actions,
+        };
+    }
+
+    private _mapTrendTask(st: TrendCrawlState | null): BackgroundTaskSnapshot | null {
+        if (!st) return null;
+        const visible = Boolean(
+            st.isRunning ||
+                st.isStopping ||
+                st.error ||
+                st.lastFinishedMessage ||
+                this.canAccessDataCollection,
+        );
+        if (!visible) return null;
+        const pct = st.totalLinks
+            ? Math.min(100, Math.round(((st.linkIndex || 0) / st.totalLinks) * 100))
+            : 0;
+        const metrics: BackgroundTaskMetric[] = [];
+        if (st.totalCollections > 0) {
+            metrics.push({
+                label: 'BST',
+                value: `${st.collectionIndex || 0}/${st.totalCollections}`,
+            });
+        }
+        if (st.totalLinks > 0) {
+            metrics.push({
+                label: 'Link',
+                value: `${st.linkIndex || 0}/${st.totalLinks}`,
+            });
+        }
+        if (st.postsCollected > 0) {
+            metrics.push({ label: 'Thu', value: st.postsCollected });
+        }
+        if (st.postsSaved > 0) {
+            metrics.push({ label: 'Lưu', value: st.postsSaved });
+        }
+        if (st.skippedDuplicates > 0) {
+            metrics.push({ label: 'Trùng', value: st.skippedDuplicates });
+        }
+        if (st.failedLinks > 0) {
+            metrics.push({ label: 'Lỗi link', value: st.failedLinks, tone: 'danger' });
+        }
+        const actions = [
+            {
+                id: 'open',
+                label: 'Mở xem',
+                variant: 'secondary' as BackgroundTaskActionVariant,
+                handler: () => this.openTrendScreen(),
+            },
+        ];
+        if (st.isRunning) {
+            actions.push({
+                id: 'stop',
+                label: st.isStopping ? 'Đang dừng...' : 'Dừng',
+                variant: 'danger',
+                disabled: st.isStopping,
+                handler: () => this.stopTrendCrawl(),
+            } as any);
+        } else {
+            actions.push({
+                id: 'scan-all',
+                label: 'Quét tất cả',
+                variant: 'primary',
+                handler: () => this.scanAllTrendCollections(),
+            });
+            if (st.error || st.lastFinishedMessage) {
+                actions.push({
+                    id: 'dismiss',
+                    label: 'Ẩn',
+                    variant: 'ghost',
+                    handler: () => this.dismissTrendCrawl(),
+                });
+            }
+        }
+        return {
+            id: 'trend-crawl',
+            order: 20,
+            title: 'Quét dữ liệu Xu hướng',
+            visible: true,
+            isActive: st.isRunning,
+            needsAttention: Boolean(st.error),
+            status: st.isStopping
+                ? 'stopping'
+                : st.isLoadingCollections
+                  ? 'loading'
+                  : st.isRunning
+                    ? 'running'
+                    : st.error
+                      ? 'error'
+                      : st.lastFinishedMessage
+                        ? 'done'
+                        : 'idle',
+            statusLabel: st.isStopping
+                ? 'Đang dừng'
+                : st.isLoadingCollections
+                  ? 'Đang tải'
+                  : st.isRunning
+                    ? 'Đang chạy'
+                    : st.error
+                      ? 'Lỗi'
+                      : st.lastFinishedMessage
+                        ? 'Hoàn tất'
+                        : 'Sẵn sàng',
+            badgeTone: st.isStopping || st.error
+                ? 'red'
+                : st.isRunning
+                  ? 'amber'
+                  : st.lastFinishedMessage
+                    ? 'emerald'
+                    : 'neutral',
+            progressPercent: st.isRunning || pct > 0 ? pct || 10 : null,
+            progressTone: 'blue',
+            message:
+                st.error ||
+                st.statusText ||
+                st.lastFinishedMessage ||
+                'Tự động chạy lần lượt toàn bộ Bộ sưu tập (Collection) và các link Facebook/Netflix bên trong.',
+            messageTone: st.error ? 'danger' : 'neutral',
+            metrics,
+            actions,
+            resourceKeys: ['facebook.com', 'netflix.com'],
+            webviewMatch: ['facebook.com', 'fb.com', 'netflix.com'],
+            busyLabel: 'Đang quét Xu hướng',
+        };
+    }
+
+    private _mapShopeeTask(st: ShopeeOfferSyncState | null): BackgroundTaskSnapshot | null {
+        if (!st) return null;
+        const visible = Boolean(
             st.isSyncing ||
                 st.waitingManualVerify ||
                 st.error ||
@@ -1536,70 +1796,400 @@ export class QuickChatComponent implements OnInit, AfterViewInit, OnDestroy {
                 (st.remainingShops || 0) > 0 ||
                 (this.canAccessAffiliate && this.findShopeeTool()),
         );
+        if (!visible) return null;
+        const pct = (st.totalShops || 0) > 0
+            ? Math.min(100, Math.round(((st.completedShops || 0) / (st.totalShops || 1)) * 100))
+            : (st.totalPages || 0) > 0
+              ? Math.min(100, Math.round(((st.currentPage || 0) / (st.totalPages || 1)) * 100))
+              : 0;
+        const metrics: BackgroundTaskMetric[] = [];
+        if ((st.totalShops || 0) > 0) {
+            metrics.push({ label: 'Shop', value: `${st.completedShops || 0}/${st.totalShops}` });
+        }
+        if (st.collectedCount > 0) {
+            metrics.push({ label: 'Thu', value: st.collectedCount });
+        }
+        if (st.savedLocalCount > 0 || st.savedServerCount > 0) {
+            metrics.push({ label: 'Lưu', value: st.savedLocalCount || st.savedServerCount });
+        }
+        if (st.totalInDb > 0) {
+            metrics.push({ label: 'Kho', value: st.totalInDb });
+        }
+        const actions = [
+            {
+                id: 'open',
+                label: 'Mở xem',
+                variant: 'secondary' as BackgroundTaskActionVariant,
+                handler: () => this.openShopeeTool(),
+            },
+        ];
+        if (this.canAccessAffiliate) {
+            actions.push({
+                id: 'warehouse',
+                label: 'Xem kho',
+                variant: 'secondary',
+                handler: () => this.openAffiliateWarehouse(),
+            });
+        }
+        if (st.isSyncing) {
+            actions.push(
+                {
+                    id: 'stop',
+                    label: st.stopping ? 'Ép dừng' : 'Dừng',
+                    variant: 'danger',
+                    handler: () => this.stopShopeeSync(!!st.stopping),
+                },
+                {
+                    id: 'restart',
+                    label: 'Chạy lại',
+                    variant: 'warn',
+                    handler: () => this.restartShopeeSync(),
+                },
+            );
+        } else {
+            const rem = st.remainingShops || 0;
+            const resumeLabel =
+                st.waitingManualVerify || st.error || rem > 0
+                    ? `Tiếp tục${rem > 0 ? ` (${rem})` : ''}`
+                    : 'Bắt đầu';
+            actions.push({
+                id: 'resume',
+                label: resumeLabel,
+                variant: 'primary',
+                handler: () => this.resumeShopeeSync(st.mode || 'multi_category'),
+            });
+            if (st.error || st.lastFinishedMessage) {
+                actions.push({
+                    id: 'dismiss',
+                    label: 'Ẩn',
+                    variant: 'ghost',
+                    handler: () => this.dismissShopeeSync(),
+                });
+            }
+        }
+        return {
+            id: 'shopee-sync',
+            order: 30,
+            title: 'Đồng bộ Shopee Affiliate',
+            visible: true,
+            isActive: st.isSyncing,
+            needsAttention: Boolean(st.waitingManualVerify || st.error),
+            status: st.stopping
+                ? 'stopping'
+                : st.reconnecting
+                  ? 'loading'
+                  : st.isSyncing
+                    ? 'running'
+                    : st.waitingManualVerify || st.error
+                      ? 'paused'
+                      : st.lastFinishedMessage
+                        ? 'done'
+                        : 'idle',
+            statusLabel: st.stopping
+                ? 'Đang dừng'
+                : st.reconnecting
+                  ? 'Đếm ngược'
+                  : st.isSyncing
+                    ? 'Đang chạy'
+                    : st.waitingManualVerify
+                      ? 'Cần xác minh'
+                      : st.error
+                        ? 'Tạm dừng'
+                        : st.lastFinishedMessage
+                          ? 'Hoàn tất'
+                          : (st.remainingShops || 0) > 0
+                            ? 'Chờ tiếp tục'
+                            : 'Sẵn sàng',
+            badgeTone: st.reconnecting
+                ? 'orange'
+                : st.waitingManualVerify
+                  ? 'yellow'
+                  : st.stopping || st.error
+                    ? 'red'
+                    : st.isSyncing
+                      ? 'amber'
+                      : st.lastFinishedMessage
+                        ? 'emerald'
+                        : 'neutral',
+            progressPercent: st.isSyncing || pct > 0 ? pct || 10 : null,
+            progressTone: st.reconnecting ? 'orange' : 'amber',
+            message: st.error || st.statusText || st.lastFinishedMessage || '',
+            messageTone: st.waitingManualVerify
+                ? 'warn'
+                : st.error
+                  ? 'danger'
+                  : 'neutral',
+            metrics,
+            actions,
+            resourceKeys: ['affiliate.shopee.vn'],
+            webviewMatch: ['affiliate.shopee.', 'shopee.vn/offer'],
+            busyLabel: 'Đang đồng bộ Shopee',
+        };
     }
 
-    get showLazadaCard(): boolean {
-        const st = this.lazadaSyncState;
-        if (!st) return false;
-        return Boolean(
+    private _mapLazadaTask(st: LazadaOfferSyncState | null): BackgroundTaskSnapshot | null {
+        if (!st) return null;
+        const visible = Boolean(
             st.isSyncing ||
                 st.error ||
                 st.lastFinishedMessage ||
                 (this.canAccessAffiliate && this.findLazadaTool()),
         );
-    }
-
-    get showFlowCard(): boolean {
-        const st = this.flowTaskState;
-        if (!st) return false;
-        return Boolean(st.isBusy || st.error || st.lastFinishedMessage);
-    }
-
-    get showLivestreamCard(): boolean {
-        const st = this.livestreamWatchState;
-        if (!st) return false;
-        return Boolean(
-            st.isRunning ||
-                st.isStarting ||
-                st.isStopping ||
-                st.error ||
-                st.lastFinishedMessage,
-        );
-    }
-
-    get livestreamProgressPercent(): number {
-        const st = this.livestreamWatchState;
-        if (!st || !st.isRunning || !st.refreshIntervalSec) return 0;
-        const elapsed = Math.max(0, st.refreshIntervalSec - (st.countdownSec || 0));
-        return Math.min(100, Math.round((elapsed / st.refreshIntervalSec) * 100));
-    }
-
-    get runningTasksCount(): number {
-        let count = 0;
-        if (this.shopeeSyncState?.isSyncing) count += 1;
-        if (this.lazadaSyncState?.isSyncing) count += 1;
-        if (this.flowTaskState?.isBusy) count += 1;
-        if (this.livestreamWatchState?.isRunning || this.livestreamWatchState?.isStarting) count += 1;
-        const stage = this.appUpdateState?.stage;
-        if (
-            stage === 'checking' ||
-            stage === 'downloading' ||
-            stage === 'verifying' ||
-            stage === 'installing'
-        ) {
-            count += 1;
+        if (!visible) return null;
+        const pct = st.totalPages
+            ? Math.min(100, Math.round(((st.currentPage || 0) / (st.totalPages || 1)) * 100))
+            : 0;
+        const metrics: BackgroundTaskMetric[] = [];
+        if (st.currentPage > 0) {
+            metrics.push({
+                label: 'Trang',
+                value: `${st.currentPage}${st.totalPages ? '/' + st.totalPages : ''}`,
+            });
         }
-        return count;
+        if (st.collectedCount > 0) {
+            metrics.push({ label: 'Thu', value: st.collectedCount });
+        }
+        if (st.totalInDb > 0) {
+            metrics.push({ label: 'Kho', value: st.totalInDb });
+        }
+        const actions = [
+            {
+                id: 'open',
+                label: 'Mở xem',
+                variant: 'secondary' as BackgroundTaskActionVariant,
+                handler: () => this.openLazadaTool(),
+            },
+        ];
+        if (this.canAccessAffiliate) {
+            actions.push({
+                id: 'warehouse',
+                label: 'Xem kho',
+                variant: 'secondary',
+                handler: () => this.openAffiliateWarehouse(),
+            });
+        }
+        if (st.isSyncing) {
+            actions.push(
+                {
+                    id: 'stop',
+                    label: st.stopping ? 'Ép dừng' : 'Dừng',
+                    variant: 'danger',
+                    handler: () => this.stopLazadaSync(!!st.stopping),
+                },
+                {
+                    id: 'restart',
+                    label: 'Chạy lại',
+                    variant: 'warn',
+                    handler: () => this.restartLazadaSync(),
+                },
+            );
+        } else {
+            actions.push({
+                id: 'start',
+                label: 'Bắt đầu',
+                variant: 'primary',
+                handler: () => this.startLazadaSync(),
+            });
+            if (st.error || st.lastFinishedMessage) {
+                actions.push({
+                    id: 'dismiss',
+                    label: 'Ẩn',
+                    variant: 'ghost',
+                    handler: () => this.dismissLazadaSync(),
+                });
+            }
+        }
+        return {
+            id: 'lazada-sync',
+            order: 40,
+            title: 'Đồng bộ Lazada Affiliate',
+            visible: true,
+            isActive: st.isSyncing,
+            needsAttention: Boolean(st.error),
+            status: st.stopping
+                ? 'stopping'
+                : st.isSyncing
+                  ? 'running'
+                  : st.error
+                    ? 'error'
+                    : st.lastFinishedMessage
+                      ? 'done'
+                      : 'idle',
+            statusLabel: st.stopping
+                ? 'Đang dừng'
+                : st.isSyncing
+                  ? 'Đang chạy'
+                  : st.error
+                    ? 'Lỗi'
+                    : st.lastFinishedMessage
+                      ? 'Hoàn tất'
+                      : 'Sẵn sàng',
+            badgeTone: st.stopping || st.error
+                ? 'red'
+                : st.isSyncing
+                  ? 'amber'
+                  : st.lastFinishedMessage
+                    ? 'emerald'
+                    : 'neutral',
+            progressPercent: st.isSyncing && pct > 0 ? pct : null,
+            progressTone: 'indigo',
+            message: st.error || st.statusText || st.lastFinishedMessage || '',
+            messageTone: st.error ? 'danger' : 'neutral',
+            metrics,
+            actions,
+            resourceKeys: ['adsense.lazada.vn'],
+            webviewMatch: ['adsense.lazada.', 'affiliate.lazada.'],
+            busyLabel: 'Đang đồng bộ Lazada',
+        };
     }
 
-    get needsAttentionCount(): number {
-        let count = 0;
-        if (this.shopeeSyncState?.waitingManualVerify || this.shopeeSyncState?.error) count += 1;
-        if (this.lazadaSyncState?.error) count += 1;
-        if (this.flowTaskState?.error) count += 1;
-        if (this.livestreamWatchState?.error) count += 1;
-        if (this.appUpdateState?.stage === 'error') count += 1;
-        return count;
+    private _mapFlowTask(st: FlowBackgroundTaskState | null): BackgroundTaskSnapshot | null {
+        if (!st) return null;
+        if (!(st.isBusy || st.error || st.lastFinishedMessage)) return null;
+        const suffix = st.mode === 'video' ? ' (Video)' : st.mode === 'image' ? ' (Ảnh)' : '';
+        const actions = [
+            {
+                id: 'open',
+                label: 'Mở Google Flow',
+                variant: 'secondary' as BackgroundTaskActionVariant,
+                handler: () => this.openGoogleFlowTool(),
+            },
+        ];
+        if (!st.isBusy) {
+            actions.push({
+                id: 'dismiss',
+                label: 'Ẩn',
+                variant: 'ghost',
+                handler: () => this.dismissFlowTask(),
+            });
+        }
+        return {
+            id: 'google-flow',
+            order: 50,
+            title: `Google Flow${suffix}`,
+            visible: true,
+            isActive: st.isBusy,
+            needsAttention: Boolean(!st.isBusy && st.error),
+            status: st.isBusy ? 'running' : st.error ? 'error' : 'done',
+            statusLabel: st.isBusy ? 'Đang chạy' : st.error ? 'Lỗi' : 'Hoàn tất',
+            badgeTone: st.isBusy ? 'amber' : st.error ? 'red' : 'emerald',
+            subtitle: st.projectName ? `Dự án: ${st.projectName}` : '',
+            message: st.error || st.statusText || st.lastFinishedMessage || '',
+            messageTone: st.error ? 'danger' : 'neutral',
+            actions,
+            resourceKeys: ['flow.google.com'],
+            webviewMatch: ['flow.google.com', 'labs.google'],
+            busyLabel: 'Đang chạy Google Flow',
+        };
+    }
+
+    private _mapAppUpdateTask(st: AppUpdateState | null): BackgroundTaskSnapshot | null {
+        if (!st) return null;
+        const activeStages = ['checking', 'downloading', 'verifying', 'installing'];
+        const visibleStages = [...activeStages, 'downloaded', 'error'];
+        if (!visibleStages.includes(st.stage)) return null;
+        const metrics: BackgroundTaskMetric[] = [];
+        if (st.totalBytes > 0) {
+            metrics.push({
+                label: 'Dung lượng',
+                value: `${this.formatUpdateBytes(st.downloadedBytes)} / ${this.formatUpdateBytes(st.totalBytes)}`,
+            });
+        }
+        return {
+            id: 'app-update',
+            order: 70,
+            title: 'Cập nhật AI.Type',
+            visible: true,
+            isActive: activeStages.includes(st.stage),
+            needsAttention: st.stage === 'error',
+            status: st.stage === 'error'
+                ? 'error'
+                : st.stage === 'downloaded'
+                  ? 'done'
+                  : 'running',
+            statusLabel: st.stage === 'downloaded'
+                ? 'Sẵn sàng cài'
+                : st.stage === 'error'
+                  ? 'Lỗi'
+                  : `${st.percent}%`,
+            badgeTone: st.stage === 'error' ? 'red' : 'sky',
+            progressPercent: st.stage === 'downloading' ? st.percent : null,
+            progressTone: 'sky',
+            message: st.error || st.message || `Phiên bản mới: ${st.remoteVersion || ''}`,
+            messageTone: st.stage === 'error' ? 'danger' : 'neutral',
+            metrics,
+            actions: [
+                {
+                    id: 'open',
+                    label: 'Mở cập nhật',
+                    variant: 'sky',
+                    handler: () => this.openUpdateModal(),
+                },
+            ],
+        };
+    }
+
+    badgeToneClass(tone: BackgroundTaskTone): string {
+        switch (tone) {
+            case 'amber':
+                return 'bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-200';
+            case 'orange':
+                return 'bg-orange-100 text-orange-800 dark:bg-orange-900/40 dark:text-orange-200';
+            case 'yellow':
+                return 'bg-yellow-100 text-yellow-800 dark:bg-yellow-900/40 dark:text-yellow-200';
+            case 'rose':
+                return 'bg-rose-100 text-rose-700 dark:bg-rose-900/40 dark:text-rose-200';
+            case 'sky':
+                return 'bg-sky-100 text-sky-800 dark:bg-sky-900/40 dark:text-sky-200';
+            case 'blue':
+                return 'bg-blue-100 text-blue-800 dark:bg-blue-900/40 dark:text-blue-200';
+            case 'indigo':
+                return 'bg-indigo-100 text-indigo-800 dark:bg-indigo-900/40 dark:text-indigo-200';
+            case 'emerald':
+                return 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-200';
+            case 'red':
+                return 'bg-red-100 text-red-700 dark:bg-red-900/40 dark:text-red-200';
+            default:
+                return 'bg-gray-100 text-gray-600 dark:bg-white/10 dark:text-gray-300';
+        }
+    }
+
+    progressToneClass(tone?: BackgroundTaskTone): string {
+        switch (tone) {
+            case 'orange':
+                return 'bg-orange-500';
+            case 'rose':
+                return 'bg-rose-500';
+            case 'blue':
+                return 'bg-blue-500';
+            case 'indigo':
+                return 'bg-indigo-600';
+            case 'sky':
+                return 'bg-sky-500';
+            case 'emerald':
+                return 'bg-emerald-500';
+            case 'red':
+                return 'bg-red-500';
+            default:
+                return 'bg-amber-500';
+        }
+    }
+
+    actionVariantClass(variant?: BackgroundTaskActionVariant): string {
+        switch (variant) {
+            case 'primary':
+                return 'px-3 py-1.5 rounded-lg text-[15px] font-semibold bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white';
+            case 'danger':
+                return 'px-3 py-1.5 rounded-lg text-[15px] font-semibold bg-red-600 hover:bg-red-700 disabled:opacity-60 text-white';
+            case 'warn':
+                return 'px-3 py-1.5 rounded-lg text-[15px] font-semibold bg-amber-600 hover:bg-amber-700 disabled:opacity-60 text-white';
+            case 'sky':
+                return 'px-3 py-1.5 rounded-lg text-[15px] font-medium bg-sky-600 hover:bg-sky-700 disabled:opacity-60 text-white';
+            case 'ghost':
+                return 'px-3 py-1.5 rounded-lg text-[15px] font-medium text-gray-500 hover:text-gray-800 dark:hover:text-gray-200 disabled:opacity-60';
+            default:
+                return 'px-3 py-1.5 rounded-lg text-[15px] font-medium bg-gray-100 hover:bg-gray-200 dark:bg-white/10 dark:hover:bg-white/15 disabled:opacity-60 text-gray-800 dark:text-gray-100';
+        }
     }
 
     findShopeeTool(): ToolItem | null {
@@ -1682,11 +2272,11 @@ export class QuickChatComponent implements OnInit, AfterViewInit, OnDestroy {
         this._router.navigate(['/settings'], { queryParams: { tab: 'affiliate' } });
     }
 
-    stopShopeeSync(): void {
-        this._shopeeOffersService.stopSync(!!this.shopeeSyncState?.stopping);
+    stopShopeeSync(forceStop = false): void {
+        this._shopeeOffersService.stopSync(forceStop);
     }
 
-    resumeShopeeSync(): void {
+    resumeShopeeSync(mode: 'multi_category' | 'current_view' = 'multi_category'): void {
         if (!this.canAccessAffiliate) {
             this._toastr.warning('Chỉ tài khoản thuộc nhóm "nhóm-làm-affiliate" mới được phép sử dụng tính năng Affiliate.');
             return;
@@ -1703,7 +2293,7 @@ export class QuickChatComponent implements OnInit, AfterViewInit, OnDestroy {
             return;
         }
         this._shopeeOffersService.syncAllFromWebview(webview, {
-            mode: this.shopeeSyncState?.mode || 'multi_category',
+            mode,
             keepExisting: true,
         });
     }
@@ -1722,8 +2312,8 @@ export class QuickChatComponent implements OnInit, AfterViewInit, OnDestroy {
         this._shopeeOffersService.dismissStatusMessage();
     }
 
-    stopLazadaSync(): void {
-        this._lazadaOffersService.stopSync(!!this.lazadaSyncState?.stopping);
+    stopLazadaSync(forceStop = false): void {
+        this._lazadaOffersService.stopSync(forceStop);
     }
 
     startLazadaSync(): void {
@@ -1782,6 +2372,30 @@ export class QuickChatComponent implements OnInit, AfterViewInit, OnDestroy {
         this._livestreamWatchService.dismissStatus();
     }
 
+    openTrendScreen(): void {
+        this.close();
+        window.dispatchEvent(new CustomEvent('toggle-gemini', { detail: { forceClose: true } }));
+        this._router.navigate(['/face2node']);
+    }
+
+    scanAllTrendCollections(): void {
+        if (!this.canAccessDataCollection) {
+            this._toastr.warning('Chỉ tài khoản thuộc nhóm "nhóm-thu-thập-dữ-liệu" mới được phép quét Xu hướng.');
+            return;
+        }
+        this._trendCrawlService.scanAllCollections({
+            username: this.getCurrentUsername() || '',
+        });
+    }
+
+    stopTrendCrawl(): void {
+        this._trendCrawlService.stop();
+    }
+
+    dismissTrendCrawl(): void {
+        this._trendCrawlService.dismissStatus();
+    }
+
     openUpdateModal(): void {
         this.close();
         this._appUpdateService.openModal();
@@ -1809,24 +2423,7 @@ export class QuickChatComponent implements OnInit, AfterViewInit, OnDestroy {
                 } catch (_) {
                     liveUrl = String(wv.getAttribute('src') || '');
                 }
-                const lowerUrl = liveUrl.toLowerCase();
-                let busyLabel = '';
-                if (
-                    this.shopeeSyncState?.isSyncing &&
-                    (lowerUrl.includes('affiliate.shopee.') || lowerUrl.includes('shopee.vn/offer'))
-                ) {
-                    busyLabel = 'Đang đồng bộ Shopee';
-                } else if (
-                    this.lazadaSyncState?.isSyncing &&
-                    (lowerUrl.includes('adsense.lazada.') || lowerUrl.includes('affiliate.lazada.'))
-                ) {
-                    busyLabel = 'Đang đồng bộ Lazada';
-                } else if (
-                    this.flowTaskState?.isBusy &&
-                    (lowerUrl.includes('flow.google.com') || lowerUrl.includes('labs.google'))
-                ) {
-                    busyLabel = 'Đang chạy Google Flow';
-                }
+                const busyLabel = this._taskRegistry.getWebviewBusyLabel(liveUrl);
                 const isVisible = popupVisible && wv.style.display !== 'none';
                 list.push({
                     toolId,

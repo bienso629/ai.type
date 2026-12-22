@@ -94,6 +94,8 @@ import {
     GoogleFlowWebToolsService,
     FlowReferenceImageInput,
 } from 'app/_services/google-flow-webtools.service';
+import { ElectronToolsDispatcherService } from 'app/_services/electron-tools-dispatcher.service';
+import { BackgroundTaskRegistryService } from 'app/_services/background-task-registry.service';
 
 declare var require: any;
 declare var LeaderLine: any;
@@ -2120,15 +2122,15 @@ ${content}`;
 
         if (window && (window as any).electron) {
             this.toastr.success('Mở trình duyệt AI Studio...');
-            (window as any).electron.tools({
+            this._electronTools.invoke({
                 command: 'dreamina.capcut',
                 targetUrlWithUniqueID: url,
                 uniqueID: 'dreamina',
                 username: this.user.name,
                 options: {
-                    prompt: promptText, // Tự động dán nếu backend hỗ trợ
+                    prompt: promptText,
                 }
-            });
+            }).catch(() => {});
         }
     }
 
@@ -9890,7 +9892,9 @@ ${rawCombined.slice(0, 6000)}`;
         public globalAgentService: GlobalAgentService,
         private _fuseLoadingService: FuseLoadingService,
         private _licenseStateService: LicenseStateService,
-        private _googleFlowService: GoogleFlowWebToolsService
+        private _googleFlowService: GoogleFlowWebToolsService,
+        private _electronTools: ElectronToolsDispatcherService,
+        private _taskRegistry: BackgroundTaskRegistryService
     ) {
         this.route.params.subscribe((params: Params) => {
             if (params['uuid']) {
@@ -10000,49 +10004,43 @@ ${rawCombined.slice(0, 6000)}`;
                 this.cd.markForCheck();
             });
 
-        if (window && (window as any).electron) {
-            this.unsubscribeRes = (window as any).electron.onToolsResponse(
-                async (data: any) => {
-                    if (data.action === 'dreamina-downloaded') {
-                        if (data.isVid) {
-                            // Tạo thẻ HTML chứa video path và đưa vào playlist
-                            this.source.playlist[0]['youtube'].unshift(
-                                `<p id="source-youtube-${uuid.v4()}">${data.file}</p>`
-                            );
-                            this.toastr.success('Video đã được tải xuống và thêm vào danh sách.');
+        this._electronTools
+            .onAction('dreamina-downloaded')
+            .pipe(takeUntil(this._unsubscribeAll))
+            .subscribe(async (data: any) => {
+                if (data.isVid) {
+                    this.source.playlist[0]['youtube'].unshift(
+                        `<p id="source-youtube-${uuid.v4()}">${data.file}</p>`
+                    );
+                    this.toastr.success('Video đã được tải xuống và thêm vào danh sách.');
+                    this.cd.markForCheck();
+                } else {
+                    this.uploadImage(data.file).subscribe({
+                        next: async (result) => {
+                            if (result && result.img) {
+                                this.source.img.unshift(
+                                    `<p id="source-img-${uuid.v4()}"><img src="${result.img}" /></p>`
+                                );
+                                this.toastr.success('Hình ảnh đã được tải lên và thêm vào danh sách.');
+                            } else {
+                                this.toastr.success('Ảnh đã tải xuống nhưng không tải lên server được.');
+                            }
+                        },
+                        error: () => {
+                            this.toastr.warning('Lỗi tải ảnh lên server.');
+                        },
+                        complete: () => {
                             this.cd.markForCheck();
-                        } else {
-                            // Dùng uploadImage (hoặc uploadThumbnailPromise nếu cần base64, nhưng file ở đây là local path)
-                            // Sử dụng cách giống fetch/uploadImage:
-                            this.uploadImage(data.file).subscribe({
-                                next: async (result) => {
-                                    if (result && result.img) {
-                                        this.source.img.unshift(
-                                            `<p id="source-img-${uuid.v4()}"><img src="${result.img}" /></p>`
-                                        );
-                                        this.toastr.success('Hình ảnh đã được tải lên và thêm vào danh sách.');
-                                    } else {
-                                        this.toastr.success('Ảnh đã tải xuống nhưng không tải lên server được.');
-                                    }
-                                },
-                                error: () => {
-                                    this.toastr.warning('Lỗi tải ảnh lên server.');
-                                },
-                                complete: () => {
-                                    this.cd.markForCheck();
-                                }
-                            });
                         }
-                    }
+                    });
                 }
-            );
+            });
 
-            this.unsubscribeLog = (window as any).electron.onToolsLog(
-                (msg: any) => {
-                    console.log('Log từ main:', msg);
-                }
-            );
-        }
+        this._electronTools.log$
+            .pipe(takeUntil(this._unsubscribeAll))
+            .subscribe((msg: any) => {
+                console.log('Log từ main:', msg);
+            });
     }
 
     /**

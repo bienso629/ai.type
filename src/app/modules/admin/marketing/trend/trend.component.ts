@@ -1,5 +1,14 @@
 import { GoogleFlowWebToolsService, FlowReferenceImageInput } from 'app/_services/google-flow-webtools.service';
 import {
+    TrendCrawlQueueItem,
+    TrendCrawlService,
+    cleanTrendDomain,
+    isFacebookTrendLink,
+    isNetflixTrendLink,
+    isSupportedTrendLink,
+    normalizeTrendLinkUrl,
+} from 'app/_services/trend-crawl.service';
+import {
     AfterContentChecked,
     ChangeDetectionStrategy,
     ChangeDetectorRef,
@@ -198,10 +207,8 @@ export class AIFacePostComponent
     private _loadReqSeq: number = 0;
     private _remoteFilterSkipPages: number = 0;
 
-    // Hàng đợi quét lần lượt toàn bộ link trong bộ sưu tập
-    private _crawlQueueActive: boolean = false;
-    private _crawlQueueCancelled: boolean = false;
-    private _crawlWaiter: (() => void) | null = null;
+    // Trạng thái hàng đợi quét đồng bộ từ TrendCrawlService (chạy ngầm xuyên route)
+    private _destroyed: boolean = false;
     crawlQueueIndex: number = 0;
     crawlQueueTotal: number = 0;
 
@@ -219,12 +226,10 @@ export class AIFacePostComponent
     trendResult: any[] = []; // Biến lưu kết quả trend
 
     cleanDomain(domain: string): string {
-        if (!domain) return '';
-        return domain.replace(/^https?:\/\//i, '').replace(/\/+$/, '');
+        return cleanTrendDomain(domain);
     }
 
     private unsubscribeLog: () => void;
-    private unsubscribeRes: () => void;
 
     private _unsubscribeAll: Subject<any> = new Subject<any>();
 
@@ -443,17 +448,15 @@ export class AIFacePostComponent
     }
 
     isFacebookLink(rawUrl: string): boolean {
-        const norm = this.normalizeLinkUrl(rawUrl);
-        return norm === 'facebook.com' || norm.startsWith('facebook.com/');
+        return isFacebookTrendLink(rawUrl);
     }
 
     isNetflixLink(rawUrl: string): boolean {
-        const norm = this.normalizeLinkUrl(rawUrl);
-        return norm === 'netflix.com' || norm.startsWith('netflix.com/');
+        return isNetflixTrendLink(rawUrl);
     }
 
     isSupportedTrendLink(rawUrl: string): boolean {
-        return this.isFacebookLink(rawUrl) || this.isNetflixLink(rawUrl);
+        return isSupportedTrendLink(rawUrl);
     }
 
     extractNetflixVideoId(row: any): string {
@@ -487,44 +490,7 @@ export class AIFacePostComponent
     }
 
     normalizeLinkUrl(rawUrl: string): string {
-        const raw = String(rawUrl || '').trim();
-        if (!raw) return '';
-        try {
-            const withProto = /^https?:\/\//i.test(raw) ? raw : `https://${raw}`;
-            const parsed = new URL(withProto);
-            let host = parsed.hostname
-                .toLowerCase()
-                .replace(/^(www|m|mbasic|mobile|web|touch)\./, '');
-            if (host === 'fb.com') host = 'facebook.com';
-            const pathname = (parsed.pathname || '')
-                .replace(/\/+/g, '/')
-                .replace(/\/+$/, '')
-                .toLowerCase();
-            if (
-                pathname === '/profile.php' ||
-                pathname === '/permalink.php' ||
-                pathname === '/story.php'
-            ) {
-                const idParam = parsed.searchParams.get('id');
-                const fbidParam = parsed.searchParams.get('story_fbid');
-                if (fbidParam && idParam) {
-                    return `${host}${pathname}?story_fbid=${fbidParam}&id=${idParam}`;
-                }
-                if (idParam) {
-                    return `${host}${pathname}?id=${idParam}`;
-                }
-            }
-            return `${host}${pathname}`;
-        } catch (_) {
-            return raw
-                .toLowerCase()
-                .replace(/^https?:\/\//, '')
-                .replace(/^(www|m|mbasic|mobile|web|touch)\./, '')
-                .replace(/^fb\.com(\/|$)/, 'facebook.com$1')
-                .split('#')[0]
-                .split('?')[0]
-                .replace(/\/+$/, '');
-        }
+        return normalizeTrendLinkUrl(rawUrl);
     }
 
     matchesSelectedLink(doc: any, rawFilterUrl: string): boolean {
@@ -1263,34 +1229,12 @@ export class AIFacePostComponent
         return queue;
     }
 
-    private waitCrawlDone(timeoutMs: number): Promise<void> {
-        return new Promise<void>((resolve) => {
-            const timer = setTimeout(() => {
-                this._crawlWaiter = null;
-                resolve();
-            }, timeoutMs);
-            this._crawlWaiter = () => {
-                clearTimeout(timer);
-                this._crawlWaiter = null;
-                resolve();
-            };
-        });
-    }
-
     async createAllSitemap() {
-        if (this._crawlQueueActive) return;
-        const inputUrl = String(this.sitemapForm.controls['domain'].value || '').trim();
-
-        // Dừng phiên quét cũ (nếu đang chạy) trước khi mở phiên mới
-        if ((window as any).electron) {
-            await (window as any).electron.tools({
-                command: 'stop-facebook-crawl',
-            });
-            await (window as any).electron.tools({
-                command: 'stop-netflix-crawl',
-            });
+        if (this._trendCrawlService.currentState.isRunning) {
+            this.toastr.info('Tiến trình quét Xu hướng đang chạy. Mở Web Tools -> Tiến trình để theo dõi.');
+            return;
         }
-
+        const inputUrl = String(this.sitemapForm.controls['domain'].value || '').trim();
         const queue = this.buildCrawlQueue(inputUrl);
         if (queue.length === 0) {
             this.toastr.info(
@@ -1300,51 +1244,55 @@ export class AIFacePostComponent
         }
 
         const originalFilterLink = this.activeFilterLink;
-        this._crawlQueueActive = true;
-        this._crawlQueueCancelled = false;
-        this.crawlQueueTotal = queue.length;
-        this.loading = true;
-        this.cd.markForCheck();
+        const collection = this.sitemapForm.controls['collection'].value;
+        const collectionId = collection && collection['_id'] ? String(collection['_id']) : '';
+        const collectionTitle = String(collection?.title || collection?.name || '').trim();
+        const filterQuery = String(this.sitemapForm.controls['filterQuery']?.value || '').trim();
+        const maxPosts = Number(this.sitemapForm.controls['length'].value) || 20;
+        const cookiePath = String(this.fbCookiePath || '');
+        const filterSpec = filterQuery ? await this.parseFilterQueryWithAI(filterQuery) : null;
+        const existingVideoIds = Array.from(
+            new Set(
+                (this.rows || [])
+                    .filter(
+                        (r) =>
+                            r &&
+                            !r.isHeader &&
+                            String(r.text || '').includes('Nội dung:'),
+                    )
+                    .map((r) => this.extractNetflixVideoId(r))
+                    .filter(Boolean),
+            ),
+        );
 
-        try {
-            for (let i = 0; i < queue.length; i++) {
-                if (this._crawlQueueCancelled) break;
-                this.crawlQueueIndex = i + 1;
-                if (queue.length > 1) {
-                    this.toastr.info(`Đang quét link ${i + 1}/${queue.length}: ${this.cleanDomain(queue[i])}`);
-                }
-                this.sitemapForm.controls['domain'].setValue(queue[i], { emitEvent: false });
-                this.cd.markForCheck();
+        const items: TrendCrawlQueueItem[] = queue.map((url) => ({
+            url,
+            collectionId,
+            collectionTitle,
+            collectionIndex: 1,
+            maxPosts,
+            filterQuery,
+            filterSpec,
+            existingVideoIds: this.isNetflixLink(url) ? existingVideoIds : undefined,
+            cookiePath,
+        }));
 
-                const done = this.waitCrawlDone(20 * 60 * 1000);
-                try {
-                    await this.crawl(queue[i]);
-                } catch (err) {
-                    console.error('[Trend] Lỗi khi bắt đầu quét link:', queue[i], err);
-                    this._crawlWaiter?.();
-                }
-                await done;
-                // Nỉ một nhịp để tiến trình quét cũ đóng hẳn trước khi mở link kế tiếp
-                await new Promise((r) => setTimeout(r, 1500));
-            }
-        } finally {
-            const wasCancelled = this._crawlQueueCancelled;
-            this._crawlQueueActive = false;
-            this._crawlQueueCancelled = false;
-            this.loading = false;
-            this.crawlQueueIndex = 0;
-            this.crawlQueueTotal = 0;
-            if (queue.length > 1 && !wasCancelled) {
-                this.toastr.success(`Hoàn tất quét ${queue.length} link trong bộ sưu tập.`);
-            }
-            // Trả bộ lọc về link người dùng đang xem trước khi quét để bảng hiển thị đúng
-            const finalLink = originalFilterLink || '';
-            this.sitemapForm.controls['domain'].setValue(finalLink || queue[0], { emitEvent: false });
-            if (this.activeFilterLink !== finalLink) {
-                this.applyLinkFilter(finalLink);
-            }
-            this.cd.markForCheck();
+        await this._trendCrawlService.startQueue(items, {
+            mode: items.length > 1 ? 'collection' : 'single',
+            username: this.user?.name || '',
+            maxPosts,
+            cookiePath,
+            silent: false,
+            totalCollections: 1,
+        });
+
+        if (this._destroyed) return;
+        const finalLink = originalFilterLink || '';
+        this.sitemapForm.controls['domain'].setValue(finalLink || queue[0], { emitEvent: false });
+        if (this.activeFilterLink !== finalLink) {
+            this.applyLinkFilter(finalLink);
         }
+        this.cd.markForCheck();
     }
 
     private async parseFilterQueryWithAI(rawQuery: string): Promise<any> {
@@ -1393,89 +1341,50 @@ export class AIFacePostComponent
         const targetUrl = String(url || '').trim();
         if (!targetUrl) return;
 
-        this.currentCrawlSourceUrl = targetUrl;
-        if (
-            this.activeFilterLink &&
-            this.normalizeLinkUrl(this.activeFilterLink) !== this.normalizeLinkUrl(targetUrl)
-        ) {
-            this.applyLinkFilter(targetUrl);
-        }
-
-        this.loading = true;
-        this.cd.markForCheck();
-
         const collection = this.sitemapForm.controls['collection'].value;
-        const uniqueID = Math.random().toString(36).substr(2, 9);
         const filterQuery = String(this.sitemapForm.controls['filterQuery']?.value || '').trim();
         const maxPosts = Number(this.sitemapForm.controls['length'].value) || 20;
-        const isNetflix = this.isNetflixLink(targetUrl);
-
-        // Phát sự kiện mở trang trên Web Tools bằng URL sạch để không ép reload nếu trang đã mở sẵn
-        window.dispatchEvent(
-            new CustomEvent('open-web-tool', {
-                detail: isNetflix
-                    ? { url: targetUrl, name: 'Netflix' }
-                    : { url: targetUrl },
-            }),
-        );
-
         const filterSpec = filterQuery ? await this.parseFilterQueryWithAI(filterQuery) : null;
+        const isNetflix = this.isNetflixLink(targetUrl);
+        const existingVideoIds = isNetflix
+            ? Array.from(
+                  new Set(
+                      (this.rows || [])
+                          .filter(
+                              (r) =>
+                                  r &&
+                                  !r.isHeader &&
+                                  String(r.text || '').includes('Nội dung:'),
+                          )
+                          .map((r) => this.extractNetflixVideoId(r))
+                          .filter(Boolean),
+                  ),
+              )
+            : undefined;
 
-        if (isNetflix) {
-            const existingVideoIds = Array.from(
-                new Set(
-                    (this.rows || [])
-                        .filter(
-                            (r) =>
-                                r &&
-                                !r.isHeader &&
-                                String(r.text || '').includes('Nội dung:'),
-                        )
-                        .map((r) => this.extractNetflixVideoId(r))
-                        .filter(Boolean),
-                ),
-            );
-            await (window as any).electron.tools({
-                url: targetUrl,
-                command: 'netflix-crawl',
-                useWebview: true,
-                uniqueID,
+        await this._trendCrawlService.startQueue(
+            [
+                {
+                    url: targetUrl,
+                    collectionId: collection && collection['_id'] ? String(collection['_id']) : '',
+                    collectionTitle: String(collection?.title || collection?.name || '').trim(),
+                    collectionIndex: 1,
+                    maxPosts,
+                    filterQuery,
+                    filterSpec,
+                    existingVideoIds,
+                    cookiePath: String(this.fbCookiePath || ''),
+                },
+            ],
+            {
+                mode: 'single',
                 username: this.user?.name || '',
-                existingVideoIds,
-                facegroup: collection && collection['_id'] ? collection['_id'] : '',
                 maxPosts,
-                filterQuery,
-                filterSpec,
-            });
-            return;
-        }
-
-        // Các tham số selector truyền vào backend (tương thích cả News Feed trang chủ và Group)
-        const storySelector = 'data-ad-rendering-role="story_message"';
-        const seeMoreSelector =
-            'div[data-ad-rendering-role="story_message"] div[role="button"], div[role="article"] div[role="button"]';
-        const seeMoreText = 'Xem thêm';
-        const postContainerSelector = 'div[role="article"], .x1yztbdb';
-        const profileNameSelector = 'data-ad-rendering-role="profile_name"';
-
-        await (window as any).electron.tools({
-            url: targetUrl,
-            command: 'facebook-crawl',
-            useWebview: true, // Quét trực tiếp trên webview Web Tools
-            uniqueID,
-            facegroup: collection && collection['_id'] ? collection['_id'] : '',
-            type: 'post',
-            maxPosts,
-            filterQuery,
-            filterSpec,
-            cookiePath: this.fbCookiePath,
-            // Tham số động
-            storySelector: storySelector,
-            postContainerSelector: postContainerSelector,
-            profileNameSelector: profileNameSelector,
-            seeMoreSelector: seeMoreSelector,
-            seeMoreText: seeMoreText,
-        });
+                cookiePath: String(this.fbCookiePath || ''),
+                silent: false,
+                totalCollections: 1,
+            },
+        );
     }
 
     selectRowsByDate(dateLabel: string): void {
@@ -1680,19 +1589,8 @@ export class AIFacePostComponent
     }
 
     async stop() {
-        this._crawlQueueCancelled = true;
-        this.loading = false;
+        await this._trendCrawlService.stop();
         this.cd.markForCheck();
-        this._crawlWaiter?.();
-
-        if ((window as any).electron) {
-            await (window as any).electron.tools({
-                command: 'stop-facebook-crawl',
-            });
-            await (window as any).electron.tools({
-                command: 'stop-netflix-crawl',
-            });
-        }
     }
 
     // chuyển đổi facepost sang archive
@@ -3626,7 +3524,8 @@ export class AIFacePostComponent
         private _genaiService: GenaiService,
         private _matDialog: MatDialog,
         private _multiAccountService: MultiAccountService,
-        private _googleFlowService: GoogleFlowWebToolsService
+        private _googleFlowService: GoogleFlowWebToolsService,
+        private _trendCrawlService: TrendCrawlService
     ) {
         this.titleService.setTitle(
             `lấy post từ nhóm facebook | ai.type - công cụ tạo content`,
@@ -3714,95 +3613,65 @@ export class AIFacePostComponent
         // sau khi đã vào đây rồi thì ko còn thông báo nữa
         localStorage.removeItem('auto_create_content_the_last_id');
 
-        // Nhận phản hồi, theo dõi hoạt động từ main process
-        if ((window as any).electron) { this.unsubscribeRes = (window as any).electron.onToolsResponse(
-            (data: { action: string; success: any; posts?: any; error?: string; skippedByFilter?: number; skippedDuplicates?: number; filterQuery?: string }) => {
-                if (
-                    (data.action === 'facebook-crawl-stream' ||
-                        data.action === 'netflix-crawl-stream') &&
-                    data.success
-                ) {
-                    if (data && data.posts && data.posts.length > 0) {
-                        console.log('Realtime post:', data.posts[0]);
-                        const fallbackSource =
-                            this.currentCrawlSourceUrl ||
-                            String(this.sitemapForm.controls['domain'].value || '').trim();
-                        const enrichedPosts = data.posts.map((p: any) => ({
-                            ...p,
-                            sourceUrl: p.sourceUrl || p.source_url || fallbackSource,
-                            source_url: p.source_url || p.sourceUrl || fallbackSource,
-                        }));
-                        const visiblePosts = this.activeFilterLink
-                            ? enrichedPosts.filter((p: any) =>
-                                  this.matchesSelectedLink(p, this.activeFilterLink),
-                              )
-                            : enrichedPosts;
-
-                        // Cập nhật bảng (loại bỏ bản cũ trùng khóa để không bao giờ duplicate trên UI)
-                        if (visiblePosts.length > 0) {
-                            const incomingKeys = new Set(
-                                visiblePosts
-                                    .map((p: any) => this.getCanonicalPostDedupKey(p))
-                                    .filter(Boolean),
-                            );
-                            const filteredExistingRows = (this.rows || []).filter((r: any) => {
-                                if (!r || r.isHeader) return true;
-                                const k = this.getCanonicalPostDedupKey(r);
-                                return !k || !incomingKeys.has(k);
-                            });
-                            const filteredExistingSelected = (this.selected || []).filter((r: any) => {
-                                if (!r || r.isHeader) return true;
-                                const k = this.getCanonicalPostDedupKey(r);
-                                return !k || !incomingKeys.has(k);
-                            });
-
-                            this.rows = [...visiblePosts, ...filteredExistingRows];
-                            this.selected = [...visiblePosts, ...filteredExistingSelected];
-
-                            this.totalElements = this.rows.length;
-                            this.totalDisplayCount = this.rows.filter(
-                                (row) => !row.isHeader,
-                            ).length;
-                        }
-
-                        // Tự động lưu
-                        this.storePost([...enrichedPosts]);
-
-                        this.cd.markForCheck();
-                    }
+        // Đồng bộ trạng thái quét Xu hướng từ dịch vụ chạy ngầm TrendCrawlService
+        this._trendCrawlService.state$
+            .pipe(takeUntil(this._unsubscribeAll))
+            .subscribe((st) => {
+                this.loading = st.isRunning;
+                this.crawlQueueIndex = st.linkIndex;
+                this.crawlQueueTotal = st.totalLinks;
+                if (st.currentUrl) {
+                    this.currentCrawlSourceUrl = st.currentUrl;
                 }
-                else if (
-                    data.action === 'facebook-crawl' ||
-                    data.action === 'netflix-crawl'
-                ) {
-                    if (!this._crawlQueueActive) {
-                        this.loading = false;
-                    }
-                    const sourceLabel =
-                        data.action === 'netflix-crawl' ? 'Netflix' : 'Facebook';
-                    if (data.success) {
-                        const count = Array.isArray(data.posts) ? data.posts.length : 0;
-                        const skipped = Number(data.skippedByFilter || 0);
-                        const skippedDup = Number(data.skippedDuplicates || 0);
-                        const notes: string[] = [];
-                        if (skippedDup > 0) notes.push(`bỏ qua ${skippedDup} mục đã có`);
-                        if (data.filterQuery && skipped > 0) notes.push(`lọc bỏ ${skipped} mục không khớp`);
-                        const suffix = notes.length > 0 ? ` (${notes.join(', ')})` : '';
-                        if (data.filterQuery) {
-                            this.toastr.success(
-                                `Hoàn tất quét ${sourceLabel}! Đã lấy ${count} mục khớp bộ lọc "${data.filterQuery}"${suffix}.`
-                            );
-                        } else {
-                            this.toastr.success(`Hoàn tất quét ${sourceLabel}! Đã lấy ${count} bài viết mới${suffix}.`);
-                        }
-                    } else {
-                        this.toastr.error(data.error || `Không thể quét dữ liệu ${sourceLabel}.`);
-                    }
-                    this._crawlWaiter?.();
-                    this.cd.markForCheck();
+                this.cd.markForCheck();
+            });
+
+        // Nhận bài viết realtime từ TrendCrawlService (dịch vụ đã tự lưu vào CSDL)
+        this._trendCrawlService.streamPosts$
+            .pipe(takeUntil(this._unsubscribeAll))
+            .subscribe((evt) => {
+                const enrichedPosts = Array.isArray(evt?.posts) ? evt.posts : [];
+                if (enrichedPosts.length === 0) return;
+                const visiblePosts = this.activeFilterLink
+                    ? enrichedPosts.filter((p: any) =>
+                          this.matchesSelectedLink(p, this.activeFilterLink),
+                      )
+                    : enrichedPosts;
+
+                if (visiblePosts.length > 0) {
+                    const incomingKeys = new Set(
+                        visiblePosts
+                            .map((p: any) => this.getCanonicalPostDedupKey(p))
+                            .filter(Boolean),
+                    );
+                    const filteredExistingRows = (this.rows || []).filter((r: any) => {
+                        if (!r || r.isHeader) return true;
+                        const k = this.getCanonicalPostDedupKey(r);
+                        return !k || !incomingKeys.has(k);
+                    });
+                    const filteredExistingSelected = (this.selected || []).filter((r: any) => {
+                        if (!r || r.isHeader) return true;
+                        const k = this.getCanonicalPostDedupKey(r);
+                        return !k || !incomingKeys.has(k);
+                    });
+
+                    this.rows = [...visiblePosts, ...filteredExistingRows];
+                    this.selected = [...visiblePosts, ...filteredExistingSelected];
+
+                    this.totalElements = this.rows.length;
+                    this.totalDisplayCount = this.rows.filter(
+                        (row) => !row.isHeader,
+                    ).length;
                 }
-            },
-        ); }
+
+                this.cd.markForCheck();
+            });
+
+        this._trendCrawlService.completed$
+            .pipe(takeUntil(this._unsubscribeAll))
+            .subscribe(() => {
+                this.cd.markForCheck();
+            });
 
         // Nhận phản hồi log từ main process (KHÔNG tắt loading khi mới nhận log tiến độ)
         if ((window as any).electron) { this.unsubscribeLog = (window as any).electron.onToolsLog(
@@ -3869,6 +3738,7 @@ export class AIFacePostComponent
      * On destroy
      */
     ngOnDestroy(): void {
+        this._destroyed = true;
         if (this.generateImageDialogRef) {
             this.generateImageDialogRef.close();
             this.generateImageDialogRef = null;
@@ -3878,8 +3748,8 @@ export class AIFacePostComponent
             this.rewriteDialogRef = null;
         }
         if (this.unsubscribeLog) this.unsubscribeLog();
-        if (this.unsubscribeRes) this.unsubscribeRes();
 
+        // Không dừng TrendCrawlService khi rời trang để tiến trình vẫn chạy ngầm
         // Unsubscribe from all subscriptions
         this._unsubscribeAll.next(null);
         this._unsubscribeAll.complete();
