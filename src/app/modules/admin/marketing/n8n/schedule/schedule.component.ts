@@ -1143,9 +1143,46 @@ YÊU CẦU BẮT BUỘC:
         this.scrollToBottom();
 
         let successCount = 0;
+        let failedCount = 0;
+        const batchTaskId = 'schedule-write-content';
+        const batchTitle = isScriptBatch
+            ? `Viết kịch bản ngày ${targetDateLocal}`
+            : `Viết bài chuẩn SEO ngày ${targetDateLocal}`;
+
+        this._taskRegistry.upsert({
+            id: batchTaskId,
+            order: 25,
+            title: batchTitle,
+            visible: true,
+            isActive: true,
+            needsAttention: false,
+            status: 'running',
+            statusLabel: 'Đang chạy',
+            badgeTone: 'amber',
+            progressPercent: 0,
+            progressTone: 'blue',
+            message: `Đang chuẩn bị viết ${tasksToProcess.length} ${contentKindLabel}...`,
+            messageTone: 'neutral',
+            metrics: [
+                { label: 'Tiến độ', value: `0/${tasksToProcess.length}` },
+                { label: 'Thành công', value: 0 },
+            ],
+            actions: [
+                {
+                    id: 'stop',
+                    label: 'Dừng',
+                    variant: 'danger',
+                    handler: () => this.stopChat(),
+                },
+            ],
+        });
+
+        let stoppedEarly = false;
+        let processedCount = 0;
 
         for (let i = 0; i < tasksToProcess.length; i++) {
             if (!this.isChatting) {
+                stoppedEarly = true;
                 this.chatHistory.push({
                     role: 'model',
                     content: `Đã dừng tiến trình viết ${contentKindLabel} theo yêu cầu của Sếp!`
@@ -1163,6 +1200,37 @@ YÊU CẦU BẮT BUỘC:
                 })
             };
             this.chatHistory.push(progressMsg);
+            this._taskRegistry.upsert({
+                id: batchTaskId,
+                order: 25,
+                title: batchTitle,
+                visible: true,
+                isActive: true,
+                needsAttention: false,
+                status: 'running',
+                statusLabel: 'Đang chạy',
+                badgeTone: 'amber',
+                progressPercent: Math.round((i / Math.max(1, tasksToProcess.length)) * 100),
+                progressTone: 'blue',
+                subtitle: task.domain ? `Tên miền: ${task.domain}` : undefined,
+                message: `Đang viết [${i + 1}/${tasksToProcess.length}]: ${task.name}`,
+                messageTone: 'neutral',
+                metrics: [
+                    { label: 'Tiến độ', value: `${i}/${tasksToProcess.length}` },
+                    { label: 'Thành công', value: successCount },
+                    ...(failedCount > 0
+                        ? [{ label: 'Lỗi', value: failedCount, tone: 'danger' as const }]
+                        : []),
+                ],
+                actions: [
+                    {
+                        id: 'stop',
+                        label: 'Dừng',
+                        variant: 'danger',
+                        handler: () => this.stopChat(),
+                    },
+                ],
+            });
             this.cd.detectChanges();
             this.scrollToBottom();
 
@@ -1178,8 +1246,42 @@ YÊU CẦU BẮT BUỘC:
                     : 'kho **Soạn bài**';
                 progressMsg.content = `✅ [${i + 1}/${tasksToProcess.length}] Đã viết xong, lưu vào ${savedWhere} và đánh dấu Hoàn thành cho: **${savedInfo.title}** (\`${task.domain}\`)`;
             } catch (err: any) {
+                failedCount++;
                 progressMsg.content = `❌ [${i + 1}/${tasksToProcess.length}] Lỗi khi viết/lưu công việc **${task.name}** (\`${task.domain}\`): ${err?.message || err}`;
             }
+
+            processedCount = i + 1;
+            this._taskRegistry.upsert({
+                id: batchTaskId,
+                order: 25,
+                title: batchTitle,
+                visible: true,
+                isActive: true,
+                needsAttention: false,
+                status: 'running',
+                statusLabel: 'Đang chạy',
+                badgeTone: 'amber',
+                progressPercent: Math.round((processedCount / Math.max(1, tasksToProcess.length)) * 100),
+                progressTone: 'blue',
+                subtitle: task.domain ? `Tên miền: ${task.domain}` : undefined,
+                message: `Đã xử lý [${processedCount}/${tasksToProcess.length}]: ${task.name}`,
+                messageTone: 'neutral',
+                metrics: [
+                    { label: 'Tiến độ', value: `${processedCount}/${tasksToProcess.length}` },
+                    { label: 'Thành công', value: successCount },
+                    ...(failedCount > 0
+                        ? [{ label: 'Lỗi', value: failedCount, tone: 'danger' as const }]
+                        : []),
+                ],
+                actions: [
+                    {
+                        id: 'stop',
+                        label: 'Dừng',
+                        variant: 'danger',
+                        handler: () => this.stopChat(),
+                    },
+                ],
+            });
 
             this.items = [...this.items];
             this.saveScriptState();
@@ -1197,6 +1299,40 @@ YÊU CẦU BẮT BUỘC:
                 hour: '2-digit',
                 minute: '2-digit'
             })
+        });
+        this._taskRegistry.upsert({
+            id: batchTaskId,
+            order: 25,
+            title: batchTitle,
+            visible: true,
+            isActive: false,
+            needsAttention: failedCount > 0 && successCount === 0,
+            status: stoppedEarly ? 'paused' : failedCount > 0 && successCount === 0 ? 'error' : 'done',
+            statusLabel: stoppedEarly ? 'Đã dừng' : failedCount > 0 && successCount === 0 ? 'Lỗi' : 'Hoàn tất',
+            badgeTone: stoppedEarly ? 'orange' : failedCount > 0 && successCount === 0 ? 'red' : 'emerald',
+            progressPercent: stoppedEarly
+                ? Math.round((processedCount / Math.max(1, tasksToProcess.length)) * 100)
+                : 100,
+            progressTone: 'blue',
+            message: stoppedEarly
+                ? `Đã dừng ở ${processedCount}/${tasksToProcess.length} (lưu thành công ${successCount}).`
+                : `Hoàn tất ${successCount}/${tasksToProcess.length} ${contentKindLabel} ngày ${targetDateLocal}.`,
+            messageTone: failedCount > 0 && successCount === 0 ? 'danger' : 'neutral',
+            metrics: [
+                { label: 'Tiến độ', value: `${processedCount}/${tasksToProcess.length}` },
+                { label: 'Thành công', value: successCount },
+                ...(failedCount > 0
+                    ? [{ label: 'Lỗi', value: failedCount, tone: 'danger' as const }]
+                    : []),
+            ],
+            actions: [
+                {
+                    id: 'dismiss',
+                    label: 'Ẩn',
+                    variant: 'ghost',
+                    handler: () => this._taskRegistry.remove(batchTaskId),
+                },
+            ],
         });
         if (successCount > 0) {
             this.toastr.success(
@@ -2770,13 +2906,48 @@ ${domainRows.join('\n')}
         this.cd.detectChanges();
 
         if (forceGenerate) {
-            for (let i = 0; i < domains.length; i++) {
-                const dNorm = this.normalizeDomainKey(domains[i]?.domain || domains[i]?.name);
-                const shouldGen = targetDomainKeys
-                    ? targetDomainKeys.has(dNorm)
-                    : this.isDomainAutoWriteEnabled(domains[i]);
-                await this.generateDomainData(domains[i], i, statsData, targetMonth, shouldGen);
-            }
+            const monthTaskId = 'schedule-month-plan';
+            const totalTargetDomains = targetDomainKeys
+                ? targetDomainKeys.size
+                : domains.filter((d: any) => this.isDomainAutoWriteEnabled(d)).length;
+            let processedDomains = 0;
+
+            await this._taskRegistry.runTask(
+                {
+                    id: monthTaskId,
+                    order: 26,
+                    title: `Tạo công việc tháng ${targetMonth}/${targetYear}`,
+                    initialMessage: `Đang phân tích và tạo công việc cho ${totalTargetDomains} tên miền...`,
+                    progressTone: 'indigo',
+                },
+                async (ctx) => {
+                    for (let i = 0; i < domains.length; i++) {
+                        const dNorm = this.normalizeDomainKey(domains[i]?.domain || domains[i]?.name);
+                        const shouldGen = targetDomainKeys
+                            ? targetDomainKeys.has(dNorm)
+                            : this.isDomainAutoWriteEnabled(domains[i]);
+                        if (shouldGen) {
+                            ctx.setProgress(
+                                Math.round((processedDomains / Math.max(1, totalTargetDomains)) * 100),
+                                `Đang lên kế hoạch cho ${domains[i]?.domain || domains[i]?.name} (${processedDomains + 1}/${totalTargetDomains})...`,
+                                [{ label: 'Tên miền', value: `${processedDomains}/${totalTargetDomains}` }],
+                            );
+                        }
+                        await this.generateDomainData(domains[i], i, statsData, targetMonth, shouldGen);
+                        if (shouldGen) {
+                            processedDomains += 1;
+                            ctx.setProgress(
+                                Math.round((processedDomains / Math.max(1, totalTargetDomains)) * 100),
+                                `Đã xong ${processedDomains}/${totalTargetDomains} tên miền.`,
+                                [{ label: 'Tên miền', value: `${processedDomains}/${totalTargetDomains}` }],
+                            );
+                        }
+                    }
+                    ctx.setProgress(100, `Hoàn tất tạo công việc cho ${processedDomains} tên miền tháng ${targetMonth}/${targetYear}.`, [
+                        { label: 'Tên miền', value: `${processedDomains}/${totalTargetDomains}` },
+                    ]);
+                },
+            );
         }
         // Không tạo mới: các hàng đã được đóng gói công việc ở bước trên, KHÔNG gọi lại generateDomainData
         // (trước đây đóng gói lại từng tên miền và tính lại hàng tổng N lần, gây khựng giao diện khi mở màn hình).
@@ -7151,6 +7322,22 @@ QUAN TRỌNG VỀ THỜI GIAN VÀ MÚI GIỜ:
         let savedTasksCount = 0;
         let savedDomainsCount = 0;
         const committedTasksForWriting: any[] = [];
+        const commitTaskId = 'schedule-commit-tasks';
+        this._taskRegistry.upsert({
+            id: commitTaskId,
+            order: 28,
+            title: `Lưu công việc ngày ${vDateStrLocal}`,
+            visible: true,
+            isActive: true,
+            needsAttention: false,
+            status: 'running',
+            statusLabel: 'Đang lưu',
+            badgeTone: 'amber',
+            progressPercent: null,
+            progressTone: 'emerald',
+            message: `Đang đồng bộ công việc cho ${normalizedList.length} tên miền...`,
+            messageTone: 'neutral',
+        });
 
         for (const entry of normalizedList) {
             const targetNorm = normalizeDomain(entry.domain || '');
@@ -7310,6 +7497,34 @@ QUAN TRỌNG VỀ THỜI GIAN VÀ MÚI GIỜ:
         const effectivePrompt = String(
             originatingUserRequest || confirmData?.userRequest || ''
         ).trim();
+
+        this._taskRegistry.upsert({
+            id: commitTaskId,
+            order: 28,
+            title: `Lưu công việc ngày ${vDateStrLocal}`,
+            visible: true,
+            isActive: false,
+            needsAttention: false,
+            status: 'done',
+            statusLabel: 'Hoàn tất',
+            badgeTone: 'emerald',
+            progressPercent: 100,
+            progressTone: 'emerald',
+            message: `Đã lưu ${savedTasksCount} công việc cho ${savedDomainsCount} tên miền ngày ${vDateStrLocal}.`,
+            messageTone: 'neutral',
+            metrics: [
+                { label: 'Công việc', value: savedTasksCount },
+                { label: 'Tên miền', value: savedDomainsCount },
+            ],
+            actions: [
+                {
+                    id: 'dismiss',
+                    label: 'Ẩn',
+                    variant: 'ghost',
+                    handler: () => this._taskRegistry.remove(commitTaskId),
+                },
+            ],
+        });
 
         // Nếu thẻ xác nhận này xuất phát từ lệnh yêu cầu VIẾT kịch bản / bài viết (ví dụ: "Viết kịch bản quảng cáo ngày 14/11"),
         // tiến hành viết trọn vẹn nội dung và lưu thẳng vào CSDL Soạn bài & Kịch bản ngay sau khi lưu lịch!
@@ -7632,6 +7847,24 @@ QUAN TRỌNG VỀ THỜI GIAN VÀ MÚI GIỜ:
             return;
         }
 
+        const dayTaskId = 'schedule-day-tasks';
+        this._taskRegistry.upsert({
+            id: dayTaskId,
+            order: 27,
+            title: `Lên công việc ngày ${vDateStrLocal}`,
+            visible: true,
+            isActive: true,
+            needsAttention: false,
+            status: 'running',
+            statusLabel: 'Đang chạy',
+            badgeTone: 'amber',
+            progressPercent: null,
+            progressTone: 'blue',
+            message: `Đang gọi AI đề xuất công việc cho ${validItems.length} tên miền...`,
+            messageTone: 'neutral',
+            metrics: [{ label: 'Tên miền', value: validItems.length }],
+        });
+
         let contextData = validItems.map((d: any) => {
             let flatTasks = this.getFlatDomainTasks(d);
             const rawName = d.domainData?.domain || d.name;
@@ -7918,16 +8151,81 @@ QUY TẮC BẮT BUỘC:
                     },
                     time: nowTime
                 });
+                this._taskRegistry.upsert({
+                    id: dayTaskId,
+                    order: 27,
+                    title: `Lên công việc ngày ${vDateStrLocal}`,
+                    visible: true,
+                    isActive: false,
+                    needsAttention: false,
+                    status: 'done',
+                    statusLabel: 'Hoàn tất',
+                    badgeTone: 'emerald',
+                    progressPercent: 100,
+                    progressTone: 'blue',
+                    message: `Đã tạo đề xuất công việc ngày ${vDateStrLocal} cho ${normalizedList.length} tên miền (chờ xác nhận).`,
+                    messageTone: 'neutral',
+                    actions: [
+                        {
+                            id: 'dismiss',
+                            label: 'Ẩn',
+                            variant: 'ghost',
+                            handler: () => this._taskRegistry.remove(dayTaskId),
+                        },
+                    ],
+                });
                 this.isChatting = false;
                 this.saveScriptState();
                 this.cd.detectChanges();
                 this.scrollToBottom();
             } else {
+                this._taskRegistry.upsert({
+                    id: dayTaskId,
+                    order: 27,
+                    title: `Lên công việc ngày ${vDateStrLocal}`,
+                    visible: true,
+                    isActive: false,
+                    needsAttention: true,
+                    status: 'error',
+                    statusLabel: 'Lỗi',
+                    badgeTone: 'red',
+                    message: `AI không trả về dữ liệu hợp lệ cho ngày ${vDateStrLocal}.`,
+                    messageTone: 'danger',
+                    actions: [
+                        {
+                            id: 'dismiss',
+                            label: 'Ẩn',
+                            variant: 'ghost',
+                            handler: () => this._taskRegistry.remove(dayTaskId),
+                        },
+                    ],
+                });
                 this.chatHistory.push({ role: 'model', content: `❌ Lỗi: AI không trả về dữ liệu hợp lệ cho ngày ${vDateStrLocal}.` });
                 this.isChatting = false;
             }
         } catch (e: any) {
             console.error('Error generating day tasks', e);
+            this._taskRegistry.upsert({
+                id: dayTaskId,
+                order: 27,
+                title: `Lên công việc ngày ${vDateStrLocal}`,
+                visible: true,
+                isActive: false,
+                needsAttention: true,
+                status: 'error',
+                statusLabel: 'Lỗi',
+                badgeTone: 'red',
+                message: e?.message || `Lỗi khi gọi AI tạo công việc ngày ${vDateStrLocal}.`,
+                messageTone: 'danger',
+                actions: [
+                    {
+                        id: 'dismiss',
+                        label: 'Ẩn',
+                        variant: 'ghost',
+                        handler: () => this._taskRegistry.remove(dayTaskId),
+                    },
+                ],
+            });
             this.chatHistory.push({ role: 'model', content: `❌ Lỗi khi gọi AI: ${e.message || e}` });
             this.isChatting = false;
         }
