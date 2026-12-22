@@ -1108,6 +1108,29 @@ export class AppComponent implements OnInit, OnDestroy, AfterViewInit {
 
         // Lắng nghe sự kiện qua DOM event từ chuỗi button bên Layout
         this._onToggleGemini = (e: any) => {
+            const ensurePopupInteractive = () => {
+                const popupEl = document.querySelector('.gemini-popup') as HTMLElement | null;
+                if (popupEl) {
+                    const wasStaged =
+                        popupEl.style.pointerEvents === 'none' ||
+                        popupEl.style.getPropertyPriority('opacity') === 'important' ||
+                        popupEl.style.getPropertyValue('opacity') === '0.001';
+                    if (wasStaged) {
+                        popupEl.style.removeProperty('opacity');
+                        popupEl.style.removeProperty('pointer-events');
+                        popupEl.style.setProperty('z-index', '99999');
+                        popupEl.style.setProperty('position', 'absolute');
+                        this.applyMaximizedWebviewStyles(popupEl, this.isWebviewMaximized);
+                    }
+                    if (popupEl.style.getPropertyPriority('display') === 'important') {
+                        popupEl.style.removeProperty('display');
+                    }
+                }
+                const containerEl = document.getElementById('webview-container-div');
+                if (containerEl && containerEl.style.getPropertyPriority('display') === 'important') {
+                    containerEl.style.removeProperty('display');
+                }
+            };
             if (e && e.detail && e.detail.forceClose) {
                 this.isWebviewVisible = false;
                 this.cdr.detectChanges();
@@ -1115,6 +1138,7 @@ export class AppComponent implements OnInit, OnDestroy, AfterViewInit {
             }
             if (e && e.detail && e.detail.forceOpen) {
                 this.isWebviewVisible = true;
+                ensurePopupInteractive();
                 if (this.isWebviewMinimized) {
                     this.isWebviewMinimized = false;
                     const popupEl = document.querySelector('.gemini-popup') as HTMLElement;
@@ -1137,6 +1161,9 @@ export class AppComponent implements OnInit, OnDestroy, AfterViewInit {
                 }
             } else {
                 this.toggleWebview();
+                if (this.isWebviewVisible) {
+                    ensurePopupInteractive();
+                }
             }
             this.cdr.detectChanges();
         };

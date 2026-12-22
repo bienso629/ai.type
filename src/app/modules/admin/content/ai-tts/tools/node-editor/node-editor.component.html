@@ -1185,6 +1185,34 @@
             </div>
         }
 
+        <!-- Global Style Reference Bar (áp dụng xuyên suốt cả video) -->
+        @if (getProjectStyleReferences().length > 0) {
+            <div class="flex flex-wrap items-center gap-2 px-2 pb-2">
+                @for (styleRef of getProjectStyleReferences(); track $index) {
+                    <div
+                        class="inline-flex items-center gap-2 pl-1 pr-2 py-1 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 max-w-[260px]"
+                        [matTooltip]="'Ảnh mẫu phong cách áp dụng cho mọi nhân vật và phân cảnh: ' + styleRef.name"
+                    >
+                        <img
+                            [src]="getStyleRefPreviewUrl(styleRef)"
+                            class="w-7 h-7 rounded object-cover shrink-0 border border-emerald-200"
+                        />
+                        <span class="text-[12px] font-medium truncate">
+                            Phong cách: {{ styleRef.name }}
+                        </span>
+                        <button
+                            type="button"
+                            class="flex items-center justify-center hover:text-red-500 shrink-0"
+                            (click)="removeProjectStyleReference($index)"
+                            matTooltip="Gỡ ảnh phong cách toàn video"
+                        >
+                            <mat-icon class="icon-size-3.5">close</mat-icon>
+                        </button>
+                    </div>
+                }
+            </div>
+        }
+
         <!-- Regular Attached Files Preview -->
         @if (getRegularFiles().length > 0) {
             <div class="flex flex-wrap items-center gap-2 px-2 pb-2">
@@ -1300,6 +1328,10 @@
                     <mat-icon class="icon-size-5">add</mat-icon>
                 </button>
                 <mat-menu #addAttachmentMenu="matMenu">
+                    <button mat-menu-item (click)="triggerFileInput('STYLE')">
+                        <mat-icon>palette</mat-icon>
+                        <span>Ảnh phong cách (Toàn video)</span>
+                    </button>
                     <button mat-menu-item (click)="triggerFileInput('image')">
                         <mat-icon>image</mat-icon>
                         <span>Hình ảnh</span>

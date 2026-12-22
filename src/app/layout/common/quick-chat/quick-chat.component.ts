@@ -1079,7 +1079,7 @@ export class QuickChatComponent implements OnInit, AfterViewInit, OnDestroy {
                 webview.setAttribute('plugins', 'true');
                 webview.setAttribute(
                     'webpreferences',
-                    'plugins=yes, autoplayPolicy=no-user-gesture-required',
+                    'plugins=yes, autoplayPolicy=no-user-gesture-required, backgroundThrottling=no',
                 );
                 webview.setAttribute(
                     'allow',
@@ -1165,6 +1165,7 @@ export class QuickChatComponent implements OnInit, AfterViewInit, OnDestroy {
 
         // Cập nhật isWebviewVisible (phát sự kiện toggle) trừ khi yêu cầu chạy ngầm
         if (!options?.silent) {
+            this._googleFlowService.releaseStagedViewport(true);
             window.dispatchEvent(
                 new CustomEvent('toggle-gemini', {
                     detail: {
@@ -2055,7 +2056,14 @@ export class QuickChatComponent implements OnInit, AfterViewInit, OnDestroy {
                 handler: () => this.openGoogleFlowTool(),
             },
         ];
-        if (!st.isBusy) {
+        if (st.isBusy) {
+            actions.push({
+                id: 'stop',
+                label: 'Dừng',
+                variant: 'danger',
+                handler: () => this._googleFlowService.cancelActiveTask(),
+            });
+        } else {
             actions.push({
                 id: 'dismiss',
                 label: 'Ẩn',
@@ -2457,6 +2465,7 @@ export class QuickChatComponent implements OnInit, AfterViewInit, OnDestroy {
         container.querySelectorAll('webview').forEach((wv: any) => {
             wv.style.display = wv.getAttribute('data-tool-id') === item.toolId ? 'flex' : 'none';
         });
+        this._googleFlowService.releaseStagedViewport(true);
         window.dispatchEvent(
             new CustomEvent('toggle-gemini', {
                 detail: { forceOpen: true, title: item.name, url: item.url },

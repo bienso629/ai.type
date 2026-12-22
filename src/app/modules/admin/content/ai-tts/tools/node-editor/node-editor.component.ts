@@ -33,6 +33,7 @@ import { DomSanitizer, SafeUrl, SafeResourceUrl } from '@angular/platform-browse
 import { MatAutocompleteModule } from '@angular/material/autocomplete';
 import { GenaiService } from 'app/genai.service';
 import {
+    FlowCharacterRegistrationInput,
     FlowReferenceImageInput,
     GoogleFlowWebToolsService,
 } from 'app/_services/google-flow-webtools.service';
@@ -402,6 +403,14 @@ export class NodeEditorComponent
                 .then((parts) => {
                     if (parts?.timeline && !this.projectData) {
                         this.projectData = parts.timeline;
+                        if (
+                            (!Array.isArray(this.projectData.styleReferences) ||
+                                this.projectData.styleReferences.length === 0) &&
+                            Array.isArray(parts?.meta?.styleReferences) &&
+                            parts.meta.styleReferences.length > 0
+                        ) {
+                            this.projectData.styleReferences = parts.meta.styleReferences;
+                        }
                         this.buildGraphFromData(this.projectData);
                     }
                 })
@@ -2516,6 +2525,17 @@ export class NodeEditorComponent
                 }
 
                 const charParts: any[] = [{ text: finalPrompt }];
+                const projectStyleParts = await this.resolveProjectStyleRefParts();
+                if (projectStyleParts.length > 0) {
+                    const cleanedCharPrompt = this.stripConflictingLiveActionTokens(
+                        charParts[0].text,
+                    );
+                    charParts[0].text =
+                        `[GLOBAL STYLE AUTHORITY: Strictly match the exact visual art style, rendering medium, linework/brushwork, color palette, shading, texture, and lighting mood of the attached style reference image(s). Keep the character identity, pose, and design consistent with this style.]\n\n${cleanedCharPrompt}`;
+                    for (const sp of projectStyleParts) {
+                        charParts.push(sp);
+                    }
+                }
                 const charAttachedImages = (this.attachedFiles || []).filter(
                     (f) =>
                         f?.base64 &&
@@ -2544,14 +2564,24 @@ export class NodeEditorComponent
                         projectKey,
                         projectName,
                     );
-                    const flowRefs: FlowReferenceImageInput[] = charAttachedImages
-                        .slice(0, 6)
-                        .map((af, idx) => ({
+                    const flowRefs: FlowReferenceImageInput[] = [
+                        ...projectStyleParts.map((sp, idx) => ({
+                            base64: this.extractCleanBase64(sp.inlineData.data),
+                            mimeType: sp.inlineData.mimeType || 'image/png',
+                            fileName: sp.fileName || `style_ref_${idx + 1}.png`,
+                            role: 'style' as const,
+                            label: sp.fileName || 'Style',
+                        })),
+                        ...charAttachedImages.map((af, idx) => ({
                             base64: this.extractCleanBase64(af.base64),
                             mimeType: af.mimeType || 'image/png',
                             fileName: af.file?.name || `char_ref_${idx + 1}.png`,
-                        }))
-                        .filter((r) => !!r.base64);
+                            role: 'character' as const,
+                            label: targetCharacter?.name || af.file?.name || `Character ${idx + 1}`,
+                        })),
+                    ]
+                        .filter((r) => !!r.base64)
+                        .slice(0, 6);
                     const flowRes = await this.googleFlowService.generateImage({
                         prompt: String(charParts[0].text || finalPrompt)
                             .replace(/\s*--ar\s+\S+/gi, '')
@@ -2729,6 +2759,7 @@ export class NodeEditorComponent
             const nodesMapping: any[] = [];
             const refImagesUrls: string[][] = [];
             const refImagesNames: (string | undefined)[][] = [];
+            const sceneCharactersMeta: any[][] = [];
             const hasSceneBaseFrameAtZero: boolean[] = [];
             const userHasAttachedStartOrImage =
                 !generateAll &&
@@ -2742,6 +2773,8 @@ export class NodeEditorComponent
             const master = this.projectData?.masterPrompt
                 ? this.projectData.masterPrompt.trim()
                 : '';
+            const currentStyleSig = this.getProjectStyleSignature();
+            const hasProjectStyleRefs = !!currentStyleSig;
 
             for (const n of sceneNodes) {
                 let finalPrompt = '';
@@ -2760,13 +2793,30 @@ export class NodeEditorComponent
                     ' ' +
                     (n.data?.sceneData?.script || '')
                 ).toLowerCase();
-                const sceneChars = this.projectData?.characters
+                const autoMatchedChars = this.projectData?.characters
                     ? this.projectData.characters.filter(
                           (c: any) =>
                               c.name &&
                               fullSceneText.includes(c.name.toLowerCase()),
                       )
                     : [];
+                const sceneChars: any[] = [];
+                const seenCharKeys = new Set<string>();
+                const pushUniqueChar = (c: any) => {
+                    if (!c) return;
+                    const key = String(c.name || c.avatarUrl || '').trim().toLowerCase();
+                    if (!key || seenCharKeys.has(key)) return;
+                    seenCharKeys.add(key);
+                    sceneChars.push(c);
+                };
+                if (!generateAll || n === this.selectedNode) {
+                    for (const ac of this.activeCharacters || []) {
+                        pushUniqueChar(ac);
+                    }
+                }
+                for (const mc of autoMatchedChars) {
+                    pushUniqueChar(mc);
+                }
                 let sceneAvatars: string[] = [];
                 let sceneAvatarNames: (string | undefined)[] = [];
                 for (const c of sceneChars) {
@@ -2782,9 +2832,16 @@ export class NodeEditorComponent
                 }
 
                 let pushedBaseFrame = false;
+                const explicitUsePrevFrame =
+                    !!n.data?.sceneData?.videos?.[0]?.usePreviousSceneFrame;
+                const hasStaleUnstyledBaseFrame =
+                    hasProjectStyleRefs &&
+                    !explicitUsePrevFrame &&
+                    n.data?.styleAppliedSig !== currentStyleSig;
                 if (
                     targetModality === 'VIDEO' &&
-                    !(userHasAttachedStartOrImage && n === sceneNodes[0])
+                    !(userHasAttachedStartOrImage && n === sceneNodes[0]) &&
+                    !hasStaleUnstyledBaseFrame
                 ) {
                     const sceneImg =
                         n.data?.startFrameUrl ||
@@ -2804,6 +2861,7 @@ export class NodeEditorComponent
 
                 refImagesUrls.push(sceneAvatars);
                 refImagesNames.push(sceneAvatarNames);
+                sceneCharactersMeta.push(sceneChars);
                 hasSceneBaseFrameAtZero.push(pushedBaseFrame);
 
                 let promptText =
@@ -2822,23 +2880,22 @@ export class NodeEditorComponent
                     promptText = promptText.replace(master, '').trim();
                 }
 
-                // Xử lý xung đột prompt: Nếu master prompt là hoạt hình, xóa các từ khóa người thật bị AI nhét vào do lỗi cũ
+                // Xử lý xung đột prompt: Khi đã gắn ảnh phong cách HOẶC master prompt là hoạt hình,
+                // loại bỏ các từ khóa người thật/live-action trong cả master lẫn prompt cảnh để tránh ghi đè ảnh mẫu.
                 const lowerMaster = master.toLowerCase();
+                let effectiveMaster = master;
                 if (
+                    hasProjectStyleRefs ||
                     lowerMaster.includes('3d') ||
                     lowerMaster.includes('hoạt hình') ||
                     lowerMaster.includes('anime') ||
                     lowerMaster.includes('comic') ||
                     lowerMaster.includes('illustration')
                 ) {
-                    promptText = promptText
-                        .replace(/photorealistic/gi, '')
-                        .replace(/hyper-realistic/gi, '')
-                        .replace(/hyper realistic/gi, '')
-                        .replace(/live-action/gi, '')
-                        .replace(/live action/gi, '')
-                        .replace(/, ,/g, ',')
-                        .trim();
+                    promptText = this.stripConflictingLiveActionTokens(promptText);
+                    if (hasProjectStyleRefs) {
+                        effectiveMaster = this.stripConflictingLiveActionTokens(effectiveMaster);
+                    }
                 }
 
                 let characterContext = '';
@@ -2854,10 +2911,13 @@ export class NodeEditorComponent
                                         : ''),
                             )
                             .join(', ') +
-                        '.\n';
+                        '. Keep exact body build, height, shoulder/torso width, limb thickness, face shape, and apparent age identical across all scenes.\n';
                 }
+                const anatomyLock = this.buildAsymmetricAnatomyLock(
+                    `${characterContext} ${promptText}`,
+                );
 
-                finalPrompt = `${master ? 'Master Style: ' + master + '\n' : ''}${characterContext}Scene details: ${promptText}`;
+                finalPrompt = `${anatomyLock ? anatomyLock + '\n' : ''}${effectiveMaster ? (hasProjectStyleRefs ? 'Setting & mood (follow attached STYLE image medium, ignore any live-action bias): ' : 'Master Style: ') + effectiveMaster + '\n' : ''}${characterContext}Scene details: ${promptText}`;
 
                 prompts.push(finalPrompt);
                 nodesMapping.push(n);
@@ -3021,10 +3081,15 @@ export class NodeEditorComponent
                                             await this.getBase64FromImageUrl(
                                                 previousUrl,
                                             );
+                                        // Loại bỏ START_FRAME cũ (nếu có) để frame cuối cảnh trước luôn được ưu tiên tuyệt đối
+                                        requestParts = requestParts.filter(
+                                            (p: any) =>
+                                                p?.referenceType !== 'START_FRAME',
+                                        );
                                         requestParts.push({
                                             inlineData: {
                                                 data: base64Data,
-                                                mimeType: 'image/jpeg',
+                                                mimeType: 'image/png',
                                             },
                                             referenceType: 'START_FRAME',
                                         } as any);
@@ -3126,6 +3191,21 @@ export class NodeEditorComponent
                                             referenceType: resolvedAttRefType,
                                         } as any);
                                     }
+                                }
+                            }
+
+                            const sceneStyleParts = await this.resolveProjectStyleRefParts();
+                            if (sceneStyleParts.length > 0) {
+                                if (
+                                    !requestParts[0].text.includes(
+                                        'GLOBAL STYLE AUTHORITY',
+                                    )
+                                ) {
+                                    requestParts[0].text =
+                                        `[GLOBAL STYLE AUTHORITY: Strictly match the exact visual art style, rendering medium, linework/brushwork, color palette, shading, texture, and lighting mood of the attached STYLE reference image(s) across the entire video. Do NOT copy unrelated subjects from the style image — apply its visual style to this scene and its characters.]\n\n${requestParts[0].text}`;
+                                }
+                                for (const sp of sceneStyleParts) {
+                                    requestParts.push(sp as any);
                                 }
                             }
 
@@ -3290,34 +3370,63 @@ export class NodeEditorComponent
                                             'image/',
                                         ),
                                 );
+                                const styleRefParts = requestParts.filter(
+                                    (p: any) =>
+                                        p?.referenceType === 'STYLE' &&
+                                        p?.inlineData?.data &&
+                                        String(p.inlineData.mimeType || '').startsWith(
+                                            'image/',
+                                        ),
+                                );
                                 const otherImageParts = requestParts.filter(
                                     (p: any) =>
                                         p?.referenceType !== 'START_FRAME' &&
+                                        p?.referenceType !== 'STYLE' &&
                                         p?.inlineData?.data &&
                                         String(p.inlineData.mimeType || '').startsWith(
                                             'image/',
                                         ),
                                 );
 
+                                const mapFlowRefPart = (p: any, idx: number): FlowReferenceImageInput => {
+                                    const rType = String(p.referenceType || '').toUpperCase();
+                                    const role: FlowReferenceImageInput['role'] =
+                                        rType === 'STYLE'
+                                            ? 'style'
+                                            : rType === 'CONTINUITY'
+                                              ? 'continuity'
+                                              : rType === 'START_FRAME'
+                                                ? 'start_frame'
+                                                : rType === 'CHARACTER_REFERENCE' || rType === 'CHARACTER' || !!p.characterName
+                                                  ? 'character'
+                                                  : 'reference';
+                                    return {
+                                        base64: this.extractCleanBase64(p.inlineData.data),
+                                        mimeType: p.inlineData.mimeType || 'image/png',
+                                        fileName: p.fileName || p.characterName || `scene_ref_${idx + 1}.png`,
+                                        role,
+                                        label: p.characterName || p.fileName || undefined,
+                                    };
+                                };
+                                const continuityAnchorRef = await this.buildProjectContinuityAnchorRef(
+                                    nodesMapping[i],
+                                    currentStyleSig,
+                                );
+
                                 if (targetModality === 'IMAGE') {
                                     const flowImgRefs: FlowReferenceImageInput[] = [
-                                        ...startFrameParts,
-                                        ...otherImageParts,
+                                        ...startFrameParts.map(mapFlowRefPart),
+                                        ...styleRefParts.slice(0, 2).map(mapFlowRefPart),
+                                        ...(continuityAnchorRef ? [continuityAnchorRef] : []),
+                                        ...otherImageParts.map(mapFlowRefPart),
                                     ]
                                         .slice(0, 6)
-                                        .map((p: any, idx: number) => ({
-                                            base64: this.extractCleanBase64(
-                                                p.inlineData.data,
-                                            ),
-                                            mimeType:
-                                                p.inlineData.mimeType ||
-                                                'image/png',
-                                            fileName:
-                                                p.characterName ||
-                                                `scene_ref_${idx + 1}.png`,
-                                        }))
                                         .filter((r) => !!r.base64);
 
+                                    const flowChars = this.buildFlowCharacterProfiles(
+                                        sceneCharactersMeta[i] || [],
+                                        otherImageParts,
+                                    );
                                     const flowImg =
                                         await this.googleFlowService.generateImage({
                                             prompt: scenePromptText,
@@ -3326,6 +3435,7 @@ export class NodeEditorComponent
                                                     nodeRatio,
                                                 ),
                                             referenceImages: flowImgRefs,
+                                            characters: flowChars,
                                             projectKey,
                                             projectName,
                                             savedProjectUrl:
@@ -3366,7 +3476,24 @@ export class NodeEditorComponent
                                     let videoSubMode: 'frames' | 'ingredients' =
                                         'frames';
                                     let flowVidRefs: FlowReferenceImageInput[] = [];
-                                    if (startFrameParts.length > 0) {
+                                    const flowChars = this.buildFlowCharacterProfiles(
+                                        sceneCharactersMeta[i] || [],
+                                        otherImageParts,
+                                    );
+                                    const explicitUsePrevFrameForNode =
+                                        !!nodesMapping[i].data?.sceneData?.videos?.[0]?.usePreviousSceneFrame;
+                                    const hasConsistentStartFrame =
+                                        startFrameParts.length > 0 &&
+                                        (explicitUsePrevFrameForNode ||
+                                            !hasProjectStyleRefs ||
+                                            nodesMapping[i].data?.styleAppliedSig === currentStyleSig);
+                                    const shouldGenerateLockedKeyframeFirst =
+                                        !isSceneAvatarActive &&
+                                        !hasConsistentStartFrame &&
+                                        !explicitUsePrevFrameForNode &&
+                                        (styleRefParts.length > 0 || otherImageParts.length > 0);
+
+                                    if (hasConsistentStartFrame) {
                                         videoSubMode = 'frames';
                                         const sf = startFrameParts[0];
                                         const sfB64 = this.extractCleanBase64(
@@ -3380,24 +3507,106 @@ export class NodeEditorComponent
                                                         sf.inlineData.mimeType ||
                                                         'image/png',
                                                     fileName: 'start_frame.png',
+                                                    role: 'start_frame',
+                                                    label: 'Start Frame',
                                                 },
                                             ];
                                         }
-                                    } else if (otherImageParts.length > 0) {
+                                    } else if (shouldGenerateLockedKeyframeFirst) {
+                                        const sceneLabel =
+                                            nodesMapping[i]?.title || `cảnh ${i + 1}`;
+                                        try {
+                                            this.toastr.info(
+                                                `Bước 1/2: Đang khóa ảnh khung hình chuẩn (phong cách & tỷ lệ nhân vật) cho ${sceneLabel}...`,
+                                            );
+                                            const keyframeRefs: FlowReferenceImageInput[] = [
+                                                ...styleRefParts.slice(0, 2).map(mapFlowRefPart),
+                                                ...(continuityAnchorRef ? [continuityAnchorRef] : []),
+                                                ...otherImageParts.map(mapFlowRefPart),
+                                            ]
+                                                .slice(0, 6)
+                                                .filter((r) => !!r.base64);
+                                            const keyframeImg =
+                                                await this.googleFlowService.generateImage({
+                                                    prompt: scenePromptText,
+                                                    aspectRatio:
+                                                        this.resolveFlowVideoAspectRatio(
+                                                            nodeRatio,
+                                                        ),
+                                                    referenceImages: keyframeRefs,
+                                                    characters: flowChars,
+                                                    projectKey,
+                                                    projectName,
+                                                    savedProjectUrl:
+                                                        this.projectData?.flowProjectUrl ||
+                                                        savedProj?.url ||
+                                                        undefined,
+                                                });
+                                            if (keyframeImg?.projectUrl && this.projectData) {
+                                                this.projectData.flowProjectUrl =
+                                                    keyframeImg.projectUrl;
+                                            }
+                                            const kfB64 =
+                                                keyframeImg?.base64 ||
+                                                this.extractCleanBase64(keyframeImg?.dataUrl);
+                                            if (!kfB64) {
+                                                throw new Error('Google Flow không trả về ảnh khung hình khóa.');
+                                            }
+                                            const kfMime = keyframeImg?.mimeType || 'image/png';
+                                            await this.persistStartFrameForScene(
+                                                nodesMapping[i],
+                                                keyframeImg?.dataUrl || `data:${kfMime};base64,${kfB64}`,
+                                                kfB64,
+                                                kfMime,
+                                            );
+                                            nodesMapping[i].data.styleAppliedSig = currentStyleSig;
+                                            this.saveProject(true);
+                                            videoSubMode = 'frames';
+                                            flowVidRefs = [
+                                                {
+                                                    base64: kfB64,
+                                                    mimeType: kfMime,
+                                                    fileName: 'start_frame.png',
+                                                    role: 'start_frame',
+                                                    label: 'Start Frame',
+                                                },
+                                            ];
+                                            this.toastr.info(
+                                                `Bước 2/2: Đang dựng video từ ảnh khung hình đã khóa cho ${sceneLabel}...`,
+                                            );
+                                        } catch (kfErr: any) {
+                                            const kfMsg = String(kfErr?.message || kfErr || '');
+                                            if (
+                                                /đã hủy|chưa đăng nhập|hết hạn|http 401|recaptcha|xác minh/i.test(
+                                                    kfMsg,
+                                                )
+                                            ) {
+                                                throw kfErr;
+                                            }
+                                            console.warn(
+                                                '[NodeEditor] Không tạo được keyframe khóa trước video, fallback sang ingredients kèm continuity anchor:',
+                                                kfErr,
+                                            );
+                                            this.toastr.warning(
+                                                `Không tạo được ảnh khung hình khóa trước cho ${sceneLabel}, chuyển sang dựng trực tiếp kèm neo đồng nhất.`,
+                                            );
+                                            videoSubMode = 'ingredients';
+                                            flowVidRefs = [
+                                                ...styleRefParts.slice(0, 1).map(mapFlowRefPart),
+                                                ...(continuityAnchorRef ? [continuityAnchorRef] : []),
+                                                ...otherImageParts.map(mapFlowRefPart),
+                                            ]
+                                                .slice(0, 3)
+                                                .filter((r) => !!r.base64);
+                                        }
+                                    } else if (styleRefParts.length > 0 || otherImageParts.length > 0) {
                                         videoSubMode = 'ingredients';
-                                        flowVidRefs = otherImageParts
+                                        flowVidRefs = [
+                                            ...styleRefParts.slice(0, 1).map(mapFlowRefPart),
+                                            ...(continuityAnchorRef ? [continuityAnchorRef] : []),
+                                            ...otherImageParts.map(mapFlowRefPart),
+                                        ]
                                             .slice(0, 3)
-                                            .map((p: any, idx: number) => ({
-                                                base64: this.extractCleanBase64(
-                                                    p.inlineData.data,
-                                                ),
-                                                mimeType:
-                                                    p.inlineData.mimeType ||
-                                                    'image/png',
-                                                fileName:
-                                                    p.characterName ||
-                                                    `char_${idx + 1}.png`,
-                                            }))
                                             .filter((r) => !!r.base64);
                                     }
 
@@ -3409,6 +3618,7 @@ export class NodeEditorComponent
                                                     nodeRatio,
                                                 ),
                                             referenceImages: flowVidRefs,
+                                            characters: flowChars,
                                             videoSubMode,
                                             projectKey,
                                             projectName,
@@ -3534,6 +3744,8 @@ export class NodeEditorComponent
                                             localPath;
                                         nodesMapping[i].data.isVideo = false;
                                         nodesMapping[i].data.videoUrl = null;
+                                        nodesMapping[i].data.styleAppliedSig =
+                                            currentStyleSig;
 
                                         if (nodesMapping[i].data.sceneData) {
                                             nodesMapping[
@@ -3723,6 +3935,13 @@ export class NodeEditorComponent
                                             : undefined;
                                     nodesMapping[i].data._lastLoadedVideoUrl =
                                         finalVideoUrl;
+                                    if (
+                                        hasProjectStyleRefs ||
+                                        nodesMapping[i].data.styleAppliedSig === undefined
+                                    ) {
+                                        nodesMapping[i].data.styleAppliedSig =
+                                            currentStyleSig;
+                                    }
                                     if (generatedVideoDur > 0) {
                                         nodesMapping[i].data.totalDuration =
                                             generatedVideoDur;
@@ -4081,6 +4300,8 @@ export class NodeEditorComponent
                                             localPath;
                                         nodesMapping[i].data.isVideo = false;
                                         nodesMapping[i].data.videoUrl = null;
+                                        nodesMapping[i].data.styleAppliedSig =
+                                            currentStyleSig;
 
                                         if (nodesMapping[i].data.sceneData) {
                                             nodesMapping[
@@ -4697,6 +4918,11 @@ export class NodeEditorComponent
                     this.selectedNode.data.imageUrl = finalUrl;
                     // Update thumbnail explicitly to show in UI
                     this.selectedNode.data.thumbnailUrl = finalUrl;
+                    this.selectedNode.data.startFrameUrl = finalUrl;
+                    if (prevNode?.data?.styleAppliedSig) {
+                        this.selectedNode.data.styleAppliedSig =
+                            prevNode.data.styleAppliedSig;
+                    }
 
                     // Clear existing video so the UI can show the new extracted image frame
                     this.selectedNode.data.isVideo = false;
@@ -4769,6 +4995,7 @@ export class NodeEditorComponent
                 this.selectedNode.data.prompt = prompt;
                 this.selectedNode.data.imageUrl = null;
                 this.selectedNode.data.thumbnailUrl = null;
+                this.selectedNode.data.startFrameUrl = null;
                 this.selectNode(this.selectedNode);
                 this.saveProject();
             }
@@ -4789,13 +5016,244 @@ export class NodeEditorComponent
 
     @ViewChild('hiddenFileInput') hiddenFileInput!: ElementRef;
 
+    private _styleRefB64Cache = new Map<string, string>();
+
+    getProjectStyleReferences(): { name: string; mimeType: string; url?: string; base64?: string }[] {
+        const list = this.projectData?.styleReferences;
+        return Array.isArray(list) ? list.filter((s: any) => s && (s.url || s.base64)) : [];
+    }
+
+    private getProjectStyleSignature(): string {
+        const refs = this.getProjectStyleReferences();
+        if (refs.length === 0) return '';
+        return refs
+            .map((r) => r.url || `${r.name}:${String(r.base64 || '').length}`)
+            .join('|');
+    }
+
+    private buildAsymmetricAnatomyLock(text: string): string {
+        const raw = String(text || '');
+        if (!raw || raw.includes('ANATOMY LEFT/RIGHT LOCK')) return '';
+        const low = raw.toLowerCase();
+        const hasMark =
+            /(hình xăm|xăm|tattoo|sẹo|scar|vết bớt|birthmark|bịt mắt|eyepatch|băng|bandage|armband|đồng hồ|watch|khuyên|earring|vòng tay|bracelet|túi đeo|strap|rẽ ngôi|hair part|tay giả|chân giả|prosthetic|cụt|missing|một bên|one-sided)/i.test(
+                low,
+            );
+        const leftArm =
+            /((bắp|cánh|cổ|bàn)\s+)?tay\s+trái|vai\s+trái|left\s+(upper\s+|fore)?arm|left\s+bicep|left\s+shoulder|left\s+wrist|left\s+hand/i.test(
+                low,
+            );
+        const rightArm =
+            /((bắp|cánh|cổ|bàn)\s+)?tay\s+phải|vai\s+phải|right\s+(upper\s+|fore)?arm|right\s+bicep|right\s+shoulder|right\s+wrist|right\s+hand/i.test(
+                low,
+            );
+        const anyLeft =
+            leftArm ||
+            /(mắt|tai|má|chân|đùi|ngực|bên)\s+trái|left\s+(eye|ear|cheek|leg|thigh|chest|side)/i.test(
+                low,
+            );
+        const anyRight =
+            rightArm ||
+            /(mắt|tai|má|chân|đùi|ngực|bên)\s+phải|right\s+(eye|ear|cheek|leg|thigh|chest|side)/i.test(
+                low,
+            );
+
+        if (hasMark && leftArm && !rightArm) {
+            return '[ANATOMY LEFT/RIGHT LOCK - NO MIRRORING]: Any asymmetrical mark/accessory on the arm belongs STRICTLY on the character\'s ANATOMICAL LEFT ARM ONLY (viewer\'s RIGHT side when facing the camera; viewer\'s LEFT side when seen from behind; visible directly in left-side profile). The character\'s ANATOMICAL RIGHT ARM MUST remain unmarked/bare. STRICTLY DO NOT flip or mirror the character horizontally.';
+        }
+        if (hasMark && rightArm && !leftArm) {
+            return '[ANATOMY LEFT/RIGHT LOCK - NO MIRRORING]: Any asymmetrical mark/accessory on the arm belongs STRICTLY on the character\'s ANATOMICAL RIGHT ARM ONLY (viewer\'s LEFT side when facing the camera; viewer\'s RIGHT side when seen from behind; visible directly in right-side profile). The character\'s ANATOMICAL LEFT ARM MUST remain unmarked/bare. STRICTLY DO NOT flip or mirror the character horizontally.';
+        }
+        if (anyLeft || anyRight) {
+            return '[ANATOMY LEFT/RIGHT LOCK - NO MIRRORING]: Preserve exact anatomical left vs right orientation for every asymmetrical trait (face, eyes, ears, limbs, tattoos, scars, accessories, hair parting). Character\'s anatomical LEFT appears on VIEWER\'S RIGHT when facing the camera and VIEWER\'S LEFT from behind (vice versa for RIGHT). STRICTLY DO NOT mirror horizontally.';
+        }
+        return '';
+    }
+
+    private buildFlowCharacterProfiles(
+        chars: any[],
+        imageParts: any[],
+    ): FlowCharacterRegistrationInput[] {
+        const out: FlowCharacterRegistrationInput[] = [];
+        const seen = new Set<string>();
+        for (const c of Array.isArray(chars) ? chars : []) {
+            const name = String(c?.name || '').trim();
+            if (!name) continue;
+            const normKey = name.toLowerCase();
+            if (seen.has(normKey)) continue;
+            seen.add(normKey);
+
+            const matchedPart = (Array.isArray(imageParts) ? imageParts : []).find(
+                (p: any) =>
+                    String(p?.characterName || '').trim().toLowerCase() === normKey &&
+                    p?.inlineData?.data,
+            );
+            const rawDescParts = [
+                c?.role ? `Role: ${c.role}` : '',
+                c?.appearance ? `Appearance: ${c.appearance}` : '',
+                c?.personality ? `Personality: ${c.personality}` : '',
+                c?.prompt ? `Design notes: ${c.prompt}` : '',
+                'Body consistency: Keep exact height, shoulder/torso width, waist, limb thickness, muscle/body-fat ratio, face shape, and apparent age identical to the reference image across every shot — do NOT make noticeably skinnier, broader, heavier, or older/younger.',
+            ].filter(Boolean);
+            const baseDesc = rawDescParts.join('\n').trim();
+            const lock = this.buildAsymmetricAnatomyLock(baseDesc);
+            const fullDesc = [lock, baseDesc].filter(Boolean).join('\n').slice(0, 1200);
+
+            out.push({
+                name,
+                description: fullDesc,
+                base64: matchedPart
+                    ? this.extractCleanBase64(matchedPart.inlineData.data)
+                    : undefined,
+                mimeType: matchedPart?.inlineData?.mimeType || 'image/png',
+                fileName: matchedPart?.fileName || `${name}.png`,
+            });
+        }
+        return out;
+    }
+
+    private async buildProjectContinuityAnchorRef(
+        currentNode: any,
+        currentStyleSig: string,
+    ): Promise<FlowReferenceImageInput | null> {
+        const candidates = (Array.isArray(this.nodes) ? this.nodes : [])
+            .filter((n) => {
+                if (!n || n.id === currentNode?.id) return false;
+                if (n.type !== 'video' && n.type !== 'storyboard') return false;
+                const imgUrl =
+                    n.data?.startFrameUrl ||
+                    n.data?.originalSceneImageUrl ||
+                    (!n.data?.isVideo ? n.data?.imageUrl : '');
+                if (!imgUrl) return false;
+                if (currentStyleSig) {
+                    return n.data?.styleAppliedSig === currentStyleSig;
+                }
+                return true;
+            })
+            .sort(
+                (a, b) =>
+                    (Number(a.data?.sceneIndex) || 0) -
+                    (Number(b.data?.sceneIndex) || 0),
+            );
+        if (candidates.length === 0) return null;
+        const anchorNode = candidates[0];
+        const anchorUrl =
+            anchorNode.data?.startFrameUrl ||
+            anchorNode.data?.originalSceneImageUrl ||
+            anchorNode.data?.imageUrl;
+        if (!anchorUrl) return null;
+        try {
+            const b64 = this.extractCleanBase64(
+                await this.getBase64FromImageUrl(anchorUrl),
+            );
+            if (!b64 || b64.length <= 64) return null;
+            const lowerUrl = String(anchorUrl).toLowerCase();
+            return {
+                base64: b64,
+                mimeType:
+                    lowerUrl.endsWith('.jpg') || lowerUrl.endsWith('.jpeg')
+                        ? 'image/jpeg'
+                        : 'image/png',
+                fileName: 'continuity_anchor.png',
+                role: 'continuity',
+                label:
+                    anchorNode.title ||
+                    `Scene ${(Number(anchorNode.data?.sceneIndex) || 0) + 1}`,
+            };
+        } catch {
+            return null;
+        }
+    }
+
+    private stripConflictingLiveActionTokens(text: string): string {
+        return String(text || '')
+            .replace(/\([^)]*live[\s-]*action[^)]*\)/gi, '')
+            .replace(/\blive[\s-]*action\b/gi, '')
+            .replace(/Phong\s+cách\s+điện\s+ảnh\s+người\s+thật/g, 'Phong cách')
+            .replace(/phong\s+cách\s+điện\s+ảnh\s+người\s+thật/gi, 'phong cách')
+            .replace(/người\s+thật/gi, '')
+            .replace(/\b(?:photo|hyper|ultra|semi)[\s-]*realistic\b/gi, '')
+            .replace(/\breal[\s-]*life\b/gi, '')
+            .replace(/\bshot\s+on\s+\d+mm\s+lens\b/gi, '')
+            .replace(/\b\d+mm\s+lens\b/gi, '')
+            .replace(/\bfilm\s+(?:grain|still|look)\b/gi, '')
+            .replace(/màu\s+phim/gi, 'bảng màu')
+            .replace(/\b(?:raw\s+photo|dslr|canon|nikon|sony\s+a7|arri\s+alexa)\b/gi, '')
+            .replace(/\(\s*\)/g, '')
+            .replace(/\s+([,.;])/g, '$1')
+            .replace(/(?:,\s*){2,}/g, ', ')
+            .replace(/,\s*\./g, '.')
+            .replace(/\s{2,}/g, ' ')
+            .replace(/^\s*[,.;]+\s*/, '')
+            .trim();
+    }
+
+    getStyleRefPreviewUrl(item: { name: string; mimeType: string; url?: string; base64?: string }): any {
+        if (item?.url) return this.getSafeUrl(item.url);
+        if (item?.base64) {
+            return this.sanitizer.bypassSecurityTrustResourceUrl(
+                `data:${item.mimeType || 'image/png'};base64,${item.base64}`,
+            );
+        }
+        return '';
+    }
+
+    removeProjectStyleReference(index: number): void {
+        if (!Array.isArray(this.projectData?.styleReferences)) return;
+        this.projectData.styleReferences.splice(index, 1);
+        this.projectData.styleReferences = [...this.projectData.styleReferences];
+        this.saveProject(true);
+        this.cdr.detectChanges();
+    }
+
+    private async resolveProjectStyleRefParts(): Promise<
+        { inlineData: { data: string; mimeType: string }; referenceType: 'STYLE'; fileName: string }[]
+    > {
+        const refs = this.getProjectStyleReferences();
+        if (refs.length === 0) return [];
+        const parts: {
+            inlineData: { data: string; mimeType: string };
+            referenceType: 'STYLE';
+            fileName: string;
+        }[] = [];
+        for (const ref of refs) {
+            let b64 = this.extractCleanBase64(ref.base64);
+            if (!b64 && ref.url) {
+                const cached = this._styleRefB64Cache.get(ref.url);
+                if (cached) {
+                    b64 = cached;
+                } else {
+                    try {
+                        const loaded = await this.getBase64FromImageUrl(ref.url);
+                        if (loaded) {
+                            b64 = this.extractCleanBase64(loaded);
+                            this._styleRefB64Cache.set(ref.url, b64);
+                        }
+                    } catch (_) {}
+                }
+            }
+            if (!b64) continue;
+            parts.push({
+                inlineData: {
+                    data: b64,
+                    mimeType: ref.mimeType || 'image/png',
+                },
+                referenceType: 'STYLE',
+                fileName: ref.name || 'style_reference.png',
+            });
+        }
+        return parts;
+    }
+
     triggerFileInput(type: string) {
         this.pendingFileType = type;
         if (this.hiddenFileInput?.nativeElement) {
             this.hiddenFileInput.nativeElement.accept =
                 type === 'REFERENCE_AUDIO'
                     ? 'audio/mpeg,audio/wav,audio/mp3,audio/x-wav,.mp3,.wav,audio/*'
-                    : 'image/*,video/*,audio/*,.mp3,.wav';
+                    : type === 'STYLE'
+                      ? 'image/*'
+                      : 'image/*,video/*,audio/*,.mp3,.wav';
             this.hiddenFileInput.nativeElement.click();
         }
     }
@@ -4909,6 +5367,56 @@ export class NodeEditorComponent
                 reader.onload = async () => {
                     const dataUrl = reader.result as string;
                     const base64String = dataUrl.split(',')[1] || '';
+
+                    if (requestedType === 'STYLE' && resolvedMime.startsWith('image/')) {
+                        if (!this.projectData) this.projectData = {};
+                        const username = this.projectData?.username || 'anonymous';
+                        const projectUuid = this.uuid || this.projectData?.uuid || 'default';
+                        const electronWin = typeof window !== 'undefined' ? (window as any).electron : null;
+                        let savedEntry: { name: string; mimeType: string; url?: string; base64?: string } = {
+                            name: file.name || 'style_reference.png',
+                            mimeType: resolvedMime,
+                            base64: base64String,
+                        };
+                        if (electronWin?.saveBase64 && base64String) {
+                            const ext = resolvedMime.includes('png')
+                                ? 'png'
+                                : resolvedMime.includes('webp')
+                                  ? 'webp'
+                                  : 'jpg';
+                            try {
+                                const res = await electronWin.saveBase64({
+                                    base64: base64String,
+                                    fileName: `style_${Date.now()}_${i + 1}.${ext}`,
+                                    folder: 'style',
+                                    username,
+                                    customDir: `tts/${username}/${projectUuid}`,
+                                });
+                                if (res?.success && res?.path) {
+                                    const fileUrl = `file://${res.path.replace(/\\/g, '/')}`;
+                                    this._styleRefB64Cache.set(fileUrl, base64String);
+                                    savedEntry = {
+                                        name: file.name || 'style_reference.png',
+                                        mimeType: resolvedMime,
+                                        url: fileUrl,
+                                    };
+                                }
+                            } catch (_) {}
+                        }
+                        if (!Array.isArray(this.projectData.styleReferences)) {
+                            this.projectData.styleReferences = [];
+                        }
+                        this.projectData.styleReferences = [
+                            ...this.projectData.styleReferences,
+                            savedEntry,
+                        ];
+                        this.saveProject(true);
+                        this.toastr.success(
+                            `Đã gắn ảnh phong cách "${file.name}" áp dụng xuyên suốt cả video.`,
+                        );
+                        this.cdr.detectChanges();
+                        return;
+                    }
 
                     let detectedAudioDur = 0;
                     if (isAudio) {

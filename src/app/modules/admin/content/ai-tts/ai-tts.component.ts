@@ -123,7 +123,8 @@ export class Voice2videoComponent implements OnInit, OnDestroy, AfterViewInit {
     resolution: string = '720p'; // [MỚI] Độ phân giải video mục tiêu (480p | 720p | 1080p | 4k)
     minDuration: number = 0; // Thời lượng tối thiểu của mỗi cảnh (0 = Không giới hạn dưới, 1..30s)
     maxDuration: number = 0; // Thời lượng tối đa của mỗi cảnh (0 = Tự do, 1..30s)
-    attachedVideoFiles: { file: File; base64: string; mimeType: string }[] = [];
+    attachedVideoFiles: { file?: File; name?: string; base64: string; mimeType: string; url?: string }[] = [];
+    styleReferences: { name: string; mimeType: string; url?: string; base64?: string }[] = [];
 
     // [MỚI] Lưu lại params để dùng cho tính năng "Làm mới" (Reload)
     currentUuid: string | null = null;
@@ -1260,6 +1261,7 @@ export class Voice2videoComponent implements OnInit, OnDestroy, AfterViewInit {
             resolution: this.resolution,
             minDuration: this.minDuration,
             maxDuration: this.maxDuration,
+            styleReferences: this.styleReferences,
             clips: this.audioList.map((clip) => ({
                 id: clip.id,
                 name: clip.name,
@@ -1283,6 +1285,7 @@ export class Voice2videoComponent implements OnInit, OnDestroy, AfterViewInit {
             this.videoProject.resolution = this.resolution || '720p';
             this.videoProject.minDuration = this.minDuration;
             this.videoProject.maxDuration = this.maxDuration;
+            this.videoProject.styleReferences = this.styleReferences;
         }
 
         // Lưu cấu trúc dự án xuống đĩa qua project-store (không nhét vào session IndexedDB)
@@ -1300,6 +1303,7 @@ export class Voice2videoComponent implements OnInit, OnDestroy, AfterViewInit {
                           resolution: this.resolution || '720p',
                           minDuration: this.minDuration,
                           maxDuration: this.maxDuration,
+                          styleReferences: this.styleReferences,
                       },
                   )
                 : null,
@@ -1358,6 +1362,20 @@ export class Voice2videoComponent implements OnInit, OnDestroy, AfterViewInit {
                 }
                 if (this.maxDuration > 0 && this.minDuration > this.maxDuration) {
                     this.minDuration = this.maxDuration;
+                }
+
+                if (Array.isArray(parsed.styleReferences)) {
+                    this.styleReferences = parsed.styleReferences.filter(
+                        (s: any) => s && (s.url || s.base64),
+                    );
+                    if (this.styleReferences.length > 0 && this.attachedVideoFiles.length === 0) {
+                        this.attachedVideoFiles = this.styleReferences.map((s) => ({
+                            name: s.name || 'style_reference.png',
+                            mimeType: s.mimeType || 'image/png',
+                            url: s.url,
+                            base64: s.base64 || '',
+                        }));
+                    }
                 }
 
                 const clips = parsed.clips || [];
@@ -1765,6 +1783,53 @@ export class Voice2videoComponent implements OnInit, OnDestroy, AfterViewInit {
         event.target.value = ''; // Reset input
     }
 
+    private async persistStyleReferences(
+        targetUuid?: string,
+    ): Promise<{ name: string; mimeType: string; url?: string; base64?: string }[]> {
+        const uuid = targetUuid || this.uuid;
+        const username = this.user?.name || this.currentName || 'anonymous';
+        const electron = (window as any).electron;
+        const out: { name: string; mimeType: string; url?: string; base64?: string }[] = [];
+        for (const item of this.attachedVideoFiles) {
+            const mime = String(item?.mimeType || item?.file?.type || '').toLowerCase();
+            const fileName = item?.name || item?.file?.name || 'style_reference.png';
+            const isImage = mime.startsWith('image/') || /\.(png|jpe?g|webp|gif|bmp)$/i.test(fileName);
+            if (!isImage) continue;
+            const resolvedMime = mime.startsWith('image/') ? mime : 'image/png';
+            if (item.url) {
+                out.push({ name: fileName, mimeType: resolvedMime, url: item.url });
+                continue;
+            }
+            const cleanB64 = String(item.base64 || '').trim();
+            if (!cleanB64) continue;
+            if (electron?.saveBase64 && uuid) {
+                const ext = resolvedMime.includes('png')
+                    ? 'png'
+                    : resolvedMime.includes('webp')
+                      ? 'webp'
+                      : 'jpg';
+                try {
+                    const saved = await electron.saveBase64({
+                        base64: cleanB64,
+                        fileName: `style_${Date.now()}_${out.length + 1}.${ext}`,
+                        folder: 'style',
+                        username,
+                        customDir: `tts/${username}/${uuid}`,
+                    });
+                    if (saved?.success && saved?.path) {
+                        const fileUrl = `file://${saved.path.replace(/\\/g, '/')}`;
+                        item.url = fileUrl;
+                        out.push({ name: fileName, mimeType: resolvedMime, url: fileUrl });
+                        continue;
+                    }
+                } catch (_) {}
+            }
+            out.push({ name: fileName, mimeType: resolvedMime, base64: cleanB64 });
+        }
+        this.styleReferences = out;
+        return out;
+    }
+
     openVideoSettings() {
         const dialogRef = this.dialog.open(VideoEditorSettingsDialogComponent, {
             width: '600px',
@@ -1777,6 +1842,7 @@ export class Voice2videoComponent implements OnInit, OnDestroy, AfterViewInit {
                 resolution: this.resolution,
                 minDuration: this.minDuration,
                 maxDuration: this.maxDuration,
+                attachedVideoFiles: this.attachedVideoFiles,
                 hasVideoProject: !!this.videoProject,
                 isAnalyzing: this.isAnalyzing,
             },
@@ -1802,16 +1868,18 @@ export class Voice2videoComponent implements OnInit, OnDestroy, AfterViewInit {
                     this.minDuration = this.maxDuration;
                 }
 
-                if (
-                    result.attachedVideoFiles &&
-                    result.attachedVideoFiles.length > 0
-                ) {
+                if (Array.isArray(result.attachedVideoFiles)) {
                     this.attachedVideoFiles = [];
                     for (const file of result.attachedVideoFiles) {
-                        // Check xem nó là File gốc hay object đã có base64
-                        if (file.base64) {
-                            this.attachedVideoFiles.push(file);
-                        } else {
+                        if (file && (file.base64 !== undefined || file.url)) {
+                            this.attachedVideoFiles.push({
+                                file: file.file,
+                                name: file.name || file.file?.name || 'style_reference.png',
+                                base64: file.base64 || '',
+                                mimeType: file.mimeType || file.file?.type || 'image/png',
+                                url: file.url,
+                            });
+                        } else if (file) {
                             const base64String = await new Promise<string>(
                                 (resolve) => {
                                     const reader = new FileReader();
@@ -1827,11 +1895,13 @@ export class Voice2videoComponent implements OnInit, OnDestroy, AfterViewInit {
                             );
                             this.attachedVideoFiles.push({
                                 file: file,
+                                name: file.name,
                                 base64: base64String,
-                                mimeType: file.type,
+                                mimeType: file.type || 'image/png',
                             });
                         }
                     }
+                    await this.persistStyleReferences();
                 }
 
                 // Lưu lại cấu hình (thay cho auto-save trước đây)
@@ -2736,18 +2806,36 @@ export class Voice2videoComponent implements OnInit, OnDestroy, AfterViewInit {
             ];
 
             if (this.attachedVideoFiles.length > 0) {
+                const plannerParts: any[] = [];
+                let hasStyleImg = false;
+                const electron = (window as any).electron;
+                for (const f of this.attachedVideoFiles) {
+                    let b64 = String(f.base64 || '').trim();
+                    if (!b64 && f.url && f.url.startsWith('file://') && electron?.invoke) {
+                        try {
+                            const localPath = decodeURIComponent(f.url.replace(/^file:\/\//i, ''));
+                            const readRes = await electron.invoke('read-file-base64', { filePath: localPath });
+                            b64 = typeof readRes === 'string' ? readRes.trim() : String(readRes?.base64 || readRes?.data || '').trim();
+                        } catch (_) {}
+                    }
+                    if (!b64) continue;
+                    const mime = f.mimeType || 'image/png';
+                    if (mime.startsWith('image/')) hasStyleImg = true;
+                    plannerParts.push({
+                        inlineData: {
+                            data: b64,
+                            mimeType: mime,
+                        },
+                    });
+                }
+                const styleDirective = hasStyleImg
+                    ? `\n\n[GLOBAL VISUAL STYLE REFERENCE ATTACHED]: The attached image(s) define the SINGLE mandatory visual art style for the entire video (medium, brushwork/rendering technique, linework, color palette, shading, texture, and lighting mood). Describe this exact visual style clearly inside "masterPrompt" and reflect it consistently in all "characters" prompts and all "scenes" imagePrompt/prompt entries. Do NOT insert "photorealistic" or "live-action" if the attached reference image is animated, illustrated, stylized, or painterly.`
+                    : '';
+                plannerParts.push({ text: promptText + styleDirective });
                 finalContents = [
                     {
                         role: 'user',
-                        parts: [
-                            ...this.attachedVideoFiles.map((f) => ({
-                                inlineData: {
-                                    data: f.base64,
-                                    mimeType: f.mimeType,
-                                },
-                            })),
-                            { text: promptText },
-                        ],
+                        parts: plannerParts,
                     },
                 ];
             }
@@ -3185,6 +3273,7 @@ export class Voice2videoComponent implements OnInit, OnDestroy, AfterViewInit {
                 title: data.title,
                 masterPrompt: aiResponse.masterPrompt || '',
                 extraPrompt: this.extraPrompt,
+                styleReferences: this.styleReferences,
                 characters: aiResponse.characters || [],
                 originalClips: allClips,
                 totalOriginalClips: allClips.length,
@@ -3271,6 +3360,9 @@ export class Voice2videoComponent implements OnInit, OnDestroy, AfterViewInit {
             this.maxDuration !== undefined
                 ? this.maxDuration
                 : data.maxDuration || 0;
+        if (this.styleReferences.length > 0) {
+            data.styleReferences = this.styleReferences;
+        }
 
         // Đồng bộ và kiểm tra file audio thực sự tồn tại trước khi gắn vào kịch bản
         if (data.scenes && data.scenes.length > 0) {

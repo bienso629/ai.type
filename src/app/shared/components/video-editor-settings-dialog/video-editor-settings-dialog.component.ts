@@ -61,7 +61,7 @@ export class VideoEditorSettingsDialogComponent {
     resolution = '720p';
     minDuration = 0;
     maxDuration = 0;
-    attachedVideoFiles: File[] = [];
+    attachedVideoFiles: any[] = [];
     hasVideoProject = false;
     isAnalyzing = false;
 
@@ -109,7 +109,25 @@ export class VideoEditorSettingsDialogComponent {
             this.normalizeDuration();
             this.hasVideoProject = !!data.hasVideoProject;
             this.isAnalyzing = !!data.isAnalyzing;
+            if (Array.isArray(data.attachedVideoFiles)) {
+                this.attachedVideoFiles = [...data.attachedVideoFiles];
+            }
         }
+    }
+
+    getFileName(item: any): string {
+        return item?.name || item?.file?.name || 'Tệp đính kèm';
+    }
+
+    isStyleImage(item: any): boolean {
+        const mime = String(item?.mimeType || item?.type || item?.file?.type || '').toLowerCase();
+        if (mime.startsWith('image/')) return true;
+        const name = this.getFileName(item).toLowerCase();
+        return /\.(png|jpe?g|webp|gif|bmp)$/i.test(name);
+    }
+
+    get hasStyleImage(): boolean {
+        return this.attachedVideoFiles.some((f) => this.isStyleImage(f));
     }
 
     selectAspectRatio(value: string) {

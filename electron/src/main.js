@@ -15720,6 +15720,7 @@ app.whenReady().then(async () => {
                 webPreferences.preload = preloadPath;
                 webPreferences.contextIsolation = true;
                 webPreferences.plugins = true;
+                webPreferences.backgroundThrottling = false;
                 webPreferences.autoplayPolicy = "no-user-gesture-required";
                 console.log(`[Zalo Webview] Đã tiêm preload script vào webview: ${preloadPath}`);
             });

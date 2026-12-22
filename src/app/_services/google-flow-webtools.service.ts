@@ -15,12 +15,23 @@ export interface FlowReferenceImageInput {
     base64: string;
     mimeType: string;
     fileName?: string;
+    role?: 'style' | 'continuity' | 'character' | 'start_frame' | 'reference';
+    label?: string;
+}
+
+export interface FlowCharacterRegistrationInput {
+    name: string;
+    description?: string;
+    base64?: string;
+    mimeType?: string;
+    fileName?: string;
 }
 
 export interface FlowGenerateImageParams {
     prompt: string;
     aspectRatio: '9:16' | '16:9' | '1:1' | '4:3' | '3:4';
     referenceImages?: FlowReferenceImageInput[];
+    characters?: FlowCharacterRegistrationInput[];
     projectKey?: string;
     projectName?: string;
     savedProjectUrl?: string;
@@ -41,6 +52,7 @@ export interface FlowGenerateVideoParams {
     prompt: string;
     aspectRatio: '9:16' | '16:9';
     referenceImages?: FlowReferenceImageInput[];
+    characters?: FlowCharacterRegistrationInput[];
     videoSubMode?: 'ingredients' | 'frames';
     projectKey?: string;
     projectName?: string;
@@ -69,8 +81,10 @@ interface FlowSavedProjectEntry {
 })
 export class GoogleFlowWebToolsService {
     private static readonly PROJECT_MAP_STORAGE_KEY = 'aitype_google_flow_projects_v1';
+    private static readonly CHARACTER_MAP_STORAGE_KEY = 'aitype_google_flow_characters_v1';
     private _isBusy = false;
-    private _restoreStagedViewport: (() => void) | null = null;
+    private _manualCancelRequested = false;
+    private _restoreStagedViewport: ((keepVisible?: boolean) => void) | null = null;
     private _taskState$ = new BehaviorSubject<FlowBackgroundTaskState>({
         isBusy: false,
         mode: '',
@@ -96,6 +110,92 @@ export class GoogleFlowWebToolsService {
             ...patch,
             updatedAt: Date.now(),
         });
+    }
+
+    cancelActiveTask(): void {
+        if (!this._isBusy) return;
+        this._manualCancelRequested = true;
+        this.updateTaskState({
+            statusText: 'Đang hủy tiến trình Google Flow...',
+        });
+    }
+
+    releaseStagedViewport(keepVisible = true): void {
+        const fn = this._restoreStagedViewport;
+        if (fn) {
+            try {
+                fn(keepVisible);
+            } catch (_) {}
+            this._restoreStagedViewport = null;
+            return;
+        }
+        if (keepVisible) {
+            const popup = document.querySelector('.gemini-popup') as HTMLElement | null;
+            if (
+                popup &&
+                (popup.style.pointerEvents === 'none' ||
+                    popup.style.getPropertyPriority('opacity') === 'important' ||
+                    popup.style.getPropertyValue('opacity') === '0.001')
+            ) {
+                popup.style.removeProperty('opacity');
+                popup.style.removeProperty('pointer-events');
+                popup.style.setProperty('z-index', '99999');
+                popup.style.setProperty('position', 'absolute');
+                popup.style.removeProperty('display');
+            }
+            const container = document.getElementById('webview-container-div') as HTMLElement | null;
+            if (container && container.style.getPropertyPriority('display') === 'important') {
+                container.style.removeProperty('display');
+            }
+        }
+    }
+
+    private withTimeout<T>(promise: Promise<T>, timeoutMs: number, label: string): Promise<T> {
+        return new Promise<T>((resolve, reject) => {
+            let settled = false;
+            const timer = setTimeout(() => {
+                if (settled) return;
+                settled = true;
+                reject(new Error(`${label} quá thời gian chờ (${Math.round(timeoutMs / 1000)}s).`));
+            }, timeoutMs);
+            Promise.resolve(promise).then(
+                (val) => {
+                    if (settled) return;
+                    settled = true;
+                    clearTimeout(timer);
+                    resolve(val);
+                },
+                (err) => {
+                    if (settled) return;
+                    settled = true;
+                    clearTimeout(timer);
+                    reject(err);
+                },
+            );
+        });
+    }
+
+    private execJs<T = any>(webview: any, code: string, timeoutMs = 15000): Promise<T> {
+        if (!webview || typeof webview.executeJavaScript !== 'function') {
+            return Promise.reject(new Error('Webview Google Flow không sẵn sàng.'));
+        }
+        return this.withTimeout(
+            webview.executeJavaScript(code),
+            timeoutMs,
+            'Google Flow Web Tools không phản hồi',
+        );
+    }
+
+    private async safeLoadUrl(webview: any, url: string, timeoutMs = 20000): Promise<void> {
+        if (webview && typeof webview.loadURL === 'function') {
+            await this.withTimeout(
+                Promise.resolve(webview.loadURL(url)),
+                timeoutMs,
+                'Tải trang Google Flow',
+            );
+            return;
+        }
+        await this.execJs(webview, `location.href = ${JSON.stringify(url)}`, timeoutMs);
     }
 
     dismissTaskState(): void {
@@ -231,13 +331,8 @@ export class GoogleFlowWebToolsService {
     }
 
     private revealFlowWebTools(): void {
-        // Khôi phục style tạm (nếu đang staging ẩn phía sau) trước khi hiển thị popup Web Tools ra trước
-        if (this._restoreStagedViewport) {
-            try {
-                this._restoreStagedViewport();
-            } catch (_) {}
-            this._restoreStagedViewport = null;
-        }
+        // Giải phóng style staging ẩn phía sau (nếu có) trước khi đưa popup Web Tools ra trước
+        this.releaseStagedViewport(true);
         window.dispatchEvent(
             new CustomEvent('open-web-tool', {
                 detail: {
@@ -257,6 +352,8 @@ export class GoogleFlowWebToolsService {
      * - Nếu cửa sổ Web Tools đang đóng (`display: none`) hoặc thu nhỏ, tạm đặt ở chế độ staging vô hình phía sau
      *   lớp Dialog (`z-index: 1`, dưới `.cdk-overlay-container` ở `z-index: 1000`) để Chromium render đầy đủ
      *   `<cdk-virtual-scroll-viewport>` của menu Thành phần và tính đúng tọa độ cho `sendInputEvent`.
+     * - Ngay khi người dùng bấm mở bất kỳ Web Tool nào (sự kiện `toggle-gemini` / `releaseStagedViewport(true)`),
+     *   gỡ ngay các thuộc tính `!important` để cửa sổ hiện rõ và tương tác bình thường, không bị khóa hoặc tự ẩn lại.
      */
     private async withFlowViewportReady<T>(webview: any, fn: () => Promise<T>): Promise<T> {
         const popup = document.querySelector('.gemini-popup') as HTMLElement | null;
@@ -271,6 +368,8 @@ export class GoogleFlowWebToolsService {
         const isAlreadyVisibleAndLarge =
             popupStyle.display !== 'none' &&
             containerStyle.display !== 'none' &&
+            popupStyle.pointerEvents !== 'none' &&
+            Number(popupStyle.opacity || '1') > 0.5 &&
             popupRect.width >= 480 &&
             popupRect.height >= 500;
 
@@ -281,22 +380,40 @@ export class GoogleFlowWebToolsService {
         });
 
         let restored = false;
+        let releasedByUser = false;
         const prevPopupCss = popup.getAttribute('style') || '';
         const prevContainerCss = container.getAttribute('style') || '';
         const prevWvOpacity = webview.style.opacity;
 
-        const restore = () => {
+        const onUserToggleGemini = (e: any) => {
+            if (e?.detail?.forceClose) return;
+            restore(true);
+        };
+
+        const restore = (keepVisible = false) => {
             if (restored) return;
             restored = true;
+            window.removeEventListener('toggle-gemini', onUserToggleGemini);
             if (!isAlreadyVisibleAndLarge) {
                 popup.setAttribute('style', prevPopupCss);
                 container.setAttribute('style', prevContainerCss);
+                if (keepVisible) {
+                    releasedByUser = true;
+                    popup.style.removeProperty('opacity');
+                    popup.style.removeProperty('pointer-events');
+                    popup.style.setProperty('z-index', '99999');
+                    popup.style.setProperty('position', 'absolute');
+                    popup.style.display = 'flex';
+                    container.style.removeProperty('display');
+                }
             }
             webview.style.opacity = prevWvOpacity;
-            for (const st of prevWvStates) {
-                try {
-                    st.el.style.display = st.display;
-                } catch (_) {}
+            if (!keepVisible && !releasedByUser) {
+                for (const st of prevWvStates) {
+                    try {
+                        st.el.style.display = st.display;
+                    } catch (_) {}
+                }
             }
             if (this._restoreStagedViewport === restore) {
                 this._restoreStagedViewport = null;
@@ -305,6 +422,7 @@ export class GoogleFlowWebToolsService {
 
         if (!isAlreadyVisibleAndLarge) {
             this._restoreStagedViewport = restore;
+            window.addEventListener('toggle-gemini', onUserToggleGemini);
             popup.style.setProperty('display', 'flex', 'important');
             popup.style.setProperty('position', 'fixed', 'important');
             popup.style.setProperty('left', '16px', 'important');
@@ -322,7 +440,7 @@ export class GoogleFlowWebToolsService {
         try {
             return await fn();
         } finally {
-            restore();
+            restore(false);
         }
     }
 
@@ -334,7 +452,7 @@ export class GoogleFlowWebToolsService {
         webview: any,
     ): Promise<{ authenticated: boolean; reason: string }> {
         try {
-            const res = await webview.executeJavaScript(`(async () => {
+            const res = await this.execJs(webview, `(async () => {
                 try {
                     const r = await fetch('/', { credentials: 'include', cache: 'no-store' });
                     if (r.status === 401 || r.status === 403) {
@@ -403,13 +521,9 @@ export class GoogleFlowWebToolsService {
             const dest = targetUrl && targetUrl.includes('flow.google.com') && !targetUrl.includes('/about')
                 ? targetUrl
                 : 'https://flow.google.com/';
-            if (typeof webview.loadURL === 'function') {
-                await webview.loadURL(dest).catch(() => {});
-            } else {
-                await webview.executeJavaScript(`location.href = ${JSON.stringify(dest)}`);
-            }
+            await this.safeLoadUrl(webview, dest).catch(() => {});
             await this.sleep(2500);
-            const postState = await webview.executeJavaScript(`({
+            const postState = await this.execJs(webview, `({
                 href: location.href,
                 pathname: location.pathname,
                 hasSignInLink: !!document.querySelector('a[href*="accounts.google.com/ServiceLogin"]')
@@ -441,7 +555,7 @@ export class GoogleFlowWebToolsService {
             if (typeof webview.reloadIgnoringCache === 'function') {
                 webview.reloadIgnoringCache();
             } else if (typeof webview.loadURL === 'function') {
-                await webview.loadURL('https://flow.google.com/').catch(() => {});
+                await this.safeLoadUrl(webview, 'https://flow.google.com/').catch(() => {});
             }
         } catch (_) {}
         this.revealFlowWebTools();
@@ -488,7 +602,7 @@ export class GoogleFlowWebToolsService {
         for (let i = 0; i < 50; i++) {
             if (isCancelled?.()) throw new Error('Đã hủy tiến trình tạo bằng Google Flow.');
             try {
-                const state = await webview.executeJavaScript(
+                const state = await this.execJs(webview, 
                     `({
                         ready: document.readyState,
                         href: location.href,
@@ -566,7 +680,7 @@ export class GoogleFlowWebToolsService {
         while (Date.now() - start < maxWaitMs) {
             if (isCancelled?.()) throw new Error('Đã hủy tiến trình tạo bằng Google Flow.');
             try {
-                const st = await webview.executeJavaScript(`({
+                const st = await this.execJs(webview, `({
                     href: location.href,
                     pathname: location.pathname,
                     hasComposer: !!document.querySelector('.ProseMirror') && !!(document.querySelector('.settings-trigger-button') || document.querySelector('button.generate-icon-button') || document.querySelector('flow-base-prompt-box, flow-prompt-box')),
@@ -604,7 +718,7 @@ export class GoogleFlowWebToolsService {
     private async renameCurrentFlowProject(webview: any, targetTitle: string): Promise<boolean> {
         const desired = this.normalizeProjectTitle(targetTitle);
         for (let attempt = 0; attempt < 2; attempt++) {
-            const currentTitle = await webview.executeJavaScript(
+            const currentTitle = await this.execJs(webview, 
                 `(document.querySelector('input.editable-text-input')?.value || '').trim()`,
             );
             if (this.normalizeMatchKey(currentTitle) === this.normalizeMatchKey(desired)) {
@@ -612,7 +726,7 @@ export class GoogleFlowWebToolsService {
             }
 
             // Bước 1: Focus input để Flow chuyển từ state "viewing" -> "editing"
-            const focused = await webview.executeJavaScript(`(() => {
+            const focused = await this.execJs(webview, `(() => {
                 const inp = document.querySelector('input.editable-text-input');
                 if (!inp) return false;
                 inp.scrollIntoView({ block: 'center' });
@@ -628,7 +742,7 @@ export class GoogleFlowWebToolsService {
             await this.sleep(220);
 
             // Bước 2: Gán giá trị mới bằng native HTMLInputElement setter + dispatch 'input'
-            await webview.executeJavaScript(`((nextTitle) => {
+            await this.execJs(webview, `((nextTitle) => {
                 const inp = document.querySelector('input.editable-text-input');
                 if (!inp) return false;
                 const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')?.set;
@@ -640,7 +754,7 @@ export class GoogleFlowWebToolsService {
             await this.sleep(220);
 
             // Bước 3: Lưu bằng Enter (keydown.enter gọi aCc(b) -> textSubmit; KHÔNG blur trước vì blur hủy edit!)
-            await webview.executeJavaScript(`(() => {
+            await this.execJs(webview, `(() => {
                 const inp = document.querySelector('input.editable-text-input');
                 if (inp) {
                     inp.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true, cancelable: true }));
@@ -649,7 +763,7 @@ export class GoogleFlowWebToolsService {
             await this.sleep(260);
 
             // Nếu nút "Xong" / "Done" trong .edit-mode-buttons-group vẫn đang hiện -> bấm xác nhận
-            await webview.executeJavaScript(`(() => {
+            await this.execJs(webview, `(() => {
                 const group = document.querySelector('.edit-mode-buttons-group');
                 if (!group) return;
                 const doneBtn = Array.from(group.querySelectorAll('button')).find(b => {
@@ -661,7 +775,7 @@ export class GoogleFlowWebToolsService {
             })()`);
             await this.sleep(450);
 
-            const verified = await webview.executeJavaScript(
+            const verified = await this.execJs(webview, 
                 `(document.querySelector('input.editable-text-input')?.value || '').trim()`,
             );
             if (this.normalizeMatchKey(verified) === this.normalizeMatchKey(desired)) {
@@ -686,7 +800,7 @@ export class GoogleFlowWebToolsService {
         const savedEntry = this.getSavedProjectInfo(options.projectKey, targetTitle);
         const preferredUrl = this.extractProjectBaseUrl(options.savedProjectUrl || savedEntry?.url || '');
 
-        const state0 = await webview.executeJavaScript(`({
+        const state0 = await this.execJs(webview, `({
             href: location.href,
             pathname: location.pathname,
             hasComposer: !!document.querySelector('.ProseMirror') && !!(document.querySelector('.settings-trigger-button') || document.querySelector('button.generate-icon-button') || document.querySelector('flow-base-prompt-box, flow-prompt-box')),
@@ -715,7 +829,7 @@ export class GoogleFlowWebToolsService {
         if (isAlreadyOnTargetProject) {
             if (state0?.pathname?.includes('/edit/')) {
                 options.onStatus?.(`Đang quay về dự án "${targetTitle}" trên Google Flow...`);
-                await webview.executeJavaScript(`(() => {
+                await this.execJs(webview, `(() => {
                     const b = document.querySelector('button[aria-label*="quay lại"], button[aria-label*="Back"]');
                     if (b) b.click();
                     else history.back();
@@ -736,13 +850,9 @@ export class GoogleFlowWebToolsService {
         if (preferredUrl) {
             options.onStatus?.(`Đang mở dự án "${targetTitle}" trên Google Flow...`);
             try {
-                if (typeof webview.loadURL === 'function') {
-                    await webview.loadURL(preferredUrl);
-                } else {
-                    await webview.executeJavaScript(`location.href = ${JSON.stringify(preferredUrl)}`);
-                }
+                await this.safeLoadUrl(webview, preferredUrl);
             } catch (_) {
-                await webview.executeJavaScript(`location.href = ${JSON.stringify(preferredUrl)}`);
+                await this.execJs(webview, `location.href = ${JSON.stringify(preferredUrl)}`).catch(() => {});
             }
             const loaded = await this.waitForFlowComposer(webview, 18000, options.isCancelled);
             if (loaded.loadError) {
@@ -776,7 +886,7 @@ export class GoogleFlowWebToolsService {
         options.onStatus?.(`Đang kiểm tra / khởi tạo dự án "${targetTitle}" trên Google Flow...`);
         const isAtHome = !currentBaseUrl && (!state0?.pathname || state0.pathname === '/');
         if (!isAtHome) {
-            const clickedHome = await webview.executeJavaScript(`(() => {
+            const clickedHome = await this.execJs(webview, `(() => {
                 const homeBtn = document.querySelector('button[aria-label="Trang chủ"], button[aria-label="Home"], a[href="/"]');
                 if (homeBtn) {
                     homeBtn.click();
@@ -785,10 +895,7 @@ export class GoogleFlowWebToolsService {
                 return false;
             })()`);
             if (!clickedHome) {
-                try {
-                    if (typeof webview.loadURL === 'function') await webview.loadURL('https://flow.google.com/');
-                    else await webview.executeJavaScript(`location.href = 'https://flow.google.com/'`);
-                } catch (_) {}
+                await this.safeLoadUrl(webview, 'https://flow.google.com/').catch(() => {});
             }
         }
 
@@ -796,7 +903,7 @@ export class GoogleFlowWebToolsService {
         let homeReady = false;
         for (let i = 0; i < 35; i++) {
             if (options.isCancelled?.()) throw new Error('Đã hủy tiến trình tạo bằng Google Flow.');
-            const hs = await webview.executeJavaScript(`({
+            const hs = await this.execJs(webview, `({
                 href: location.href,
                 pathname: location.pathname,
                 hasSignInLink: !!document.querySelector('a[href*="accounts.google.com/ServiceLogin"]'),
@@ -820,7 +927,7 @@ export class GoogleFlowWebToolsService {
         if (homeReady && options.projectName) {
             // Đợi nhẹ để danh sách thẻ project kịp render nếu vừa chuyển từ trang con về Home
             await this.sleep(500);
-            const matchedHref = await webview.executeJavaScript(`((targetNorm) => {
+            const matchedHref = await this.execJs(webview, `((targetNorm) => {
                 const norm = (s) => String(s || '').toLowerCase().normalize('NFC').replace(/\\s+/g, ' ').trim();
                 const cards = Array.from(document.querySelectorAll('.project-card'));
                 for (const card of cards) {
@@ -863,7 +970,7 @@ export class GoogleFlowWebToolsService {
         // Không có dự án cùng tên -> tạo dự án mới riêng cho sản phẩm này và đặt tên theo tên sản phẩm
         options.onStatus?.(`Đang tạo dự án mới "${targetTitle}" trên Google Flow...`);
         const clickNewProjectBtn = async () => {
-            await webview.executeJavaScript(`(() => {
+            await this.execJs(webview, `(() => {
                 const newBtn =
                     document.querySelector('button.projects-grid-new-project-button, button.new-project-button, button.new-project-fab') ||
                     Array.from(document.querySelectorAll('button.mat-mdc-fab, button')).find(b =>
@@ -908,8 +1015,8 @@ export class GoogleFlowWebToolsService {
         return { projectUrl: created.url, projectName: targetTitle };
     }
 
-    private async ensureAllMediaSidebarTab(webview: any): Promise<void> {
-        await webview.executeJavaScript(`(() => {
+    private ensureAllMediaSidebarTab(webview: any): Promise<void> {
+        return this.execJs(webview, `(() => {
             const items = Array.from(document.querySelectorAll('button.mat-mdc-list-item, [role="tab"], nav button'));
             const allTab = items.find(b => /tất cả nội dung|all media|all assets/i.test(b.textContent || ''));
             if (allTab) {
@@ -920,12 +1027,328 @@ export class GoogleFlowWebToolsService {
                     allTab.classList.contains('selected');
                 if (!isSelected) allTab.click();
             }
-        })()`);
-        await this.sleep(250);
+            // Nếu đang ở bộ lọc tab Nhân vật/Hình ảnh/Video phía trên -> quay về tab Tất cả (grid_view)
+            const toolbarBtns = Array.from(document.querySelectorAll('button'));
+            const allFilterBtn = toolbarBtns.find(b => {
+                const aria = (b.getAttribute('aria-label') || '').toLowerCase();
+                const title = (b.getAttribute('title') || '').toLowerCase();
+                const txt = (b.textContent || '').trim().toLowerCase();
+                const rect = b.getBoundingClientRect();
+                if (rect.top > 180 || rect.width < 20 || rect.width > 80) return false;
+                return txt === 'grid_view' || txt === 'apps' || aria.includes('tất cả') || title.includes('tất cả') || aria === 'all';
+            });
+            if (allFilterBtn) allFilterBtn.click();
+        })()`).then(() => this.sleep(300)).catch(() => {});
+    }
+
+    private readSyncedCharactersMap(): Record<string, string[]> {
+        try {
+            const raw = localStorage.getItem(GoogleFlowWebToolsService.CHARACTER_MAP_STORAGE_KEY);
+            if (!raw) return {};
+            const parsed = JSON.parse(raw);
+            return parsed && typeof parsed === 'object' ? parsed : {};
+        } catch (_) {
+            return {};
+        }
+    }
+
+    private markCharacterSyncedInFlow(projectUrl: string, charName: string): void {
+        const base = this.extractProjectBaseUrl(projectUrl);
+        const normName = this.normalizeMatchKey(charName);
+        if (!base || !normName) return;
+        const map = this.readSyncedCharactersMap();
+        const list = Array.isArray(map[base]) ? map[base] : [];
+        if (!list.includes(normName)) {
+            list.push(normName);
+            map[base] = list;
+            try {
+                localStorage.setItem(GoogleFlowWebToolsService.CHARACTER_MAP_STORAGE_KEY, JSON.stringify(map));
+            } catch (_) {}
+        }
+    }
+
+    private isCharacterSyncedInFlow(projectUrl: string, charName: string): boolean {
+        const base = this.extractProjectBaseUrl(projectUrl);
+        const normName = this.normalizeMatchKey(charName);
+        if (!base || !normName) return false;
+        const map = this.readSyncedCharactersMap();
+        return Array.isArray(map[base]) && map[base].includes(normName);
+    }
+
+    /**
+     * Đồng bộ nhân vật của dự án sang tab "Nhân vật" (Characters -> "+ Nhân vật mới") của Google Flow.
+     * - Hoạt động tổng quát cho mọi dự án & mọi nhân vật (không hardcode tên/đặc điểm riêng).
+     * - Lưu cache theo projectUrl để không tạo trùng hoặc mở lại tab Nhân vật ở từng cảnh.
+     * - Nếu giao diện modal "+ Nhân vật mới" của Google Flow thay đổi và không khớp selector,
+     *   tự đóng overlay an toàn và fallback sang gắn chip Ingredients trực tiếp (không làm hỏng tiến trình tạo video).
+     */
+    private async ensureFlowProjectCharacters(
+        webview: any,
+        projectUrl: string,
+        characters: FlowCharacterRegistrationInput[] | undefined,
+        onStatus?: (msg: string) => void,
+        isCancelled?: () => boolean,
+    ): Promise<string[]> {
+        const validChars = (Array.isArray(characters) ? characters : [])
+            .map((c) => ({
+                name: String(c?.name || '').trim(),
+                description: String(c?.description || '').trim(),
+                base64: String(c?.base64 || '').trim(),
+                mimeType: String(c?.mimeType || 'image/png'),
+                fileName: String(c?.fileName || '').trim(),
+            }))
+            .filter((c) => !!c.name);
+        if (validChars.length === 0) return [];
+
+        const verifiedNames: string[] = [];
+        const pendingChars: typeof validChars = [];
+        for (const ch of validChars) {
+            if (this.isCharacterSyncedInFlow(projectUrl, ch.name)) {
+                verifiedNames.push(ch.name);
+            } else {
+                pendingChars.push(ch);
+            }
+        }
+        if (pendingChars.length === 0) return verifiedNames;
+
+        // Mở tab bộ lọc "Nhân vật" trên thanh công cụ phía trên của project Google Flow
+        const openedTab = await this.execJs(webview, `(() => {
+            const btns = Array.from(document.querySelectorAll('button, [role="tab"]'));
+            const charBtn = btns.find(b => {
+                const rect = b.getBoundingClientRect();
+                if (rect.width < 18 || rect.height < 18 || rect.top > 200) return false;
+                const aria = (b.getAttribute('aria-label') || '').toLowerCase();
+                const title = (b.getAttribute('title') || '').toLowerCase();
+                const txt = (b.textContent || '').trim().toLowerCase();
+                return aria.includes('nhân vật') || aria.includes('character') ||
+                    title.includes('nhân vật') || title.includes('character') ||
+                    txt === 'accessibility_new' || txt === 'accessibility' ||
+                    txt === 'person' || txt === 'boy' || txt === 'man';
+            });
+            if (charBtn) {
+                charBtn.click();
+                return true;
+            }
+            return false;
+        })()`).catch(() => false);
+
+        if (!openedTab) {
+            return verifiedNames;
+        }
+        await this.sleep(500);
+
+        for (const ch of pendingChars) {
+            if (isCancelled?.()) break;
+            const normName = this.normalizeMatchKey(ch.name);
+
+            // Kiểm tra xem nhân vật đã tồn tại sẵn trong tab Nhân vật chưa
+            const alreadyExists = await this.execJs(webview, `((targetNorm) => {
+                const norm = (s) => String(s || '').toLowerCase().normalize('NFC').replace(/\\s+/g, ' ').trim();
+                const cards = Array.from(document.querySelectorAll('button, a, [role="button"], mat-card, .project-card, [class*="character"]'));
+                return cards.some(el => {
+                    const r = el.getBoundingClientRect();
+                    if (r.top < 80 || r.height < 40 || r.height > 420) return false;
+                    const t = norm(el.textContent || '');
+                    if (!t || t.includes('nhân vật mới') || t.includes('new character') || t.includes('hình đại diện của tôi') || t.includes('my avatar')) return false;
+                    return t === targetNorm || t.includes(targetNorm);
+                });
+            })(${JSON.stringify(normName)})`).catch(() => false);
+
+            if (alreadyExists) {
+                this.markCharacterSyncedInFlow(projectUrl, ch.name);
+                verifiedNames.push(ch.name);
+                continue;
+            }
+
+            if (!ch.base64) continue;
+            onStatus?.(`Đang tạo nhân vật "${ch.name}" trong mục Nhân vật của Google Flow...`);
+
+            // Bấm thẻ "+ Nhân vật mới" / "New character"
+            const clickedNew = await this.execJs(webview, `(() => {
+                const candidates = Array.from(document.querySelectorAll('button, [role="button"], a, div[tabindex], mat-card'));
+                const btn = candidates.find(el => {
+                    const t = (el.textContent || '').replace(/\\s+/g, ' ').trim().toLowerCase();
+                    const r = el.getBoundingClientRect();
+                    return r.width > 60 && r.height > 40 && (t === 'nhân vật mới' || t === '+ nhân vật mới' || t.includes('nhân vật mới') || t.includes('new character'));
+                });
+                if (btn) {
+                    btn.click();
+                    return true;
+                }
+                return false;
+            })()`).catch(() => false);
+
+            if (!clickedNew) {
+                onStatus?.(`Không mở được nút "+ Nhân vật mới" cho "${ch.name}" — vẫn tiếp tục gắn ảnh tham chiếu trực tiếp.`);
+                continue;
+            }
+            await this.sleep(700);
+
+            // Chặn OS file dialog và tải ảnh nhân vật lên modal tạo nhân vật
+            const slug = this.slugifyAscii(ch.name) || 'char';
+            const ext = ch.mimeType.includes('png') ? 'png' : ch.mimeType.includes('webp') ? 'webp' : 'jpg';
+            const uploadPayload = {
+                base64: ch.base64,
+                mimeType: ch.mimeType,
+                fileName: `${slug}_${Date.now().toString(36)}.${ext}`,
+            };
+
+            const uploadedImg = await this.execJs(webview, `((f) => {
+                let captured = null;
+                const origClick = HTMLInputElement.prototype.click;
+                HTMLInputElement.prototype.click = function () {
+                    if (this.type === 'file') {
+                        captured = this;
+                        return;
+                    }
+                    return origClick.apply(this, arguments);
+                };
+                try {
+                    const scope = document.querySelector('.cdk-overlay-pane, [role="dialog"], mat-dialog-container') || document;
+                    const uploadBtn = Array.from(scope.querySelectorAll('button, [role="button"], label')).find(el => {
+                        const txt = ((el.textContent || '') + ' ' + (el.getAttribute('aria-label') || '')).toLowerCase();
+                        return /tải.*lên|upload|chọn ảnh|add image|import/i.test(txt);
+                    });
+                    if (uploadBtn) uploadBtn.click();
+                } finally {
+                    HTMLInputElement.prototype.click = origClick;
+                }
+                if (!captured) {
+                    const scope = document.querySelector('.cdk-overlay-pane, [role="dialog"], mat-dialog-container') || document;
+                    captured = scope.querySelector('input[type="file"]') || document.querySelector('input[type="file"]');
+                }
+                if (!captured) return false;
+                const binStr = atob(f.base64);
+                const bytes = new Uint8Array(binStr.length);
+                for (let i = 0; i < binStr.length; i++) bytes[i] = binStr.charCodeAt(i);
+                const dt = new DataTransfer();
+                dt.items.add(new File([bytes], f.fileName, { type: f.mimeType }));
+                captured.files = dt.files;
+                captured.dispatchEvent(new Event('input', { bubbles: true }));
+                captured.dispatchEvent(new Event('change', { bubbles: true }));
+                return true;
+            })(${JSON.stringify(uploadPayload)})`).catch(() => false);
+
+            if (!uploadedImg) {
+                onStatus?.(`Chưa thấy ô tải ảnh trong modal Nhân vật của Flow cho "${ch.name}" — dùng ảnh tham chiếu trực tiếp.`);
+                await this.execJs(webview, `(() => {
+                    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+                    document.querySelectorAll('.cdk-overlay-pane button[aria-label="Đóng"], .cdk-overlay-pane button[aria-label="Close"]').forEach(b => b.click());
+                })()`).catch(() => {});
+                await this.sleep(300);
+                continue;
+            }
+            await this.sleep(1500);
+
+            // Điền tên nhân vật & mô tả (description + anatomy lock)
+            const filledInfo = await this.execJs(webview, `((nameVal, descVal) => {
+                const scope = document.querySelector('.cdk-overlay-pane, [role="dialog"], mat-dialog-container') || document;
+                const setVal = (el, v) => {
+                    const proto = el.tagName === 'TEXTAREA' ? window.HTMLTextAreaElement.prototype : window.HTMLInputElement.prototype;
+                    const setter = Object.getOwnPropertyDescriptor(proto, 'value')?.set;
+                    el.focus();
+                    if (setter) setter.call(el, v);
+                    else el.value = v;
+                    el.dispatchEvent(new Event('input', { bubbles: true }));
+                    el.dispatchEvent(new Event('change', { bubbles: true }));
+                };
+                const inputs = Array.from(scope.querySelectorAll('input[type="text"], input:not([type])'));
+                const nameInput = inputs.find(i => {
+                    const hint = ((i.getAttribute('placeholder') || '') + ' ' + (i.getAttribute('aria-label') || '')).toLowerCase();
+                    return /tên|name/i.test(hint);
+                }) || inputs[0];
+                let okName = false;
+                if (nameInput && nameVal) {
+                    setVal(nameInput, nameVal);
+                    okName = true;
+                }
+                const descEl =
+                    Array.from(scope.querySelectorAll('textarea')).find(t => {
+                        const hint = ((t.getAttribute('placeholder') || '') + ' ' + (t.getAttribute('aria-label') || '')).toLowerCase();
+                        return /mô tả|thông tin|description|info|prompt|tính cách|personality|trait/i.test(hint);
+                    }) ||
+                    scope.querySelector('textarea') ||
+                    scope.querySelector('.ProseMirror');
+                let okDesc = false;
+                if (descEl && descVal) {
+                    if (descEl.tagName === 'TEXTAREA') {
+                        setVal(descEl, descVal.slice(0, 1200));
+                        okDesc = true;
+                    } else {
+                        descEl.focus();
+                        document.execCommand('selectAll', false);
+                        document.execCommand('insertText', false, descVal.slice(0, 1200));
+                        descEl.dispatchEvent(new Event('input', { bubbles: true }));
+                        okDesc = true;
+                    }
+                }
+                return { okName, okDesc };
+            })(${JSON.stringify(ch.name)}, ${JSON.stringify(ch.description)})`).catch(() => ({ okName: false, okDesc: false }));
+
+            await this.sleep(400);
+
+            // Bấm nút Lưu / Tạo / Xong nếu nút đang sẵn sàng
+            const savedClick = await this.execJs(webview, `(() => {
+                const scope = document.querySelector('.cdk-overlay-pane, [role="dialog"], mat-dialog-container') || document;
+                const btns = Array.from(scope.querySelectorAll('button')).filter(b => !b.disabled && b.getAttribute('aria-disabled') !== 'true');
+                const saveBtn = btns.find(b => {
+                    const t = (b.textContent || '').replace(/\\s+/g, ' ').trim().toLowerCase();
+                    const aria = (b.getAttribute('aria-label') || '').toLowerCase();
+                    return /^(lưu|tạo|tạo nhân vật|xong|hoàn tất|save|create|create character|done|confirm|xác nhận)$/i.test(t) ||
+                        /lưu|tạo nhân vật|save character|create character/i.test(aria);
+                });
+                if (saveBtn) {
+                    saveBtn.click();
+                    return true;
+                }
+                return false;
+            })()`).catch(() => false);
+
+            let verified = false;
+            if (savedClick || filledInfo?.okName) {
+                for (let retry = 0; retry < 12; retry++) {
+                    if (isCancelled?.()) break;
+                    await this.sleep(800);
+                    const foundCard = await this.execJs(webview, `((targetNorm) => {
+                        const norm = (s) => String(s || '').toLowerCase().normalize('NFC').replace(/\\s+/g, ' ').trim();
+                        const hasOpenDialog = !!document.querySelector('[role="dialog"], mat-dialog-container');
+                        if (hasOpenDialog) return false;
+                        const cards = Array.from(document.querySelectorAll('button, a, [role="button"], mat-card, .project-card, [class*="character"]'));
+                        return cards.some(el => {
+                            const r = el.getBoundingClientRect();
+                            if (r.top < 80 || r.height < 40 || r.height > 420) return false;
+                            const t = norm(el.textContent || '');
+                            return t && !t.includes('nhân vật mới') && !t.includes('new character') && t.includes(targetNorm);
+                        });
+                    })(${JSON.stringify(normName)})`).catch(() => false);
+                    if (foundCard) {
+                        verified = true;
+                        break;
+                    }
+                }
+            }
+
+            if (verified) {
+                this.markCharacterSyncedInFlow(projectUrl, ch.name);
+                verifiedNames.push(ch.name);
+                onStatus?.(`Đã đăng ký nhân vật "${ch.name}" vào mục Nhân vật Google Flow.`);
+            } else {
+                onStatus?.(`Chưa xác nhận lưu được nhân vật "${ch.name}" trong modal Nhân vật Flow — đóng modal và dùng ảnh tham chiếu trực tiếp.`);
+                await this.execJs(webview, `(() => {
+                    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+                    document.querySelectorAll('.cdk-overlay-pane button[aria-label="Đóng"], .cdk-overlay-pane button[aria-label="Close"], [role="dialog"] button[aria-label="Đóng"], [role="dialog"] button[aria-label="Close"]').forEach(b => b.click());
+                })()`).catch(() => {});
+                await this.sleep(300);
+            }
+        }
+
+        // Quay lại chế độ xem Tất cả nội dung nghe nhìn
+        await this.ensureAllMediaSidebarTab(webview);
+        return verifiedNames;
     }
 
     private async clearPromptComposer(webview: any): Promise<void> {
-        await webview.executeJavaScript(`(() => {
+        await this.execJs(webview, `(() => {
             // Đóng mọi overlay đang mở
             document.querySelectorAll('.cdk-overlay-pane button[aria-label="Đóng"], .cdk-overlay-pane button[aria-label="Close"]').forEach(b => b.click());
             document.querySelectorAll('.cdk-overlay-backdrop').forEach(b => b.click());
@@ -968,7 +1391,7 @@ export class GoogleFlowWebToolsService {
     private async isCreativeAgentPromptUi(webview: any): Promise<boolean> {
         try {
             return Boolean(
-                await webview.executeJavaScript(
+                await this.execJs(webview, 
                     `!!document.querySelector('flow-creative-agent-prompt-box, flow-agent-panel')`,
                 ),
             );
@@ -979,7 +1402,7 @@ export class GoogleFlowWebToolsService {
 
     private async ensureCreativeAgentAutoConfirmVideo(webview: any): Promise<void> {
         try {
-            const opened = await webview.executeJavaScript(`(() => {
+            const opened = await this.execJs(webview, `(() => {
                 const btn = document.querySelector('flow-agent-panel button[aria-label*="Cài đặt tác nhân"], flow-agent-panel button[aria-label*="Agent settings"]');
                 if (!btn) return false;
                 btn.click();
@@ -987,7 +1410,7 @@ export class GoogleFlowWebToolsService {
             })()`);
             if (!opened) return;
             await this.sleep(400);
-            await webview.executeJavaScript(`(() => {
+            await this.execJs(webview, `(() => {
                 const panel = document.querySelector('flow-agent-panel');
                 if (!panel) return;
                 const neverBtn = Array.from(panel.querySelectorAll('button, [role="radio"], [role="option"], mat-radio-button, mat-button-toggle button')).find(el => {
@@ -999,7 +1422,7 @@ export class GoogleFlowWebToolsService {
                 }
             })()`);
             await this.sleep(250);
-            await webview.executeJavaScript(`(() => {
+            await this.execJs(webview, `(() => {
                 const panel = document.querySelector('flow-agent-panel');
                 const backBtn = Array.from(panel?.querySelectorAll('button') || []).find(b =>
                     (b.textContent || '').includes('arrow_back')
@@ -1043,14 +1466,14 @@ export class GoogleFlowWebToolsService {
         const subModeTarget = options.videoSubMode || 'ingredients';
 
         // 1) Mở popover cài đặt và chọn Mode (Hình ảnh / Video)
-        await webview.executeJavaScript(`(() => {
+        await this.execJs(webview, `(() => {
             document.querySelectorAll('.cdk-overlay-backdrop').forEach(b => b.click());
             const trig = document.querySelector('.settings-trigger-button');
             if (trig && !trig.hidden) trig.click();
         })()`);
         await this.sleep(450);
 
-        await webview.executeJavaScript(`(() => {
+        await this.execJs(webview, `(() => {
             const radios = Array.from(document.querySelectorAll('.cdk-overlay-pane button[role="radio"]'));
             const modeBtn = radios.find(b => {
                 const t = (b.textContent || '').trim().toLowerCase();
@@ -1065,7 +1488,7 @@ export class GoogleFlowWebToolsService {
         await this.sleep(450);
 
         // 2) Chọn x1 + tỉ lệ khung hình + sub-mode (nếu là video)
-        await webview.executeJavaScript(`(() => {
+        await this.execJs(webview, `(() => {
             const radios = Array.from(document.querySelectorAll('.cdk-overlay-pane button[role="radio"]'));
             const clickRadio = (pred) => {
                 const btn = radios.find(pred);
@@ -1088,7 +1511,7 @@ export class GoogleFlowWebToolsService {
 
         // Mode Hình ảnh -> tỉ lệ khung hình nằm trong nút dropdown (VD: "9:16 arrow_drop_down")
         if (modeTarget === 'image') {
-            const needAspectPick = await webview.executeJavaScript(`(() => {
+            const needAspectPick = await this.execJs(webview, `(() => {
                 const btns = Array.from(document.querySelectorAll('.cdk-overlay-pane button'));
                 const arBtn = btns.find(b => /\\b(9:16|16:9|1:1|4:3|3:4)\\b/.test(b.textContent || '') && /arrow_drop_down/i.test(b.textContent || ''));
                 if (!arBtn) return false;
@@ -1098,7 +1521,7 @@ export class GoogleFlowWebToolsService {
             })()`);
             if (needAspectPick) {
                 await this.sleep(350);
-                await webview.executeJavaScript(`(() => {
+                await this.execJs(webview, `(() => {
                     const opts = Array.from(document.querySelectorAll('.cdk-overlay-pane [role="menuitem"], .cdk-overlay-pane [role="option"], .cdk-overlay-pane button'));
                     const match = opts.find(el => (el.textContent || '').includes(${JSON.stringify(aspectTarget)}) && !/arrow_drop_down/i.test(el.textContent || ''));
                     if (match) match.click();
@@ -1108,12 +1531,163 @@ export class GoogleFlowWebToolsService {
         }
 
         // Đóng popover cài đặt
-        await webview.executeJavaScript(`(() => {
+        await this.execJs(webview, `(() => {
             document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
             document.querySelectorAll('.cdk-overlay-backdrop').forEach(b => b.click());
         })()`);
         await this.sleep(300);
         return false;
+    }
+
+    private slugifyAscii(raw?: string): string {
+        return String(raw || '')
+            .normalize('NFD')
+            .replace(/[\u0300-\u036f]/g, '')
+            .replace(/đ/g, 'd')
+            .replace(/Đ/g, 'D')
+            .toLowerCase()
+            .replace(/[^a-z0-9]+/g, '_')
+            .replace(/^_+|_+$/g, '')
+            .slice(0, 24);
+    }
+
+    private buildAsymmetricAnatomyLock(promptText?: string): string {
+        const text = String(promptText || '');
+        if (!text || text.includes('ANATOMY LEFT/RIGHT LOCK')) return '';
+        const low = text.toLowerCase();
+        const hasMark =
+            /(hình xăm|xăm|tattoo|sẹo|scar|vết bớt|birthmark|bịt mắt|eyepatch|băng|bandage|armband|đồng hồ|watch|khuyên|earring|vòng tay|bracelet|túi đeo|strap|rẽ ngôi|hair part|tay giả|chân giả|prosthetic|cụt|missing|một bên|one-sided)/i.test(
+                low,
+            );
+        const leftArm =
+            /((bắp|cánh|cổ|bàn)\s+)?tay\s+trái|vai\s+trái|left\s+(upper\s+|fore)?arm|left\s+bicep|left\s+shoulder|left\s+wrist|left\s+hand/i.test(
+                low,
+            );
+        const rightArm =
+            /((bắp|cánh|cổ|bàn)\s+)?tay\s+phải|vai\s+phải|right\s+(upper\s+|fore)?arm|right\s+bicep|right\s+shoulder|right\s+wrist|right\s+hand/i.test(
+                low,
+            );
+        const anyLeft =
+            leftArm ||
+            /(mắt|tai|má|chân|đùi|ngực|bên)\s+trái|left\s+(eye|ear|cheek|leg|thigh|chest|side)/i.test(
+                low,
+            );
+        const anyRight =
+            rightArm ||
+            /(mắt|tai|má|chân|đùi|ngực|bên)\s+phải|right\s+(eye|ear|cheek|leg|thigh|chest|side)/i.test(
+                low,
+            );
+
+        if (hasMark && leftArm && !rightArm) {
+            return '[ANATOMY LEFT/RIGHT LOCK - NO MIRRORING]: Any asymmetrical mark/accessory on the arm belongs STRICTLY on the character\'s ANATOMICAL LEFT ARM ONLY (viewer\'s RIGHT side when facing the camera; viewer\'s LEFT side when seen from behind; visible directly in left-side profile). The character\'s ANATOMICAL RIGHT ARM MUST remain unmarked/bare. STRICTLY DO NOT flip or mirror the character horizontally.';
+        }
+        if (hasMark && rightArm && !leftArm) {
+            return '[ANATOMY LEFT/RIGHT LOCK - NO MIRRORING]: Any asymmetrical mark/accessory on the arm belongs STRICTLY on the character\'s ANATOMICAL RIGHT ARM ONLY (viewer\'s LEFT side when facing the camera; viewer\'s RIGHT side when seen from behind; visible directly in right-side profile). The character\'s ANATOMICAL LEFT ARM MUST remain unmarked/bare. STRICTLY DO NOT flip or mirror the character horizontally.';
+        }
+        if (anyLeft || anyRight) {
+            return '[ANATOMY LEFT/RIGHT LOCK - NO MIRRORING]: Preserve exact anatomical left vs right orientation for every asymmetrical trait (face, eyes, ears, limbs, tattoos, scars, accessories, hair parting). Character\'s anatomical LEFT appears on VIEWER\'S RIGHT when facing the camera and VIEWER\'S LEFT from behind (vice versa for RIGHT). STRICTLY DO NOT mirror horizontally.';
+        }
+        return '';
+    }
+
+    private stripDuplicateStyleAuthority(promptText: string, hasStyleRef: boolean): string {
+        let cleaned = String(promptText || '');
+        if (hasStyleRef) {
+            cleaned = cleaned.replace(/\[GLOBAL STYLE AUTHORITY:[^\]]*\]\s*/gi, '');
+        }
+        return cleaned.trim();
+    }
+
+    private buildReferenceRolesHeader(
+        uploadedMeta: { fileName: string; role: string; label?: string }[],
+        mode: 'image' | 'video',
+        subMode: 'ingredients' | 'frames' | undefined,
+        aspectRatio: string,
+        isCreativeAgent: boolean,
+        promptText?: string,
+        registeredFlowChars: string[] = [],
+    ): string {
+        const lines: string[] = [];
+        if (isCreativeAgent) {
+            lines.push(
+                `[Generate 1 single ${mode} only (1x), aspect ratio ${aspectRatio}, execute immediately without asking confirmation.]`,
+            );
+        }
+        if (uploadedMeta.length === 0) {
+            return lines.join('\n');
+        }
+        const styleIndices: number[] = [];
+        const continuityIndices: number[] = [];
+        const charEntries: string[] = [];
+        let hasStartFrame = false;
+
+        uploadedMeta.forEach((m, i) => {
+            const num = i + 1;
+            const role = m.role || 'reference';
+            const cleanLabel = String(m.label || '').trim();
+            if (role === 'style') {
+                styleIndices.push(num);
+                lines.push(
+                    `[REF #${num} - SOLE VISUAL STYLE (${m.fileName})]: Match the EXACT art medium, linework/brushwork, shading, texture, palette, and lighting mood of image #${num} 1:1. Do NOT copy unrelated people or objects from image #${num}.`,
+                );
+            } else if (role === 'continuity') {
+                continuityIndices.push(num);
+                lines.push(
+                    `[REF #${num} - SCENE CONTINUITY ANCHOR (${m.fileName})]: Approved earlier frame from this SAME video. Lock its EXACT rendering density, line thickness, shading contrast, color grading, and recurring character body build (shoulder/torso/waist width, limb thickness, head-to-body ratio, age). Compose the new action/angle — do NOT copy its pose.`,
+                );
+            } else if (role === 'character') {
+                const who = cleanLabel ? ` "${cleanLabel}"` : '';
+                charEntries.push(`image #${num}${who}`);
+                lines.push(
+                    `[REF #${num} - CHARACTER${who} (${m.fileName})]: Keep exact face, age, hair, glasses, tattoos, outfit, and EXACT body proportions (same shoulder/torso/waist width, limb thickness, muscle/fat ratio, height, head-to-body ratio — do NOT make noticeably skinnier, broader, or heavier). Render ONE naturally posed character; remove turnaround grids/labels.`,
+                );
+            } else if (role === 'start_frame') {
+                hasStartFrame = true;
+                lines.push(
+                    `[REF #${num} - START FRAME (${m.fileName})]: Strictly begin the ${mode} from image #${num} as the exact opening frame. Hold its exact art style, line weight, shading, palette, face, age, outfit, asymmetric marks, and body proportions from first frame to last — NO slimming, bulking, restyling, or photorealistic drift.`,
+                );
+            } else {
+                const who = cleanLabel ? ` "${cleanLabel}"` : '';
+                lines.push(
+                    `[REF #${num} - REFERENCE${who} (${m.fileName})]: Use attached image #${num} as visual reference.`,
+                );
+            }
+        });
+
+        if (styleIndices.length > 0 && continuityIndices.length > 0) {
+            lines.push(
+                `[MASTER CONSISTENCY LOCK]: Combine REF #${styleIndices[0]}'s art medium with REF #${continuityIndices[0]}'s exact line weight, shading density, palette, and character physique 1:1. Zero style drift, zero weight/build fluctuation, override any photorealistic or live-action wording below.`,
+            );
+        } else if (styleIndices.length > 0 && charEntries.length > 0) {
+            lines.push(
+                `[STYLE + CHARACTER BINDING]: Render ${charEntries.join(', ')} STRICTLY in REF #${styleIndices[0]}'s exact art style while preserving exact character body proportions. Override any conflicting photorealistic or live-action wording below.`,
+            );
+        } else if (styleIndices.length > 0) {
+            lines.push(
+                `[STYLE BINDING]: Override any conflicting photorealistic or live-action wording below; strictly match REF #${styleIndices[0]}'s rendering medium and style 1:1.`,
+            );
+        } else if (continuityIndices.length > 0) {
+            lines.push(
+                `[CONTINUITY BINDING]: Match REF #${continuityIndices[0]}'s exact visual style, line weight, palette, and character body proportions 1:1.`,
+            );
+        } else if (mode === 'video' && subMode === 'frames' && hasStartFrame) {
+            lines.push('[VIDEO MODE: Opening Start Frame, style, and physique locked.]');
+        }
+        if (registeredFlowChars.length > 0) {
+            lines.push(
+                `[FLOW CHARACTERS]: ${registeredFlowChars.map((n) => `@${n}`).join(', ')}`,
+            );
+        }
+        if (charEntries.length > 0 || registeredFlowChars.length > 0 || continuityIndices.length > 0) {
+            lines.push(
+                '[PHYSIQUE LOCK]: Maintain identical height, shoulder/torso width, waist, arm/leg thickness, face shape, and apparent age across every shot — do NOT thin out, bulk up, or distort proportions.',
+            );
+        }
+        if (charEntries.length > 0 || hasStartFrame || registeredFlowChars.length > 0 || continuityIndices.length > 0) {
+            const anatomyLock = this.buildAsymmetricAnatomyLock(promptText);
+            if (anatomyLock) lines.push(anatomyLock);
+        }
+        return lines.join('\n');
     }
 
     private async uploadAndAttachReferenceImages(
@@ -1123,7 +1697,7 @@ export class GoogleFlowWebToolsService {
         triggerMode: 'ingredients' | 'start_frame' = 'ingredients',
         onStatus?: (msg: string) => void,
         isCancelled?: () => boolean,
-    ): Promise<string[]> {
+    ): Promise<{ fileName: string; role: string; label?: string }[]> {
         const cleanList = (Array.isArray(images) ? images : [])
             .filter((img) => img && img.base64 && img.base64.length > 64)
             .slice(0, triggerMode === 'start_frame' ? 1 : Math.max(1, maxImages));
@@ -1133,16 +1707,35 @@ export class GoogleFlowWebToolsService {
         const prepared = cleanList.map((img, idx) => {
             const mime = img.mimeType || 'image/jpeg';
             const ext = mime.includes('png') ? 'png' : mime.includes('webp') ? 'webp' : 'jpg';
+            const role = img.role || (triggerMode === 'start_frame' ? 'start_frame' : 'reference');
+            const labelSlug = this.slugifyAscii(img.label || img.fileName?.replace(/\.[a-z0-9]+$/i, ''));
+            const prefix =
+                role === 'style'
+                    ? 'style'
+                    : role === 'continuity'
+                      ? 'anchor'
+                      : role === 'character'
+                        ? `char${labelSlug ? '_' + labelSlug : ''}`
+                        : role === 'start_frame'
+                          ? 'start_frame'
+                          : 'aitype_ref';
             return {
                 base64: img.base64,
                 mimeType: mime,
-                fileName: `aitype_ref_${stamp}_${idx + 1}.${ext}`,
+                fileName: `${prefix}_${stamp}_${idx + 1}.${ext}`,
+                role,
+                label: img.label || (role === 'character' ? img.fileName : undefined),
             };
         });
         const uploadedNames = prepared.map((p) => p.fileName);
+        const uploadedMeta = prepared.map((p) => ({
+            fileName: p.fileName,
+            role: p.role,
+            label: p.label,
+        }));
 
         const openPickerOverlay = async (): Promise<boolean> => {
-            return webview.executeJavaScript(`((mode) => {
+            return this.execJs(webview, `((mode) => {
                 document.querySelectorAll('.cdk-overlay-backdrop').forEach(b => b.click());
                 if (mode === 'start_frame') {
                     const emptyChips = Array.from(document.querySelectorAll(
@@ -1184,7 +1777,7 @@ export class GoogleFlowWebToolsService {
         await this.sleep(500);
 
         // 2) Chặn OS file dialog bằng hook HTMLInputElement.prototype.click (hỗ trợ cả nút Desktop sidebar-upload-btn lẫn Mobile upload-button)
-        const injectedOk = await webview.executeJavaScript(`((filesPayload) => {
+        const injectedOk = await this.execJs(webview, `((filesPayload) => {
             let capturedInput = null;
             const origClick = HTMLInputElement.prototype.click;
             HTMLInputElement.prototype.click = function () {
@@ -1226,7 +1819,7 @@ export class GoogleFlowWebToolsService {
         })(${JSON.stringify(prepared)})`);
 
         if (!injectedOk?.ok) {
-            await webview.executeJavaScript(`(() => {
+            await this.execJs(webview, `(() => {
                 document.querySelectorAll('.cdk-overlay-pane button[aria-label="Đóng"], .cdk-overlay-pane button[aria-label="Close"]').forEach(b => b.click());
                 document.querySelectorAll('.cdk-overlay-backdrop').forEach(b => b.click());
             })()`);
@@ -1241,7 +1834,7 @@ export class GoogleFlowWebToolsService {
             if (isCancelled?.()) throw new Error('Đã hủy tiến trình tạo bằng Google Flow.');
             await this.sleep(600);
 
-            const waitState = await webview.executeJavaScript(`((expectedNames) => {
+            const waitState = await this.execJs(webview, `((expectedNames) => {
                 const stripExt = (n) => String(n || '').toLowerCase().replace(/\\.[a-z0-9]+$/i, '');
                 const readyGridTexts = Array.from(document.querySelectorAll('flow-grid-tile-container'))
                     .filter(t => {
@@ -1290,7 +1883,7 @@ export class GoogleFlowWebToolsService {
         );
 
         const getChipCount = async (): Promise<number> => {
-            const c = await webview.executeJavaScript(
+            const c = await this.execJs(webview, 
                 `document.querySelectorAll('flow-prompt-box button.chip-container, flow-base-prompt-box button.chip-container, flow-creative-agent-prompt-box button.chip-container, flow-ingredient-bar button.chip-container').length`,
             );
             return Number(c) || 0;
@@ -1304,7 +1897,7 @@ export class GoogleFlowWebToolsService {
                 if (beforeChips >= uploadedNames.length) break;
 
                 // Đảm bảo overlay chọn ảnh đang mở
-                const menuHasItems = await webview.executeJavaScript(
+                const menuHasItems = await this.execJs(webview, 
                     `document.querySelectorAll('.cdk-overlay-pane button.asset-item').length > 0`,
                 );
                 if (!menuHasItems) {
@@ -1315,7 +1908,7 @@ export class GoogleFlowWebToolsService {
                 // Tìm và bấm đúng button.asset-item tương ứng với targetName (đợi tới khi hết disabled/spinner nếu vừa upload xong)
                 let clickedItem = false;
                 for (let retry = 0; retry < 20; retry++) {
-                    const pickState = await webview.executeJavaScript(`((name, attempt) => {
+                    const pickState = await this.execJs(webview, `((name, attempt) => {
                         const vp = document.querySelector('.cdk-overlay-pane cdk-virtual-scroll-viewport');
                         if (vp && attempt === 0) vp.scrollTop = 0;
                         const low = String(name || '').toLowerCase();
@@ -1350,7 +1943,7 @@ export class GoogleFlowWebToolsService {
                     // Ở layout Desktop 2 cột, bấm asset-item chỉ chọn preview -> cần bấm thêm "Thêm vào câu lệnh" (detail-add-to-prompt-btn) nếu overlay còn mở
                     const afterItemChips = await getChipCount();
                     if (afterItemChips <= beforeChips) {
-                        await webview.executeJavaScript(`(() => {
+                        await this.execJs(webview, `(() => {
                             const confirmBtn =
                                 document.querySelector('.cdk-overlay-pane button.detail-add-to-prompt-btn') ||
                                 Array.from(document.querySelectorAll('.cdk-overlay-pane button')).find(b =>
@@ -1365,13 +1958,13 @@ export class GoogleFlowWebToolsService {
         }
 
         // Đóng overlay còn mở (nếu có)
-        await webview.executeJavaScript(`(() => {
+        await this.execJs(webview, `(() => {
             document.querySelectorAll('.cdk-overlay-pane button[aria-label="Đóng"], .cdk-overlay-pane button[aria-label="Close"]').forEach(b => b.click());
             document.querySelectorAll('.cdk-overlay-backdrop').forEach(b => b.click());
         })()`);
         await this.sleep(350);
 
-        // Xác nhận cứng: đã có ít nhất 1 ảnh thực sự gắn vào thanh prompt — tuyệt đối không âm thầm chạy text-only làm sai ảnh gốc!
+        // Xác nhận cứng: đã có ảnh thực sự gắn vào thanh prompt — tuyệt đối không âm thầm chạy text-only làm sai ảnh gốc!
         const finalChips = await getChipCount();
         if (finalChips === 0) {
             this.revealFlowWebTools();
@@ -1381,8 +1974,11 @@ export class GoogleFlowWebToolsService {
                     : 'Chưa gắn được ảnh tham chiếu vào câu lệnh Google Flow. Vui lòng kiểm tra trên khung Web Tools.',
             );
         }
+        if (finalChips < uploadedMeta.length) {
+            onStatus?.(`Cảnh báo: chỉ gắn được ${finalChips}/${uploadedMeta.length} ảnh tham chiếu vào Google Flow.`);
+        }
 
-        return uploadedNames;
+        return uploadedMeta;
     }
 
     openProductFlowProject(projectUrl?: string): void {
@@ -1407,7 +2003,7 @@ export class GoogleFlowWebToolsService {
     }
 
     private async captureBaselineTiles(webview: any): Promise<{ urls: Set<string>; failedCount: number }> {
-        const res = await webview.executeJavaScript(`(() => {
+        const res = await this.execJs(webview, `(() => {
             const norm = (u) => String(u || '').replace(/=s\\d+[^/?#]*$/, '');
             const out = [];
             let failedCount = 0;
@@ -1437,11 +2033,23 @@ export class GoogleFlowWebToolsService {
             if (typeof webview.focus === 'function') webview.focus();
         } catch (_) {}
         if (typeof webview.sendInputEvent === 'function') {
-            await Promise.resolve(webview.sendInputEvent({ type: 'mouseMove', x: ix, y: iy }));
+            await this.withTimeout(
+                Promise.resolve(webview.sendInputEvent({ type: 'mouseMove', x: ix, y: iy })),
+                2500,
+                'Gửi sự kiện di chuột',
+            ).catch(() => {});
             await this.sleep(70);
-            await Promise.resolve(webview.sendInputEvent({ type: 'mouseDown', x: ix, y: iy, button: 'left', clickCount: 1 }));
+            await this.withTimeout(
+                Promise.resolve(webview.sendInputEvent({ type: 'mouseDown', x: ix, y: iy, button: 'left', clickCount: 1 })),
+                2500,
+                'Gửi sự kiện nhấn chuột',
+            ).catch(() => {});
             await this.sleep(70);
-            await Promise.resolve(webview.sendInputEvent({ type: 'mouseUp', x: ix, y: iy, button: 'left', clickCount: 1 }));
+            await this.withTimeout(
+                Promise.resolve(webview.sendInputEvent({ type: 'mouseUp', x: ix, y: iy, button: 'left', clickCount: 1 })),
+                2500,
+                'Gửi sự kiện thả chuột',
+            ).catch(() => {});
         }
     }
 
@@ -1450,9 +2058,17 @@ export class GoogleFlowWebToolsService {
             if (typeof webview.focus === 'function') webview.focus();
         } catch (_) {}
         if (typeof webview.sendInputEvent === 'function') {
-            await Promise.resolve(webview.sendInputEvent({ type: 'keyDown', keyCode: 'Return' }));
+            await this.withTimeout(
+                Promise.resolve(webview.sendInputEvent({ type: 'keyDown', keyCode: 'Return' })),
+                2500,
+                'Gửi phím Enter',
+            ).catch(() => {});
             await this.sleep(60);
-            await Promise.resolve(webview.sendInputEvent({ type: 'keyUp', keyCode: 'Return' }));
+            await this.withTimeout(
+                Promise.resolve(webview.sendInputEvent({ type: 'keyUp', keyCode: 'Return' })),
+                2500,
+                'Thả phím Enter',
+            ).catch(() => {});
         }
     }
 
@@ -1466,7 +2082,7 @@ export class GoogleFlowWebToolsService {
         captchaVisible: boolean;
         errorToast: string;
     }> {
-        return webview.executeJavaScript(`((baseCount) => {
+        return this.execJs(webview, `((baseCount) => {
             const pm = document.querySelector('.ProseMirror');
             const pmLen = pm ? (pm.textContent || '').trim().length : 0;
 
@@ -1506,12 +2122,12 @@ export class GoogleFlowWebToolsService {
         const safePrompt = String(promptText || '').trim().slice(0, 3400);
         if (!safePrompt) throw new Error('Prompt trống, không thể gửi tới Google Flow.');
 
-        const baselineTileCount: number = await webview.executeJavaScript(
+        const baselineTileCount: number = await this.execJs(webview, 
             `document.querySelectorAll('flow-grid-tile-container').length`,
         );
 
         // Chèn prompt vào ProseMirror (giữ nguyên các chip thành phần đã đính)
-        const insertedLen: number = await webview.executeJavaScript(`((text) => {
+        const insertedLen: number = await this.execJs(webview, `((text) => {
             const pm = document.querySelector('.ProseMirror');
             if (!pm) throw new Error('Không tìm thấy ô nhập prompt ProseMirror trên Google Flow.');
             pm.scrollIntoView({ block: 'center' });
@@ -1530,7 +2146,7 @@ export class GoogleFlowWebToolsService {
         })(${JSON.stringify(safePrompt)})`);
 
         if (!insertedLen && typeof webview.insertText === 'function') {
-            await webview.executeJavaScript(`document.querySelector('.ProseMirror')?.focus()`);
+            await this.execJs(webview, `document.querySelector('.ProseMirror')?.focus()`);
             await webview.insertText(safePrompt);
         }
 
@@ -1538,7 +2154,7 @@ export class GoogleFlowWebToolsService {
         let btnCoords: { x: number; y: number } | null = null;
         for (let i = 0; i < 15; i++) {
             await this.sleep(250);
-            btnCoords = await webview.executeJavaScript(`(() => {
+            btnCoords = await this.execJs(webview, `(() => {
                 const btn =
                     document.querySelector('button.generate-icon-button') ||
                     document.querySelector('button[aria-label*="Bắt đầu tạo"], button[aria-label*="Generate"], button[aria-label*="Create"]');
@@ -1572,7 +2188,7 @@ export class GoogleFlowWebToolsService {
         }
 
         // Lượt 2 (dự phòng): Focus ProseMirror + nhấn phím Enter thật qua sendInputEvent
-        await webview.executeJavaScript(`(() => {
+        await this.execJs(webview, `(() => {
             const pm = document.querySelector('.ProseMirror');
             if (pm) {
                 pm.scrollIntoView({ block: 'center' });
@@ -1600,35 +2216,116 @@ export class GoogleFlowWebToolsService {
         );
     }
 
+    private async clickFlowAlwaysApproveButton(webview: any): Promise<string> {
+        const findCode = `(() => {
+            const norm = (s) => String(s || '')
+                .replace(/\\b(check|done|done_all|verified|task_alt|check_circle|close|clear)\\b/gi, ' ')
+                .replace(/\\s+/g, ' ')
+                .trim();
+            const isVisible = (el) => {
+                if (!el || el.disabled || el.getAttribute('aria-disabled') === 'true') return false;
+                const r = el.getBoundingClientRect();
+                if (r.width < 20 || r.height < 16) return false;
+                const st = window.getComputedStyle(el);
+                return st.display !== 'none' && st.visibility !== 'hidden' && Number(st.opacity || '1') > 0;
+            };
+            const btns = Array.from(document.querySelectorAll('button, [role="button"]')).filter(isVisible);
+            const alwaysBtn = btns.find((b) => {
+                const t = norm((b.textContent || '') + ' ' + (b.getAttribute('aria-label') || '')).toLowerCase();
+                return /luôn\\s+phê\\s+duyệt|always\\s+approve/i.test(t);
+            });
+            const singleBtn = alwaysBtn ? null : btns.find((b) => {
+                const t = norm((b.textContent || '') + ' ' + (b.getAttribute('aria-label') || '')).toLowerCase();
+                if (!/(?:^|\\s)(phê\\s+duyệt|approve)(?:\\s|$)/i.test(t)) return false;
+                if (/từ\\s+chối|reject|deny|decline/i.test(t)) return false;
+                const ctx = b.closest('flow-agent-panel, flow-creative-agent-prompt-box, [role="dialog"], .cdk-overlay-pane, form') || b.parentElement?.parentElement || b.parentElement;
+                const ctxText = norm(ctx?.textContent || '').toLowerCase();
+                return /từ\\s+chối|reject|deny|decline|tín\\s+dụng|credit/i.test(ctxText);
+            });
+            const target = alwaysBtn || singleBtn;
+            if (!target) return null;
+            target.scrollIntoView({ block: 'center', inline: 'center' });
+            const r = target.getBoundingClientRect();
+            return {
+                x: r.left + r.width / 2,
+                y: r.top + r.height / 2,
+                label: norm(target.textContent || target.getAttribute('aria-label') || '').slice(0, 80),
+                isAlways: !!alwaysBtn,
+            };
+        })()`;
+        try {
+            const info = await this.execJs<{ x: number; y: number; label: string; isAlways: boolean } | null>(webview, findCode);
+            if (!info) return '';
+            await this.sendTrustedClickAt(webview, info.x, info.y);
+            await this.sleep(600);
+            const stillThere = await this.execJs<boolean>(webview, `((targetInfo) => {
+                const norm = (s) => String(s || '')
+                    .replace(/\\b(check|done|done_all|verified|task_alt|check_circle|close|clear)\\b/gi, ' ')
+                    .replace(/\\s+/g, ' ')
+                    .trim();
+                const btns = Array.from(document.querySelectorAll('button, [role="button"]')).filter((el) => {
+                    if (el.disabled || el.getAttribute('aria-disabled') === 'true') return false;
+                    const r = el.getBoundingClientRect();
+                    const st = window.getComputedStyle(el);
+                    return r.width >= 20 && r.height >= 16 && st.display !== 'none' && st.visibility !== 'hidden';
+                });
+                const match = btns.find((b) => {
+                    const t = norm((b.textContent || '') + ' ' + (b.getAttribute('aria-label') || '')).toLowerCase();
+                    return targetInfo.isAlways
+                        ? /luôn\\s+phê\\s+duyệt|always\\s+approve/i.test(t)
+                        : /(?:^|\\s)(phê\\s+duyệt|approve)(?:\\s|$)/i.test(t);
+                });
+                if (match) {
+                    match.click();
+                    return true;
+                }
+                return false;
+            })(${JSON.stringify({ isAlways: info.isAlways })})`);
+            if (stillThere) {
+                await this.sleep(400);
+            }
+            return info.label || (info.isAlways ? 'Luôn phê duyệt trong dự án' : 'Phê duyệt');
+        } catch (_) {
+            return '';
+        }
+    }
+
     /**
      * Creative Agent (flow-agent-panel) hay dừng giữa chừng để hỏi ngược người dùng
-     * (VD: "...Would you like to proceed with 720p?"). Tự bấm lựa chọn khẳng định đầu tiên
-     * (Yes / Có / Proceed / Tiếp tục) để tác nhân tiếp tục dựng ảnh/video.
+     * (VD: "Tạo 1 video với chi phí là 12 tín dụng?" hoặc "...Would you like to proceed with 720p?").
+     * Ưu tiên bấm "Luôn phê duyệt trong dự án" / "Always approve in project", sau đó mới chọn khẳng định.
      */
     private async answerFlowAgentQuestion(webview: any): Promise<void> {
         try {
-            const clicked = await webview.executeJavaScript(`(() => {
+            const approvedLabel = await this.clickFlowAlwaysApproveButton(webview);
+            if (approvedLabel) {
+                return;
+            }
+            const clicked = await this.execJs(webview, `(() => {
                 const panel = document.querySelector('flow-agent-panel');
                 if (!panel) return '';
-                const norm = (s) => String(s || '').replace(/\s+/g, ' ').trim();
+                const norm = (s) => String(s || '').replace(/\\s+/g, ' ').trim();
                 const isYes = (t) => {
                     const l = norm(t).toLowerCase();
-                    return /^(yes|có|ok|okay|đồng ý|proceed|tiếp tục|continue|confirm|xác nhận|đúng|sure|go ahead)\b/.test(l) || l === 'yes' || l === 'có';
+                    return /luôn\\s+phê\\s+duyệt|always\\s+approve/i.test(l) ||
+                        /^(yes|có|ok|okay|đồng ý|phê duyệt|approve|proceed|tiếp tục|continue|confirm|xác nhận|đúng|sure|go ahead)\\b/.test(l) ||
+                        l === 'yes' || l === 'có';
                 };
-                // 1) Nút/trường lựa chọn trong bong bóng chat của tác nhân
+                // 1) Nút/trường lựa chọn trong bong bóng chat của tác nhân (ưu tiên "Luôn phê duyệt")
                 const candidates = Array.from(panel.querySelectorAll(
-                    'flow-a2ui-multiple-choice button, .multiple-choice-container button, [role="radiogroup"] button, [role="radiogroup"] [role="radio"], .choice-button, button.choice-option'
+                    'flow-a2ui-multiple-choice button, .multiple-choice-container button, [role="radiogroup"] button, [role="radiogroup"] [role="radio"], .choice-button, button.choice-option, button'
                 ));
+                const alwaysBtn = candidates.find(b => /luôn\\s+phê\\s+duyệt|always\\s+approve/i.test(norm(b.textContent) + ' ' + norm(b.getAttribute('aria-label'))));
+                if (alwaysBtn) { alwaysBtn.click(); return norm(alwaysBtn.textContent).slice(0, 80); }
                 const yesBtn = candidates.find(b => isYes(b.textContent) || isYes(b.getAttribute('aria-label')));
                 if (yesBtn) { yesBtn.click(); return norm(yesBtn.textContent).slice(0, 80); }
-                // 2) Nếu không có nút lựa chọn -> gõ trả lời khẳng định vào ô prompt rồi gửi
                 return '';
             })()`);
             if (clicked) {
                 return;
             }
             // Fallback: gửi câu trả lời khẳng định qua ô prompt
-            await webview.executeJavaScript(`(() => {
+            await this.execJs(webview, `(() => {
                 const pm = document.querySelector('.ProseMirror');
                 if (!pm) return;
                 pm.scrollIntoView({ block: 'center' });
@@ -1667,6 +2364,9 @@ export class GoogleFlowWebToolsService {
         let captchaRevealed = false;
         let agentAskCount = 0;
         let lastAnsweredAsk = '';
+        let approvalClickCount = 0;
+        let consecutivePollErrors = 0;
+        let unexpectedVideoChecks = 0;
 
         while (Date.now() - startedAt < options.timeoutMs) {
             if (options.isCancelled?.()) {
@@ -1675,7 +2375,9 @@ export class GoogleFlowWebToolsService {
             await this.sleep(2000);
 
             const elapsedSec = Math.round((Date.now() - startedAt) / 1000);
-            const poll = await webview.executeJavaScript(`((cfg) => {
+            let poll: any = null;
+            try {
+                poll = await this.execJs(webview, `((cfg) => {
                 const norm = (u) => String(u || '').replace(/=s\\d+[^/?#]*$/, '');
                 const baseline = new Set(cfg.baseline);
                 const uploaded = cfg.uploaded;
@@ -1703,6 +2405,7 @@ export class GoogleFlowWebToolsService {
                 const tiles = Array.from(document.querySelectorAll('flow-grid-tile-container'));
                 let inProgressCount = 0;
                 let progressLabel = '';
+                let unexpectedVideoTile = false;
                 const failedMsgs = [];
 
                 for (let idx = 0; idx < tiles.length; idx++) {
@@ -1731,7 +2434,10 @@ export class GoogleFlowWebToolsService {
 
                     const isVideoTile = tileLow.includes('play_circle') || tileLow.includes('play_arrow');
                     if (cfg.mode === 'video' && !isVideoTile) continue;
-                    if (cfg.mode === 'image' && isVideoTile) continue;
+                    if (cfg.mode === 'image' && isVideoTile) {
+                        unexpectedVideoTile = true;
+                        continue;
+                    }
 
                     return {
                         found: true,
@@ -1747,6 +2453,35 @@ export class GoogleFlowWebToolsService {
                 // Chỉ báo lỗi nếu xuất hiện thẻ lỗi MỚI so với trước khi bấm Tạo (tránh nhận nhầm thẻ lỗi cũ khi thử lại)
                 const newFailedTileMsg = failedMsgs.length > (cfg.baselineFailedCount || 0) ? failedMsgs[0] : '';
 
+                // Phát hiện hộp hỏi phê duyệt tín dụng ("Tạo 1 video với chi phí là X tín dụng?" -> "Luôn phê duyệt trong dự án" / "Phê duyệt")
+                let approvalPromptText = '';
+                try {
+                    const normBtn = (s) => String(s || '')
+                        .replace(/\\b(check|done|done_all|verified|task_alt|check_circle|close|clear)\\b/gi, ' ')
+                        .replace(/\\s+/g, ' ')
+                        .trim();
+                    const allBtns = Array.from(document.querySelectorAll('button, [role="button"]')).filter((el) => {
+                        if (el.disabled || el.getAttribute('aria-disabled') === 'true') return false;
+                        const r = el.getBoundingClientRect();
+                        if (r.width < 20 || r.height < 16) return false;
+                        const st = window.getComputedStyle(el);
+                        return st.display !== 'none' && st.visibility !== 'hidden' && Number(st.opacity || '1') > 0;
+                    });
+                    const alwaysBtn = allBtns.find((b) =>
+                        /luôn\\s+phê\\s+duyệt|always\\s+approve/i.test(normBtn((b.textContent || '') + ' ' + (b.getAttribute('aria-label') || '')))
+                    );
+                    const singleApproveBtn = alwaysBtn ? null : allBtns.find((b) => {
+                        const t = normBtn((b.textContent || '') + ' ' + (b.getAttribute('aria-label') || '')).toLowerCase();
+                        if (!/(?:^|\\s)(phê\\s+duyệt|approve)(?:\\s|$)/i.test(t) || /từ\\s+chối|reject|deny|decline/i.test(t)) return false;
+                        const ctx = b.closest('flow-agent-panel, flow-creative-agent-prompt-box, [role="dialog"], .cdk-overlay-pane, form') || b.parentElement?.parentElement || b.parentElement;
+                        return /từ\\s+chối|reject|deny|decline|tín\\s+dụng|credit/i.test(normBtn(ctx?.textContent || '').toLowerCase());
+                    });
+                    const targetBtn = alwaysBtn || singleApproveBtn;
+                    if (targetBtn) {
+                        approvalPromptText = normBtn(targetBtn.textContent || targetBtn.getAttribute('aria-label') || '').slice(0, 80);
+                    }
+                } catch (_) {}
+
                 // Phát hiện Creative Agent dừng hỏi ngược người dùng chờ xác nhận:
                 // - Có vùng lựa chọn đang chờ (multiple-choice / radiogroup), HOẶC
                 // - Dòng trả lời cuối cùng của tác nhân là câu hỏi chờ xác nhận (would you / proceed / do you want ...)
@@ -1759,17 +2494,17 @@ export class GoogleFlowWebToolsService {
                             return r.width > 40 && r.height > 20 && getComputedStyle(el).visibility !== 'hidden';
                         });
                         if (pendingChoice) {
-                            const t = (pendingChoice.textContent || '').replace(/\s+/g, ' ').trim();
+                            const t = (pendingChoice.textContent || '').replace(/\\s+/g, ' ').trim();
                             if (t) agentAskText = t.slice(0, 220);
                         }
                         if (!agentAskText) {
                             const rows = Array.from(panel.querySelectorAll('.agent-message-content'));
                             const last = rows.length > 0 ? rows[rows.length - 1] : null;
                             if (last) {
-                                const t = (last.textContent || '').replace(/\s+/g, ' ').trim();
+                                const t = (last.textContent || '').replace(/\\s+/g, ' ').trim();
                                 const low = t.toLowerCase();
                                 const inFlight = !!last.querySelector('mat-spinner, mat-progress-bar, [role="progressbar"]');
-                                if (!inFlight && t.endsWith('?') && /(would you|do you want|shall i|want me to|proceed|continue|shall we|bạn có muốn|tiếp tục|đồng ý)/i.test(low)) {
+                                if (!inFlight && t.endsWith('?') && /(would you|do you want|shall i|want me to|proceed|continue|shall we|bạn có muốn|tiếp tục|đồng ý|phê duyệt|tín dụng|credit)/i.test(low)) {
                                     agentAskText = t.slice(0, 220);
                                 }
                             }
@@ -1777,8 +2512,21 @@ export class GoogleFlowWebToolsService {
                     }
                 } catch (_) {}
 
-                return { found: false, inProgressCount, progressLabel, captchaVisible, errorToast: errorToast || newFailedTileMsg, agentAskText };
+                return { found: false, inProgressCount, progressLabel, captchaVisible, errorToast: errorToast || newFailedTileMsg, agentAskText, approvalPromptText, unexpectedVideoTile };
             })(${JSON.stringify({ baseline: baselineArr, baselineFailedCount: options.baselineFailedCount || 0, uploaded: uploadedLow, mode: options.mode })})`);
+                consecutivePollErrors = 0;
+            } catch (pollErr: any) {
+                consecutivePollErrors++;
+                if (consecutivePollErrors >= 5) {
+                    this.revealFlowWebTools();
+                    throw new Error(
+                        pollErr?.message ||
+                            'Google Flow Web Tools không phản hồi liên tiếp. Hãy kiểm tra lại cửa sổ Google Flow vừa mở.',
+                    );
+                }
+                options.onStatus?.(`Google Flow tạm chậm phản hồi (${consecutivePollErrors}/5) — đang thử lại... (${elapsedSec}s)`);
+                continue;
+            }
 
             if (poll?.captchaVisible) {
                 if (!captchaRevealed) {
@@ -1793,6 +2541,30 @@ export class GoogleFlowWebToolsService {
 
             if (poll?.errorToast) {
                 throw new Error(`Google Flow báo lỗi: ${poll.errorToast}`);
+            }
+
+            if (options.mode === 'image' && poll?.unexpectedVideoTile && !poll?.inProgressCount) {
+                unexpectedVideoChecks++;
+                if (unexpectedVideoChecks >= 2) {
+                    throw new Error(
+                        'FLOW_RETURNED_VIDEO_INSTEAD_OF_IMAGE: Google Flow trả về video thay vì ảnh khung hình.',
+                    );
+                }
+            } else {
+                unexpectedVideoChecks = 0;
+            }
+
+            // Tự bấm "Luôn phê duyệt trong dự án" (ưu tiên) hoặc "Phê duyệt" khi Google Flow hỏi xác nhận chi phí tín dụng
+            if (poll?.approvalPromptText) {
+                if (approvalClickCount < 5) {
+                    approvalClickCount++;
+                    const approvedLabel = await this.clickFlowAlwaysApproveButton(webview);
+                    if (approvedLabel) {
+                        options.onStatus?.(`Google Flow hỏi xác nhận tín dụng — đã tự bấm "${approvedLabel}"...`);
+                    }
+                    await this.sleep(1000);
+                }
+                continue;
             }
 
             // Creative Agent hay dừng hỏi ngược người dùng (VD: "Omni 1.2 Flash does not support 1080p... Would you like to proceed with 720p?")
@@ -1850,7 +2622,7 @@ export class GoogleFlowWebToolsService {
 
             // Mode VIDEO: mở trang chi tiết /edit/<assetId> để lấy trực tiếp URL <video src> 720p MP4
             options.onStatus?.('Video trên Google Flow đã dựng xong — đang lấy tệp MP4 chất lượng gốc...');
-            await webview.executeJavaScript(`((idx) => {
+            await this.execJs(webview, `((idx) => {
                 const tiles = Array.from(document.querySelectorAll('flow-grid-tile-container'));
                 const tile = tiles[idx];
                 const img = tile?.querySelector('img');
@@ -1862,7 +2634,7 @@ export class GoogleFlowWebToolsService {
             for (let vAttempt = 0; vAttempt < 30; vAttempt++) {
                 if (options.isCancelled?.()) break;
                 await this.sleep(600);
-                const vRes = await webview.executeJavaScript(`(() => {
+                const vRes = await this.execJs(webview, `(() => {
                     const v = document.querySelector('video');
                     if (!v) return null;
                     const src = v.currentSrc || v.src || (v.querySelector('source')?.src || '');
@@ -1877,7 +2649,7 @@ export class GoogleFlowWebToolsService {
 
             // Quay lại trang lưới dự án để sẵn sàng cho nhịp/cảnh tiếp theo
             try {
-                await webview.executeJavaScript(`(() => {
+                await this.execJs(webview, `(() => {
                     const b = document.querySelector('button[aria-label*="quay lại"], button[aria-label*="Back"]');
                     if (b) b.click();
                     else history.back();
@@ -1923,7 +2695,7 @@ export class GoogleFlowWebToolsService {
         url: string,
     ): Promise<{ base64: string; dataUrl: string; mimeType: string } | null> {
         try {
-            return await webview.executeJavaScript(`(async (u) => {
+            return await this.execJs(webview, `(async (u) => {
                 const resp = await fetch(u, { credentials: 'include' });
                 if (!resp.ok) return null;
                 const blob = await resp.blob();
@@ -1940,7 +2712,7 @@ export class GoogleFlowWebToolsService {
                     dataUrl: String(dataUrl),
                     base64: idx >= 0 ? String(dataUrl).slice(idx + 1) : ''
                 };
-            })(${JSON.stringify(url)})`);
+            })(${JSON.stringify(url)})`, 30000);
         } catch (_) {
             return null;
         }
@@ -1951,6 +2723,8 @@ export class GoogleFlowWebToolsService {
             throw new Error('Google Flow đang bận xử lý một tác vụ khác. Vui lòng đợi hoàn tất.');
         }
         this._isBusy = true;
+        this._manualCancelRequested = false;
+        const effectiveIsCancelled = () => this._manualCancelRequested || Boolean(params.isCancelled?.());
         const projLabel = this.normalizeProjectTitle(params.projectName || 'Tạo ảnh Google Flow');
         const emitStatus = (msg: string) => {
             this.updateTaskState({ statusText: msg });
@@ -1965,15 +2739,22 @@ export class GoogleFlowWebToolsService {
             error: '',
         });
         try {
-            const { webview, partition } = await this.ensureFlowWebview(emitStatus, params.isCancelled);
+            const { webview, partition } = await this.ensureFlowWebview(emitStatus, effectiveIsCancelled);
             const result = await this.withFlowViewportReady(webview, async () => {
                 const proj = await this.ensureProductFlowProject(webview, {
                     projectKey: params.projectKey,
                     projectName: params.projectName,
                     savedProjectUrl: params.savedProjectUrl,
                     onStatus: emitStatus,
-                    isCancelled: params.isCancelled,
+                    isCancelled: effectiveIsCancelled,
                 });
+                const registeredFlowChars = await this.ensureFlowProjectCharacters(
+                    webview,
+                    proj.projectUrl,
+                    params.characters,
+                    emitStatus,
+                    effectiveIsCancelled,
+                );
                 await this.ensureAllMediaSidebarTab(webview);
                 await this.clearPromptComposer(webview);
                 const isCreativeAgent = await this.configureFlowSettings(
@@ -1981,29 +2762,40 @@ export class GoogleFlowWebToolsService {
                     { mode: 'image', aspectRatio: params.aspectRatio },
                     emitStatus,
                 );
-                const uploadedNames = await this.uploadAndAttachReferenceImages(
+                const uploadedMeta = await this.uploadAndAttachReferenceImages(
                     webview,
                     params.referenceImages || [],
                     6,
                     'ingredients',
                     emitStatus,
-                    params.isCancelled,
+                    effectiveIsCancelled,
                 );
                 const baseline = await this.captureBaselineTiles(webview);
                 emitStatus('Đang gửi câu lệnh tạo ảnh sang Google Flow...');
-                const effectiveImagePrompt = isCreativeAgent
-                    ? `[Generate 1 single image only (1x), aspect ratio ${params.aspectRatio}, execute immediately without asking confirmation${uploadedNames.length > 0 ? ', strictly preserving the attached reference image(s)' : ''}.]\n${params.prompt}`
-                    : params.prompt;
+                const hasStyleChip = uploadedMeta.some((m) => m.role === 'style');
+                const dedupedPrompt = this.stripDuplicateStyleAuthority(params.prompt, hasStyleChip);
+                const roleHeader = this.buildReferenceRolesHeader(
+                    uploadedMeta,
+                    'image',
+                    'ingredients',
+                    params.aspectRatio,
+                    isCreativeAgent,
+                    dedupedPrompt,
+                    registeredFlowChars,
+                );
+                const effectiveImagePrompt = roleHeader
+                    ? `${roleHeader}\n\n${dedupedPrompt}`
+                    : dedupedPrompt;
                 await this.fillPromptAndClickGenerate(webview, effectiveImagePrompt);
                 const output = await this.waitForNewFlowOutput(webview, {
                     mode: 'image',
                     baselineUrls: baseline.urls,
                     baselineFailedCount: baseline.failedCount,
-                    uploadedFileNames: uploadedNames,
+                    uploadedFileNames: uploadedMeta.map((m) => m.fileName),
                     partition,
                     filePrefix: 'flow_img',
                     onStatus: emitStatus,
-                    isCancelled: params.isCancelled,
+                    isCancelled: effectiveIsCancelled,
                     timeoutMs: 180000,
                 });
                 return {
@@ -2039,6 +2831,8 @@ export class GoogleFlowWebToolsService {
             throw new Error('Google Flow đang bận xử lý một tác vụ khác. Vui lòng đợi hoàn tất.');
         }
         this._isBusy = true;
+        this._manualCancelRequested = false;
+        const effectiveIsCancelled = () => this._manualCancelRequested || Boolean(params.isCancelled?.());
         const projLabel = this.normalizeProjectTitle(params.projectName || 'Dựng video Google Flow');
         const emitStatus = (msg: string) => {
             this.updateTaskState({ statusText: msg });
@@ -2053,15 +2847,22 @@ export class GoogleFlowWebToolsService {
             error: '',
         });
         try {
-            const { webview, partition } = await this.ensureFlowWebview(emitStatus, params.isCancelled);
+            const { webview, partition } = await this.ensureFlowWebview(emitStatus, effectiveIsCancelled);
             const result = await this.withFlowViewportReady(webview, async () => {
                 const proj = await this.ensureProductFlowProject(webview, {
                     projectKey: params.projectKey,
                     projectName: params.projectName,
                     savedProjectUrl: params.savedProjectUrl,
                     onStatus: emitStatus,
-                    isCancelled: params.isCancelled,
+                    isCancelled: effectiveIsCancelled,
                 });
+                const registeredFlowChars = await this.ensureFlowProjectCharacters(
+                    webview,
+                    proj.projectUrl,
+                    params.characters,
+                    emitStatus,
+                    effectiveIsCancelled,
+                );
                 await this.ensureAllMediaSidebarTab(webview);
                 await this.clearPromptComposer(webview);
                 const subMode = params.videoSubMode || 'frames';
@@ -2074,29 +2875,40 @@ export class GoogleFlowWebToolsService {
                     },
                     emitStatus,
                 );
-                const uploadedNames = await this.uploadAndAttachReferenceImages(
+                const uploadedMeta = await this.uploadAndAttachReferenceImages(
                     webview,
                     params.referenceImages || [],
                     subMode === 'frames' ? 1 : 3,
                     subMode === 'frames' ? 'start_frame' : 'ingredients',
                     emitStatus,
-                    params.isCancelled,
+                    effectiveIsCancelled,
                 );
                 const baseline = await this.captureBaselineTiles(webview);
                 emitStatus('Đang gửi câu lệnh dựng video sang Google Flow...');
-                const effectiveVideoPrompt = isCreativeAgent
-                    ? `[Generate 1 single video only (1x), aspect ratio ${params.aspectRatio}, execute immediately without asking confirmation${uploadedNames.length > 0 ? (subMode === 'frames' ? ', strictly using the attached image as the exact opening Start Frame' : ', strictly preserving the attached reference image(s) as video ingredients') : ''}.]\n${params.prompt}`
-                    : params.prompt;
+                const hasStyleChip = uploadedMeta.some((m) => m.role === 'style');
+                const dedupedPrompt = this.stripDuplicateStyleAuthority(params.prompt, hasStyleChip);
+                const roleHeader = this.buildReferenceRolesHeader(
+                    uploadedMeta,
+                    'video',
+                    subMode,
+                    params.aspectRatio,
+                    isCreativeAgent,
+                    dedupedPrompt,
+                    registeredFlowChars,
+                );
+                const effectiveVideoPrompt = roleHeader
+                    ? `${roleHeader}\n\n${dedupedPrompt}`
+                    : dedupedPrompt;
                 await this.fillPromptAndClickGenerate(webview, effectiveVideoPrompt);
                 const output = await this.waitForNewFlowOutput(webview, {
                     mode: 'video',
                     baselineUrls: baseline.urls,
                     baselineFailedCount: baseline.failedCount,
-                    uploadedFileNames: uploadedNames,
+                    uploadedFileNames: uploadedMeta.map((m) => m.fileName),
                     partition,
                     filePrefix: 'flow_vid',
                     onStatus: emitStatus,
-                    isCancelled: params.isCancelled,
+                    isCancelled: effectiveIsCancelled,
                     timeoutMs: 360000,
                 });
                 return {
