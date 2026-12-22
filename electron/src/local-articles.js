@@ -8191,20 +8191,25 @@ function registerLocalArticlesHandlers() {
             const username = (payload && payload.username) || getActiveLocalUsername();
             const db = getArticlesDatabase(username);
             await ensureShopeeOffersDeduplicated(db, username);
-            const rows = await new Promise((resolve) => {
-                db.all(
-                    "SELECT id, item_id, shop_id, shop_name FROM local_shopee_offers WHERE username = ? AND TRIM(COALESCE(shop_name, '')) != ''",
-                    [username],
-                    (err, resultRows) => resolve(!err && Array.isArray(resultRows) ? resultRows : []),
-                );
-            });
+            const [rows, brandRows] = await Promise.all([
+                new Promise((resolve) => {
+                    db.all(
+                        "SELECT id, item_id, shop_id, shop_name FROM local_shopee_offers WHERE username = ? AND COALESCE(is_active, 1) = 1 AND TRIM(COALESCE(shop_name, '')) != ''",
+                        [username],
+                        (err, resultRows) => resolve(!err && Array.isArray(resultRows) ? resultRows : []),
+                    );
+                }),
+                new Promise((resolve) => {
+                    db.all(
+                        "SELECT id, shop_id, name FROM local_shopee_brand_shops WHERE username = ? AND COALESCE(is_active, 1) = 1 AND TRIM(COALESCE(name, '')) != ''",
+                        [username],
+                        (err, resultRows) => resolve(!err && Array.isArray(resultRows) ? resultRows : []),
+                    );
+                }),
+            ]);
             const shopGroups = new Map();
-            for (const r of rows) {
-                const displayName = normalizeShopeeShopName(r.shop_name);
-                const key = displayName.toLowerCase();
-                if (!key) continue;
-                const itemKey = String(r.item_id || '').trim() || String(r.id || '').trim();
-                const sid = String(r.shop_id || '').trim();
+            const shopIdToKey = new Map();
+            const ensureGroup = (key) => {
                 let g = shopGroups.get(key);
                 if (!g) {
                     g = {
@@ -8214,29 +8219,73 @@ function registerLocalArticlesHandlers() {
                     };
                     shopGroups.set(key, g);
                 }
-                g.nameCounts.set(displayName, (g.nameCounts.get(displayName) || 0) + 1);
+                return g;
+            };
+            for (const r of rows) {
+                const displayName = normalizeShopeeShopName(r.shop_name);
+                const sid = String(r.shop_id || '').trim();
+                const nameKey = displayName.toLowerCase();
+                if (!nameKey && !sid) continue;
+                const existingKey = (sid && shopIdToKey.get(sid)) || nameKey;
+                const key = existingKey || `sid:${sid}`;
+                const itemKey = String(r.item_id || '').trim() || String(r.id || '').trim();
+                const g = ensureGroup(key);
+                if (displayName) {
+                    g.nameCounts.set(displayName, (g.nameCounts.get(displayName) || 0) + 1);
+                }
                 if (sid) {
                     g.shopIdCounts.set(sid, (g.shopIdCounts.get(sid) || 0) + 1);
+                    if (!shopIdToKey.has(sid)) shopIdToKey.set(sid, key);
                 }
                 if (itemKey) {
                     g.itemKeys.add(itemKey);
                 }
             }
+            for (const b of brandRows) {
+                const displayName = normalizeShopeeShopName(b.name);
+                const sid = String(b.shop_id || b.id || '').trim();
+                const nameKey = displayName.toLowerCase();
+                if (!nameKey && !sid) continue;
+                const existingKey = (sid && shopIdToKey.get(sid)) || (nameKey && shopGroups.has(nameKey) ? nameKey : '');
+                if (existingKey) {
+                    const g = shopGroups.get(existingKey);
+                    if (g) {
+                        if (sid && !g.shopIdCounts.has(sid)) {
+                            g.shopIdCounts.set(sid, 1);
+                            shopIdToKey.set(sid, existingKey);
+                        }
+                        if (displayName && g.nameCounts.size === 0) {
+                            g.nameCounts.set(displayName, 1);
+                        }
+                    }
+                    continue;
+                }
+                const key = nameKey || `sid:${sid}`;
+                const g = ensureGroup(key);
+                if (displayName) {
+                    g.nameCounts.set(displayName, (g.nameCounts.get(displayName) || 0) + 1);
+                }
+                if (sid) {
+                    g.shopIdCounts.set(sid, (g.shopIdCounts.get(sid) || 0) + 1);
+                    shopIdToKey.set(sid, key);
+                }
+            }
             const data = [...shopGroups.values()]
                 .map((g) => {
-                    const bestName = [...g.nameCounts.entries()]
-                        .sort((a, b) => {
-                            if (b[1] !== a[1]) return b[1] - a[1];
-                            const aUpper = (a[0].match(/[A-ZÀ-Ỹ]/g) || []).length;
-                            const bUpper = (b[0].match(/[A-ZÀ-Ỹ]/g) || []).length;
-                            return bUpper - aUpper || a[0].localeCompare(b[0], 'vi');
-                        })[0][0];
+                    const bestName = g.nameCounts.size > 0
+                        ? [...g.nameCounts.entries()].sort((a, b) => {
+                              if (b[1] !== a[1]) return b[1] - a[1];
+                              const aUpper = (a[0].match(/[A-ZÀ-Ỹ]/g) || []).length;
+                              const bUpper = (b[0].match(/[A-ZÀ-Ỹ]/g) || []).length;
+                              return bUpper - aUpper || a[0].localeCompare(b[0], 'vi');
+                          })[0][0]
+                        : '';
                     const bestShopId = g.shopIdCounts.size > 0
                         ? [...g.shopIdCounts.entries()].sort((a, b) => b[1] - a[1])[0][0]
                         : '';
                     return {
                         id: bestShopId,
-                        name: bestName,
+                        name: bestName || `Shop ${bestShopId}`,
                         count: g.itemKeys.size,
                     };
                 })
