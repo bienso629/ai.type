@@ -499,7 +499,8 @@ export class StorefrontSyncService {
         items: ShopeeOfferItem[],
         platformHint: StorefrontPlatform,
         ownerUsername = 'admin',
-        onProgress?: (done: number, total: number) => void
+        onProgress?: (done: number, total: number) => void,
+        options?: { skipTaskRegistry?: boolean; shouldCancel?: () => boolean }
     ): Promise<{ syncedCount: number; items: Array<{ id: string; slug: string; url: string }> }> {
         if (!Array.isArray(items) || items.length === 0) {
             return { syncedCount: 0, items: [] };
@@ -513,6 +514,47 @@ export class StorefrontSyncService {
         let syncedCount = 0;
         const allReturned: Array<{ id: string; slug: string; url: string }> = [];
 
+        const runLoop = async (
+            onBatchProgress?: (done: number, total: number, synced: number) => void,
+        ) => {
+            for (let i = 0; i < normalized.length; i += batchSize) {
+                if (options?.shouldCancel?.()) break;
+                const batch = normalized.slice(i, i + batchSize);
+                const done = Math.min(normalized.length, i + batch.length);
+                const resp = await fetch(`${baseUrl}/api/sync/products`, {
+                    method: 'POST',
+                    headers: this._authHeaders({ 'Content-Type': 'application/json' }),
+                    body: JSON.stringify({
+                        owner_username: ownerUsername,
+                        products: batch,
+                    }),
+                });
+                const data = await resp.json().catch(() => ({}));
+                if (!resp.ok || !data?.success) {
+                    throw new Error(data?.error || `Đồng bộ thất bại (HTTP ${resp.status})`);
+                }
+                syncedCount += Number(data.syncedCount) || batch.length;
+                if (Array.isArray(data.items)) {
+                    allReturned.push(...data.items);
+                }
+                if (onBatchProgress) {
+                    onBatchProgress(done, normalized.length, syncedCount);
+                }
+                if (onProgress) {
+                    onProgress(done, normalized.length);
+                }
+            }
+
+            if (!options?.shouldCancel?.()) {
+                await this.refreshStatus();
+            }
+            return { syncedCount, items: allReturned };
+        };
+
+        if (options?.skipTaskRegistry) {
+            return runLoop();
+        }
+
         return this._taskRegistry.runTask(
             {
                 id: 'storefront-sync',
@@ -523,45 +565,20 @@ export class StorefrontSyncService {
                 progressTone: 'sky',
                 resourceKeys: [`storefront:${this.extractDomainHost(baseUrl)}`],
             },
-            async (ctx) => {
-                for (let i = 0; i < normalized.length; i += batchSize) {
-                    const batch = normalized.slice(i, i + batchSize);
-                    const done = Math.min(normalized.length, i + batch.length);
-                    const resp = await fetch(`${baseUrl}/api/sync/products`, {
-                        method: 'POST',
-                        headers: this._authHeaders({ 'Content-Type': 'application/json' }),
-                        body: JSON.stringify({
-                            owner_username: ownerUsername,
-                            products: batch,
-                        }),
-                    });
-                    const data = await resp.json().catch(() => ({}));
-                    if (!resp.ok || !data?.success) {
-                        throw new Error(data?.error || `Đồng bộ thất bại (HTTP ${resp.status})`);
-                    }
-                    syncedCount += Number(data.syncedCount) || batch.length;
-                    if (Array.isArray(data.items)) {
-                        allReturned.push(...data.items);
-                    }
-                    const pct = Math.round((done / normalized.length) * 100);
+            async (ctx) =>
+                runLoop((done, total, synced) => {
+                    const pct = Math.round((done / total) * 100);
                     ctx.setProgress(
                         pct,
-                        done >= normalized.length
-                            ? `Đã đồng bộ xong ${syncedCount}/${normalized.length} sản phẩm.`
-                            : `Đang đồng bộ ${done}/${normalized.length} sản phẩm...`,
+                        done >= total
+                            ? `Đã đồng bộ xong ${synced}/${total} sản phẩm.`
+                            : `Đang đồng bộ ${done}/${total} sản phẩm...`,
                         [
-                            { label: 'Đã gửi', value: `${done}/${normalized.length}` },
-                            { label: 'Thành công', value: syncedCount },
+                            { label: 'Đã gửi', value: `${done}/${total}` },
+                            { label: 'Thành công', value: synced },
                         ],
                     );
-                    if (onProgress) {
-                        onProgress(done, normalized.length);
-                    }
-                }
-
-                await this.refreshStatus();
-                return { syncedCount, items: allReturned };
-            },
+                }),
         );
     }
 

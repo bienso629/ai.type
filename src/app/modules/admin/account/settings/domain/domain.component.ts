@@ -23,6 +23,10 @@ import { GenaiService } from 'app/genai.service';
 import { ToastrService } from 'ngx-toastr';
 import { Subject, takeUntil } from 'rxjs';
 import { MatDialog } from '@angular/material/dialog';
+import {
+    BackgroundTaskMetric,
+    BackgroundTaskRegistryService,
+} from 'app/_services/background-task-registry.service';
 import { Router } from '@angular/router';
 
 import { UserSettingsService, getSettings, updateUserSettingsCache, isAutoSaveLocalEnabled } from 'app/_services/user-settings.service';
@@ -122,6 +126,8 @@ export class SettingsDomainComponent implements OnInit, OnDestroy {
         return !!dialogHost && dialogHost === activeHost;
     }
 
+    private _cancelAffiliateToWeb: boolean = false;
+
     async syncAffiliateToDomainWeb(data: any): Promise<void> {
         if (this.isSyncingAffiliateToWeb) return;
         const rawDom = String(data?.domain || '').trim();
@@ -142,73 +148,138 @@ export class SettingsDomainComponent implements OnInit, OnDestroy {
             lazada: data?.affiliateSyncSources?.lazada !== false,
             tiktok: data?.affiliateSyncSources?.tiktok !== false,
         };
+        if (!syncSources.shopee && !syncSources.lazada && !syncSources.tiktok) {
+            this.toastr.warning('Vui lòng tích chọn ít nhất 1 nguồn sản phẩm (Shopee, Lazada hoặc TikTok Shop) để đồng bộ.');
+            return;
+        }
         this._storefrontSyncService.setDomainStorefront(host, true, syncKey, username, undefined, syncSources);
 
         this.isSyncingAffiliateToWeb = true;
+        this._cancelAffiliateToWeb = false;
         this.syncAffiliateProgressText = 'Đang đọc kho Affiliate...';
         this.cd.markForCheck();
 
+        const taskId = 'domain-storefront-push';
+        const taskTitle = `Đẩy sản phẩm lên ${host}`;
+        const perSourceSynced: { shopee: number; lazada: number; tiktok: number } = {
+            shopee: 0,
+            lazada: 0,
+            tiktok: 0,
+        };
+        let totalSynced = 0;
+
+        const buildMetrics = (): BackgroundTaskMetric[] => {
+            const metrics: BackgroundTaskMetric[] = [
+                { label: 'Đã đẩy', value: totalSynced },
+            ];
+            if (perSourceSynced.shopee > 0) metrics.push({ label: 'Shopee', value: perSourceSynced.shopee });
+            if (perSourceSynced.lazada > 0) metrics.push({ label: 'Lazada', value: perSourceSynced.lazada });
+            if (perSourceSynced.tiktok > 0) metrics.push({ label: 'TikTok', value: perSourceSynced.tiktok });
+            return metrics;
+        };
+
+        const reportRunning = (message: string, progressPercent: number | null) => {
+            this.syncAffiliateProgressText = message;
+            this._taskRegistry.upsert({
+                id: taskId,
+                order: 58,
+                title: taskTitle,
+                visible: true,
+                isActive: true,
+                needsAttention: false,
+                status: this._cancelAffiliateToWeb ? 'stopping' : 'running',
+                statusLabel: this._cancelAffiliateToWeb ? 'Đang dừng' : 'Đang đẩy',
+                badgeTone: this._cancelAffiliateToWeb ? 'red' : 'amber',
+                progressPercent,
+                progressTone: 'sky',
+                subtitle: `Website: ${host}`,
+                message,
+                messageTone: 'neutral',
+                metrics: buildMetrics(),
+                actions: [
+                    {
+                        id: 'stop',
+                        label: this._cancelAffiliateToWeb ? 'Đang dừng...' : 'Dừng',
+                        variant: 'danger',
+                        disabled: this._cancelAffiliateToWeb,
+                        handler: () => {
+                            this._cancelAffiliateToWeb = true;
+                            reportRunning('Đang dừng sau batch hiện tại...', progressPercent);
+                        },
+                    },
+                ],
+            });
+            this.cd.markForCheck();
+        };
+
+        reportRunning('Đang chuẩn bị đọc kho Affiliate...', null);
+
         try {
-            let totalSynced = 0;
             const summaryParts: string[] = [];
 
-            if (!syncSources.shopee && !syncSources.lazada && !syncSources.tiktok) {
-                this.toastr.warning('Vui lòng tích chọn ít nhất 1 nguồn sản phẩm (Shopee, Lazada hoặc TikTok Shop) để đồng bộ.');
-                return;
-            }
-
             // 1. Shopee
-            if (syncSources.shopee) {
-                this.syncAffiliateProgressText = 'Đang đọc kho Shopee...';
-                this.cd.markForCheck();
+            if (syncSources.shopee && !this._cancelAffiliateToWeb) {
+                reportRunning('Đang đọc kho Shopee...', null);
                 const shopeeList: ShopeeOfferItem[] = await this._shopeeOffersService
                     .listAllOffers(username, (loaded, total) => {
-                        this.syncAffiliateProgressText = `Đọc Shopee (${loaded}/${total})...`;
-                        this.cd.markForCheck();
+                        if (this._cancelAffiliateToWeb) return;
+                        const pct = total > 0 ? Math.round((loaded / total) * 100) : null;
+                        reportRunning(`Đọc kho Shopee (${loaded}/${total})...`, pct);
                     })
                     .catch(() => []);
-                if (shopeeList.length > 0) {
+                if (shopeeList.length > 0 && !this._cancelAffiliateToWeb) {
                     const res = await this._storefrontSyncService.syncProducts(
                         shopeeList,
                         'shopee',
                         username,
                         (done, total) => {
-                            this.syncAffiliateProgressText = `Đẩy Shopee ${done}/${total}...`;
-                            this.cd.markForCheck();
+                            const pct = total > 0 ? Math.round((done / total) * 100) : null;
+                            reportRunning(`Đẩy Shopee ${done}/${total}...`, pct);
+                        },
+                        {
+                            skipTaskRegistry: true,
+                            shouldCancel: () => this._cancelAffiliateToWeb,
                         },
                     );
+                    perSourceSynced.shopee = res.syncedCount;
                     totalSynced += res.syncedCount;
                     summaryParts.push(`Shopee: ${res.syncedCount}`);
                 }
             }
 
             // 2. Lazada
-            if (syncSources.lazada) {
-                this.syncAffiliateProgressText = 'Đang đọc kho Lazada...';
-                this.cd.markForCheck();
+            if (syncSources.lazada && !this._cancelAffiliateToWeb) {
+                reportRunning('Đang đọc kho Lazada...', null);
                 const lazadaList: ShopeeOfferItem[] = await this._lazadaOffersService
                     .listAllOffers(username, (loaded, total) => {
-                        this.syncAffiliateProgressText = `Đọc Lazada (${loaded}/${total})...`;
-                        this.cd.markForCheck();
+                        if (this._cancelAffiliateToWeb) return;
+                        const pct = total > 0 ? Math.round((loaded / total) * 100) : null;
+                        reportRunning(`Đọc kho Lazada (${loaded}/${total})...`, pct);
                     })
                     .catch(() => []);
-                if (lazadaList.length > 0) {
+                if (lazadaList.length > 0 && !this._cancelAffiliateToWeb) {
                     const res = await this._storefrontSyncService.syncProducts(
                         lazadaList,
                         'lazada',
                         username,
                         (done, total) => {
-                            this.syncAffiliateProgressText = `Đẩy Lazada ${done}/${total}...`;
-                            this.cd.markForCheck();
+                            const pct = total > 0 ? Math.round((done / total) * 100) : null;
+                            reportRunning(`Đẩy Lazada ${done}/${total}...`, pct);
+                        },
+                        {
+                            skipTaskRegistry: true,
+                            shouldCancel: () => this._cancelAffiliateToWeb,
                         },
                     );
+                    perSourceSynced.lazada = res.syncedCount;
                     totalSynced += res.syncedCount;
                     summaryParts.push(`Lazada: ${res.syncedCount}`);
                 }
             }
 
             // 3. TikTok Shop
-            if (syncSources.tiktok) {
+            if (syncSources.tiktok && !this._cancelAffiliateToWeb) {
+                reportRunning('Đang đọc kho TikTok Shop...', null);
                 const electron: any = (window as any).electron;
                 let tiktokList: ShopeeOfferItem[] = [];
                 if (electron?.invoke) {
@@ -221,36 +292,146 @@ export class SettingsDomainComponent implements OnInit, OnDestroy {
                           ? r.data
                           : [];
                 }
-                if (tiktokList.length > 0) {
+                if (tiktokList.length > 0 && !this._cancelAffiliateToWeb) {
                     const res = await this._storefrontSyncService.syncProducts(
                         tiktokList,
                         'tiktok',
                         username,
                         (done, total) => {
-                            this.syncAffiliateProgressText = `Đẩy TikTok ${done}/${total}...`;
-                            this.cd.markForCheck();
+                            const pct = total > 0 ? Math.round((done / total) * 100) : null;
+                            reportRunning(`Đẩy TikTok ${done}/${total}...`, pct);
+                        },
+                        {
+                            skipTaskRegistry: true,
+                            shouldCancel: () => this._cancelAffiliateToWeb,
                         },
                     );
+                    perSourceSynced.tiktok = res.syncedCount;
                     totalSynced += res.syncedCount;
                     summaryParts.push(`TikTok: ${res.syncedCount}`);
                 }
             }
 
+            if (this._cancelAffiliateToWeb) {
+                const msg = `Đã dừng đẩy sản phẩm lên ${host} (đã đẩy ${totalSynced} sản phẩm).`;
+                this._taskRegistry.upsert({
+                    id: taskId,
+                    order: 58,
+                    title: taskTitle,
+                    visible: true,
+                    isActive: false,
+                    needsAttention: false,
+                    status: 'paused',
+                    statusLabel: 'Đã dừng',
+                    badgeTone: 'orange',
+                    progressPercent: null,
+                    progressTone: 'sky',
+                    subtitle: `Website: ${host}`,
+                    message: msg,
+                    messageTone: 'neutral',
+                    metrics: buildMetrics(),
+                    actions: [
+                        {
+                            id: 'dismiss',
+                            label: 'Ẩn',
+                            variant: 'ghost',
+                            handler: () => this._taskRegistry.remove(taskId),
+                        },
+                    ],
+                });
+                this.toastr.info(msg);
+                return;
+            }
+
             this.storefrontStatus = await this._storefrontSyncService.refreshStatus();
 
             if (totalSynced === 0) {
-                this.toastr.warning(
-                    `Chưa có sản phẩm Affiliate (Shopee/Lazada/TikTok) nào trong kho để đẩy lên ${host}.`,
-                );
+                const msg = `Chưa có sản phẩm Affiliate (Shopee/Lazada/TikTok) nào trong kho để đẩy lên ${host}.`;
+                this._taskRegistry.upsert({
+                    id: taskId,
+                    order: 58,
+                    title: taskTitle,
+                    visible: true,
+                    isActive: false,
+                    needsAttention: false,
+                    status: 'done',
+                    statusLabel: 'Trống',
+                    badgeTone: 'neutral',
+                    progressPercent: null,
+                    progressTone: 'sky',
+                    subtitle: `Website: ${host}`,
+                    message: msg,
+                    messageTone: 'neutral',
+                    actions: [
+                        {
+                            id: 'dismiss',
+                            label: 'Ẩn',
+                            variant: 'ghost',
+                            handler: () => this._taskRegistry.remove(taskId),
+                        },
+                    ],
+                });
+                this.toastr.warning(msg);
             } else {
-                this.toastr.success(
-                    `Đã đẩy ${totalSynced} sản phẩm (${summaryParts.join(' · ')}) lên ${host}!`,
-                );
+                const msg = `Đã đẩy ${totalSynced} sản phẩm (${summaryParts.join(' · ')}) lên ${host}!`;
+                this._taskRegistry.upsert({
+                    id: taskId,
+                    order: 58,
+                    title: taskTitle,
+                    visible: true,
+                    isActive: false,
+                    needsAttention: false,
+                    status: 'done',
+                    statusLabel: 'Hoàn tất',
+                    badgeTone: 'emerald',
+                    progressPercent: 100,
+                    progressTone: 'sky',
+                    subtitle: `Website: ${host}`,
+                    message: msg,
+                    messageTone: 'neutral',
+                    metrics: buildMetrics(),
+                    actions: [
+                        {
+                            id: 'dismiss',
+                            label: 'Ẩn',
+                            variant: 'ghost',
+                            handler: () => this._taskRegistry.remove(taskId),
+                        },
+                    ],
+                });
+                this.toastr.success(msg);
             }
         } catch (err: any) {
-            this.toastr.error(err?.message || `Không thể đẩy sản phẩm lên ${host}.`);
+            const msg = err?.message || `Không thể đẩy sản phẩm lên ${host}.`;
+            this._taskRegistry.upsert({
+                id: taskId,
+                order: 58,
+                title: taskTitle,
+                visible: true,
+                isActive: false,
+                needsAttention: true,
+                status: 'error',
+                statusLabel: 'Lỗi',
+                badgeTone: 'red',
+                progressPercent: null,
+                progressTone: 'sky',
+                subtitle: `Website: ${host}`,
+                message: msg,
+                messageTone: 'danger',
+                metrics: buildMetrics(),
+                actions: [
+                    {
+                        id: 'dismiss',
+                        label: 'Ẩn',
+                        variant: 'ghost',
+                        handler: () => this._taskRegistry.remove(taskId),
+                    },
+                ],
+            });
+            this.toastr.error(msg);
         } finally {
             this.isSyncingAffiliateToWeb = false;
+            this._cancelAffiliateToWeb = false;
             this.syncAffiliateProgressText = '';
             this.cd.markForCheck();
         }
@@ -929,6 +1110,7 @@ export class SettingsDomainComponent implements OnInit, OnDestroy {
         private _genaiService: GenaiService,
         private _dialog: MatDialog,
         private _router: Router,
+        private _taskRegistry: BackgroundTaskRegistryService,
         private cd: ChangeDetectorRef) {
         this.titleService.setTitle(`quản lý tên miền | ai.type - công cụ tạo content`);
     }
