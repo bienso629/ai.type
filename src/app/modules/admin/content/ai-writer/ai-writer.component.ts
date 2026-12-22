@@ -96,6 +96,7 @@ import {
 } from 'app/_services/google-flow-webtools.service';
 import { ElectronToolsDispatcherService } from 'app/_services/electron-tools-dispatcher.service';
 import { BackgroundTaskRegistryService } from 'app/_services/background-task-registry.service';
+import { StorefrontSyncService } from 'app/_services/storefront-sync.service';
 
 declare var require: any;
 declare var LeaderLine: any;
@@ -6780,22 +6781,43 @@ ${contentFromDone || '(Chưa có văn bản)'}
                 
                 console.log('--- START EXPORT API CHECK ---');
                 console.log('Export check_post_exists targetDomain:', checkDomain, 'ID:', checkPostId);
-                const wpPostsResponse = await firstValueFrom(
-                    this._wordpressService.check_post_exists(
-                        checkDomain, 
-                        checkPostId, 
-                        checkUsername, 
-                        checkPassword
-                    )
-                );
-                
-                if (!wpPostsResponse || !wpPostsResponse.id) {
-                    // Deleted on WP!
-                    isUpdate = false;
-                    this.source.wp_post_id = null;
-                    if (this.source.wpPosts) this.source.wpPosts = [];
-                    this.update(false); // save local
-                    this.toastr.warning('Bài viết này đã bị xoá trên WordPress. Tự động chuyển sang đăng mới!');
+                const storefrontCfg =
+                    this._storefrontSyncService.resolveEnabledStorefrontForDomain(
+                        this.domain,
+                    );
+                if (storefrontCfg) {
+                    const existingArticle =
+                        await this._storefrontSyncService.getArticle(
+                            storefrontCfg,
+                            String(checkPostId || this.uuid || ''),
+                        );
+                    if (!existingArticle || !existingArticle.id) {
+                        isUpdate = false;
+                        this.source.wp_post_id = null;
+                        if (this.source.wpPosts) this.source.wpPosts = [];
+                        this.update(false);
+                        this.toastr.warning(
+                            `Bài viết này chưa có hoặc đã bị xóa trên ${storefrontCfg.host}. Tự động chuyển sang đăng mới!`,
+                        );
+                    }
+                } else {
+                    const wpPostsResponse = await firstValueFrom(
+                        this._wordpressService.check_post_exists(
+                            checkDomain, 
+                            checkPostId, 
+                            checkUsername, 
+                            checkPassword
+                        )
+                    );
+                    
+                    if (!wpPostsResponse || !wpPostsResponse.id) {
+                        // Deleted on WP!
+                        isUpdate = false;
+                        this.source.wp_post_id = null;
+                        if (this.source.wpPosts) this.source.wpPosts = [];
+                        this.update(false); // save local
+                        this.toastr.warning('Bài viết này đã bị xoá trên WordPress. Tự động chuyển sang đăng mới!');
+                    }
                 }
             } catch (e: any) {
                 console.error('Check post error:', e);
@@ -9894,7 +9916,8 @@ ${rawCombined.slice(0, 6000)}`;
         private _licenseStateService: LicenseStateService,
         private _googleFlowService: GoogleFlowWebToolsService,
         private _electronTools: ElectronToolsDispatcherService,
-        private _taskRegistry: BackgroundTaskRegistryService
+        private _taskRegistry: BackgroundTaskRegistryService,
+        private _storefrontSyncService: StorefrontSyncService
     ) {
         this.route.params.subscribe((params: Params) => {
             if (params['uuid']) {

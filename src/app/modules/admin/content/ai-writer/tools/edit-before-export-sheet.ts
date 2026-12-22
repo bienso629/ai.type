@@ -18,6 +18,7 @@ import {
 import { HelperService } from 'app/helper.service';
 import { CrawlService } from 'app/_services/crawl';
 import { WordpressService } from 'app/_services/wordpress';
+import { StorefrontSyncService } from 'app/_services/storefront-sync.service';
 import { GenaiService } from 'app/genai.service';
 import { RemoveHTMLPipe } from 'app/app.pipe';
 import { ToastrService } from 'ngx-toastr';
@@ -510,7 +511,20 @@ export class EditBeforeExportSheet implements OnInit, OnDestroy {
         this.toastr.success(`Mã Markdown đã được copy.`);
     }
 
+    get storefrontConfig(): { host: string; baseUrl: string; syncKey: string } | null {
+        return this._storefrontSyncService.resolveEnabledStorefrontForDomain(this.domain);
+    }
+
     categories(): void {
+        if (this.storefrontConfig) {
+            this.categoryitems = [{ id: 'Blog', cid: 'Blog', name: 'Blog' }];
+            const curCats = this.editorForm.get('categories')?.value;
+            if (!Array.isArray(curCats) || curCats.length === 0) {
+                this.editorForm.controls['categories'].setValue(['Blog']);
+            }
+            this.cdr.markForCheck();
+            return;
+        }
         const formVal = this.editorForm.value || {};
         const domainVal = formVal.domain || (this.domain ? this.domain.domain : '');
 
@@ -688,6 +702,11 @@ export class EditBeforeExportSheet implements OnInit, OnDestroy {
     }
 
     tags(): void {
+        if (this.storefrontConfig) {
+            this.tagitems = [];
+            this.cdr.markForCheck();
+            return;
+        }
         const formVal = this.editorForm.value || {};
         const domainVal = formVal.domain || (this.domain ? this.domain.domain : '');
 
@@ -1085,6 +1104,21 @@ export class EditBeforeExportSheet implements OnInit, OnDestroy {
                     if (base64DataUrl) {
                         base64DataUrl =
                             await this.compressImageBase64(base64DataUrl);
+                        if (this.storefrontConfig) {
+                            const uploadedUrl =
+                                await this._storefrontSyncService.uploadBase64ToDomain(
+                                    this.storefrontConfig,
+                                    base64DataUrl,
+                                    `article_img_${Date.now()}_${i}.jpg`,
+                                    'products',
+                                );
+                            const newTag = imgObj.fullTag.replace(
+                                imgObj.src,
+                                uploadedUrl,
+                            );
+                            content = content.replace(imgObj.fullTag, newTag);
+                            continue;
+                        }
                         const result: any = await firstValueFrom(
                             this._wordpressService.upload_media(
                                 domain,
@@ -1250,6 +1284,22 @@ export class EditBeforeExportSheet implements OnInit, OnDestroy {
 
             try {
                 base64DataUrl = await this.compressImageBase64(base64DataUrl);
+                if (this.storefrontConfig) {
+                    const uploadedUrl =
+                        await this._storefrontSyncService.uploadBase64ToDomain(
+                            this.storefrontConfig,
+                            base64DataUrl,
+                            `article_thumb_${Date.now()}.jpg`,
+                            'products',
+                        );
+                    this.editorForm.get('thumbnail').setValue(uploadedUrl);
+                    this.toastr.success(
+                        `Đã tải ảnh đại diện lên ${this.storefrontConfig.host}!`,
+                    );
+                    this.loading = false;
+                    this.cdr.markForCheck();
+                    return true;
+                }
                 const result: any = await firstValueFrom(
                     this._wordpressService.upload_media(
                         domain,
@@ -1309,6 +1359,45 @@ export class EditBeforeExportSheet implements OnInit, OnDestroy {
         if (!thumbOk) return; // Dừng lại nếu tải ảnh thất bại
 
         await this.processBase64ImagesBeforeSave();
+
+        const sfCfg = this.storefrontConfig;
+        if (sfCfg) {
+            this.loading = true;
+            this.cdr.markForCheck();
+            try {
+                const fv = this.editorForm.value || {};
+                const rawCats = Array.isArray(fv.categories) ? fv.categories : [];
+                const firstCat = rawCats[0];
+                const catName =
+                    typeof firstCat === 'object'
+                        ? String(firstCat?.name || firstCat?.label || 'Blog')
+                        : String(firstCat || 'Blog');
+                const res = await this._storefrontSyncService.publishArticle(sfCfg, {
+                    id: String(fv.wp_post_id || this.data?.uuid || '').trim(),
+                    uuid: String(this.data?.uuid || '').trim(),
+                    title: String(fv.title || '').trim(),
+                    excerpt: String(fv.excerpt || fv.description || '').trim(),
+                    content: this.sanitizeQuillContent(fv.content || ''),
+                    thumbnail: String(fv.thumbnail || '').trim(),
+                    category_name: catName || 'Blog',
+                    tags: Array.isArray(fv.tags) ? fv.tags : [],
+                    mainkey: String(this.data?.mainkey || '').trim(),
+                    owner_username: String(this.data?.username || 'admin').trim(),
+                });
+                this._bottomSheetRef.dismiss(res);
+                this.toastr.success(
+                    `Đã xuất bản lên ${sfCfg.host}: ${res.data.url || res.data.link}`,
+                );
+            } catch (err: any) {
+                this.toastr.error(
+                    err?.message || `Xuất bản bài viết lên ${sfCfg.host} thất bại.`,
+                );
+            } finally {
+                this.loading = false;
+                this.cdr.markForCheck();
+            }
+            return;
+        }
 
         let submitData = {
             ...this.editorForm.value,
@@ -1381,6 +1470,9 @@ export class EditBeforeExportSheet implements OnInit, OnDestroy {
 
     async update(event: MouseEvent): Promise<void> {
         event.preventDefault();
+        if (this.storefrontConfig) {
+            return this.share(event);
+        }
         const thumbOk = await this.processThumbnailBeforeSave();
         if (!thumbOk) return; // Dừng lại nếu tải ảnh thất bại
 
@@ -1557,6 +1649,7 @@ export class EditBeforeExportSheet implements OnInit, OnDestroy {
         private clipboard: Clipboard,
         private cdr: ChangeDetectorRef,
         private _dialog: MatDialog,
+        private _storefrontSyncService: StorefrontSyncService,
         @Inject(MAT_BOTTOM_SHEET_DATA) public data: any,
     ) {
         if (

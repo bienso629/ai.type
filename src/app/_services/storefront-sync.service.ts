@@ -280,6 +280,158 @@ export class StorefrontSyncService {
             }));
     }
 
+    resolveEnabledStorefrontForDomain(
+        domainOrObj: any,
+    ): { host: string; baseUrl: string; syncKey: string } | null {
+        const rawDomain =
+            typeof domainOrObj === 'string'
+                ? domainOrObj
+                : String(domainOrObj?.domain || domainOrObj?.url || '').trim();
+        const host = this.extractDomainHost(rawDomain);
+        if (!host) return null;
+        const rowFallback =
+            domainOrObj && typeof domainOrObj === 'object' ? domainOrObj : undefined;
+        const info = this.getDomainStorefront(host, rowFallback);
+        if (!info.enabled || !info.syncKey) {
+            return null;
+        }
+        const activeCfg = this.getConfig();
+        const baseUrl =
+            this.extractDomainHost(activeCfg.baseUrl) === host
+                ? activeCfg.baseUrl
+                : this._normalizeBaseUrl(`https://${host}`);
+        return {
+            host,
+            baseUrl,
+            syncKey: info.syncKey,
+        };
+    }
+
+    private _domainAuthHeaders(
+        syncKey: string,
+        extra: Record<string, string> = {},
+    ): Record<string, string> {
+        const headers: Record<string, string> = { ...extra };
+        if (syncKey) {
+            headers['X-Sync-Key'] = syncKey;
+        }
+        return headers;
+    }
+
+    async uploadBase64ToDomain(
+        domainCfg: { baseUrl: string; syncKey: string },
+        base64DataUrl: string,
+        filename = 'article_image.jpg',
+        folder: 'products' | 'scenes' = 'products',
+    ): Promise<string> {
+        const resp = await fetch(`${domainCfg.baseUrl}/api/sync/upload`, {
+            method: 'POST',
+            headers: this._domainAuthHeaders(domainCfg.syncKey, {
+                'Content-Type': 'application/json',
+            }),
+            body: JSON.stringify({
+                base64: base64DataUrl,
+                filename,
+                folder,
+            }),
+        });
+        const data = await resp.json().catch(() => ({}));
+        if (!resp.ok || !data?.success || !data?.url) {
+            throw new Error(data?.error || `Tải ảnh lên thất bại (HTTP ${resp.status})`);
+        }
+        return String(data.url);
+    }
+
+    async getArticle(
+        domainCfg: { baseUrl: string; syncKey: string },
+        idOrSlug: string,
+    ): Promise<{ id: string; slug: string; title: string; url: string; link: string } | null> {
+        const key = String(idOrSlug || '').trim();
+        if (!key) return null;
+        const resp = await fetch(
+            `${domainCfg.baseUrl}/api/sync/articles/${encodeURIComponent(key)}`,
+            {
+                method: 'GET',
+                headers: this._domainAuthHeaders(domainCfg.syncKey),
+            },
+        );
+        if (resp.status === 404) return null;
+        const data = await resp.json().catch(() => ({}));
+        if (!resp.ok || !data?.success) {
+            throw new Error(data?.error || `Kiểm tra bài viết thất bại (HTTP ${resp.status})`);
+        }
+        return {
+            id: String(data.id || data.data?.id || ''),
+            slug: String(data.slug || data.data?.slug || ''),
+            title: String(data.title || data.data?.product_name || ''),
+            url: String(data.url || data.link || ''),
+            link: String(data.link || data.url || ''),
+        };
+    }
+
+    async publishArticle(
+        domainCfg: { host: string; baseUrl: string; syncKey: string },
+        payload: {
+            id?: string;
+            uuid?: string;
+            title: string;
+            slug?: string;
+            excerpt?: string;
+            content: string;
+            thumbnail?: string;
+            categories?: any[];
+            category_name?: string;
+            tags?: any[];
+            mainkey?: string;
+            owner_username?: string;
+        },
+    ): Promise<{ success: boolean; data: { id: string; slug: string; title: string; url: string; link: string } }> {
+        const owner = String(payload.owner_username || 'admin').trim();
+        const taskId = 'storefront-article-publish';
+        return this._taskRegistry.runTask(
+            {
+                id: taskId,
+                order: 59,
+                title: `Xuất bản bài lên ${domainCfg.host}`,
+                subtitle: String(payload.title || '').slice(0, 70),
+                initialMessage: `Đang đăng bài viết lên ${domainCfg.host}...`,
+                progressTone: 'emerald',
+            },
+            async (ctx) => {
+                const resp = await fetch(`${domainCfg.baseUrl}/api/sync/articles`, {
+                    method: 'POST',
+                    headers: this._domainAuthHeaders(domainCfg.syncKey, {
+                        'Content-Type': 'application/json',
+                    }),
+                    body: JSON.stringify({
+                        owner_username: owner,
+                        article: {
+                            id: payload.id || payload.uuid || '',
+                            uuid: payload.uuid || '',
+                            title: payload.title,
+                            slug: payload.slug || '',
+                            excerpt: payload.excerpt || '',
+                            content: payload.content || '',
+                            thumbnail: payload.thumbnail || '',
+                            categories: Array.isArray(payload.categories) ? payload.categories : [],
+                            category_name: payload.category_name || '',
+                            tags: Array.isArray(payload.tags) ? payload.tags : [],
+                            mainkey: payload.mainkey || '',
+                            author: owner,
+                        },
+                    }),
+                });
+                const json = await resp.json().catch(() => ({}));
+                if (!resp.ok || !json?.success || !json?.data?.id) {
+                    throw new Error(json?.error || `Xuất bản bài viết thất bại (HTTP ${resp.status})`);
+                }
+                ctx.setProgress(100, `Đã đăng: ${json.data.url || json.data.link}`);
+                this.refreshStatus().catch(() => {});
+                return json;
+            },
+        );
+    }
+
     setDomainStorefront(
         domain: string,
         enabled: boolean,
