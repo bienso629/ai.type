@@ -750,7 +750,7 @@ export class DomainService {
                 }
                 const errText = String(res?.error || res?.message || '');
                 if (/invalid domain/i.test(errText)) {
-                    return from(this.saveLocalOnlyDomain(accountUsername, domainPayload));
+                    return from(this.saveLocalOnlyDomain(accountUsername, domainPayload, oldDomain));
                 }
                 return of(res);
             })

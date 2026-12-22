@@ -86,6 +86,10 @@ function canonicalizeLocalDomainKey(rawDomain) {
     return raw;
 }
 
+function localDomainMatchKey(rawDomain) {
+    return canonicalizeLocalDomainKey(rawDomain).toLowerCase();
+}
+
 function loadSyncedBackupCanonicalDomains(sanitizedUser) {
     const set = new Set();
     try {
@@ -99,7 +103,7 @@ function loadSyncedBackupCanonicalDomains(sanitizedUser) {
                 const parsed = JSON.parse(fs.readFileSync(path.join(backupDir, f), 'utf8'));
                 if (Array.isArray(parsed)) {
                     for (const item of parsed) {
-                        const k = canonicalizeLocalDomainKey(item && item.domain);
+                        const k = localDomainMatchKey(item && item.domain);
                         if (k) set.add(k);
                     }
                 }
@@ -125,17 +129,21 @@ function deduplicateLocalDomainsInDb(dbInstance, targetUser = 'admin') {
             for (const r of rows) {
                 const rawDom = String(r.domain || '').trim();
                 const canonical = canonicalizeLocalDomainKey(rawDom);
-                if (!canonical) {
+                const matchKey = localDomainMatchKey(rawDom);
+                if (!canonical || !matchKey) {
                     if (rawDom) keysToDelete.add(rawDom);
                     continue;
                 }
 
+                let extra = {};
                 let hasSyncId = false;
                 if (r.extra_json) {
                     try {
-                        const ex = JSON.parse(r.extra_json);
-                        hasSyncId = !!(ex && ex._id);
-                    } catch (_) {}
+                        extra = JSON.parse(r.extra_json) || {};
+                        hasSyncId = !!(extra && extra._id);
+                    } catch (_) {
+                        extra = {};
+                    }
                 }
 
                 // Loại bỏ các bản ghi tàn dư có tiền tố http(s):// được nạp tự động từ file mẫu cũ
@@ -144,46 +152,72 @@ function deduplicateLocalDomainsInDb(dbInstance, targetUser = 'admin') {
                     !hasSyncId &&
                     /^https?:\/\//i.test(rawDom) &&
                     syncedBackupSet.size > 0 &&
-                    !syncedBackupSet.has(canonical)
+                    !syncedBackupSet.has(matchKey)
                 ) {
                     keysToDelete.add(rawDom);
                     continue;
                 }
 
-                if (!groups.has(canonical)) {
-                    groups.set(canonical, []);
+                if (!groups.has(matchKey)) {
+                    groups.set(matchKey, []);
                 }
-                groups.get(canonical).push({ row: r, hasSyncId, rawDom, canonical });
+                const isLowerClone =
+                    /\s/.test(canonical) &&
+                    canonical === canonical.toLowerCase() &&
+                    String(r.name || '').trim().toLowerCase() === canonical;
+                const hasMixedCase = canonical !== canonical.toLowerCase();
+                groups.get(matchKey).push({
+                    row: r,
+                    extra,
+                    hasSyncId,
+                    hasMixedCase,
+                    isLowerClone,
+                    rawDom,
+                    canonical,
+                    matchKey
+                });
             }
 
             const rowsToUpsert = [];
             const backfillCols = [
                 'username',
                 'password',
+                'note',
+                'writing_style',
                 'ga4_property_id',
                 'server_ip',
                 'server_username',
                 'server_password'
             ];
 
-            for (const [canonical, items] of groups.entries()) {
-                if (items.length === 1 && items[0].rawDom === canonical) {
+            for (const [matchKey, items] of groups.entries()) {
+                if (items.length === 1 && items[0].rawDom === items[0].canonical) {
                     continue;
                 }
 
+                // Giữ lại tên hiển thị chuẩn có viết hoa (tránh bị bản sao chữ thường từ Lịch viết bài ghi đè)
+                // và chỉ gộp theo tên chuẩn hóa không phân biệt hoa/thường (không gộp theo _id).
                 items.sort((a, b) => {
                     if (a.hasSyncId !== b.hasSyncId) return a.hasSyncId ? -1 : 1;
+                    if (a.hasMixedCase !== b.hasMixedCase) return a.hasMixedCase ? -1 : 1;
+                    if (a.isLowerClone !== b.isLowerClone) return a.isLowerClone ? 1 : -1;
                     const ta = Date.parse(a.row.updated_at || '') || 0;
                     const tb = Date.parse(b.row.updated_at || '') || 0;
                     if (tb !== ta) return tb - ta;
-                    const aCanon = a.rawDom === canonical ? 1 : 0;
-                    const bCanon = b.rawDom === canonical ? 1 : 0;
+                    const aCanon = a.rawDom === a.canonical ? 1 : 0;
+                    const bCanon = b.rawDom === b.canonical ? 1 : 0;
                     return bCanon - aCanon;
                 });
 
-                const winner = { ...items[0].row };
+                const winnerItem = items[0];
+                const winner = { ...winnerItem.row };
+                const targetDom = winnerItem.canonical;
+                const mergedExtra = (winnerItem.extra && typeof winnerItem.extra === 'object')
+                    ? { ...winnerItem.extra }
+                    : {};
+
                 for (const item of items) {
-                    if (item.rawDom !== canonical) {
+                    if (item.rawDom !== targetDom) {
                         keysToDelete.add(item.rawDom);
                     }
                 }
@@ -195,13 +229,32 @@ function deduplicateLocalDomainsInDb(dbInstance, targetUser = 'admin') {
                             winner[col] = other.row[col];
                         }
                     }
+                    if ((!Number(winner.monthly_target) || Number(winner.monthly_target) === 0) && Number(other.row.monthly_target) > 0) {
+                        winner.monthly_target = Number(other.row.monthly_target);
+                    }
+                    if (other.extra && typeof other.extra === 'object') {
+                        for (const ek of Object.keys(other.extra)) {
+                            if (mergedExtra[ek] === undefined || mergedExtra[ek] === null || mergedExtra[ek] === '') {
+                                mergedExtra[ek] = other.extra[ek];
+                            }
+                        }
+                    }
                 }
 
-                winner.domain = canonical;
-                const rawName = String(winner.name || '').trim();
-                if (!rawName || (/^https?:\/\//i.test(rawName) && canonicalizeLocalDomainKey(rawName) === canonical)) {
-                    winner.name = canonical;
+                // Giữ trạng thái bật/tắt autoWrite mới nhất theo updated_at nếu có
+                const newestAutoWriteItem = items
+                    .filter((it) => it.extra && typeof it.extra.autoWrite === 'boolean')
+                    .sort((a, b) => (Date.parse(b.row.updated_at || '') || 0) - (Date.parse(a.row.updated_at || '') || 0))[0];
+                if (newestAutoWriteItem) {
+                    mergedExtra.autoWrite = newestAutoWriteItem.extra.autoWrite;
                 }
+
+                winner.domain = targetDom;
+                const rawName = String(winner.name || '').trim();
+                if (!rawName || (/^https?:\/\//i.test(rawName) && localDomainMatchKey(rawName) === matchKey)) {
+                    winner.name = targetDom;
+                }
+                winner.extra_json = JSON.stringify(mergedExtra);
                 rowsToUpsert.push(winner);
             }
 
@@ -2764,17 +2817,43 @@ function registerLocalArticlesHandlers() {
             const now = new Date().toISOString();
             const rawOldDomain = ((isWrapped ? domainData.oldDomain : record.oldDomain) || '').trim();
             const cleanOldDomain = canonicalizeLocalDomainKey(rawOldDomain);
-            const lookupDomain = (cleanOldDomain && cleanOldDomain !== cleanDomain) ? cleanOldDomain : cleanDomain;
+            const newMatchKey = localDomainMatchKey(cleanDomain);
+            const oldMatchKey = cleanOldDomain ? localDomainMatchKey(cleanOldDomain) : '';
 
-            const existingRow = await new Promise((resolve) => {
-                db.get(
-                    'SELECT created_at, extra_json FROM local_domains WHERE domain IN (?, ?, ?, ?) LIMIT 1',
-                    [lookupDomain, rawOldDomain || lookupDomain, `https://${lookupDomain}`, `http://${lookupDomain}`],
-                    (err, row) => {
-                        resolve((!err && row) ? row : null);
-                    }
-                );
+            // Đối chiếu không phân biệt hoa/thường bằng JS (SQLite LOWER() không xử lý đầy đủ chữ Việt có dấu)
+            const allLocalRows = await new Promise((resolve) => {
+                db.all('SELECT domain, name, created_at, extra_json FROM local_domains', [], (err, rows) => {
+                    resolve((!err && Array.isArray(rows)) ? rows : []);
+                });
             });
+            const oldMatches = oldMatchKey
+                ? allLocalRows.filter((r) => localDomainMatchKey(r.domain) === oldMatchKey)
+                : [];
+            const newMatches = allLocalRows.filter((r) => localDomainMatchKey(r.domain) === newMatchKey);
+            const preferMixed = (rows) =>
+                rows.find((r) => {
+                    const d = String(r.domain || '').trim();
+                    return d && d !== d.toLowerCase();
+                }) || rows[0] || null;
+
+            const existingRow = (oldMatchKey && oldMatchKey !== newMatchKey)
+                ? (preferMixed(oldMatches) || preferMixed(newMatches))
+                : (preferMixed(newMatches) || preferMixed(oldMatches));
+
+            // Nếu caller không truyền oldDomain và gửi tên kênh chữ thường trùng bản ghi đang có chữ hoa, giữ nguyên chữ hoa gốc
+            const preserveExistingCasing =
+                !rawOldDomain &&
+                !!existingRow &&
+                localDomainMatchKey(existingRow.domain) === newMatchKey &&
+                existingRow.domain !== cleanDomain &&
+                /\s/.test(cleanDomain) &&
+                cleanDomain === cleanDomain.toLowerCase();
+            const targetDomain = preserveExistingCasing ? String(existingRow.domain).trim() : cleanDomain;
+            const rawIncomingName = (record.name && String(record.name).trim()) || '';
+            const targetName =
+                preserveExistingCasing && (!rawIncomingName || localDomainMatchKey(rawIncomingName) === newMatchKey)
+                    ? (String(existingRow.name || '').trim() || targetDomain)
+                    : (rawIncomingName || targetDomain);
 
             let mergedExtra = {};
             if (existingRow && existingRow.extra_json) {
@@ -2807,11 +2886,18 @@ function registerLocalArticlesHandlers() {
             await new Promise((resolve, reject) => {
                 db.serialize(() => {
                     const staleVariants = new Set([
+                        `https://${targetDomain}`,
+                        `http://${targetDomain}`,
                         `https://${cleanDomain}`,
                         `http://${cleanDomain}`,
                     ]);
-                    if (rawOldDomain && rawOldDomain !== cleanDomain) staleVariants.add(rawOldDomain);
-                    if (cleanOldDomain && cleanOldDomain !== cleanDomain) staleVariants.add(cleanOldDomain);
+                    for (const mr of [...oldMatches, ...newMatches]) {
+                        const md = String(mr.domain || '').trim();
+                        if (md && md !== targetDomain) staleVariants.add(md);
+                    }
+                    if (rawOldDomain && rawOldDomain !== targetDomain) staleVariants.add(rawOldDomain);
+                    if (cleanOldDomain && cleanOldDomain !== targetDomain) staleVariants.add(cleanOldDomain);
+                    if (cleanDomain && cleanDomain !== targetDomain) staleVariants.add(cleanDomain);
                     for (const staleDom of staleVariants) {
                         db.run('DELETE FROM local_domains WHERE domain = ?', [staleDom]);
                     }
@@ -2834,8 +2920,8 @@ function registerLocalArticlesHandlers() {
                             extra_json = excluded.extra_json,
                             updated_at = excluded.updated_at
                     `, [
-                        cleanDomain,
-                        (record.name && String(record.name).trim()) || cleanDomain,
+                        targetDomain,
+                        targetName,
                         record.username || '',
                         encryptedPassword,
                         record.note || '',
@@ -2861,8 +2947,8 @@ function registerLocalArticlesHandlers() {
                 data: {
                     ...mergedExtra,
                     affiliateSyncKey: record.affiliateSyncKey || decryptDomainPassword(mergedExtra.affiliateSyncKey || ''),
-                    domain: cleanDomain,
-                    name: (record.name && String(record.name).trim()) || cleanDomain,
+                    domain: targetDomain,
+                    name: targetName,
                     username: record.username || '',
                     password: record.password || '',
                     note: record.note || '',
@@ -6034,7 +6120,7 @@ function registerLocalArticlesHandlers() {
                     });
                     const existingByCanon = new Map();
                     for (const r of existingRows) {
-                        const ck = canonicalizeLocalDomainKey(r.domain);
+                        const ck = localDomainMatchKey(r.domain);
                         if (!ck) continue;
                         const prev = existingByCanon.get(ck) || {};
                         existingByCanon.set(ck, {
@@ -6047,19 +6133,22 @@ function registerLocalArticlesHandlers() {
                         });
                     }
 
-                    // Khử trùng lặp ngay trong mảng domains từ backup theo khóa chuẩn hóa (ưu tiên bản cập nhật mới nhất)
+                    // Khử trùng lặp ngay trong mảng domains từ backup theo khóa chuẩn hóa không phân biệt hoa/thường
                     const dedupedDomainsMap = new Map();
                     for (const d of domains) {
                         const cleanDom = canonicalizeLocalDomainKey(d && d.domain);
-                        if (!cleanDom) continue;
-                        const prev = dedupedDomainsMap.get(cleanDom);
+                        const matchKey = localDomainMatchKey(cleanDom);
+                        if (!cleanDom || !matchKey) continue;
+                        const prev = dedupedDomainsMap.get(matchKey);
                         if (!prev) {
-                            dedupedDomainsMap.set(cleanDom, d);
+                            dedupedDomainsMap.set(matchKey, { cleanDom, doc: d });
                         } else {
-                            const tPrev = Date.parse(prev.updatedAt || prev.createdAt || '') || 0;
+                            const prevMixed = prev.cleanDom !== prev.cleanDom.toLowerCase();
+                            const curMixed = cleanDom !== cleanDom.toLowerCase();
+                            const tPrev = Date.parse(prev.doc.updatedAt || prev.doc.createdAt || '') || 0;
                             const tCur = Date.parse(d.updatedAt || d.createdAt || '') || 0;
-                            if (tCur >= tPrev) {
-                                dedupedDomainsMap.set(cleanDom, d);
+                            if ((curMixed && !prevMixed) || (curMixed === prevMixed && tCur >= tPrev)) {
+                                dedupedDomainsMap.set(matchKey, { cleanDom, doc: d });
                             }
                         }
                     }
@@ -6077,8 +6166,10 @@ function registerLocalArticlesHandlers() {
                             `);
                             try {
                                 const extraKeys = ['_id', '_rev', 'disabledDates', 'monthlyTargets', 'autoWrite', 'domainType'];
-                                for (const [cleanDom, d] of dedupedDomainsMap.entries()) {
-                                    const fallbackLocal = existingByCanon.get(cleanDom) || {};
+                                for (const [matchKey, entry] of dedupedDomainsMap.entries()) {
+                                    const cleanDom = entry.cleanDom;
+                                    const d = entry.doc;
+                                    const fallbackLocal = existingByCanon.get(matchKey) || {};
                                     const plainPwd = decryptDomainPassword(d.password || '');
                                     const plainServerPwd = decryptDomainPassword(d.serverPassword || '');
                                     const encPwd = (plainPwd && plainPwd !== '********')

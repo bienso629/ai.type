@@ -4006,9 +4006,19 @@ Không dùng markdown \`\`\`json.`;
                     const uniqueDomains = new Map<string, any>();
                     domains.forEach((d: any) => {
                         if (d && (d.domain || d.name)) {
-                            const norm = normalizeDomain(d.domain || d.name);
-                            if (norm && !uniqueDomains.has(norm)) {
-                                uniqueDomains.set(norm, { ...d, domain: norm, name: norm });
+                            const rawDom = String(d.domain || d.name).trim();
+                            const norm = normalizeDomain(rawDom);
+                            if (!norm) return;
+                            const existing = uniqueDomains.get(norm);
+                            if (!existing) {
+                                uniqueDomains.set(norm, { ...d, domain: rawDom, name: String(d.name || rawDom).trim() || rawDom });
+                            } else {
+                                const existingDom = String(existing.domain || '');
+                                const existingMixed = existingDom !== existingDom.toLowerCase();
+                                const curMixed = rawDom !== rawDom.toLowerCase();
+                                if (curMixed && !existingMixed) {
+                                    uniqueDomains.set(norm, { ...existing, ...d, domain: rawDom, name: String(d.name || rawDom).trim() || rawDom });
+                                }
                             }
                         }
                     });
