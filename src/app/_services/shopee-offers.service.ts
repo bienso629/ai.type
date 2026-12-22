@@ -1090,6 +1090,15 @@ export const SHOPEE_OFFER_HOOK_SCRIPT = `
             }
 
             if (
+                (lowerBody.includes('verification timed out') || (lowerBody.includes('timeout error') && lowerHref.includes('/verify')))
+            ) {
+                return {
+                    blocked: 'captcha',
+                    message: 'Phiên xác minh của Shopee đã hết hạn ("Timeout Error: Verification timed out. Try again later."). Không còn bước xác minh để thao tác trên trang này — tiến độ đã được giữ lại. Hãy tự bấm "Go Back" hoặc quay lại trang Shopee Affiliate (tự xác minh nếu Shopee hiển thị yêu cầu) và nghỉ một lúc trước khi bấm Tiếp tục.'
+                };
+            }
+
+            if (
                 lowerHref.includes('/verify') ||
                 lowerHref.includes('captcha') ||
                 document.querySelector('iframe[src*="captcha"], [class*="captcha" i][class*="modal" i], [id*="captcha" i]') ||
@@ -2399,26 +2408,32 @@ function buildFetchXtraShopListPageScript(
                 if (!ct.includes('json')) {
                     try {
                         var htmlPreview = String(await resp.text() || '').slice(0, 1200).toLowerCase();
+                        var isVerifyTimedOutHtml =
+                            htmlPreview.includes('verification timed out');
                         var isUnavailableHtml =
-                            htmlPreview.includes('page unavailable') ||
-                            htmlPreview.includes('sorry, something went wrong') ||
-                            htmlPreview.includes('trang không khả dụng');
+                            !isVerifyTimedOutHtml && (
+                                htmlPreview.includes('page unavailable') ||
+                                htmlPreview.includes('sorry, something went wrong') ||
+                                htmlPreview.includes('trang không khả dụng')
+                            );
                         var isCaptchaHtml =
-                            !isUnavailableHtml && (
+                            !isVerifyTimedOutHtml && !isUnavailableHtml && (
                                 htmlPreview.includes('verify to continue') ||
                                 htmlPreview.includes('captcha-delivery') ||
                                 htmlPreview.includes('g-recaptcha') ||
                                 htmlPreview.includes('hcaptcha')
                             );
-                        if (isUnavailableHtml || isCaptchaHtml) {
+                        if (isVerifyTimedOutHtml || isUnavailableHtml || isCaptchaHtml) {
                             return {
                                 ok: false,
                                 blocked: true,
-                                blockedKind: isCaptchaHtml ? 'captcha' : 'unavailable',
+                                blockedKind: (isVerifyTimedOutHtml || isCaptchaHtml) ? 'captcha' : 'unavailable',
                                 status: resp.status,
-                                message: isCaptchaHtml
-                                    ? 'Shopee đang yêu cầu xác minh bảo mật trên Web Tools. Vui lòng xác minh thủ công rồi bấm Tiếp tục.'
-                                    : 'Shopee tạm trả về trang "Page Unavailable" (quá tải hoặc gián đoạn mạng). Đang giữ kết nối và tiến độ...',
+                                message: isVerifyTimedOutHtml
+                                    ? 'Phiên xác minh của Shopee đã hết hạn ("Timeout Error: Verification timed out. Try again later."). Tiến độ đã được giữ lại — vui lòng quay lại Shopee Affiliate thủ công và nghỉ một lúc trước khi bấm Tiếp tục.'
+                                    : isCaptchaHtml
+                                      ? 'Shopee đang yêu cầu xác minh bảo mật trên Web Tools. Vui lòng xác minh thủ công rồi bấm Tiếp tục.'
+                                      : 'Shopee tạm trả về trang "Page Unavailable" (quá tải hoặc gián đoạn mạng). Đang giữ kết nối và tiến độ...',
                                 offers: [],
                                 shopsAdded: 0,
                                 totalShops: Object.keys(state.capturedShops || {}).length
@@ -2864,30 +2879,36 @@ function buildFetchApiSlicePageScript(
                 if (!ct.includes('json')) {
                     try {
                         var respHtml = String(await resp.text() || '').slice(0, 2000).toLowerCase();
+                        var isVerifyTimedOutResp =
+                            respHtml.includes('verification timed out');
                         var isCaptchaResp =
-                            respHtml.includes('verify/captcha') ||
-                            respHtml.includes('sec_verify') ||
-                            respHtml.includes('arkoselabs') ||
-                            respHtml.includes('verify you are human') ||
-                            respHtml.includes('verify to continue') ||
-                            respHtml.includes('captcha-delivery') ||
-                            respHtml.includes('g-recaptcha') ||
-                            respHtml.includes('hcaptcha');
+                            !isVerifyTimedOutResp && (
+                                respHtml.includes('verify/captcha') ||
+                                respHtml.includes('sec_verify') ||
+                                respHtml.includes('arkoselabs') ||
+                                respHtml.includes('verify you are human') ||
+                                respHtml.includes('verify to continue') ||
+                                respHtml.includes('captcha-delivery') ||
+                                respHtml.includes('g-recaptcha') ||
+                                respHtml.includes('hcaptcha')
+                            );
                         var isUnavailableResp =
-                            !isCaptchaResp && (
+                            !isVerifyTimedOutResp && !isCaptchaResp && (
                                 respHtml.includes('page unavailable') ||
                                 respHtml.includes('sorry, something went wrong') ||
                                 respHtml.includes('trang không khả dụng')
                             );
-                        if (isUnavailableResp || isCaptchaResp) {
+                        if (isVerifyTimedOutResp || isUnavailableResp || isCaptchaResp) {
                             return {
                                 ok: false,
                                 blocked: true,
-                                blockedKind: isCaptchaResp ? 'captcha' : 'unavailable',
+                                blockedKind: (isVerifyTimedOutResp || isCaptchaResp) ? 'captcha' : 'unavailable',
                                 status: resp.status,
-                                message: isCaptchaResp
-                                    ? 'Shopee đang yêu cầu xác minh bảo mật trên Web Tools. Vui lòng xác minh thủ công rồi bấm Tiếp tục.'
-                                    : 'Shopee tạm trả về trang "Page Unavailable" (quá tải hoặc gián đoạn mạng). Đang giữ kết nối và tiến độ...',
+                                message: isVerifyTimedOutResp
+                                    ? 'Phiên xác minh của Shopee đã hết hạn ("Timeout Error: Verification timed out. Try again later."). Tiến độ đã được giữ lại — vui lòng quay lại Shopee Affiliate thủ công và nghỉ một lúc trước khi bấm Tiếp tục.'
+                                    : isCaptchaResp
+                                      ? 'Shopee đang yêu cầu xác minh bảo mật trên Web Tools. Vui lòng xác minh thủ công rồi bấm Tiếp tục.'
+                                      : 'Shopee tạm trả về trang "Page Unavailable" (quá tải hoặc gián đoạn mạng). Đang giữ kết nối và tiến độ...',
                                 offers: []
                             };
                         }
@@ -4951,7 +4972,7 @@ async listLocalOfferCategories(username?: string): Promise<Array<{ id: string; n
         const requestedMode: 'multi_category' | 'current_view' = options?.mode || 'multi_category';
         const keepExisting = options?.keepExisting !== false;
         const maxSlices = Math.max(1, Math.min(60, options?.maxSlices || 40));
-        const maxShopsPerRun = Math.max(10, Math.min(300, options?.maxShopsPerRun || 80));
+        const maxShopsPerRun = Math.max(10, Math.min(300, options?.maxShopsPerRun || 30));
 
         const username = this.getUsername();
         this.clearStopWatchdog();
@@ -6559,7 +6580,7 @@ async listLocalOfferCategories(username?: string): Promise<Array<{ id: string; n
 
                 const MAX_AUTO_RECOVER_ROUNDS = 3;
                 const AUTO_CONTINUE_COOLDOWNS_MS = [30000, 60000, 120000];
-                const BATCH_BREAK_COOLDOWN_MS = 15000;
+                const BATCH_BREAK_COOLDOWN_MS = 60000;
                 let autoRecoverRound = 0;
                 let shopApiConsecutiveMisses = 0;
                 let shopApiBypassedUntilSniff = false;
@@ -6985,11 +7006,11 @@ async listLocalOfferCategories(username?: string): Promise<Array<{ id: string; n
 
                         slicesCompleted += 1;
                         noteCleanPage();
-                        if (shopSlicesTried > 0 && shopSlicesTried % 15 === 0) {
+                        if (shopSlicesTried > 0 && shopSlicesTried % 10 === 0) {
                             safeUpdateState({
-                                statusText: `[Đã quét ${completedShopSet.size}/${uniqueShopList.length} shop] Nghỉ nhịp ngắn để Shopee không chặn tốc độ...`,
+                                statusText: `[Đã quét ${completedShopSet.size}/${uniqueShopList.length} shop] Nghỉ nhịp ngắn để giảm áp lực lên Shopee...`,
                             });
-                            await waitHuman(6000, 9000);
+                            await waitHuman(8000, 12000);
                         } else {
                             await waitHuman(1600, 2600);
                         }
@@ -7032,7 +7053,7 @@ async listLocalOfferCategories(username?: string): Promise<Array<{ id: string; n
 
                     if (completedShopSet.size > batchCompletedBefore && !shopRateLimited) {
                         const rec = await waitAutoContinueCountdown(
-                            BATCH_BREAK_COOLDOWN_MS + jitterMs(0, 3000),
+                            BATCH_BREAK_COOLDOWN_MS + jitterMs(0, 10000),
                             'Tự động sang lô tiếp',
                             `Đã xong ${completedShopSet.size}/${uniqueShopList.length} shop, còn ${remainingShopsAfterRun} shop`,
                             completedShopSet.size,
@@ -7683,14 +7704,14 @@ async listLocalOfferCategories(username?: string): Promise<Array<{ id: string; n
                         const MAX_CONSECUTIVE_SHOP_FAILURES = 8;
                         const MAX_AUTO_RECOVER_ROUNDS = 3;
                         const AUTO_CONTINUE_COOLDOWNS_MS = [30000, 60000, 120000];
-                        const BATCH_BREAK_COOLDOWN_MS = 15000;
+                        const BATCH_BREAK_COOLDOWN_MS = 60000;
                         let autoRecoverRound = 0;
                         let lastShopFailureReason = '';
                         let isFirstWave = true;
 
                         while (isCurrentRun() && !this._cancelRequested && !blockedLater && !pendingManualVerify) {
                             const pendingNow = uniqueShopList.filter((s) => !completedShopSet.has(String(s.id).trim()));
-                            // Giới hạn mỗi đợt quét tối đa maxShopsPerRun shop (mặc định 60) rồi tự nghỉ ngắn và đếm ngược sang lô kế tiếp
+                            // Giới hạn mỗi đợt quét tối đa maxShopsPerRun shop (mặc định 30) rồi tự nghỉ 60-70s trước khi sang lô kế tiếp
                             const shopsToScan = pendingNow.slice(0, maxShopsPerRun);
                             const waveVariants: Array<{
                                 label: string;
@@ -8011,11 +8032,11 @@ async listLocalOfferCategories(username?: string): Promise<Array<{ id: string; n
                                 if (apiBlocked) {
                                     break;
                                 }
-                                if (variant.shopId && shopSlicesTried > 0 && shopSlicesTried % 15 === 0) {
+                                if (variant.shopId && shopSlicesTried > 0 && shopSlicesTried % 10 === 0) {
                                     safeUpdateState({
-                                        statusText: `[Đã quét ${shopSlicesTried} shop] Nghỉ nhịp ngắn để Shopee không chặn tốc độ...`,
+                                        statusText: `[Đã quét ${shopSlicesTried} shop] Nghỉ nhịp ngắn để giảm áp lực lên Shopee...`,
                                     });
-                                    await waitHuman(6000, 9000);
+                                    await waitHuman(8000, 12000);
                                 } else if (variant.shopId) {
                                     await waitHuman(1600, 2600);
                                 } else {
@@ -8055,7 +8076,7 @@ async listLocalOfferCategories(username?: string): Promise<Array<{ id: string; n
 
                             if (completedShopSet.size > batchCompletedBefore && !shopRateLimited) {
                                 const rec = await waitAutoContinueCountdown(
-                                    BATCH_BREAK_COOLDOWN_MS + jitterMs(0, 3000),
+                                    BATCH_BREAK_COOLDOWN_MS + jitterMs(0, 10000),
                                     'Tự động sang lô tiếp',
                                     `Đã xong lô ${completedShopSet.size}/${totalDiscoveredShops} shop, còn ${remainingShopsAfterRun} shop`,
                                     completedShopSet.size,
