@@ -42,6 +42,7 @@ let _serverHost = '127.0.0.1';
 let _vaultLoader = null;
 let _mcpClient = null;
 let _activeStartPromise = null;
+let _startGeneration = 0;
 let _pendingOAuth = null; // { codeVerifier, state, createdAt }
 
 const state = {
@@ -601,13 +602,26 @@ async function startGpuSessionInternal() {
         }
 
         const tunnelUrl = match[0];
-        addLog(`Tìm thấy URL Colab Tunnel: ${tunnelUrl}. Đang kiểm tra kết nối...`);
+        state.colabUrl = tunnelUrl;
+        addLog(`Tìm thấy URL Colab Tunnel: ${tunnelUrl}. Đang kiểm tra kết nối & chờ DNS Cloudflare...`);
 
-        // 3. Kiểm tra đường hầm Cloudflare (thử tối đa 3 lần để DNS kịp đồng bộ)
+        // 3. Chờ DNS trycloudflare.com lan truyền (tối đa 12 phút, hủy ngay nếu người dùng bấm dừng)
+        const myGen = _startGeneration;
         let lastConnRes = null;
-        const waitMs = [2000, 3000, 4000];
-        for (let attempt = 0; attempt < waitMs.length; attempt++) {
-            await new Promise((r) => setTimeout(r, waitMs[attempt]));
+        const earlyWaits = [2000, 3000, 4000, 5000, 6000, 8000, 10000];
+        const maxWaitMs = 12 * 60 * 1000;
+        const startedWaitAt = Date.now();
+        let attempt = 0;
+        while (Date.now() - startedWaitAt < maxWaitMs) {
+            if (myGen !== _startGeneration) {
+                return { success: false, error: 'Đã hủy khởi chạy Colab GPU.' };
+            }
+            const delayMs = attempt < earlyWaits.length ? earlyWaits[attempt] : 12000;
+            await new Promise((r) => setTimeout(r, delayMs));
+            if (myGen !== _startGeneration) {
+                return { success: false, error: 'Đã hủy khởi chạy Colab GPU.' };
+            }
+            attempt++;
             lastConnRes = await probeColabTunnel(tunnelUrl);
             if (lastConnRes && lastConnRes.success) {
                 return {
@@ -617,13 +631,15 @@ async function startGpuSessionInternal() {
                     tools: state.availableTools,
                 };
             }
+            const elapsedSec = Math.round((Date.now() - startedWaitAt) / 1000);
+            addLog(`Đang chờ DNS Cloudflare lan truyền (${elapsedSec}s/${Math.round(maxWaitMs / 1000)}s)...`);
         }
 
         return {
             success: false,
             url: tunnelUrl,
             gpu: state.gpuInfo,
-            error: lastConnRes?.error || 'Đường hầm Cloudflare trên Colab chưa phản hồi.',
+            error: lastConnRes?.error || 'Đường hầm Cloudflare trên Colab chưa phản hồi sau 12 phút.',
         };
     } catch (e) {
         addLog(`Lỗi khởi chạy GPU: ${e.message}`);
@@ -648,6 +664,7 @@ async function startGpuSession() {
 }
 
 async function stopGpuSession() {
+    _startGeneration++;
     const colabBin = resolveColabCliBinary();
     state.isConnected = false;
     if (_mcpClient && typeof _mcpClient.disconnect === 'function') {

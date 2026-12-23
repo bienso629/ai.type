@@ -11604,7 +11604,7 @@ ipcMain.handle('start-colab-gpu', async () => {
             try {
                 const resp = await fetch('http://127.0.0.1:7868/start_gpu', {
                     method: 'POST',
-                    signal: AbortSignal.timeout(240000)
+                    signal: AbortSignal.timeout(900000)
                 });
                 if (resp.ok) {
                     data = await resp.json();

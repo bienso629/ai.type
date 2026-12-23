@@ -18,150 +18,143 @@
 
     <!-- Content body -->
     <div class="flex-1 overflow-y-auto p-6 flex flex-col gap-4 min-h-0">
-    <!-- Yêu cầu bổ sung -->
-    <mat-form-field
-        class="w-full custom-textarea fuse-mat-dense fuse-mat-emphasized-affix"
-        [subscriptSizing]="'dynamic'"
-    >
-        <mat-label>{{
-            "app.auto_request_for_supplementation" | transloco
-        }}</mat-label>
-        <textarea
-            matInput
-            [(ngModel)]="userInstruction"
-            [placeholder]="
-                'app.auto_describe_additionally_what_you' | transloco
-            "
-            cdkTextareaAutosize
-            cdkAutosizeMinRows="3"
-            class="px-2 text-base leading-relaxed"
-        ></textarea>
-    </mat-form-field>
+        <!-- Yêu cầu bổ sung -->
+        <div class="flex flex-col gap-1.5">
+            <span class="text-[14px] font-semibold text-gray-700 dark:text-gray-200">
+                {{ "app.auto_request_for_supplementation" | transloco }}
+            </span>
+            <textarea
+                [(ngModel)]="userInstruction"
+                rows="3"
+                [placeholder]="
+                    'app.auto_describe_additionally_what_you' | transloco
+                "
+                class="w-full px-3.5 py-2.5 rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 text-[14px] leading-relaxed text-gray-800 dark:text-gray-100 placeholder:text-gray-400 focus:outline-none focus:border-emerald-500 resize-y"
+            ></textarea>
+        </div>
 
-    <!-- Hình ảnh/Video tham khảo -->
-    <div class="flex flex-col mt-2">
-        <mat-label class="font-semibold text-slate-800 leading-tight">{{
-            "app.auto_character_reference_image" | transloco
-        }}</mat-label>
-        <p class="text-xs text-gray-500 mt-1 mb-0 leading-tight">
-            {{ "app.auto_upload_an_image_or_video_file" | transloco }}
-        </p>
-    </div>
-
-    @if (!imageBase64) {
-        <div
-            class="w-full relative border border-dashed border-gray-300 rounded-lg bg-gray-50 hover:bg-gray-100 transition-colors flex flex-col items-center justify-center overflow-hidden min-h-[100px]"
-        >
-            <input
-                type="file"
-                title=""
-                accept="image/*,video/*"
-                class="absolute inset-0 w-full h-full opacity-0 cursor-pointer z-10"
-                (change)="onFileSelected($event)"
-            />
-            <div
-                class="flex flex-col items-center justify-center pointer-events-none"
-            >
-                <p class="text-gray-600 font-medium text-sm mb-0.5">
-                    {{ "app.auto_upload_reference_image_video" | transloco }}
+        <!-- Hình ảnh/Video tham khảo -->
+        <div class="flex flex-col gap-1.5">
+            <div class="flex flex-col">
+                <span class="text-[14px] font-semibold text-gray-700 dark:text-gray-200 leading-tight">
+                    {{ "app.auto_character_reference_image" | transloco }}
+                </span>
+                <p class="text-[13px] text-gray-500 dark:text-gray-400 mt-0.5 mb-0 leading-tight">
+                    {{ "app.auto_upload_an_image_or_video_file" | transloco }}
                 </p>
-                <p class="text-gray-400 text-xs">JPG, PNG, MP4</p>
             </div>
+
+            @if (!imageBase64) {
+                <div
+                    class="w-full relative border border-dashed border-gray-300 dark:border-gray-600 rounded-lg bg-gray-50/70 dark:bg-gray-800/40 hover:border-emerald-500 hover:bg-emerald-50/40 dark:hover:bg-emerald-900/20 transition-colors flex flex-col items-center justify-center overflow-hidden min-h-[96px]"
+                >
+                    <input
+                        type="file"
+                        title=""
+                        accept="image/*,video/*"
+                        class="absolute inset-0 w-full h-full opacity-0 cursor-pointer z-10"
+                        (change)="onFileSelected($event)"
+                    />
+                    <div
+                        class="flex flex-col items-center justify-center pointer-events-none"
+                    >
+                        <p class="text-gray-700 dark:text-gray-200 font-semibold text-[14px] mb-0.5">
+                            {{ "app.auto_upload_reference_image_video" | transloco }}
+                        </p>
+                        <p class="text-gray-400 text-[13px] m-0">JPG, PNG, MP4</p>
+                    </div>
+                </div>
+            }
+
+            @if (imageBase64) {
+                <div
+                    class="relative w-full border border-gray-200 dark:border-gray-700 rounded-lg overflow-hidden group min-h-[120px]"
+                >
+                    @if (!isVideo()) {
+                        <img
+                            [src]="imageBase64"
+                            class="w-full object-cover max-h-[200px]"
+                        />
+                    }
+                    @if (isVideo()) {
+                        <video
+                            [src]="getSafeUrl()"
+                            class="w-full object-cover max-h-[200px]"
+                            controls
+                            playsinline
+                            preload="metadata"
+                        ></video>
+                    }
+                    <div
+                        class="absolute inset-0 bg-black/50 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center"
+                    >
+                        <button
+                            mat-icon-button
+                            class="bg-white/20 hover:bg-red-500 text-white rounded-full transition-colors"
+                            (click)="removeImage()"
+                        >
+                            <mat-icon class="icon-size-5">delete</mat-icon>
+                        </button>
+                    </div>
+                </div>
+            }
         </div>
-    }
 
-    @if (imageBase64) {
-        <div
-            class="relative w-full border border-gray-200 rounded-lg overflow-hidden group min-h-[120px]"
-        >
-            @if (!isVideo()) {
-                <img
-                    [src]="imageBase64"
-                    class="w-full object-cover max-h-[200px]"
-                />
-            }
-            @if (isVideo()) {
-                <video
-                    [src]="getSafeUrl()"
-                    class="w-full object-cover max-h-[200px]"
-                    controls
-                    playsinline
-                    preload="metadata"
-                ></video>
-            }
-            <div
-                class="absolute inset-0 bg-black/50 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center"
-            >
-                <button
-                    mat-icon-button
-                    class="bg-white/20 hover:bg-red-500 text-white rounded-full transition-colors"
-                    (click)="removeImage()"
-                >
-                    <mat-icon class="icon-size-5">delete</mat-icon>
-                </button>
-            </div>
-        </div>
-    }
-
-    <!-- Nút Tạo Prompt đưa xuống dưới ảnh tham chiếu -->
-    <div class="flex justify-end mt-3 mb-2">
-        <button
-            mat-flat-button
-            class="bg-amber-500 hover:bg-amber-600 text-white"
-            (click)="generate()"
-            [disabled]="isGenerating"
-        >
-            @if (!isGenerating) {
-                <mat-icon class="icon-size-4 text-white"
-                    >auto_fix_high</mat-icon
-                >
-            }
-            @if (isGenerating) {
-                <mat-icon class="icon-size-4 text-white animate-spin"
-                    >autorenew</mat-icon
-                >
-            }
-            <span class="ml-2 text-white font-medium">{{
-                isGenerating ? "Đang tạo..." : "Tạo chi tiết hơn cho Prompt"
-            }}</span>
-        </button>
-    </div>
-
-    <!-- Kết quả -->
-    <div class="flex items-center justify-between mb-1 mt-1">
-        <mat-label class="font-semibold text-slate-800">
-            {{
-                generatedPrompt
-                    ? "Kết quả từ AI"
-                    : "Kết quả đã chỉnh sửa prompt cũ"
-            }}
-        </mat-label>
-        @if (generatedPrompt) {
+        <!-- Nút Tạo Prompt đưa xuống dưới ảnh tham chiếu -->
+        <div class="flex justify-end">
             <button
-                (click)="generatedPrompt = ''"
-                class="text-xs text-gray-400 hover:text-red-400 transition-colors"
+                mat-flat-button
+                class="bg-amber-500 hover:bg-amber-600 text-white"
+                (click)="generate()"
+                [disabled]="isGenerating"
             >
-                {{ "app.auto_undo" | transloco }}
+                @if (!isGenerating) {
+                    <mat-icon class="icon-size-4 text-white"
+                        >auto_fix_high</mat-icon
+                    >
+                }
+                @if (isGenerating) {
+                    <mat-icon class="icon-size-4 text-white animate-spin"
+                        >autorenew</mat-icon
+                    >
+                }
+                <span class="ml-2 text-white text-[14px] font-medium">{{
+                    isGenerating ? "Đang tạo..." : "Tạo chi tiết hơn cho Prompt"
+                }}</span>
             </button>
-        }
-    </div>
-    <mat-form-field
-        class="w-full custom-textarea fuse-mat-dense fuse-mat-emphasized-affix"
-        [subscriptSizing]="'dynamic'"
-    >
-        <textarea
-            matInput
-            [ngModel]="generatedPrompt || currentPrompt"
-            (ngModelChange)="
-                generatedPrompt
-                    ? (generatedPrompt = $event)
-                    : (currentPrompt = $event)
-            "
-            cdkTextareaAutosize
-            cdkAutosizeMinRows="3"
-            class="px-2 text-base leading-relaxed"
-        ></textarea>
-    </mat-form-field>
+        </div>
+
+        <!-- Kết quả -->
+        <div class="flex flex-col gap-1.5">
+            <div class="flex items-center justify-between">
+                <span class="text-[14px] font-semibold text-gray-700 dark:text-gray-200">
+                    {{
+                        generatedPrompt
+                            ? "Kết quả từ AI"
+                            : "Kết quả đã chỉnh sửa prompt cũ"
+                    }}
+                </span>
+                @if (generatedPrompt) {
+                    <button
+                        type="button"
+                        (click)="generatedPrompt = ''"
+                        class="text-[13px] text-gray-500 hover:text-red-500 font-medium transition-colors"
+                    >
+                        {{ "app.auto_undo" | transloco }}
+                    </button>
+                }
+            </div>
+            <textarea
+                [ngModel]="generatedPrompt || currentPrompt"
+                (ngModelChange)="
+                    generatedPrompt
+                        ? (generatedPrompt = $event)
+                        : (currentPrompt = $event)
+                "
+                rows="8"
+                class="w-full px-3.5 py-2.5 rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 text-[14px] leading-relaxed text-gray-800 dark:text-gray-100 placeholder:text-gray-400 focus:outline-none focus:border-emerald-500 resize-y"
+            ></textarea>
+        </div>
     </div>
 
     <!-- Footer Actions -->

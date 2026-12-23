@@ -1602,6 +1602,48 @@
                         </button>
                     }
                     <div class="h-px bg-gray-200 my-1"></div>
+                    @if (projectData?.characters?.length) {
+                        <button
+                            mat-menu-item
+                            [disabled]="isBatchGeneratingCharacters"
+                            (click)="generateAllCharacterAvatars()"
+                            class="!px-3"
+                        >
+                            <div
+                                class="flex items-center space-x-3 text-teal-600"
+                            >
+                                <div
+                                    class="w-8 h-8 min-w-[32px] min-h-[32px] bg-teal-50 border border-dashed border-teal-300 rounded-full flex items-center justify-center shadow-sm"
+                                >
+                                    @if (isBatchGeneratingCharacters) {
+                                        <mat-icon
+                                            class="icon-size-5 text-teal-600 !m-0 animate-spin"
+                                            >autorenew</mat-icon
+                                        >
+                                    } @else {
+                                        <mat-icon
+                                            class="icon-size-5 text-teal-600 !m-0"
+                                            >auto_awesome</mat-icon
+                                        >
+                                    }
+                                </div>
+                                <span class="font-medium">{{
+                                    isBatchGeneratingCharacters
+                                        ? "Đang tạo ảnh (" +
+                                          batchCharacterProgress.done +
+                                          "/" +
+                                          batchCharacterProgress.total +
+                                          ")..."
+                                        : "Tạo ảnh nhân vật hàng loạt" +
+                                          (missingCharacterAvatarCount > 0
+                                              ? " (" +
+                                                missingCharacterAvatarCount +
+                                                ")"
+                                              : "")
+                                }}</span>
+                            </div>
+                        </button>
+                    }
                     <button
                         mat-menu-item
                         (click)="openAddCharacter()"

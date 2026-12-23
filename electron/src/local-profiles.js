@@ -1033,7 +1033,7 @@ function registerProfileHandlers(binaries = null) {
             try {
                 const startResp = await fetch(`${daemonBase}/start_gpu`, {
                     method: 'POST',
-                    signal: makeSignal(160000)
+                    signal: makeSignal(900000)
                 });
                 if (!startResp.ok) {
                     return {

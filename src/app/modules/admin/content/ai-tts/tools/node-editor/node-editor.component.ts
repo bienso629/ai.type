@@ -167,7 +167,18 @@ export class NodeEditorComponent
     globalPromptText: string = '';
     editingType: 'scene' | 'character' | 'master' | 'none' = 'none';
     editingCharacter: any = null;
+    isBatchGeneratingCharacters: boolean = false;
+    batchCharacterProgress: { done: number; total: number } = {
+        done: 0,
+        total: 0,
+    };
     isGeneratingPrompt: boolean = false;
+
+    get missingCharacterAvatarCount(): number {
+        const chars = this.projectData?.characters;
+        if (!Array.isArray(chars)) return 0;
+        return chars.filter((c: any) => c && !c.avatarUrl).length;
+    }
     private activePromptJobs: number = 0;
 
     private beginPromptJob(): void {
@@ -7523,9 +7534,10 @@ Return valid JSON only with exactly these two keys (no extra commentary):
 
     openMagicPromptDialog() {
         const dialogRef = this.dialog.open(MagicPromptDialogComponent, {
-            width: '500px',
-            maxWidth: '95vw',
+            width: '680px',
+            maxWidth: '94vw',
             maxHeight: '90vh',
+            panelClass: 'custom-dialog-bulk',
             data: {
                 currentPrompt: this.globalPromptText,
                 type: this.editingType,
@@ -7583,6 +7595,295 @@ Return valid JSON only with exactly these two keys (no extra commentary):
 
         this.globalPromptText = charDesc;
         this.saveProject();
+    }
+
+    private buildCharacterPromptText(char: any): string {
+        const parts: string[] = [];
+        if (char?.name) parts.push(`Name: ${char.name}`);
+        if (char?.variant) parts.push(`Variant: ${char.variant}`);
+        if (char?.role) parts.push(`Role: ${char.role}`);
+        if (char?.appearance) parts.push(`Appearance: ${char.appearance}`);
+        if (char?.personality) parts.push(`Personality: ${char.personality}`);
+        if (char?.prompt) parts.push(`Prompt: ${char.prompt}`);
+        return parts.length > 0
+            ? parts.join('\n')
+            : `Portrait of ${char?.name || 'character'}`;
+    }
+
+    private cleanCharName(name: string): string {
+        return String(name || '')
+            .replace(/\s*\([^)]*\)\s*/g, '')
+            .trim()
+            .toLowerCase();
+    }
+
+    async generateAllCharacterAvatars() {
+        if (this.isBatchGeneratingCharacters) return;
+        const allChars: any[] = Array.isArray(this.projectData?.characters)
+            ? this.projectData.characters.filter((c: any) => !!c)
+            : [];
+        if (allChars.length === 0) {
+            this.toastr.warning('Chưa có nhân vật nào để tạo ảnh.');
+            return;
+        }
+
+        let targets = allChars.filter((c: any) => !c.avatarUrl);
+        if (targets.length === 0) {
+            const regen = window.confirm(
+                `Tất cả ${allChars.length} nhân vật đã có ảnh đại diện. Bạn có muốn tạo lại ảnh cho toàn bộ không?`,
+            );
+            if (!regen) return;
+            targets = [...allChars];
+        }
+
+        const electron = (window as any).electron;
+        const useGoogleFlowChar =
+            this.isElectronEnv &&
+            (this.isGoogleFlowModel(this.selectedModel) ||
+                (!this.isMitomAiEnabled &&
+                    this.selectedModel !== 'Local ComfyUI'));
+
+        this.isBatchGeneratingCharacters = true;
+        this.batchCharacterProgress = { done: 0, total: targets.length };
+        this.beginPromptJob();
+        this.cdr.detectChanges();
+
+        this.toastr.info(
+            useGoogleFlowChar
+                ? `Bắt đầu tạo ảnh hàng loạt cho ${targets.length} nhân vật bằng Google Flow (Web Tools)...`
+                : `Bắt đầu tạo ảnh hàng loạt cho ${targets.length} nhân vật...`,
+        );
+
+        let okCount = 0;
+        let failCount = 0;
+
+        try {
+            const master = this.projectData?.masterPrompt
+                ? String(this.projectData.masterPrompt).trim()
+                : '';
+            const projectStyleParts = await this.resolveProjectStyleRefParts();
+            const username = this.projectData?.username || 'anonymous';
+            const projectUuid =
+                this.uuid || this.projectData?.uuid || 'default';
+
+            for (let i = 0; i < targets.length; i++) {
+                const targetCharacter = targets[i];
+                const charLabel =
+                    targetCharacter?.name || `Nhân vật #${i + 1}`;
+                this.toastr.info(
+                    `Đang tạo ảnh nhân vật (${i + 1}/${targets.length}): ${charLabel}...`,
+                );
+
+                try {
+                    const charDesc =
+                        this.buildCharacterPromptText(targetCharacter);
+                    let finalPrompt = master
+                        ? `${master}\n\n${charDesc}`
+                        : charDesc;
+                    if (!finalPrompt.includes('--ar')) {
+                        finalPrompt += ' --ar 1:1';
+                    }
+
+                    const charParts: any[] = [{ text: finalPrompt }];
+                    if (projectStyleParts.length > 0) {
+                        const cleanedCharPrompt =
+                            this.stripConflictingLiveActionTokens(
+                                charParts[0].text,
+                            );
+                        charParts[0].text = `[GLOBAL STYLE AUTHORITY: Strictly match the exact visual art style, rendering medium, linework/brushwork, color palette, shading, texture, and lighting mood of the attached style reference image(s). Keep the character identity, pose, and design consistent with this style.]\n\n${cleanedCharPrompt}`;
+                        for (const sp of projectStyleParts) {
+                            charParts.push(sp);
+                        }
+                    }
+
+                    // Nếu là biến thể cùng tên với nhân vật đã có ảnh thì tự động nạp làm ảnh tham chiếu giữ khuôn mặt
+                    const targetClean = this.cleanCharName(
+                        targetCharacter?.name,
+                    );
+                    const refSameChar = targetClean
+                        ? allChars.find(
+                              (c: any) =>
+                                  c !== targetCharacter &&
+                                  c.avatarUrl &&
+                                  this.cleanCharName(c.name) === targetClean,
+                          )
+                        : null;
+                    let refCharBase64: string | null = null;
+                    if (
+                        refSameChar?.avatarUrl &&
+                        String(refSameChar.avatarUrl).startsWith('file://') &&
+                        electron?.readFileBase64
+                    ) {
+                        try {
+                            const refPath = decodeURIComponent(
+                                String(refSameChar.avatarUrl)
+                                    .replace(/^file:\/\//i, '')
+                                    .split('?')[0],
+                            );
+                            refCharBase64 =
+                                await electron.readFileBase64(refPath);
+                        } catch (_) {}
+                    }
+                    if (refCharBase64) {
+                        charParts[0].text +=
+                            '\n[Yêu cầu bắt buộc: Dựa sát vào tệp ảnh tham chiếu đính kèm để giữ chính xác gương mặt, đường nét, kiểu tóc và đặc điểm nhận diện của nhân vật đồng nhất.]';
+                        charParts.push({
+                            inlineData: {
+                                data: refCharBase64,
+                                mimeType: 'image/png',
+                            },
+                            fileName: `char_ref_${i + 1}.png`,
+                            referenceType: 'CHARACTER',
+                        });
+                    }
+
+                    let base64Data: string | null = null;
+                    if (useGoogleFlowChar) {
+                        const { projectKey, projectName } =
+                            this.getFlowProjectMeta();
+                        const savedProj =
+                            this.googleFlowService.getSavedProjectInfo(
+                                projectKey,
+                                projectName,
+                            );
+                        const flowRefs: FlowReferenceImageInput[] = [
+                            ...projectStyleParts.map((sp, idx) => ({
+                                base64: this.extractCleanBase64(
+                                    sp.inlineData.data,
+                                ),
+                                mimeType: sp.inlineData.mimeType || 'image/png',
+                                fileName:
+                                    sp.fileName || `style_ref_${idx + 1}.png`,
+                                role: 'style' as const,
+                                label: sp.fileName || 'Style',
+                            })),
+                            ...(refCharBase64
+                                ? [
+                                      {
+                                          base64:
+                                              this.extractCleanBase64(
+                                                  refCharBase64,
+                                              ),
+                                          mimeType: 'image/png',
+                                          fileName: `char_ref_${i + 1}.png`,
+                                          role: 'character' as const,
+                                          label: charLabel,
+                                      },
+                                  ]
+                                : []),
+                        ]
+                            .filter((r) => !!r.base64)
+                            .slice(0, 6);
+
+                        const flowRes =
+                            await this.googleFlowService.generateImage({
+                                prompt: String(charParts[0].text || finalPrompt)
+                                    .replace(/\s*--ar\s+\S+/gi, '')
+                                    .trim(),
+                                aspectRatio: '1:1',
+                                referenceImages: flowRefs,
+                                projectKey,
+                                projectName,
+                                savedProjectUrl:
+                                    this.projectData?.flowProjectUrl ||
+                                    savedProj?.url ||
+                                    undefined,
+                            });
+                        if (flowRes?.projectUrl && this.projectData) {
+                            this.projectData.flowProjectUrl =
+                                flowRes.projectUrl;
+                        }
+                        base64Data =
+                            flowRes?.base64 ||
+                            this.extractCleanBase64(flowRes?.dataUrl);
+                    } else {
+                        const response =
+                            await this.genaiService.generateContent({
+                                model: this.selectedModel || 'gemini-3.8-flash',
+                                contents: [{ role: 'user', parts: charParts }],
+                                config: {
+                                    aspectRatio: '1:1',
+                                    responseModalities: ['IMAGE'],
+                                } as any,
+                            });
+                        base64Data =
+                            await this.extractBase64FromResponse(response);
+                    }
+
+                    if (!base64Data) {
+                        throw new Error('Không nhận được ảnh từ AI');
+                    }
+
+                    let finalAvatarUrl = '';
+                    const fileName = `char_${Date.now()}_${i}.png`;
+                    if (electron && electron.saveBase64) {
+                        const result = await electron.saveBase64({
+                            base64: base64Data,
+                            fileName,
+                            folder: 'characters',
+                            username,
+                            customDir: `tts/${username}/${projectUuid}`,
+                        });
+                        if (result && result.success) {
+                            finalAvatarUrl = `file://${result.path.replace(/\\/g, '/')}`;
+                        } else {
+                            throw new Error('Lỗi khi lưu ảnh xuống đĩa');
+                        }
+                    } else {
+                        try {
+                            const cdnUrl =
+                                await this.genaiService.uploadBase64ToCdn(
+                                    base64Data,
+                                    fileName,
+                                    'characters',
+                                );
+                            finalAvatarUrl =
+                                cdnUrl ||
+                                `data:image/png;base64,${base64Data}`;
+                        } catch (_) {
+                            finalAvatarUrl = `data:image/png;base64,${base64Data}`;
+                        }
+                    }
+
+                    if (finalAvatarUrl) {
+                        targetCharacter.avatarUrl = finalAvatarUrl;
+                        okCount++;
+                        this.saveProject();
+                        this.cdr.detectChanges();
+                    }
+                } catch (err: any) {
+                    failCount++;
+                    console.error(
+                        `[BatchCharacterAvatar] Lỗi tạo ảnh cho ${charLabel}:`,
+                        err,
+                    );
+                    this.toastr.error(
+                        `Lỗi tạo ảnh nhân vật ${charLabel}: ${err?.message || err}`,
+                    );
+                } finally {
+                    this.batchCharacterProgress = {
+                        done: i + 1,
+                        total: targets.length,
+                    };
+                    this.cdr.detectChanges();
+                }
+            }
+
+            if (okCount > 0 && failCount === 0) {
+                this.toastr.success(
+                    `Đã tạo ảnh hàng loạt thành công cho ${okCount}/${targets.length} nhân vật!`,
+                );
+            } else if (okCount > 0) {
+                this.toastr.warning(
+                    `Hoàn tất: thành công ${okCount}, lỗi ${failCount}/${targets.length} nhân vật.`,
+                );
+            }
+        } finally {
+            this.isBatchGeneratingCharacters = false;
+            this.batchCharacterProgress = { done: 0, total: 0 };
+            this.endPromptJob();
+            this.cdr.detectChanges();
+        }
     }
 
     async onNodeVisualDoubleClick(event: MouseEvent, node: NodeItem) {
