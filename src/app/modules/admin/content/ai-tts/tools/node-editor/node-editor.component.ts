@@ -2770,11 +2770,17 @@ export class NodeEditorComponent
                         f.referenceType !== 'END_FRAME' &&
                         f.referenceType !== 'CHARACTER',
                 );
+            const currentStyleSig = this.getProjectStyleSignature();
+            const hasProjectStyleRefs = !!currentStyleSig;
+            if (hasProjectStyleRefs) {
+                const preStyleParts = await this.resolveProjectStyleRefParts();
+                if (preStyleParts.length > 0) {
+                    await this.ensureProjectStyleDescription(preStyleParts);
+                }
+            }
             const master = this.projectData?.masterPrompt
                 ? this.projectData.masterPrompt.trim()
                 : '';
-            const currentStyleSig = this.getProjectStyleSignature();
-            const hasProjectStyleRefs = !!currentStyleSig;
 
             for (const n of sceneNodes) {
                 let finalPrompt = '';
@@ -2917,7 +2923,7 @@ export class NodeEditorComponent
                     `${characterContext} ${promptText}`,
                 );
 
-                finalPrompt = `${anatomyLock ? anatomyLock + '\n' : ''}${effectiveMaster ? (hasProjectStyleRefs ? 'Setting & mood (follow attached STYLE image medium, ignore any live-action bias): ' : 'Master Style: ') + effectiveMaster + '\n' : ''}${characterContext}Scene details: ${promptText}`;
+                finalPrompt = `${anatomyLock ? anatomyLock + '\n' : ''}${effectiveMaster ? (hasProjectStyleRefs ? 'Setting & mood (render strictly in the visual medium of the attached reference image): ' : 'Master Style: ') + effectiveMaster + '\n' : ''}${characterContext}Scene details: ${promptText}`;
 
                 prompts.push(finalPrompt);
                 nodesMapping.push(n);
@@ -3412,6 +3418,12 @@ export class NodeEditorComponent
                                     nodesMapping[i],
                                     currentStyleSig,
                                 );
+                                const projectStyleDescription =
+                                    styleRefParts.length > 0
+                                        ? await this.ensureProjectStyleDescription(
+                                              styleRefParts,
+                                          )
+                                        : '';
 
                                 if (targetModality === 'IMAGE') {
                                     const flowImgRefs: FlowReferenceImageInput[] = [
@@ -3436,6 +3448,7 @@ export class NodeEditorComponent
                                                 ),
                                             referenceImages: flowImgRefs,
                                             characters: flowChars,
+                                            styleDescription: projectStyleDescription,
                                             projectKey,
                                             projectName,
                                             savedProjectUrl:
@@ -3535,6 +3548,7 @@ export class NodeEditorComponent
                                                         ),
                                                     referenceImages: keyframeRefs,
                                                     characters: flowChars,
+                                                    styleDescription: projectStyleDescription,
                                                     projectKey,
                                                     projectName,
                                                     savedProjectUrl:
@@ -3610,15 +3624,27 @@ export class NodeEditorComponent
                                             .filter((r) => !!r.base64);
                                     }
 
+                                    const effectiveVideoPromptText =
+                                        videoSubMode === 'frames'
+                                            ? this.stripMasterStyleForLockedFrame(
+                                                  scenePromptText,
+                                                  hasProjectStyleRefs,
+                                              )
+                                            : hasProjectStyleRefs
+                                              ? this.stripConflictingLiveActionTokens(
+                                                    scenePromptText,
+                                                )
+                                              : scenePromptText;
                                     const flowVid =
                                         await this.googleFlowService.generateVideo({
-                                            prompt: scenePromptText,
+                                            prompt: effectiveVideoPromptText,
                                             aspectRatio:
                                                 this.resolveFlowVideoAspectRatio(
                                                     nodeRatio,
                                                 ),
                                             referenceImages: flowVidRefs,
                                             characters: flowChars,
+                                            styleDescription: projectStyleDescription,
                                             videoSubMode,
                                             projectKey,
                                             projectName,
@@ -5017,6 +5043,159 @@ export class NodeEditorComponent
     @ViewChild('hiddenFileInput') hiddenFileInput!: ElementRef;
 
     private _styleRefB64Cache = new Map<string, string>();
+    private _styleDescWarnedSig = '';
+    isExtractingStyleDesc = false;
+
+    get projectStyleDescription(): string {
+        return String(this.projectData?.styleDescription || '');
+    }
+
+    async refreshProjectStyleDescription(force = true): Promise<void> {
+        const parts = await this.resolveProjectStyleRefParts();
+        if (parts.length === 0) return;
+        await this.ensureProjectStyleDescription(parts, force);
+    }
+
+    private async ensureProjectStyleDescription(
+        styleParts: { inlineData: { data: string; mimeType: string }; referenceType: 'STYLE'; fileName: string }[],
+        force = false,
+    ): Promise<string> {
+        if (!this.projectData) return '';
+        const sig = this.getProjectStyleSignature();
+        const existing = String(this.projectData.styleDescription || '').trim();
+        if (!force && existing && this.projectData.styleDescriptionSig === sig) {
+            return existing;
+        }
+        if (styleParts.length === 0 || this.isExtractingStyleDesc) {
+            return existing;
+        }
+
+        const currentMaster = String(this.projectData.masterPrompt || '').trim();
+        const useAiAgent =
+            this.isAiAgentEnabled || this.genaiService.isAiAgentEnabled();
+        const timeoutMs = useAiAgent ? 120000 : 25000;
+        this.isExtractingStyleDesc = true;
+        if (force) {
+            this.toastr.info(
+                useAiAgent
+                    ? 'AI Agent đang phân tích ảnh phong cách chung...'
+                    : 'AI đang phân tích ảnh phong cách chung...',
+            );
+        }
+        this.cdr.detectChanges();
+        try {
+            const promptParts: any[] = styleParts.slice(0, 2).map((p, idx) => ({
+                inlineData: {
+                    data: this.extractCleanBase64(p.inlineData.data),
+                    mimeType: p.inlineData.mimeType || 'image/png',
+                },
+                fileName: p.fileName || `style_ref_${idx + 1}.png`,
+            }));
+            promptParts.push({
+                text: `Analyze ONLY the visual art style of the attached reference image(s).
+Return valid JSON only with exactly these two keys (no extra commentary):
+{
+  "styleDescription": "40-65 word concise positive English rendering-style specification covering exact visual medium (e.g., 2D cel-shaded anime illustration, 3D stylized animation, comic ink art, watercolor painting, oil painting, or photography), linework/outlines, shading/texture, and lighting/color mood. Describe ONLY the style (no character names, people, weapons, or plot objects, and no negative words like no/not/avoid).",
+  "masterPrompt": "${currentMaster ? 'Rewrite the EXISTING MASTER PROMPT below in Vietnamese to keep the exact story setting, time of day, atmosphere, and action tension, while replacing ANY conflicting art-style/medium/camera phrasing (such as người thật, điện ảnh, live-action, photorealistic, hyper-realistic, 35mm lens, 8k resolution, 1080P, màu phim) with the exact visual art style of the attached image(s).' : 'Write a concise Vietnamese Master Prompt (1-2 sentences) describing this exact visual art style for the entire video.'}"
+}${currentMaster ? `\n\nEXISTING MASTER PROMPT:\n${currentMaster}` : ''}`,
+            });
+
+            const aiCall = this.genaiService.generateContent({
+                model: 'gemini-3.8-flash',
+                contents: [{ role: 'user', parts: promptParts }],
+                config: {
+                    responseMimeType: 'application/json',
+                    maxOutputTokens: 700,
+                    systemInstruction: useAiAgent
+                        ? 'Nếu có mục [ATTACHED FILES], hãy dùng read_file xem trực tiếp ảnh phong cách đính kèm rồi trả về DUY NHẤT JSON hợp lệ đúng 2 khóa styleDescription và masterPrompt. Không chạy lệnh shell và không tạo tệp.'
+                        : undefined,
+                } as any,
+            });
+            const timeout = new Promise<never>((_, reject) =>
+                setTimeout(
+                    () =>
+                        reject(
+                            new Error(
+                                `Quá thời gian chờ (${Math.round(timeoutMs / 1000)}s) khi phân tích ảnh phong cách.`,
+                            ),
+                        ),
+                    timeoutMs,
+                ),
+            );
+            const resp: any = await Promise.race([aiCall, timeout]);
+            const rawParts = resp?.candidates?.[0]?.content?.parts || [];
+            const rawText = (
+                Array.isArray(rawParts)
+                    ? rawParts.map((p: any) => String(p?.text || '')).join(' ')
+                    : String(resp?.text || '')
+            ).trim();
+
+            let extractedStyle = '';
+            let rewrittenMaster = '';
+            try {
+                const jsonMatch = rawText.match(/\{[\s\S]*\}/);
+                const jsonStr = (jsonMatch ? jsonMatch[0] : rawText)
+                    .replace(/^```(?:json)?\s*/i, '')
+                    .replace(/```\s*$/i, '')
+                    .trim();
+                const parsed = JSON.parse(jsonStr);
+                extractedStyle = String(parsed?.styleDescription || '').trim();
+                rewrittenMaster = String(parsed?.masterPrompt || '').trim();
+            } catch {
+                extractedStyle = rawText;
+            }
+
+            extractedStyle = extractedStyle
+                .replace(/[\r\n]+/g, ' ')
+                .replace(/^["']|["']$/g, '')
+                .replace(/\s{2,}/g, ' ')
+                .trim()
+                .slice(0, 360);
+
+            if (extractedStyle.length >= 12) {
+                this.projectData.styleDescription = extractedStyle;
+                this.projectData.styleDescriptionSig = sig;
+                if (rewrittenMaster.length >= 12) {
+                    this.projectData.masterPrompt = this.stripConflictingLiveActionTokens(
+                        rewrittenMaster,
+                    );
+                    if (this.editingType === 'master') {
+                        this.globalPromptText = this.projectData.masterPrompt;
+                    }
+                } else if (currentMaster) {
+                    this.projectData.masterPrompt = this.stripConflictingLiveActionTokens(
+                        currentMaster,
+                    );
+                    if (this.editingType === 'master') {
+                        this.globalPromptText = this.projectData.masterPrompt;
+                    }
+                }
+                this.saveProject(true);
+                if (force) {
+                    this.toastr.success(
+                        'AI đã phân tích xong phong cách chung và đồng bộ vào toàn bộ dự án.',
+                    );
+                }
+                return extractedStyle;
+            }
+            throw new Error('Phản hồi từ AI rỗng hoặc không đúng định dạng mô tả phong cách.');
+        } catch (err: any) {
+            console.warn('[NodeEditor] Không thể tự phân tích styleDescription từ ảnh:', err);
+            const reason = String(err?.message || err || '').trim();
+            if (force || (!existing && this._styleDescWarnedSig !== sig)) {
+                this._styleDescWarnedSig = sig;
+                this.toastr.warning(
+                    reason
+                        ? `Chưa phân tích được ảnh phong cách: ${reason}`
+                        : 'Chưa phân tích được ảnh phong cách từ AI Agent hiện tại.',
+                );
+            }
+        } finally {
+            this.isExtractingStyleDesc = false;
+            this.cdr.detectChanges();
+        }
+        return existing;
+    }
 
     getProjectStyleReferences(): { name: string; mimeType: string; url?: string; base64?: string }[] {
         const list = this.projectData?.styleReferences;
@@ -5165,17 +5344,39 @@ export class NodeEditorComponent
         }
     }
 
+    private stripMasterStyleForLockedFrame(
+        text: string,
+        hasProjectStyleRefs: boolean,
+    ): string {
+        let out = String(text || '')
+            .replace(/\[GLOBAL STYLE AUTHORITY:[^\]]*\]\s*/gi, '')
+            .replace(/^Setting & mood[^\n]*\n?/gim, '')
+            .replace(/^Master Style:[^\n]*\n?/gim, '');
+        if (hasProjectStyleRefs) {
+            out = this.stripConflictingLiveActionTokens(out);
+        }
+        return out.replace(/\n{3,}/g, '\n\n').trim();
+    }
+
     private stripConflictingLiveActionTokens(text: string): string {
         return String(text || '')
             .replace(/\([^)]*live[\s-]*action[^)]*\)/gi, '')
+            .replace(/\([^)]*cinematic(?:\s+lighting)?[^)]*\)/gi, '')
             .replace(/\blive[\s-]*action\b/gi, '')
             .replace(/Phong\s+cách\s+điện\s+ảnh\s+người\s+thật/g, 'Phong cách')
             .replace(/phong\s+cách\s+điện\s+ảnh\s+người\s+thật/gi, 'phong cách')
+            .replace(/Phong\s+cách\s+điện\s+ảnh/g, 'Phong cách')
+            .replace(/phong\s+cách\s+điện\s+ảnh/gi, 'phong cách')
+            .replace(/ánh\s+sáng\s+điện\s+ảnh/gi, 'ánh sáng')
+            .replace(/điện\s+ảnh/gi, '')
             .replace(/người\s+thật/gi, '')
+            .replace(/\bcinematic(?:\s+lighting)?\b/gi, '')
             .replace(/\b(?:photo|hyper|ultra|semi)[\s-]*realistic\b/gi, '')
             .replace(/\breal[\s-]*life\b/gi, '')
             .replace(/\bshot\s+on\s+\d+mm\s+lens\b/gi, '')
             .replace(/\b\d+mm\s+lens\b/gi, '')
+            .replace(/\b(?:8k|4k|uhd|1080p|2k)\s*(?:resolution|sắc\s+nét|hd)?\b/gi, '')
+            .replace(/\bđộ\s+phân\s+giải\s*(?:1080p|4k|8k|2k)?\s*(?:sắc\s+nét)?\b/gi, '')
             .replace(/\bfilm\s+(?:grain|still|look)\b/gi, '')
             .replace(/màu\s+phim/gi, 'bảng màu')
             .replace(/\b(?:raw\s+photo|dslr|canon|nikon|sony\s+a7|arri\s+alexa)\b/gi, '')
@@ -5202,6 +5403,13 @@ export class NodeEditorComponent
         if (!Array.isArray(this.projectData?.styleReferences)) return;
         this.projectData.styleReferences.splice(index, 1);
         this.projectData.styleReferences = [...this.projectData.styleReferences];
+        if (this.projectData.styleReferences.length === 0) {
+            this.projectData.styleDescription = '';
+            this.projectData.styleDescriptionSig = '';
+        } else {
+            this.projectData.styleDescriptionSig = '';
+        }
+        this._styleDescWarnedSig = '';
         this.saveProject(true);
         this.cdr.detectChanges();
     }
@@ -5410,10 +5618,13 @@ export class NodeEditorComponent
                             ...this.projectData.styleReferences,
                             savedEntry,
                         ];
+                        this.projectData.styleDescriptionSig = '';
+                        this._styleDescWarnedSig = '';
                         this.saveProject(true);
                         this.toastr.success(
                             `Đã gắn ảnh phong cách "${file.name}" áp dụng xuyên suốt cả video.`,
                         );
+                        void this.refreshProjectStyleDescription(true);
                         this.cdr.detectChanges();
                         return;
                     }

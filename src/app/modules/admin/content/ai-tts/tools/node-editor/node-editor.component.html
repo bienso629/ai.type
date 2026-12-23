@@ -1190,7 +1190,7 @@
             <div class="flex flex-wrap items-center gap-2 px-2 pb-2">
                 @for (styleRef of getProjectStyleReferences(); track $index) {
                     <div
-                        class="inline-flex items-center gap-2 pl-1 pr-2 py-1 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 max-w-[260px]"
+                        class="inline-flex items-center gap-2 pl-1 pr-2 py-1 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 max-w-[280px]"
                         [matTooltip]="'Ảnh mẫu phong cách áp dụng cho mọi nhân vật và phân cảnh: ' + styleRef.name"
                     >
                         <img
@@ -1210,6 +1210,27 @@
                         </button>
                     </div>
                 }
+                <button
+                    type="button"
+                    (click)="refreshProjectStyleDescription(true)"
+                    [disabled]="isExtractingStyleDesc"
+                    class="inline-flex items-center justify-center w-9 h-9 rounded-lg border border-emerald-200 bg-white hover:bg-emerald-50 disabled:opacity-60 shrink-0 transition-colors"
+                    [ngClass]="projectStyleDescription ? 'text-emerald-600' : 'text-amber-500'"
+                    [matTooltip]="
+                        isExtractingStyleDesc
+                            ? 'AI đang phân tích phong cách từ ảnh...'
+                            : projectStyleDescription
+                              ? 'Đã đồng bộ phong cách chung: ' + projectStyleDescription + ' (bấm để phân tích lại)'
+                              : 'Phân tích ảnh phong cách bằng AI và áp dụng cho toàn bộ video'
+                    "
+                >
+                    <mat-icon
+                        class="icon-size-4"
+                        [ngClass]="isExtractingStyleDesc ? 'animate-spin' : ''"
+                    >
+                        {{ isExtractingStyleDesc ? 'sync' : 'auto_awesome' }}
+                    </mat-icon>
+                </button>
             </div>
         }
 

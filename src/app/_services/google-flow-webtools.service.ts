@@ -32,6 +32,7 @@ export interface FlowGenerateImageParams {
     aspectRatio: '9:16' | '16:9' | '1:1' | '4:3' | '3:4';
     referenceImages?: FlowReferenceImageInput[];
     characters?: FlowCharacterRegistrationInput[];
+    styleDescription?: string;
     projectKey?: string;
     projectName?: string;
     savedProjectUrl?: string;
@@ -53,6 +54,7 @@ export interface FlowGenerateVideoParams {
     aspectRatio: '9:16' | '16:9';
     referenceImages?: FlowReferenceImageInput[];
     characters?: FlowCharacterRegistrationInput[];
+    styleDescription?: string;
     videoSubMode?: 'ingredients' | 'frames';
     projectKey?: string;
     projectName?: string;
@@ -1590,9 +1592,9 @@ export class GoogleFlowWebToolsService {
         return '';
     }
 
-    private stripDuplicateStyleAuthority(promptText: string, hasStyleRef: boolean): string {
+    private stripDuplicateStyleAuthority(promptText: string, hasVisualStyleAnchor: boolean): string {
         let cleaned = String(promptText || '');
-        if (hasStyleRef) {
+        if (hasVisualStyleAnchor) {
             cleaned = cleaned.replace(/\[GLOBAL STYLE AUTHORITY:[^\]]*\]\s*/gi, '');
         }
         return cleaned.trim();
@@ -1606,11 +1608,23 @@ export class GoogleFlowWebToolsService {
         isCreativeAgent: boolean,
         promptText?: string,
         registeredFlowChars: string[] = [],
+        styleDescription?: string,
     ): string {
         const lines: string[] = [];
         if (isCreativeAgent) {
             lines.push(
                 `[Generate 1 single ${mode} only (1x), aspect ratio ${aspectRatio}, execute immediately without asking confirmation.]`,
+            );
+        }
+        const cleanStyleDesc = String(styleDescription || '')
+            .replace(/\s+/g, ' ')
+            .trim()
+            .slice(0, 360);
+        if (cleanStyleDesc) {
+            lines.push(
+                mode === 'video'
+                    ? `[VIDEO ART STYLE LOCK (0s -> END)]: ${cleanStyleDesc} Render EVERY single frame from 0s through the final frame strictly in this exact art style.`
+                    : `[ART STYLE SPECIFICATION]: ${cleanStyleDesc} Render the entire image strictly in this exact art style.`,
             );
         }
         if (uploadedMeta.length === 0) {
@@ -1644,7 +1658,7 @@ export class GoogleFlowWebToolsService {
             } else if (role === 'start_frame') {
                 hasStartFrame = true;
                 lines.push(
-                    `[REF #${num} - START FRAME (${m.fileName})]: Strictly begin the ${mode} from image #${num} as the exact opening frame. Hold its exact art style, line weight, shading, palette, face, age, outfit, asymmetric marks, and body proportions from first frame to last — NO slimming, bulking, restyling, or photorealistic drift.`,
+                    `[REF #${num} - START FRAME & SOLE VISUAL STYLE (${m.fileName})]: Begin strictly from image #${num}. Every single second from 0s through the final frame MUST stay locked in the EXACT SAME visual medium, rendering technique, linework/brushwork, shading, texture, color grading, character face, age, outfit, asymmetric marks, and body proportions as image #${num}.`,
                 );
             } else {
                 const who = cleanLabel ? ` "${cleanLabel}"` : '';
@@ -1656,22 +1670,27 @@ export class GoogleFlowWebToolsService {
 
         if (styleIndices.length > 0 && continuityIndices.length > 0) {
             lines.push(
-                `[MASTER CONSISTENCY LOCK]: Combine REF #${styleIndices[0]}'s art medium with REF #${continuityIndices[0]}'s exact line weight, shading density, palette, and character physique 1:1. Zero style drift, zero weight/build fluctuation, override any photorealistic or live-action wording below.`,
+                `[MASTER CONSISTENCY LOCK]: Combine REF #${styleIndices[0]}'s visual medium with REF #${continuityIndices[0]}'s exact line weight, shading density, palette, and character physique 1:1. Treat the attached images as the sole visual style authority.`,
             );
         } else if (styleIndices.length > 0 && charEntries.length > 0) {
             lines.push(
-                `[STYLE + CHARACTER BINDING]: Render ${charEntries.join(', ')} STRICTLY in REF #${styleIndices[0]}'s exact art style while preserving exact character body proportions. Override any conflicting photorealistic or live-action wording below.`,
+                `[STYLE + CHARACTER BINDING]: Render ${charEntries.join(', ')} STRICTLY in REF #${styleIndices[0]}'s exact visual medium while preserving exact character body proportions. Treat REF #${styleIndices[0]} as the sole visual style authority.`,
             );
         } else if (styleIndices.length > 0) {
             lines.push(
-                `[STYLE BINDING]: Override any conflicting photorealistic or live-action wording below; strictly match REF #${styleIndices[0]}'s rendering medium and style 1:1.`,
+                `[STYLE BINDING]: Treat REF #${styleIndices[0]} as the sole visual style authority; match its rendering medium, shading, and palette 1:1.`,
             );
         } else if (continuityIndices.length > 0) {
             lines.push(
                 `[CONTINUITY BINDING]: Match REF #${continuityIndices[0]}'s exact visual style, line weight, palette, and character body proportions 1:1.`,
             );
         } else if (mode === 'video' && subMode === 'frames' && hasStartFrame) {
-            lines.push('[VIDEO MODE: Opening Start Frame, style, and physique locked.]');
+            lines.push('[VIDEO MODE: Opening Start Frame is the immutable visual contract for the entire clip.]');
+        }
+        if (mode === 'video' && (hasStartFrame || styleIndices.length > 0 || continuityIndices.length > 0)) {
+            lines.push(
+                '[TEMPORAL STYLE LOCK (0s -> END)]: Keep the exact visual medium, rendering texture, line weight, lighting style, and color grading 100% uniform from the very first frame to the very last frame. Animate ONLY motion, expression, camera movement, and physics — do NOT shift rendering medium mid-clip.',
+            );
         }
         if (registeredFlowChars.length > 0) {
             lines.push(
@@ -2773,7 +2792,11 @@ export class GoogleFlowWebToolsService {
                 const baseline = await this.captureBaselineTiles(webview);
                 emitStatus('Đang gửi câu lệnh tạo ảnh sang Google Flow...');
                 const hasStyleChip = uploadedMeta.some((m) => m.role === 'style');
-                const dedupedPrompt = this.stripDuplicateStyleAuthority(params.prompt, hasStyleChip);
+                const hasStartFrameChip = uploadedMeta.some((m) => m.role === 'start_frame');
+                const dedupedPrompt = this.stripDuplicateStyleAuthority(
+                    params.prompt,
+                    hasStyleChip || hasStartFrameChip,
+                );
                 const roleHeader = this.buildReferenceRolesHeader(
                     uploadedMeta,
                     'image',
@@ -2782,6 +2805,7 @@ export class GoogleFlowWebToolsService {
                     isCreativeAgent,
                     dedupedPrompt,
                     registeredFlowChars,
+                    params.styleDescription,
                 );
                 const effectiveImagePrompt = roleHeader
                     ? `${roleHeader}\n\n${dedupedPrompt}`
@@ -2886,7 +2910,11 @@ export class GoogleFlowWebToolsService {
                 const baseline = await this.captureBaselineTiles(webview);
                 emitStatus('Đang gửi câu lệnh dựng video sang Google Flow...');
                 const hasStyleChip = uploadedMeta.some((m) => m.role === 'style');
-                const dedupedPrompt = this.stripDuplicateStyleAuthority(params.prompt, hasStyleChip);
+                const hasStartFrameChip = uploadedMeta.some((m) => m.role === 'start_frame');
+                const dedupedPrompt = this.stripDuplicateStyleAuthority(
+                    params.prompt,
+                    hasStyleChip || hasStartFrameChip,
+                );
                 const roleHeader = this.buildReferenceRolesHeader(
                     uploadedMeta,
                     'video',
@@ -2895,6 +2923,7 @@ export class GoogleFlowWebToolsService {
                     isCreativeAgent,
                     dedupedPrompt,
                     registeredFlowChars,
+                    params.styleDescription,
                 );
                 const effectiveVideoPrompt = roleHeader
                     ? `${roleHeader}\n\n${dedupedPrompt}`
