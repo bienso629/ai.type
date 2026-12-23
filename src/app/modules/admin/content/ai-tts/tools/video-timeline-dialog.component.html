@@ -3436,6 +3436,7 @@
                                 <!-- Khi chọn 1 Video -->
                                 @if (!isMultiVideoSelected && activeItem) {
                                     <textarea
+                                        data-ai-inspector="prompt"
                                         [(ngModel)]="activeItem.prompt"
                                         (ngModelChange)="markDirty()"
                                         rows="4"
@@ -3620,6 +3621,7 @@
                                     >
                                     <!-- Slider và input Scale -->
                                     <div
+                                        data-ai-inspector="transform"
                                         class="p-2.5 bg-[#0d0e12] border border-neutral-800 rounded flex flex-col gap-2"
                                     >
                                         <div
@@ -4543,13 +4545,21 @@
                                                         '!border-blue-400 !border-2 shadow-[0_0_15px_rgba(59,130,246,0.9)] !z-40':
                                                             isItemSelected(
                                                                 video
-                                                            ),
+                                                            ) &&
+                                                            !video.isAnalyzingScenes &&
+                                                            !video._aiAssembling,
                                                         '!border-white':
                                                             activeItem ===
                                                                 video &&
                                                             !isItemSelected(
                                                                 video
-                                                            ),
+                                                            ) &&
+                                                            !video.isAnalyzingScenes &&
+                                                            !video._aiAssembling,
+                                                        '!border-0':
+                                                            video.isAnalyzingScenes,
+                                                        '!opacity-20 !border-0 !bg-amber-400/10 !shadow-[inset_0_0_24px_rgba(251,191,36,0.25)]':
+                                                            video._aiAssembling,
                                                     }"
                                                     [style.left.px]="
                                                         (video.startTime || 0) *
@@ -4612,27 +4622,27 @@
                                                             video.isSplittingScenes
                                                         ) {
                                                             <div
-                                                                class="absolute inset-0 pointer-events-none rounded-sm z-30 transition-all backdrop-blur-[5px] bg-gradient-to-br from-purple-900/50 via-black/70 to-purple-950/60 border border-purple-400/50 shadow-[0_0_20px_rgba(168,85,247,0.4)] flex flex-col items-center justify-center overflow-hidden"
+                                                                class="absolute inset-0 pointer-events-none rounded-sm z-30 transition-all backdrop-blur-[6px] bg-gradient-to-r from-indigo-950/65 via-purple-900/50 to-sky-950/65 shadow-[inset_0_0_32px_rgba(168,85,247,0.35)] flex flex-col items-center justify-center overflow-hidden"
                                                             >
-                                                                <!-- Lớp khói/sương mờ trôi bề mặt -->
+                                                                <!-- Lớp cực quang mờ trôi nghệ thuật -->
                                                                 <div
-                                                                    class="absolute inset-0 bg-white/20 blur-xl mix-blend-overlay scale-150 animate-pulse"
+                                                                    class="ai-swarm-aurora absolute -inset-6 bg-gradient-to-r from-sky-500/20 via-purple-500/35 to-fuchsia-500/20 blur-2xl mix-blend-screen"
                                                                 ></div>
                                                                 <div
-                                                                    class="relative z-10 flex items-center gap-1.5 bg-black/80 px-2 py-0.5 rounded border border-purple-500/50 shadow-lg"
+                                                                    class="relative z-10 flex items-center gap-1.5 bg-black/55 backdrop-blur-md px-2.5 py-1 rounded-full shadow-lg"
                                                                 >
                                                                     <mat-spinner
                                                                         [diameter]="
                                                                             14
                                                                         "
-                                                                        class="!text-purple-400"
+                                                                        class="!text-purple-300"
                                                                     ></mat-spinner>
                                                                     <span
-                                                                        class="text-[9px] text-purple-200 font-medium whitespace-nowrap"
+                                                                        class="text-[10px] text-purple-100 font-medium whitespace-nowrap"
                                                                         >{{
                                                                             video.isAnalyzingScenes ||
                                                                             video.isSplittingScenes
-                                                                                ? "Đang tách cảnh AI..."
+                                                                                ? "AI đang phân tích cảnh..."
                                                                                 : video.isExtractingAudio
                                                                                   ? "Đang tạo phụ đề AI..."
                                                                                   : "Đang tạo AI..."
@@ -4754,9 +4764,9 @@
                                                             class="absolute inset-0 bg-black/30 opacity-0 group-hover:opacity-100 pointer-events-none transition-opacity z-20 rounded-sm"
                                                         ></div>
                                                     </div>
-                                                    <!-- Action Buttons Nổi: Tắt âm thanh & Tạm tắt video (lệch khỏi thanh cầm kéo thả bên phải) -->
+                                                    <!-- Action Buttons Nổi: Tắt âm thanh & Tạm tắt video (chỉ hiện khi di chuột vào đoạn video) -->
                                                     <div
-                                                        class="absolute top-1 right-6 z-30 flex items-center gap-1 pointer-events-auto select-none"
+                                                        class="absolute top-1 right-6 z-30 flex items-center gap-1 opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto transition-opacity duration-150 select-none"
                                                         (mousedown)="
                                                             $event.stopPropagation()
                                                         "
@@ -6743,6 +6753,351 @@
                     </div>
                 </div>
             </div>
+        </div>
+    }
+
+    <!-- AI Swarm Live Editing Overlay (locks user mouse completely while AI works) -->
+    @if (aiSwarmActive) {
+        <div
+            class="fixed inset-0 z-[9500] pointer-events-auto cursor-not-allowed select-none transition-opacity duration-300"
+            [class.opacity-0]="aiSwarmFading"
+            [class.opacity-100]="!aiSwarmFading"
+            (click)="blockAiUserInteraction($event)"
+            (dblclick)="blockAiUserInteraction($event)"
+            (mousedown)="blockAiUserInteraction($event)"
+            (mouseup)="blockAiUserInteraction($event)"
+            (mousemove)="blockAiUserInteraction($event)"
+            (contextmenu)="blockAiUserInteraction($event)"
+            (wheel)="blockAiUserInteraction($event)"
+        >
+            <!-- Compact Top Live Status HUD (Borderless Glass) -->
+            <div
+                class="pointer-events-none fixed top-14 left-1/2 -translate-x-1/2 flex flex-col items-center gap-1 px-5 py-2.5 rounded-2xl bg-[#0f1018]/80 backdrop-blur-xl shadow-[0_14px_40px_rgba(0,0,0,0.55),0_0_32px_rgba(168,85,247,0.18)] max-w-[82vw]"
+            >
+                <div class="flex items-center gap-2.5 text-xs">
+                    <span
+                        class="w-2 h-2 rounded-full shrink-0"
+                        [ngClass]="
+                            aiSwarmPhase === 'done'
+                                ? 'bg-emerald-400 shadow-[0_0_10px_#34d399]'
+                                : 'bg-purple-400 animate-pulse shadow-[0_0_10px_#c084fc]'
+                        "
+                    ></span>
+                    <span class="font-semibold text-white whitespace-nowrap truncate max-w-[66vw]">
+                        {{ aiSwarmStatusText }}
+                    </span>
+                    <span class="text-[10px] text-neutral-400/90 whitespace-nowrap">
+                        · Đã khóa chuột
+                    </span>
+                </div>
+                <div
+                    class="flex items-center gap-2 text-[11px] text-neutral-400 whitespace-nowrap"
+                >
+                    <span
+                        [ngClass]="
+                            aiSwarmPhase === 'detect' ||
+                            aiSwarmPhase === 'analyze'
+                                ? 'text-sky-300 font-semibold'
+                                : 'text-neutral-300'
+                        "
+                    >
+                        1. Phân tích & lập kế hoạch
+                    </span>
+                    <span class="text-neutral-600">·</span>
+                    <span
+                        [ngClass]="
+                            aiSwarmPhase === 'cut'
+                                ? 'text-emerald-300 font-semibold'
+                                : aiSwarmPhase === 'assemble' ||
+                                    aiSwarmPhase === 'edit' ||
+                                    aiSwarmPhase === 'done'
+                                  ? 'text-neutral-300'
+                                  : 'text-neutral-500'
+                        "
+                    >
+                        2. Băm mảnh
+                    </span>
+                    <span class="text-neutral-600">·</span>
+                    <span
+                        [ngClass]="
+                            aiSwarmPhase === 'assemble'
+                                ? 'text-amber-300 font-semibold'
+                                : aiSwarmPhase === 'edit' ||
+                                    aiSwarmPhase === 'done'
+                                  ? 'text-neutral-300'
+                                  : 'text-neutral-500'
+                        "
+                    >
+                        3. Lắp ráp
+                    </span>
+                    <span class="text-neutral-600">·</span>
+                    <span
+                        [ngClass]="
+                            aiSwarmPhase === 'edit'
+                                ? 'text-purple-300 font-semibold'
+                                : aiSwarmPhase === 'done'
+                                  ? 'text-emerald-300 font-semibold'
+                                  : 'text-neutral-500'
+                        "
+                    >
+                        4. Select & chỉnh sửa
+                    </span>
+                </div>
+                @if (aiSwarmStrategy) {
+                    <div
+                        class="text-[11px] text-purple-200/90 max-w-[74vw] truncate pt-0.5"
+                    >
+                        {{ aiSwarmStrategy }}
+                    </div>
+                }
+                @if (
+                    aiSwarmPlanSteps.length > 0 &&
+                    aiSwarmPhase !== "done"
+                ) {
+                    <div
+                        class="text-[10px] text-amber-300/90 font-mono max-w-[74vw] truncate"
+                    >
+                        [{{ aiSwarmActiveStepIndex + 1 }}/{{
+                            aiSwarmPlanSteps.length
+                        }}] {{ aiSwarmPlanSteps[aiSwarmActiveStepIndex] }}
+                    </div>
+                }
+            </div>
+
+            <!-- Preview Player Borderless Vision Scan Aura & Live Real Frame Preview -->
+            @if (
+                aiSwarmPreviewRect &&
+                (aiSwarmPhase === "detect" || aiSwarmPhase === "analyze")
+            ) {
+                <div
+                    class="pointer-events-none fixed overflow-hidden rounded-lg shadow-[inset_0_0_60px_rgba(56,189,248,0.18)]"
+                    [style.left.px]="aiSwarmPreviewRect.left"
+                    [style.top.px]="aiSwarmPreviewRect.top"
+                    [style.width.px]="aiSwarmPreviewRect.width"
+                    [style.height.px]="aiSwarmPreviewRect.height"
+                >
+                    <div
+                        class="ai-swarm-aurora absolute -inset-10 bg-gradient-to-tr from-sky-500/12 via-transparent to-purple-500/16 blur-3xl"
+                    ></div>
+                    <div
+                        class="ai-swarm-scan-line absolute left-0 right-0 top-0 h-full"
+                    >
+                        <div
+                            class="w-full h-[2px] bg-gradient-to-r from-transparent via-sky-300/90 to-transparent shadow-[0_0_24px_rgba(56,189,248,0.95)]"
+                        ></div>
+                    </div>
+                    @if (aiSwarmLiveFrame) {
+                        <div
+                            class="absolute bottom-3 left-3 flex items-center gap-2.5 p-1 pr-2.5 rounded-md bg-black/70 backdrop-blur-xl shadow-[0_10px_30px_rgba(0,0,0,0.65)]"
+                        >
+                            <img
+                                [src]="getSafeUrl(aiSwarmLiveFrame.url)"
+                                class="w-20 h-12 rounded-sm object-cover shrink-0 shadow"
+                            />
+                            <div class="flex flex-col leading-tight">
+                                <span
+                                    class="text-[11px] font-semibold text-white whitespace-nowrap"
+                                >
+                                    {{ aiSwarmLiveFrame.label }}
+                                </span>
+                                <span
+                                    class="text-[10px] font-mono text-sky-300/95 mt-0.5"
+                                >
+                                    Mốc {{ aiSwarmLiveFrame.time }}
+                                </span>
+                            </div>
+                        </div>
+                    }
+                </div>
+            }
+
+            <!-- Staging Tray (Borderless Frosted Glass) -->
+            @if (
+                aiSwarmTrayRect &&
+                (aiSwarmPhase === "cut" || aiSwarmPhase === "assemble")
+            ) {
+                <div
+                    class="pointer-events-none fixed rounded-xl bg-[#0e1018]/65 backdrop-blur-lg shadow-[0_18px_45px_rgba(0,0,0,0.5),inset_0_0_30px_rgba(251,191,36,0.08)]"
+                    [style.left.px]="aiSwarmTrayRect.left"
+                    [style.top.px]="aiSwarmTrayRect.top"
+                    [style.width.px]="aiSwarmTrayRect.width"
+                    [style.height.px]="96"
+                >
+                    <div
+                        class="flex items-center justify-between px-3.5 py-1.5 text-[10px] font-semibold text-amber-200/90 tracking-wide uppercase"
+                    >
+                        <span>Bàn phân loại mảnh video</span>
+                        <span>{{ aiSwarmGhostCards.length }} mảnh hiển thị</span>
+                    </div>
+                </div>
+            }
+
+            <!-- Borderless Glow Highlight Halo for Selected Clip / Inspector Control -->
+            @if (aiSwarmHighlightRect) {
+                <div
+                    class="pointer-events-none fixed rounded-lg transition-all duration-300"
+                    [style.left.px]="aiSwarmHighlightRect.left"
+                    [style.top.px]="aiSwarmHighlightRect.top"
+                    [style.width.px]="aiSwarmHighlightRect.width"
+                    [style.height.px]="aiSwarmHighlightRect.height"
+                    [style.background-color]="
+                        aiSwarmHighlightRect.color + '18'
+                    "
+                    [style.box-shadow]="
+                        '0 0 28px ' +
+                        aiSwarmHighlightRect.color +
+                        '66, inset 0 0 22px ' +
+                        aiSwarmHighlightRect.color +
+                        '30'
+                    "
+                >
+                    <span
+                        class="absolute -top-6 left-0 px-2 py-0.5 rounded-full text-[10px] font-semibold text-white whitespace-nowrap shadow-lg backdrop-blur-md"
+                        [style.background-color]="aiSwarmHighlightRect.color"
+                    >
+                        {{ aiSwarmHighlightRect.label }}
+                    </span>
+                </div>
+            }
+
+            <!-- Artistic Borderless Blind Aura & Soft Light Curtains on Track -->
+            @if (aiSwarmTrackRect) {
+                <div
+                    class="pointer-events-none fixed overflow-hidden rounded-md"
+                    [style.left.px]="aiSwarmTrackRect.left"
+                    [style.top.px]="aiSwarmTrackRect.top"
+                    [style.width.px]="aiSwarmTrackRect.width"
+                    [style.height.px]="aiSwarmTrackRect.height"
+                    [style.box-shadow]="
+                        aiSwarmPhase === 'done'
+                            ? '0 0 36px rgba(16,185,129,0.28), inset 0 0 28px rgba(16,185,129,0.22)'
+                            : '0 0 32px rgba(168,85,247,0.22), inset 0 0 30px rgba(99,102,241,0.25)'
+                    "
+                >
+                    <div
+                        class="ai-swarm-aurora absolute -inset-8 bg-gradient-to-r from-indigo-500/20 via-fuchsia-500/28 to-sky-400/22 blur-2xl"
+                    ></div>
+                    @for (sl of aiSwarmSlices; track $index) {
+                        <div
+                            class="ai-swarm-slice absolute top-0 bottom-0 w-[6px] -ml-[3px] rounded-full blur-[2px] transition-opacity duration-500"
+                            [style.left.px]="sl.leftPx"
+                            [style.background]="
+                                'linear-gradient(to bottom, transparent 0%, ' +
+                                sl.color +
+                                ' 45%, ' +
+                                sl.color +
+                                ' 55%, transparent 100%)'
+                            "
+                            [style.opacity]="sl.active ? 0.9 : 0.25"
+                        ></div>
+                    }
+                </div>
+            }
+
+            <!-- Chopped Video Shard Cards Carried by AI Cursors (Borderless Glass) -->
+            @for (card of aiSwarmGhostCards; track card.id) {
+                <div
+                    class="pointer-events-none ai-swarm-ghost fixed top-0 left-0 flex items-center gap-2 p-1 pr-2.5 rounded-lg bg-[#12131c]/88 backdrop-blur-md text-[11px] font-medium text-white whitespace-nowrap"
+                    [style.box-shadow]="
+                        card.carrying
+                            ? '0 14px 32px rgba(0,0,0,0.65), 0 0 24px ' +
+                              card.color +
+                              '88'
+                            : '0 8px 20px rgba(0,0,0,0.5), 0 0 14px ' +
+                              card.color +
+                              '44'
+                    "
+                    [style.opacity]="card.opacity"
+                    [style.transform]="
+                        'translate3d(' +
+                        card.x +
+                        'px,' +
+                        card.y +
+                        'px,0) scale(' +
+                        card.scale +
+                        ') rotate(' +
+                        card.rotate +
+                        'deg)'
+                    "
+                >
+                    @if (card.thumbUrl) {
+                        <img
+                            [src]="getSafeUrl(card.thumbUrl)"
+                            class="w-11 h-7 rounded-md object-cover shrink-0 shadow"
+                        />
+                    } @else {
+                        <span
+                            class="w-2.5 h-7 rounded-md shrink-0"
+                            [style.background-color]="card.color"
+                        ></span>
+                    }
+                    <div class="flex flex-col leading-tight">
+                        <span class="font-semibold text-[11px]">{{
+                            card.label
+                        }}</span>
+                        <span class="font-mono text-[10px] text-neutral-300">{{
+                            card.range
+                        }}</span>
+                    </div>
+                </div>
+            }
+
+            <!-- Multiplayer AI Cursors (Borderless Glow) -->
+            @for (cursor of aiSwarmCursors; track cursor.id) {
+                @if (cursor.visible) {
+                    <div
+                        class="pointer-events-none ai-swarm-cursor fixed top-0 left-0"
+                        [style.transform]="
+                            'translate3d(' +
+                            cursor.x +
+                            'px,' +
+                            cursor.y +
+                            'px,0)'
+                        "
+                    >
+                        @if (cursor.clicking) {
+                            <span
+                                class="ai-swarm-ripple absolute top-0 left-0 w-9 h-9 rounded-full blur-[2px]"
+                                [style.background]="
+                                    'radial-gradient(circle, ' +
+                                    cursor.color +
+                                    'aa 0%, transparent 70%)'
+                                "
+                            ></span>
+                        }
+                        <svg
+                            width="20"
+                            height="22"
+                            viewBox="0 0 20 22"
+                            fill="none"
+                            [style.filter]="
+                                'drop-shadow(0 0 8px ' +
+                                cursor.color +
+                                ') drop-shadow(0 2px 6px rgba(0,0,0,0.75))'
+                            "
+                        >
+                            <path
+                                d="M2 2L17.5 10.2L10.3 12.1L7.8 19.5L2 2Z"
+                                [attr.fill]="cursor.color"
+                                stroke-linejoin="round"
+                            />
+                        </svg>
+                        <div
+                            class="ml-3.5 -mt-1.5 flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] leading-tight text-white shadow-[0_8px_24px_rgba(0,0,0,0.55)] whitespace-nowrap"
+                            [style.background-color]="cursor.color"
+                        >
+                            <span class="font-bold">{{ cursor.name }}</span>
+                            @if (cursor.action) {
+                                <span
+                                    class="text-[10px] text-white/95 font-normal opacity-90"
+                                >
+                                    · {{ cursor.action }}
+                                </span>
+                            }
+                        </div>
+                    </div>
+                }
+            }
         </div>
     }
 </div>

@@ -18881,41 +18881,119 @@ ipcMain.handle('download-video', async (event, payload) => {
 
         const downloadOne = async (i) => {
             const url = urls[i];
-            const args = [
-                '-o', outputTemplate,
-                '--newline',
-                '--no-warnings',
-                '--rm-cache-dir',
-                '--force-overwrites',
-                '--js-runtimes', 'node',
-            ];
-            if (isAudioOnly) {
-                args.push(
-                    '-f', 'bestaudio/best',
-                    '-x',
-                    '--audio-format', 'mp3',
-                    '--audio-quality', '0',
-                );
-            } else {
-                args.push(
-                    '-S', 'res,fps',
-                    '-f', 'bestvideo*+bestaudio/best',
-                    '--merge-output-format', 'mp4',
-                );
-            }
-            if (binaries.ffmpeg) {
-                args.push('--ffmpeg-location', binaries.ffmpeg);
-            }
+            const buildArgs = (cookiePath) => {
+                const args = [
+                    '-o', outputTemplate,
+                    '--newline',
+                    '--no-warnings',
+                    '--rm-cache-dir',
+                    '--force-overwrites',
+                    '--js-runtimes', 'node',
+                ];
+                if (isAudioOnly) {
+                    args.push(
+                        '-f', 'bestaudio/best',
+                        '-x',
+                        '--audio-format', 'mp3',
+                        '--audio-quality', '0',
+                    );
+                } else {
+                    args.push(
+                        '-S', 'res,fps',
+                        '-f', 'bestvideo*+bestaudio/best',
+                        '--merge-output-format', 'mp4',
+                    );
+                }
+                if (binaries.ffmpeg) {
+                    args.push('--ffmpeg-location', binaries.ffmpeg);
+                }
+                if (cookiePath && fs.existsSync(cookiePath)) {
+                    args.push('--cookies', cookiePath);
+                }
+                args.push(url);
+                return args;
+            };
 
-            // Xuất cookie trực tiếp từ phiên Electron + customCookies cho yt-dlp (bao gồm cả Facebook)
-            const tempCookiePath = await buildYtDlpCookieFile(url, payload.customCookies, app.getPath('temp'));
-            if (tempCookiePath && fs.existsSync(tempCookiePath)) {
-                args.push('--cookies', tempCookiePath);
-            }
+            const runAttempt = (args) => new Promise((resolve, reject) => {
+                let lastPercent = 0;
+                let lastErrLine = '';
+                const child = spawn(ytdlpPath, args);
 
-            args.push(url);
+                child.on('error', (spawnErr) => {
+                    reject(new Error(`Không thể khởi chạy yt-dlp: ${spawnErr.message}`));
+                });
 
-            let lastPercent = 0;
+                child.stdout.on('data', (data) => {
+                    const text = data.toString();
+                    for (const rawLine of text.split(/\r?\n/)) {
+                        const line = rawLine.trim();
+                        if (!line) continue;
+                        sendToRenderer("tools-log", `[Download] ${line}`);
+                        const match = line.match(/\[download\]\s+([\d\.]+)%\s+of\s+([^\s]+)\s+at\s+([^\s]+)\s+ETA\s+([^\s]+)/) ||
+                                      line.match(/\[download\]\s+([\d\.]+)%/);
+                        if (match && match[1]) {
+                            const percent = Math.round(parseFloat(match[1]));
+                            const speed = match[3] || '';
+                            const eta = match[4] || '';
+                            if (percent !== lastPercent) {
+                                lastPercent = percent;
+                                sendToRenderer('download-video-progress', {
+                                    index: i,
+                                    total: urls.length,
+                                    url: url,
+                                    source: payload.source || '',
+                                    percent,
+                                    speed,
+                                    eta,
+                                    status: `Đang tải ${mediaLabel} ${i + 1}/${urls.length}: ${percent}%`
+                                });
+                            }
+                        } else if (isAudioOnly && /\[ExtractAudio\]/i.test(line)) {
+                            sendToRenderer('download-video-progress', {
+                                index: i,
+                                total: urls.length,
+                                url: url,
+                                source: payload.source || '',
+                                percent: 99,
+                                speed: '',
+                                eta: '',
+                                status: `Đang chuyển sang MP3 ${i + 1}/${urls.length}...`
+                            });
+                        }
+                    }
+                });
+
+                child.stderr.on('data', (data) => {
+                    const text = data.toString();
+                    for (const rawLine of text.split(/\r?\n/)) {
+                        const line = rawLine.trim();
+                        if (!line) continue;
+                        sendToRenderer("tools-log", `[Download] ${line}`);
+                        if (/^ERROR:/i.test(line) || !lastErrLine) {
+                            lastErrLine = line;
+                        }
+                    }
+                });
+
+                child.on('close', (code) => {
+                    if (code === 0) {
+                        sendToRenderer('download-video-progress', {
+                            index: i,
+                            total: urls.length,
+                            url: url,
+                            source: payload.source || '',
+                            percent: 100,
+                            speed: '',
+                            eta: '',
+                            status: `Tải xong ${mediaLabel} ${i + 1}/${urls.length}`
+                        });
+                        resolve();
+                    } else {
+                        reject(new Error(lastErrLine || `Thất bại với mã thoát: ${code}`));
+                    }
+                });
+            });
+
             sendToRenderer('download-video-progress', {
                 index: i,
                 total: urls.length,
@@ -18927,78 +19005,19 @@ ipcMain.handle('download-video', async (event, payload) => {
                 status: `Đang tải ${mediaLabel} ${i + 1}/${urls.length}...`
             });
 
+            // Thử không cookie trước (tránh cookie phiên Google/YouTube làm hỏng tải công khai), lỗi mới thử kèm cookie
             try {
-                await new Promise((resolve, reject) => {
-                    const child = spawn(ytdlpPath, args);
-
-                    child.on('error', (spawnErr) => {
-                        reject(new Error(`Không thể khởi chạy yt-dlp: ${spawnErr.message}`));
-                    });
-
-                    child.stdout.on('data', (data) => {
-                        const line = data.toString().trim();
-                        if (line) {
-                            sendToRenderer("tools-log", `[Download] ${line}`);
-                            // Bắt % tiến trình từ yt-dlp
-                            const match = line.match(/\[download\]\s+([\d\.]+)%\s+of\s+([^\s]+)\s+at\s+([^\s]+)\s+ETA\s+([^\s]+)/) ||
-                                          line.match(/\[download\]\s+([\d\.]+)%/);
-                            if (match && match[1]) {
-                                const percent = Math.round(parseFloat(match[1]));
-                                const speed = match[3] || '';
-                                const eta = match[4] || '';
-                                if (percent !== lastPercent) {
-                                    lastPercent = percent;
-                                    sendToRenderer('download-video-progress', {
-                                        index: i,
-                                        total: urls.length,
-                                        url: url,
-                                        source: payload.source || '',
-                                        percent,
-                                        speed,
-                                        eta,
-                                        status: `Đang tải ${mediaLabel} ${i + 1}/${urls.length}: ${percent}%`
-                                    });
-                                }
-                            } else if (isAudioOnly && /\[ExtractAudio\]/i.test(line)) {
-                                sendToRenderer('download-video-progress', {
-                                    index: i,
-                                    total: urls.length,
-                                    url: url,
-                                    source: payload.source || '',
-                                    percent: 99,
-                                    speed: '',
-                                    eta: '',
-                                    status: `Đang chuyển sang MP3 ${i + 1}/${urls.length}...`
-                                });
-                            }
-                        }
-                    });
-
-                    child.stderr.on('data', (data) => {
-                        const line = data.toString().trim();
-                        if (line) sendToRenderer("tools-log", `[Download] ${line}`);
-                    });
-
-                    child.on('close', (code) => {
-                        if (code === 0) {
-                            sendToRenderer('download-video-progress', {
-                                index: i,
-                                total: urls.length,
-                                url: url,
-                                source: payload.source || '',
-                                percent: 100,
-                                speed: '',
-                                eta: '',
-                                status: `Tải xong ${mediaLabel} ${i + 1}/${urls.length}`
-                            });
-                            resolve();
-                        } else {
-                            reject(new Error(`Thất bại với mã thoát: ${code}`));
-                        }
-                    });
-                });
-            } finally {
-                if (tempCookiePath && fs.existsSync(tempCookiePath)) {
+                await runAttempt(buildArgs(null));
+                return;
+            } catch (firstErr) {
+                sendToRenderer("tools-log", `[Download] Thử lại kèm cookie do lỗi: ${firstErr.message}`);
+                const tempCookiePath = await buildYtDlpCookieFile(url, payload.customCookies, app.getPath('temp'));
+                if (!tempCookiePath || !fs.existsSync(tempCookiePath)) {
+                    throw firstErr;
+                }
+                try {
+                    await runAttempt(buildArgs(tempCookiePath));
+                } finally {
                     try { fs.unlinkSync(tempCookiePath); } catch (_) {}
                 }
             }

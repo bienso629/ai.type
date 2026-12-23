@@ -628,6 +628,178 @@ export class AIArchiveComponent implements OnInit, OnDestroy {
         }
         this.cd.detectChanges();
     }
+
+    /* Completed: tập hợp uuid các bài viết đã hoàn thành (đồng bộ qua localStorage + UserSettingsService mã hóa local/disk) */
+    completedUuids: Set<string> = new Set<string>();
+    private _loadedCompletedUsername: string = '';
+    private _completedUpdatedAt: number = 0;
+    private _migratedLocalCompletedToSettings: boolean = false;
+
+    private completedStorageKey(username?: string): string {
+        return 'archives_completed_' + (username || this.getCurrentUsername());
+    }
+
+    private completedTimestampKey(username?: string): string {
+        return 'archives_completed_ts_' + (username || this.getCurrentUsername());
+    }
+
+    private saveCompletedToLocalStorage(
+        completedArr: string[],
+        updatedAt: number,
+        username?: string,
+    ): void {
+        try {
+            const uname = username || this.getCurrentUsername();
+            localStorage.setItem(
+                this.completedStorageKey(uname),
+                JSON.stringify(completedArr),
+            );
+            localStorage.setItem(
+                this.completedTimestampKey(uname),
+                String(updatedAt || 0),
+            );
+        } catch (e) {
+            /* ignore quota errors */
+        }
+    }
+
+    private syncCompletedToSettings(
+        completedArr: string[],
+        updatedAt?: number,
+        username?: string,
+    ): void {
+        const uname = username || this.getCurrentUsername();
+        if (!uname || !this._userSettingsService) return;
+        const ts = updatedAt || this._completedUpdatedAt || Date.now();
+        this._userSettingsService.savePartial(
+            { completedArticles: completedArr, completedArticlesUpdatedAt: ts },
+            uname,
+        );
+    }
+
+    private applyIncomingCompleted(
+        rawList: any,
+        rawUpdatedAt: any,
+        username?: string,
+    ): void {
+        const uname = username || this.getCurrentUsername();
+        if (!uname || uname !== this.getCurrentUsername()) return;
+
+        const incoming = this.normalizeStickyList(rawList);
+        const incomingTs = Number(rawUpdatedAt) > 0 ? Number(rawUpdatedAt) : 0;
+        const currentArr = Array.from(this.completedUuids);
+        const prevKey = [...currentArr].sort().join(',');
+        const nextKey = [...incoming].sort().join(',');
+
+        if (incomingTs > this._completedUpdatedAt) {
+            this._completedUpdatedAt = incomingTs;
+            this.completedUuids = new Set<string>(incoming);
+            this.saveCompletedToLocalStorage(incoming, incomingTs, uname);
+            if (prevKey !== nextKey) {
+                this.cd.markForCheck();
+                this.cd.detectChanges();
+            }
+            return;
+        }
+
+        if (this._completedUpdatedAt > incomingTs) {
+            if (prevKey !== nextKey && this._userSettingsService?.isLoaded()) {
+                this.syncCompletedToSettings(
+                    currentArr,
+                    this._completedUpdatedAt,
+                    uname,
+                );
+            }
+            return;
+        }
+
+        if (incoming.length > 0 && currentArr.length === 0) {
+            this.completedUuids = new Set<string>(incoming);
+            this.saveCompletedToLocalStorage(incoming, 0, uname);
+            this.cd.markForCheck();
+            this.cd.detectChanges();
+        } else if (currentArr.length > 0 && incoming.length === 0) {
+            const ts = Date.now();
+            this._completedUpdatedAt = ts;
+            this.saveCompletedToLocalStorage(currentArr, ts, uname);
+            if (this._userSettingsService?.isLoaded()) {
+                this.syncCompletedToSettings(currentArr, ts, uname);
+            }
+        }
+    }
+
+    loadCompletedState(): void {
+        try {
+            const currentUname = this.getCurrentUsername();
+            this._loadedCompletedUsername = currentUname;
+
+            const raw = localStorage.getItem(this.completedStorageKey(currentUname));
+            const parsed = raw ? JSON.parse(raw) : [];
+            const localArr = this.normalizeStickyList(parsed);
+            const rawTs = Number(
+                localStorage.getItem(this.completedTimestampKey(currentUname)) || 0,
+            );
+            this._completedUpdatedAt = Number.isFinite(rawTs) && rawTs > 0 ? rawTs : 0;
+            this.completedUuids = new Set<string>(localArr);
+
+            const settings = getSettings();
+            if (
+                this._userSettingsService?.isLoaded() &&
+                Array.isArray(settings?.completedArticles)
+            ) {
+                this.applyIncomingCompleted(
+                    settings.completedArticles,
+                    settings.completedArticlesUpdatedAt,
+                    currentUname,
+                );
+            } else if (
+                localArr.length > 0 &&
+                this._userSettingsService?.isLoaded() &&
+                !this._migratedLocalCompletedToSettings
+            ) {
+                this._migratedLocalCompletedToSettings = true;
+                const ts = this._completedUpdatedAt || Date.now();
+                this._completedUpdatedAt = ts;
+                this.saveCompletedToLocalStorage(localArr, ts, currentUname);
+                this.syncCompletedToSettings(localArr, ts, currentUname);
+            }
+        } catch (e) {
+            this.completedUuids = new Set<string>();
+            this._completedUpdatedAt = 0;
+        }
+    }
+
+    persistCompletedState(): void {
+        const username = this.getCurrentUsername();
+        const completedArr = Array.from(this.completedUuids);
+        const ts = Math.max(Date.now(), this._completedUpdatedAt + 1);
+        this._completedUpdatedAt = ts;
+        this.saveCompletedToLocalStorage(completedArr, ts, username);
+        this.syncCompletedToSettings(completedArr, ts, username);
+    }
+
+    isTaskCompleted(row: any): boolean {
+        return !!(row && row.uuid && this.completedUuids.has(row.uuid));
+    }
+
+    toggleRowCompleted(row: any, event?: Event): void {
+        if (event) {
+            event.preventDefault();
+            event.stopPropagation();
+        }
+        if (!row || !row.uuid) return;
+        if (this.completedUuids.has(row.uuid)) {
+            this.completedUuids.delete(row.uuid);
+            this.toastr.success(`Đã bỏ đánh dấu hoàn thành bài viết ${row.uuid}.`);
+        } else {
+            this.completedUuids.add(row.uuid);
+            this.toastr.success(`Đã đánh dấu bài viết ${row.uuid} đã hoàn thành.`);
+        }
+        this.persistCompletedState();
+        this.cd.markForCheck();
+        this.cd.detectChanges();
+    }
+
     permissionScriptCommentLike: boolean = false;
 
     /* END TWO OBJECTS */
@@ -3523,6 +3695,10 @@ ${rawCombined.slice(0, 6000)}`;
                         this.preloadMissingStickyServerDocs();
                     }
                 }
+                if (nextUname && nextUname !== this._loadedCompletedUsername) {
+                    this.loadCompletedState();
+                    this.cd.markForCheck();
+                }
 
                 this.permissionText2Voice =
                     this._userService.permissionText2Voice(this.user);
@@ -3585,6 +3761,33 @@ ${rawCombined.slice(0, 6000)}`;
                         limit: this.page.size,
                         count: 0,
                     });
+                }
+
+                if (!settings || !Array.isArray(settings.completedArticles)) {
+                    if (
+                        this.completedUuids.size > 0 &&
+                        !this._migratedLocalCompletedToSettings
+                    ) {
+                        this._migratedLocalCompletedToSettings = true;
+                        const ts = this._completedUpdatedAt || Date.now();
+                        this._completedUpdatedAt = ts;
+                        this.saveCompletedToLocalStorage(
+                            Array.from(this.completedUuids),
+                            ts,
+                            uname,
+                        );
+                        this.syncCompletedToSettings(
+                            Array.from(this.completedUuids),
+                            ts,
+                            uname,
+                        );
+                    }
+                } else {
+                    this.applyIncomingCompleted(
+                        settings.completedArticles,
+                        settings.completedArticlesUpdatedAt,
+                        uname,
+                    );
                 }
 
                 if (!settings || !Array.isArray(settings.stickyArticles)) {
@@ -4025,6 +4228,7 @@ ${rawCombined.slice(0, 6000)}`;
     ngOnInit(): void {
         // Nạp trạng thái ghim (sticky) đã lưu từ localStorage + file dùng chung Electron + profile server
         this.loadStickyState();
+        this.loadCompletedState();
         const username = this.getCurrentUsername();
         this.loadSharedDiskStickyState(username);
         if (!this._userSettingsService.isLoaded() && username) {

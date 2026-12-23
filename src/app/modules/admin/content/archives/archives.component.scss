@@ -241,6 +241,12 @@ ng-select {
     }
 }
 
+.sticky-pin-filled {
+    svg path {
+        fill: currentColor;
+    }
+}
+
 .btn-sticky-bulk {
     background-color: #7c3aed !important;
     color: #ffffff !important;

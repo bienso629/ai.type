@@ -6696,14 +6696,14 @@ Return valid JSON only with exactly these two keys (no extra commentary):
             targetPath = '/' + targetPath;
         }
 
-        // Tách suffix ?v=... / ?_t=... hoặc #t=... hợp lệ ở cuối (nếu có) trước khi mã hóa đường dẫn tệp
+        // Tách suffix ?v=... / ?_t=... / ?t=... hoặc #t=... hợp lệ ở cuối (nếu có) trước khi mã hóa đường dẫn tệp
         let suffix = '';
         const hashMatch = targetPath.match(/(#t=[\d.,]+)$/i);
         if (hashMatch) {
             suffix = hashMatch[1] + suffix;
             targetPath = targetPath.slice(0, -hashMatch[1].length);
         }
-        const queryMatch = targetPath.match(/(\?(?:v|_t)=\d+)$/i);
+        const queryMatch = targetPath.match(/(\?(?:v|_t|t)=\d+)$/i);
         if (queryMatch) {
             suffix = queryMatch[1] + suffix;
             targetPath = targetPath.slice(0, -queryMatch[1].length);
@@ -7289,8 +7289,14 @@ Return valid JSON only with exactly these two keys (no extra commentary):
                 this.cdr.detectChanges();
 
                 setTimeout(() => {
-                    node.data.videoUrl =
-                        'file://' + res.path + '?t=' + Date.now();
+                    const normalizedResPath = String(res.path || '').replace(
+                        /\\/g,
+                        '/',
+                    );
+                    const filePrefix = normalizedResPath.startsWith('/')
+                        ? 'file://'
+                        : 'file:///';
+                    node.data.videoUrl = `${filePrefix}${normalizedResPath}?v=${Date.now()}`;
                     node.data.isVideo = true;
                     node.data.imageUrl = '';
 

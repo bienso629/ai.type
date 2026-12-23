@@ -197,6 +197,12 @@
                                                 matTooltip="Đã đồng bộ lên s.type.vn"
                                             ></span>
                                         }
+                                        @if (isSceneSharedTo3d(preset.id)) {
+                                            <span
+                                                class="w-2 h-2 rounded-full bg-teal-500 shrink-0"
+                                                matTooltip="Đã chia sẻ lên 3d.type.vn"
+                                            ></span>
+                                        }
                                     </div>
                                     @if (preset.description) {
                                         <div
@@ -235,6 +241,24 @@
                                         >
                                             <mat-icon>open_in_new</mat-icon>
                                             <span>Xem trên s.type.vn</span>
+                                        </button>
+                                    }
+                                    <button
+                                        type="button"
+                                        mat-menu-item
+                                        (click)="openShare3dDialog(preset)"
+                                    >
+                                        <mat-icon>view_in_ar</mat-icon>
+                                        <span>{{ isSceneSharedTo3d(preset.id) ? 'Cập nhật trên 3d.type.vn' : 'Chia sẻ lên 3d.type.vn' }}</span>
+                                    </button>
+                                    @if (getSceneShare3dUrl(preset.id); as s3dUrl) {
+                                        <button
+                                            type="button"
+                                            mat-menu-item
+                                            (click)="openStorefrontExternal(s3dUrl)"
+                                        >
+                                            <mat-icon>open_in_new</mat-icon>
+                                            <span>Xem trên 3d.type.vn</span>
                                         </button>
                                     }
                                     <mat-divider></mat-divider>
@@ -1224,21 +1248,10 @@
                     <div class="prop-texture-studio__head">
                         <div class="prop-texture-studio__title-wrap">
                             <mat-icon>movie_filter</mat-icon>
-                            <div class="min-w-0">
-                                <div class="prop-texture-studio__title">Tạo Video AI từ 3D</div>
-                                <div class="prop-texture-studio__sub" [title]="aiVideo3dConfiguredModel">
-                                    AI Proxy &middot; {{ aiVideo3dConfiguredModel }}
-                                </div>
-                                @if (activeDesignPresetName) {
-                                    <div class="ai-video-3d__preset-tag" [title]="'Dữ liệu video & đường máy đang tự lưu theo mẫu: ' + activeDesignPresetName">
-                                        Mẫu: {{ activeDesignPresetName }}
-                                    </div>
-                                } @else {
-                                    <div class="ai-video-3d__preset-tag ai-video-3d__preset-tag--draft" title="Chọn 1 scene ở mục SCENE hoặc bấm Lưu để gắn dữ liệu đường máy riêng cho từng scene">
-                                        Bản nháp (chưa gắn mẫu)
-                                    </div>
-                                }
-                            </div>
+                            <div
+                                class="prop-texture-studio__title truncate"
+                                [title]="(aiVideo3dConfiguredModel ? 'AI Proxy · ' + aiVideo3dConfiguredModel + ' · ' : '') + (activeDesignPresetName ? 'Mẫu: ' + activeDesignPresetName : 'Bản nháp (chưa gắn mẫu)')"
+                            >Tạo Video AI từ 3D</div>
                         </div>
                         <button
                             type="button"
@@ -3114,7 +3127,7 @@
                     <!-- Điều khiển xoay khớp đang chọn -->
                     <div class="glb-bone-controls">
                         <div class="glb-bone-controls__top">
-                            <span class="text-xs font-semibold text-teal-300 truncate" [title]="selectedBoneName">
+                            <span class="text-xs font-semibold text-teal-700 truncate" [title]="selectedBoneName">
                                 Khớp: {{ getBoneLabel(selectedBoneName) }}
                             </span>
                             <label class="glb-autokey-toggle" title="Tự động tạo/cập nhật Keyframe ngay khi kéo thanh trượt góc xoay">
@@ -3397,8 +3410,8 @@
                     <!-- Thanh điều khiển trên cùng -->
                     <div class="glb-timeline-dock__header">
                         <div class="glb-timeline-dock__title">
-                            <mat-icon class="icon-size-5 text-teal-400">movie</mat-icon>
-                            <span class="font-bold text-white truncate max-w-[180px]" [title]="timelinePropName">{{ timelinePropName }}</span>
+                            <mat-icon class="icon-size-5 text-teal-600">movie</mat-icon>
+                            <span class="font-bold text-slate-900 truncate max-w-[180px]" [title]="timelinePropName">{{ timelinePropName }}</span>
                             <span class="glb-timeline-badge">{{ timelineBones.length }} khớp xương</span>
                             @if (timelineClips.length > 0) {
                                 <span class="glb-timeline-badge glb-timeline-badge--amber">{{ timelineClips.length }} clip</span>
@@ -3752,7 +3765,7 @@
                                 <div class="glb-scrubber-info">
                                     <span class="glb-time-readout">{{ timelineCurrentTime.toFixed(2) }}s / {{ timelineData.duration.toFixed(2) }}s</span>
                                     <div class="glb-presets-row">
-                                        <span class="text-xs text-slate-400">Mẫu nhanh:</span>
+                                        <span class="text-xs text-slate-500">Mẫu nhanh:</span>
                                         <button type="button" class="glb-preset-chip" (click)="applyBonePreset('breathe')">Thở nhịp nhàng</button>
                                         <button type="button" class="glb-preset-chip" (click)="applyBonePreset('wave')">Vẫy chào</button>
                                         <button type="button" class="glb-preset-chip" (click)="applyBonePreset('bounce')">Nhún nhảy</button>
@@ -3857,14 +3870,14 @@
                                                     [class.glb-clip-card--active]="timelineData.activeClipName === c.name"
                                                     (click)="selectTimelineClip(c.name)"
                                                 >
-                                                    <mat-icon class="icon-size-5 text-teal-400 shrink-0">play_circle</mat-icon>
+                                                    <mat-icon class="icon-size-5 text-teal-600 shrink-0">play_circle</mat-icon>
                                                     <div class="text-left min-w-0 flex-1">
                                                         <div
-                                                            class="font-semibold text-xs text-white truncate"
+                                                            class="font-semibold text-xs text-slate-900 truncate"
                                                             [title]="c.name + ' (Nhấn đúp hoặc bấm bút chì để sửa tên & tinh chỉnh bằng AI)'"
                                                             (dblclick)="openClipEditDialog(c.name, $event)"
                                                         >{{ c.name }}</div>
-                                                        <div class="text-[11px] text-slate-400 whitespace-nowrap truncate">
+                                                        <div class="text-[11px] text-slate-500 whitespace-nowrap truncate">
                                                             {{ c.duration.toFixed(2) }}s
                                                             @if (c.isCustom) {
                                                                 <span> &middot; {{ c.kfCount || 0 }} KF</span>
@@ -3872,14 +3885,14 @@
                                                         </div>
                                                     </div>
                                                     <span
-                                                        class="glb-clip-action-btn text-slate-400 hover:text-amber-300"
+                                                        class="glb-clip-action-btn text-slate-500 hover:text-amber-600"
                                                         title="Mở hộp thoại sửa tên hoặc dùng AI chỉnh lại hành động"
                                                         (click)="openClipEditDialog(c.name, $event)"
                                                     >
                                                         <mat-icon class="icon-size-3.5">edit</mat-icon>
                                                     </span>
                                                     <span
-                                                        class="glb-clip-action-btn text-slate-400 hover:text-teal-300"
+                                                        class="glb-clip-action-btn text-slate-500 hover:text-teal-600"
                                                         [title]="c.isCustom ? 'Xuất tệp .GLB rời & chia sẻ cho các nhân vật khác' : 'Xuất chuyển động gốc của GLB thành tệp .GLB rời để các nhân vật khác kế thừa'"
                                                         (click)="exportTimelineCustomClip(c.name, $event)"
                                                     >
@@ -3887,7 +3900,7 @@
                                                     </span>
                                                     @if (c.isCustom) {
                                                         <span
-                                                            class="glb-clip-action-btn text-slate-400 hover:text-rose-400"
+                                                            class="glb-clip-action-btn text-slate-500 hover:text-rose-600"
                                                             title="Xóa Clip chuyển động này"
                                                             (click)="deleteTimelineCustomClip(c.name, $event)"
                                                         >
@@ -6168,6 +6181,213 @@
                     <mat-icon class="mr-1.5">{{ storefrontSyncSubmitting ? 'hourglass_top' : 'cloud_upload' }}</mat-icon>
                     <span>{{ storefrontSyncSubmitting ? 'Đang đồng bộ...' : 'Đồng bộ lên s.type.vn' }}</span>
                 </button>
+            </div>
+        </div>
+    </div>
+}
+
+<!-- MODAL CHIA SẺ SCENE 3D TƯƠNG TÁC LÊN 3d.type.vn -->
+@if (showShare3dModal) {
+    <div
+        class="fixed inset-0 z-[1000000] bg-slate-900/50 backdrop-blur-[2px] flex items-center justify-center p-4"
+        (mousedown)="closeShare3dModal()"
+    >
+        <div
+            class="w-full max-w-xl max-h-[88vh] bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-700 flex flex-col overflow-hidden text-base"
+            (mousedown)="$event.stopPropagation()"
+        >
+            <!-- Header -->
+            <div class="flex items-center justify-between px-5 py-3.5 border-b border-slate-200 dark:border-slate-800 shrink-0">
+                <div class="flex items-center gap-2 min-w-0">
+                    <mat-icon class="text-teal-600 shrink-0">view_in_ar</mat-icon>
+                    <h3 class="text-lg font-bold m-0 text-slate-900 dark:text-white truncate">
+                        Chia sẻ Scene 3D lên 3d.type.vn
+                    </h3>
+                </div>
+                <button
+                    type="button"
+                    mat-icon-button
+                    title="Đóng"
+                    [disabled]="share3dSubmitting || share3dDeleting"
+                    (click)="closeShare3dModal()"
+                >
+                    <mat-icon>close</mat-icon>
+                </button>
+            </div>
+
+            <!-- Body -->
+            <div class="flex-1 overflow-y-auto px-5 py-4 space-y-4">
+                <!-- Preview & Metadata -->
+                <div class="flex flex-col sm:flex-row gap-4">
+                    <div class="w-full sm:w-40 h-28 rounded-xl overflow-hidden bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 shrink-0 flex items-center justify-center relative">
+                        @if (share3dThumbPreview) {
+                            <img [src]="share3dThumbPreview" alt="Ảnh bìa scene 3D" class="w-full h-full object-cover" />
+                        } @else {
+                            <mat-icon class="text-slate-400">view_in_ar</mat-icon>
+                        }
+                        <span class="absolute bottom-1.5 left-1.5 px-2 py-0.5 rounded-md text-xs font-semibold bg-teal-600 text-white">
+                            {{ share3dPropsSummary.length }} vật thể 3D
+                        </span>
+                    </div>
+
+                    <div class="flex-1 min-w-0 space-y-2.5">
+                        <mat-form-field class="w-full fuse-mat-dense" [subscriptSizing]="'dynamic'">
+                            <mat-label>Tiêu đề scene</mat-label>
+                            <input matInput [(ngModel)]="share3dSceneTitle" [disabled]="share3dSubmitting" placeholder="VD: Phòng trưng bày sản phẩm 3D" />
+                        </mat-form-field>
+                        <mat-form-field class="w-full fuse-mat-dense" [subscriptSizing]="'dynamic'">
+                            <mat-label>Mô tả ngắn (tùy chọn)</mat-label>
+                            <input matInput [(ngModel)]="share3dSceneDesc" [disabled]="share3dSubmitting" placeholder="Giới thiệu bối cảnh, nhân vật, chuyển động..." />
+                        </mat-form-field>
+                    </div>
+                </div>
+
+                <!-- Chế độ hiển thị & video -->
+                <div class="flex flex-wrap items-center justify-between gap-3 p-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800/40">
+                    <div class="flex items-center gap-2">
+                        <span class="text-sm font-semibold text-slate-600 dark:text-slate-300">Hiển thị:</span>
+                        <button
+                            type="button"
+                            class="px-3 py-1 rounded-lg text-sm font-semibold border transition-colors"
+                            [ngClass]="share3dVisibility === 'public' ? 'bg-teal-600 text-white border-teal-600' : 'bg-white dark:bg-slate-900 text-slate-600 border-slate-300 dark:border-slate-600'"
+                            [disabled]="share3dSubmitting"
+                            (click)="share3dVisibility = 'public'"
+                        >
+                            Công khai
+                        </button>
+                        <button
+                            type="button"
+                            class="px-3 py-1 rounded-lg text-sm font-semibold border transition-colors"
+                            [ngClass]="share3dVisibility === 'unlisted' ? 'bg-amber-600 text-white border-amber-600' : 'bg-white dark:bg-slate-900 text-slate-600 border-slate-300 dark:border-slate-600'"
+                            [disabled]="share3dSubmitting"
+                            (click)="share3dVisibility = 'unlisted'"
+                        >
+                            Chỉ người có link
+                        </button>
+                    </div>
+                    @if (share3dVideoCount > 0) {
+                        <label class="flex items-center gap-2 text-sm text-slate-600 dark:text-slate-300 cursor-pointer select-none">
+                            <input type="checkbox" [(ngModel)]="share3dIncludeVideo" [disabled]="share3dSubmitting" class="accent-teal-600" />
+                            <span>Kèm tab Video AI ({{ share3dVideoCount }})</span>
+                        </label>
+                    }
+                </div>
+
+                <!-- Danh sách vật thể GLB sẽ đóng gói -->
+                <div class="border border-slate-200 dark:border-slate-700 rounded-xl overflow-hidden">
+                    <div class="px-3.5 py-2 bg-slate-50 dark:bg-slate-800/60 border-b border-slate-200 dark:border-slate-700 flex items-center justify-between text-sm">
+                        <span class="font-semibold text-slate-700 dark:text-slate-200">
+                            Vật thể đang hiển thị ({{ share3dPropsSummary.length }})
+                        </span>
+                        <span class="text-xs text-slate-500">Giới hạn {{ share3dMaxUploadMb }} MB / file GLB &middot; tự bỏ trùng</span>
+                    </div>
+                    @if (share3dPropsSummary.length === 0) {
+                        <div class="py-4 px-3 text-center text-sm text-slate-500">
+                            Chưa có vật thể 3D nào đang bật hiển thị trong scene này.
+                        </div>
+                    } @else {
+                        <div class="max-h-40 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800">
+                            @for (item of share3dPropsSummary; track item.id) {
+                                <div class="px-3.5 py-2 flex items-center justify-between gap-2 text-sm">
+                                    <div class="min-w-0 flex items-center gap-2">
+                                        <span class="truncate font-medium text-slate-800 dark:text-slate-100">{{ item.name }}</span>
+                                        @if (item.hasTimeline) {
+                                            <span class="px-1.5 py-0.5 rounded bg-purple-100 text-purple-700 text-xs font-semibold shrink-0">Pose/Anim</span>
+                                        }
+                                    </div>
+                                    <div class="shrink-0 text-sm">
+                                        @if (item.skippedReason) {
+                                            <span class="text-amber-600 font-medium">{{ item.skippedReason }}</span>
+                                        } @else if (item.sizeMb !== undefined) {
+                                            <span class="text-emerald-600 font-medium">{{ item.sizeMb }} MB</span>
+                                        } @else {
+                                            <span class="text-slate-400">GLB</span>
+                                        }
+                                    </div>
+                                </div>
+                            }
+                        </div>
+                    }
+                </div>
+
+                @if (share3dStatusMsg) {
+                    <div class="px-3.5 py-2.5 rounded-lg bg-teal-50 dark:bg-teal-950/40 text-teal-700 dark:text-teal-300 text-sm font-medium">
+                        {{ share3dStatusMsg }}
+                    </div>
+                }
+                @if (share3dError) {
+                    <div class="px-3.5 py-2.5 rounded-lg bg-red-50 dark:bg-red-950/40 text-red-600 dark:text-red-300 text-sm font-medium">
+                        {{ share3dError }}
+                    </div>
+                }
+                @if (share3dResultUrl) {
+                    <div class="px-3.5 py-3 rounded-xl bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800 space-y-2">
+                        <div class="flex flex-wrap items-center justify-between gap-2">
+                            <div class="min-w-0 flex-1">
+                                <div class="text-sm font-bold text-emerald-700 dark:text-emerald-300">
+                                    Liên kết 3d.type.vn sẵn sàng
+                                </div>
+                                <div class="text-sm font-mono text-emerald-800 dark:text-emerald-200 truncate mt-0.5">
+                                    {{ share3dResultUrl }}
+                                </div>
+                            </div>
+                            <div class="flex items-center gap-1 shrink-0">
+                                <button
+                                    type="button"
+                                    mat-icon-button
+                                    matTooltip="Sao chép liên kết"
+                                    title="Sao chép liên kết"
+                                    (click)="copyShare3dLink(share3dResultUrl)"
+                                >
+                                    <mat-icon>content_copy</mat-icon>
+                                </button>
+                                @if (share3dResultEmbedUrl) {
+                                    <button
+                                        type="button"
+                                        mat-icon-button
+                                        matTooltip="Sao chép mã nhúng iframe"
+                                        title="Sao chép mã nhúng iframe"
+                                        (click)="copyShare3dLink(formatShare3dEmbedCode(share3dResultEmbedUrl), 'Đã sao chép mã nhúng iframe!')"
+                                    >
+                                        <mat-icon>code</mat-icon>
+                                    </button>
+                                }
+                            </div>
+                        </div>
+                    </div>
+                }
+            </div>
+
+            <!-- Footer -->
+            <div class="flex items-center justify-between gap-2 px-5 py-3.5 border-t border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 shrink-0">
+                <div>
+                    @if (isSceneSharedTo3d(share3dSceneId)) {
+                        <button
+                            type="button"
+                            mat-button
+                            color="warn"
+                            [disabled]="share3dSubmitting || share3dDeleting"
+                            (click)="confirmUnshareSceneFrom3d()"
+                        >
+                            {{ share3dDeleting ? 'Đang gỡ...' : 'Gỡ chia sẻ' }}
+                        </button>
+                    }
+                </div>
+                <div class="flex items-center gap-2">
+                    <button type="button" mat-button [disabled]="share3dSubmitting || share3dDeleting" (click)="closeShare3dModal()">
+                        Đóng
+                    </button>
+                    <button
+                        type="button"
+                        mat-flat-button
+                        color="primary"
+                        [disabled]="share3dSubmitting || share3dDeleting"
+                        (click)="confirmPublishSceneTo3d()"
+                    >
+                        <mat-icon>{{ share3dSubmitting ? 'hourglass_top' : 'share' }}</mat-icon>
+                        <mat-label class="ml-2">{{ share3dSubmitting ? 'Đang xuất bản...' : (isSceneSharedTo3d(share3dSceneId) ? 'Cập nhật 3d.type.vn' : 'Xuất bản lên 3d.type.vn') }}</mat-label>
+                    </button>
+                </div>
             </div>
         </div>
     </div>

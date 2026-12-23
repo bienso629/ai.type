@@ -179,6 +179,78 @@ import { getSettings } from 'app/_services/user-settings.service';
                 background-color: #171821;
                 color: #e5e7eb;
             }
+            @keyframes aiSwarmScanY {
+                0% {
+                    transform: translateY(0%);
+                    opacity: 0.25;
+                }
+                50% {
+                    opacity: 0.95;
+                }
+                100% {
+                    transform: translateY(100%);
+                    opacity: 0.25;
+                }
+            }
+            @keyframes aiSwarmRipple {
+                0% {
+                    transform: translate(-50%, -50%) scale(0.35);
+                    opacity: 0.75;
+                }
+                100% {
+                    transform: translate(-50%, -50%) scale(2.8);
+                    opacity: 0;
+                }
+            }
+            @keyframes aiSwarmSlicePop {
+                0% {
+                    transform: scaleY(0.15);
+                    opacity: 0;
+                }
+                100% {
+                    transform: scaleY(1);
+                    opacity: 1;
+                }
+            }
+            @keyframes aiSwarmAurora {
+                0% {
+                    transform: translateX(-18%) scale(1.05);
+                    opacity: 0.45;
+                }
+                50% {
+                    transform: translateX(18%) scale(1.18);
+                    opacity: 0.85;
+                }
+                100% {
+                    transform: translateX(-18%) scale(1.05);
+                    opacity: 0.45;
+                }
+            }
+            .ai-swarm-aurora {
+                animation: aiSwarmAurora 4.8s ease-in-out infinite;
+            }
+            .ai-swarm-scan-line {
+                animation: aiSwarmScanY 2.1s ease-in-out infinite alternate;
+            }
+            .ai-swarm-ripple {
+                animation: aiSwarmRipple 0.7s ease-out forwards;
+            }
+            .ai-swarm-slice {
+                transform-origin: center;
+                animation: aiSwarmSlicePop 0.45s ease-out forwards;
+            }
+            .ai-swarm-cursor {
+                transition:
+                    transform 620ms cubic-bezier(0.22, 1, 0.36, 1),
+                    opacity 260ms ease;
+                will-change: transform, opacity;
+            }
+            .ai-swarm-ghost {
+                transition:
+                    transform 680ms cubic-bezier(0.22, 1, 0.36, 1),
+                    opacity 280ms ease;
+                will-change: transform, opacity;
+            }
         `,
     ],
     changeDetection: ChangeDetectionStrategy.Eager,
@@ -2433,6 +2505,100 @@ export class VideoTimelineDialogComponent
     isProcessingVideo: boolean = false;
     processingStatusTitle: string = '';
     processingStatusMessage: string = '';
+
+    // AI Swarm Multi-Cursor Showcase (autonomous AI video editor choreography)
+    aiSwarmActive: boolean = false;
+    aiSwarmFading: boolean = false;
+    aiSwarmPhase: 'detect' | 'analyze' | 'cut' | 'assemble' | 'edit' | 'done' =
+        'detect';
+    aiSwarmStatusText: string = '';
+    aiSwarmStrategy: string = '';
+    aiSwarmPlanSteps: string[] = [];
+    aiSwarmActiveStepIndex: number = 0;
+    aiSwarmSceneCount: number = 0;
+    aiSwarmSelectedCount: number = 0;
+    aiSwarmHasCustomPrompt: boolean = false;
+    aiSwarmCursors: Array<{
+        id: string;
+        name: string;
+        color: string;
+        x: number;
+        y: number;
+        action: string;
+        clicking: boolean;
+        visible: boolean;
+    }> = [];
+    aiSwarmPreviewRect: {
+        left: number;
+        top: number;
+        width: number;
+        height: number;
+    } | null = null;
+    aiSwarmTrackRect: {
+        left: number;
+        top: number;
+        width: number;
+        height: number;
+    } | null = null;
+    aiSwarmTrayRect: {
+        left: number;
+        top: number;
+        width: number;
+    } | null = null;
+    aiSwarmHighlightRect: {
+        left: number;
+        top: number;
+        width: number;
+        height: number;
+        color: string;
+        label: string;
+    } | null = null;
+    aiSwarmSlices: Array<{ leftPx: number; active: boolean; color: string }> =
+        [];
+    aiSwarmGhostCards: Array<{
+        id: number;
+        label: string;
+        range: string;
+        thumbUrl?: string | null;
+        role?: string;
+        x: number;
+        y: number;
+        color: string;
+        opacity: number;
+        scale: number;
+        rotate: number;
+        carrying: boolean;
+        carriedBy?: string | null;
+    }> = [];
+    private aiSwarmTimer: any = null;
+    private aiSwarmHideTimer: any = null;
+    private aiSwarmAbortToken: number = 0;
+    private aiSwarmTick: number = 0;
+    private aiSwarmTrackIndex: number = 0;
+    private aiSwarmBlockId: string = '';
+    private aiSwarmClipTrimStart: number = 0;
+    private aiSwarmClipDuration: number = 10;
+    private aiSwarmVideoStart: number = 0;
+    private aiSwarmFrames: any[] = [];
+    private aiSwarmNaturalScenes: Array<{
+        startTime: number;
+        endTime: number;
+        sourceVideoIndex?: number;
+    }> = [];
+    aiSwarmLiveFrame: {
+        url: string;
+        label: string;
+        time: string;
+    } | null = null;
+    private aiSwarmPlannedScenes: Array<{
+        startTime: number;
+        endTime: number;
+        prompt?: string;
+        role?: string;
+        editAction?: string;
+        scale?: number;
+        muted?: boolean;
+    }> = [];
 
     // Lưu lại Scene hiện tại đang được xử lý (khi bấm Prompt)
     activeDownloadScene: any = null;
@@ -9623,6 +9789,7 @@ export class VideoTimelineDialogComponent
 
         const input = document.createElement('input');
         input.type = 'file';
+        input.multiple = true;
         if (type === 'video') {
             input.accept = 'video/*';
         } else if (type === 'image') {
@@ -9632,38 +9799,14 @@ export class VideoTimelineDialogComponent
         }
 
         input.onchange = async (e: any) => {
-            const file = e.target.files[0];
-            if (!file) return;
+            const files: File[] = Array.from(e.target.files || []);
+            if (files.length === 0) return;
 
-            let originalPath = '';
-            if (electronApi.getPathForFile) {
-                try { originalPath = electronApi.getPathForFile(file) || ''; } catch (err) {}
-            }
-            if (!originalPath && (file as any).path) {
-                originalPath = (file as any).path;
-            }
-
-            this.toastr.info('Đang xử lý file, vui lòng đợi...');
-
-            const uuid = this.projectData?.uuid || this.data?.uuid;
-            const customDir = uuid ? `tts/admin/${uuid}` : undefined;
-            let finalPath = '';
-
-            if (originalPath && electronApi.selectLocalFile) {
-                const localFilePath = await electronApi.selectLocalFile(
-                    originalPath,
-                    customDir,
-                );
-                finalPath = localFilePath.startsWith('file://')
-                    ? localFilePath
-                    : `file://${localFilePath.replace(/\\/g, '/')}`;
-            } else if (originalPath) {
-                finalPath = `file://${originalPath.replace(/\\/g, '/')}`;
-            } else {
-                finalPath = URL.createObjectURL(file);
-            }
-            this.unmarkDeletedKey(finalPath);
-            if (originalPath) this.unmarkDeletedKey(originalPath);
+            this.toastr.info(
+                files.length > 1
+                    ? `Đang xử lý ${files.length} file, vui lòng đợi...`
+                    : 'Đang xử lý file, vui lòng đợi...',
+            );
 
             if (!this.projectData) this.projectData = { scenes: [] };
             if (
@@ -9681,118 +9824,161 @@ export class VideoTimelineDialogComponent
             // Mặc định ném vào scene cuối cùng
             const scene =
                 this.projectData.scenes[this.projectData.scenes.length - 1];
+            const targetTrackIdx = this.selectedTargetTrackIdx || 0;
+            const uuid = this.projectData?.uuid || this.data?.uuid;
+            const customDir = uuid ? `tts/admin/${uuid}` : undefined;
+            let addedCount = 0;
 
-            if (type === 'image') {
-                if (!scene.images) scene.images = [];
-                let maxStart = 0;
-                scene.images.forEach((img: any) => {
-                    const end = (img.startTime || 0) + (img.duration || 5);
-                    if (end > maxStart) maxStart = end;
-                });
+            for (let i = 0; i < files.length; i++) {
+                const file = files[i];
+                if (!file) continue;
 
-                const newImage: any = {
-                    id: Date.now(),
-                    imageUrl: finalPath,
-                    title: file.name || 'Hình ảnh ' + (scene.images.length + 1),
-                    startTime: maxStart,
-                    duration: 5,
-                    type: 'image',
-                };
-
-                scene.images.push(newImage);
-                this.setActiveItem(newImage);
-                this.previewImageUrl = finalPath;
-                this.previewVideoUrl = null;
-                this.updateTimelineTotalWidth();
-                this.updateRulerTicks();
-                this.normalizeData();
-                this.saveData(true);
-                this.cd.detectChanges();
-                setTimeout(() => {
-                    this.autoScanAndLoadCompanionAssets();
-                    this.updateLines();
-                }, 100);
-            } else if (type === 'video') {
-                if (!scene.videos) scene.videos = [];
-                let maxStart = 0;
-                scene.videos.forEach((v: any) => {
-                    const end = (v.startTime || 0) + (v.duration || 0);
-                    if (end > maxStart) maxStart = end;
-                });
-
-                let realDur = 5;
-                if (electronApi.getMediaDuration) {
+                let originalPath = '';
+                if (electronApi.getPathForFile) {
                     try {
-                        const durRes =
-                            await electronApi.getMediaDuration(finalPath);
-                        if (durRes && durRes.success && durRes.duration > 0) {
-                            realDur = Math.round(durRes.duration * 10) / 10;
-                        }
-                    } catch (e) {}
+                        originalPath = electronApi.getPathForFile(file) || '';
+                    } catch (err) {}
+                }
+                if (!originalPath && (file as any).path) {
+                    originalPath = (file as any).path;
                 }
 
-                const newVideo: any = {
-                    id: `video_${Date.now()}`,
-                    prompt: '',
-                    startTime: maxStart,
-                    duration: realDur,
-                    maxDuration: realDur,
-                    videoUrl: finalPath,
-                    trackIndex: this.selectedTargetTrackIdx || 0,
-                    isCompleted: true,
-                };
+                let finalPath = '';
+                if (originalPath && electronApi.selectLocalFile) {
+                    const localFilePath = await electronApi.selectLocalFile(
+                        originalPath,
+                        customDir,
+                    );
+                    finalPath = localFilePath.startsWith('file://')
+                        ? localFilePath
+                        : `file://${localFilePath.replace(/\\/g, '/')}`;
+                } else if (originalPath) {
+                    finalPath = `file://${originalPath.replace(/\\/g, '/')}`;
+                } else {
+                    finalPath = URL.createObjectURL(file);
+                }
+                this.unmarkDeletedKey(finalPath);
+                if (originalPath) this.unmarkDeletedKey(originalPath);
 
-                scene.videos.push(newVideo);
-                this.setActiveItem(newVideo);
-                this.previewVideoUrl = newVideo.videoUrl || null;
-                this.previewImageUrl = null;
-                this.normalizeData();
-                this.saveData(true);
-                this.cd.detectChanges();
-                setTimeout(() => {
-                    this.autoScanAndLoadCompanionAssets();
-                    this.updateLines();
-                }, 100);
-            } else {
-                if (!scene.subtitles) scene.subtitles = [];
-                let maxStart = 0;
-                scene.subtitles.forEach((s: any) => {
-                    const end = (s.startTime || 0) + (s.duration || 0);
-                    if (end > maxStart) maxStart = end;
-                });
+                if (type === 'image') {
+                    if (!scene.images) scene.images = [];
+                    let maxStart = 0;
+                    scene.images.forEach((img: any) => {
+                        const end = (img.startTime || 0) + (img.duration || 5);
+                        if (end > maxStart) maxStart = end;
+                    });
 
-                const newSub: any = {
-                    id: `sub_${Date.now()}`,
-                    text: 'Audio tùy chỉnh',
-                    startTime: maxStart,
-                    duration: 5,
-                    maxDuration: 5,
-                    audioUrl: finalPath,
-                };
+                    const newImage: any = {
+                        id: Date.now() + i,
+                        imageUrl: finalPath,
+                        title:
+                            file.name ||
+                            'Hình ảnh ' + (scene.images.length + 1),
+                        startTime: maxStart,
+                        duration: 5,
+                        type: 'image',
+                    };
 
-                const audioObj = document.createElement('audio');
-                audioObj.src = this.getRawMediaUrl(finalPath) as string;
-                audioObj.addEventListener('loadedmetadata', () => {
-                    if (audioObj.duration && !isNaN(audioObj.duration)) {
-                        newSub.duration = parseFloat(
-                            audioObj.duration.toFixed(1),
-                        );
-                        newSub.maxDuration = newSub.duration;
-                        this.saveData(true);
-                        this.cd.detectChanges();
+                    scene.images.push(newImage);
+                    this.setActiveItem(newImage);
+                    this.previewImageUrl = finalPath;
+                    this.previewVideoUrl = null;
+                } else if (type === 'video') {
+                    if (!scene.videos) scene.videos = [];
+                    let maxStart = 0;
+                    scene.videos.forEach((v: any) => {
+                        if ((Number(v?.trackIndex) || 0) !== targetTrackIdx) {
+                            return;
+                        }
+                        const end = (v.startTime || 0) + (v.duration || 0);
+                        if (end > maxStart) maxStart = end;
+                    });
+
+                    let realDur = 5;
+                    if (electronApi.getMediaDuration) {
+                        try {
+                            const durRes =
+                                await electronApi.getMediaDuration(finalPath);
+                            if (
+                                durRes &&
+                                durRes.success &&
+                                durRes.duration > 0
+                            ) {
+                                realDur = Math.round(durRes.duration * 10) / 10;
+                            }
+                        } catch (err) {}
                     }
-                });
 
-                scene.subtitles.push(newSub);
+                    const newVideo: any = {
+                        id: `video_${Date.now()}_${i}`,
+                        prompt: '',
+                        startTime: Math.round(maxStart * 100) / 100,
+                        duration: realDur,
+                        maxDuration: realDur,
+                        videoUrl: finalPath,
+                        trackIndex: targetTrackIdx,
+                        isCompleted: true,
+                    };
+
+                    scene.videos.push(newVideo);
+                    this.setActiveItem(newVideo);
+                    this.previewVideoUrl = newVideo.videoUrl || null;
+                    this.previewImageUrl = null;
+                } else {
+                    if (!scene.subtitles) scene.subtitles = [];
+                    let maxStart = 0;
+                    scene.subtitles.forEach((s: any) => {
+                        const end = (s.startTime || 0) + (s.duration || 0);
+                        if (end > maxStart) maxStart = end;
+                    });
+
+                    const newSub: any = {
+                        id: `sub_${Date.now()}_${i}`,
+                        text: 'Audio tùy chỉnh',
+                        startTime: maxStart,
+                        duration: 5,
+                        maxDuration: 5,
+                        audioUrl: finalPath,
+                    };
+
+                    const audioObj = document.createElement('audio');
+                    audioObj.src = this.getRawMediaUrl(finalPath) as string;
+                    audioObj.addEventListener('loadedmetadata', () => {
+                        if (audioObj.duration && !isNaN(audioObj.duration)) {
+                            newSub.duration = parseFloat(
+                                audioObj.duration.toFixed(1),
+                            );
+                            newSub.maxDuration = newSub.duration;
+                            this.saveData(true);
+                            this.cd.detectChanges();
+                        }
+                    });
+
+                    scene.subtitles.push(newSub);
+                }
+
+                addedCount++;
             }
 
+            if (type === 'image') {
+                this.updateTimelineTotalWidth();
+                this.updateRulerTicks();
+            }
+            this.normalizeData();
             this.saveData(true);
             this.cd.detectChanges();
             setTimeout(() => {
+                if (type === 'video' || type === 'image') {
+                    this.autoScanAndLoadCompanionAssets();
+                }
                 this.initWaveSurfers();
                 this.updateLines();
             }, 150);
-            this.toastr.success('Đã thêm file thành công!');
+            this.toastr.success(
+                addedCount > 1
+                    ? `Đã thêm ${addedCount} file thành công!`
+                    : 'Đã thêm file thành công!',
+            );
         };
 
         input.click();
@@ -10047,91 +10233,492 @@ export class VideoTimelineDialogComponent
             return;
         }
 
-        video.isAnalyzingScenes = true;
+        const targetTrackIndex = Number(video.trackIndex) || 0;
+        const sceneVideos: any[] = Array.isArray(scene?.videos)
+            ? scene.videos
+            : [video];
+        const trackClips = sceneVideos
+            .filter(
+                (v: any) =>
+                    v &&
+                    v.videoUrl &&
+                    (Number(v.trackIndex) || 0) === targetTrackIndex,
+            )
+            .sort(
+                (a: any, b: any) =>
+                    (Number(a.startTime) || 0) - (Number(b.startTime) || 0),
+            );
+        const selectedTrackClips = sceneVideos
+            .filter((v: any) => v && v.videoUrl && this.selectedItems.has(v))
+            .sort(
+                (a: any, b: any) =>
+                    (Number(a.startTime) || 0) - (Number(b.startTime) || 0),
+            );
+        const isMultiSelected = selectedTrackClips.length > 1;
+        const defaultGroupClips = isMultiSelected
+            ? selectedTrackClips
+            : trackClips.length > 1
+              ? trackClips
+              : [video];
+        const effectiveTrackIndex = isMultiSelected
+            ? Number(selectedTrackClips[0]?.trackIndex) || 0
+            : targetTrackIndex;
+        const singleDuration = Number(video.duration) || 10;
+        const groupDuration = defaultGroupClips.reduce(
+            (sum: number, v: any) => sum + (Number(v.duration) || 0),
+            0,
+        );
+
+        const dialogRef = this.dialog.open(
+            SplitVideoScenesPromptDialogComponent,
+            {
+                width: '680px',
+                maxWidth: '94vw',
+                panelClass: 'custom-dialog-bulk',
+                disableClose: false,
+                data: {
+                    duration: groupDuration || singleDuration,
+                    singleDuration: singleDuration,
+                    clipCount: defaultGroupClips.length,
+                    trackLabel: `Track ${effectiveTrackIndex + 1}`,
+                    multiSelected: isMultiSelected,
+                    prompt: '',
+                },
+            },
+        );
+        const dialogResult = await dialogRef.afterClosed().toPromise();
+        if (!dialogResult) {
+            return;
+        }
+
+        const customPrompt = String(dialogResult.prompt || '').trim();
+        const hasCustomPrompt = customPrompt.length > 0;
+        const useGroupScope =
+            defaultGroupClips.length > 1 && dialogResult.scope !== 'single';
+        const targetClips: any[] = useGroupScope
+            ? [...defaultGroupClips]
+            : [video];
+        const finalTrackIndex = useGroupScope
+            ? effectiveTrackIndex
+            : targetTrackIndex;
+        const isMultiVideo = targetClips.length > 1;
+
+        const cleanLocalPath = (url: string): string => {
+            let p = String(url || '');
+            if (p.startsWith('media://')) {
+                p = decodeURIComponent(p.substring(8));
+            } else if (p.startsWith('file://')) {
+                p = decodeURIComponent(p.substring(7));
+            }
+            if (p.match(/^\/[a-zA-Z]:[\\/]/)) {
+                p = p.substring(1);
+            }
+            return p;
+        };
+
+        const groupTotalDuration = targetClips.reduce(
+            (sum: number, v: any) => sum + (Number(v.duration) || 10),
+            0,
+        );
+        const groupStartTime = targetClips.reduce(
+            (minT: number, v: any) => {
+                const st =
+                    v.startTime !== undefined &&
+                    v.startTime !== null &&
+                    !isNaN(v.startTime)
+                        ? Number(v.startTime)
+                        : 0;
+                return Math.min(minT, st);
+            },
+            Number.isFinite(Number(targetClips[0]?.startTime))
+                ? Number(targetClips[0].startTime)
+                : 0,
+        );
+        const oldGroupEnd = targetClips.reduce((maxE: number, v: any) => {
+            const st = Number(v.startTime) || 0;
+            const d = Number(v.duration) || 0;
+            return Math.max(maxE, st + d);
+        }, groupStartTime);
+
+        for (const clip of targetClips) {
+            clip.isAnalyzingScenes = true;
+        }
         this.isProcessing = true;
-        this.processingStatusTitle =
-            'Đang phân tích phân cảnh video bằng AI...';
-        this.processingStatusMessage =
-            'Hệ thống đang trích xuất khung hình và gọi AI để nhận diện các chuyển cảnh (shots / scenes)...';
+        this.processingStatusTitle = isMultiVideo
+            ? `Đang phân tích & trộn ${targetClips.length} video trên Track ${finalTrackIndex + 1}...`
+            : hasCustomPrompt
+              ? 'Đang tách và sắp xếp cảnh theo prompt...'
+              : 'Đang phân tích phân cảnh video bằng AI...';
+        this.processingStatusMessage = isMultiVideo
+            ? `Hệ thống đang trích xuất khung hình từ ${targetClips.length} video nguồn...`
+            : 'Hệ thống đang trích xuất khung hình và gửi cho AI phân tích phân cảnh...';
+        this.setActiveItem(targetClips[0]);
+        this.startAiSwarm(
+            sceneIdx,
+            vIdx,
+            finalTrackIndex,
+            hasCustomPrompt,
+            Number(targetClips[0]?.trimStart) || 0,
+            isMultiVideo
+                ? groupTotalDuration
+                : Number(targetClips[0]?.duration) || 10,
+            groupStartTime,
+            isMultiVideo,
+        );
         this.cd.detectChanges();
         this.toastr.info(
-            'Đang trích xuất khung hình video để AI phân tích phân cảnh...',
+            isMultiVideo
+                ? `Đang quét ${targetClips.length} video trên Track ${finalTrackIndex + 1} để AI băm và trộn chéo...`
+                : hasCustomPrompt
+                  ? 'Đang trích xuất khung hình để AI tách và sắp xếp lại theo yêu cầu...'
+                  : 'Đang trích xuất khung hình video để AI phân tích phân cảnh...',
             'AI đang xử lý',
             { timeOut: 8000 },
         );
 
+        let splitCompleted = false;
         try {
-            let originalPath = video.videoUrl;
-            if (originalPath.startsWith('media://')) {
-                originalPath = decodeURIComponent(originalPath.substring(8));
-            } else if (originalPath.startsWith('file://')) {
-                originalPath = decodeURIComponent(originalPath.substring(7));
+            // 1. Trích xuất frames & chuyển cảnh tự nhiên cho từng video nguồn
+            interface SourceVideoMeta {
+                sourceVideoIndex: number;
+                video: any;
+                cleanPath: string;
+                clipTrimStart: number;
+                clipDuration: number;
+                actualDuration: number;
+                originalMaxDuration: number;
+                frames: any[];
+                naturalScenes: Array<{
+                    localIndex: number;
+                    globalIndex: number;
+                    sourceVideoIndex: number;
+                    startTime: number;
+                    endTime: number;
+                    duration: number;
+                }>;
             }
-            if (originalPath.match(/^\/[a-zA-Z]:[\\/]/)) {
-                originalPath = originalPath.substring(1);
+
+            const sources: SourceVideoMeta[] = [];
+            const allNaturalScenes: Array<{
+                globalIndex: number;
+                sourceVideoIndex: number;
+                startTime: number;
+                endTime: number;
+                duration: number;
+                frame: any;
+            }> = [];
+            const allFrames: any[] = [];
+            let timelineCursorRef = 0;
+            const cumulativeScenesForSwarm: Array<{
+                startTime: number;
+                endTime: number;
+                sourceVideoIndex: number;
+            }> = [];
+
+            for (let sIdx = 0; sIdx < targetClips.length; sIdx++) {
+                const srcVideo = targetClips[sIdx];
+                const cleanPath = cleanLocalPath(srcVideo.videoUrl);
+                const clipTrimStart = Number(srcVideo.trimStart) || 0;
+                const clipDuration = Number(srcVideo.duration) || 10;
+                const originalMaxDuration =
+                    Number(srcVideo.maxDuration) || clipDuration;
+
+                const extractRes = await electron.invoke(
+                    'detect-video-scenes-and-frames',
+                    {
+                        videoPath: cleanPath,
+                        startTime: clipTrimStart,
+                        duration: clipDuration,
+                    },
+                );
+
+                if (
+                    !extractRes ||
+                    !extractRes.success ||
+                    !extractRes.frames ||
+                    extractRes.frames.length === 0
+                ) {
+                    if (isMultiVideo) {
+                        console.warn(
+                            `[SplitVideoScenesAI] Bỏ qua video #${sIdx + 1} do không trích xuất được frame`,
+                        );
+                        continue;
+                    }
+                    throw new Error(
+                        'Không trích xuất được khung hình từ video',
+                    );
+                }
+
+                const srcFrames: any[] = extractRes.frames || [];
+                const actualDuration =
+                    Number(extractRes.totalDuration) || clipDuration;
+                const rawNaturalScenes: any[] = extractRes.scenes || [];
+
+                const localScenes: SourceVideoMeta['naturalScenes'] =
+                    rawNaturalScenes.map((sc: any, i: number) => {
+                        const relStart = Math.max(
+                            0,
+                            Math.min(
+                                actualDuration,
+                                (Number(sc.startTime) || 0) - clipTrimStart,
+                            ),
+                        );
+                        const relEnd = Math.max(
+                            Math.min(actualDuration, relStart + 0.1),
+                            Math.min(
+                                actualDuration,
+                                (Number(sc.endTime) || 0) - clipTrimStart,
+                            ),
+                        );
+                        return {
+                            localIndex: i,
+                            globalIndex: 0,
+                            sourceVideoIndex: sIdx,
+                            startTime: Math.round(relStart * 100) / 100,
+                            endTime: Math.round(relEnd * 100) / 100,
+                            duration:
+                                Math.round((relEnd - relStart) * 100) / 100,
+                        };
+                    });
+
+                if (localScenes.length > 0) {
+                    localScenes[0].startTime = 0;
+                    localScenes[localScenes.length - 1].endTime =
+                        Math.round(actualDuration * 100) / 100;
+                    for (let i = 0; i < localScenes.length - 1; i++) {
+                        localScenes[i + 1].startTime = localScenes[i].endTime;
+                        localScenes[i].duration =
+                            Math.round(
+                                (localScenes[i].endTime -
+                                    localScenes[i].startTime) *
+                                    100,
+                            ) / 100;
+                    }
+                    const lastSc = localScenes[localScenes.length - 1];
+                    lastSc.duration =
+                        Math.round((lastSc.endTime - lastSc.startTime) * 100) /
+                        100;
+                } else {
+                    localScenes.push({
+                        localIndex: 0,
+                        globalIndex: 0,
+                        sourceVideoIndex: sIdx,
+                        startTime: 0,
+                        endTime: Math.round(actualDuration * 100) / 100,
+                        duration: Math.round(actualDuration * 100) / 100,
+                    });
+                }
+
+                for (let i = 0; i < localScenes.length; i++) {
+                    const ls = localScenes[i];
+                    const gIdx = allNaturalScenes.length;
+                    ls.globalIndex = gIdx;
+                    const frameObj =
+                        srcFrames[i] || srcFrames[srcFrames.length - 1] || null;
+                    allNaturalScenes.push({
+                        globalIndex: gIdx,
+                        sourceVideoIndex: sIdx,
+                        startTime: ls.startTime,
+                        endTime: ls.endTime,
+                        duration: ls.duration,
+                        frame: frameObj,
+                    });
+                    allFrames.push(frameObj);
+                    cumulativeScenesForSwarm.push({
+                        startTime:
+                            Math.round((timelineCursorRef + ls.startTime) * 100) /
+                            100,
+                        endTime:
+                            Math.round((timelineCursorRef + ls.endTime) * 100) /
+                            100,
+                        sourceVideoIndex: sIdx,
+                    });
+                }
+
+                sources.push({
+                    sourceVideoIndex: sIdx,
+                    video: srcVideo,
+                    cleanPath,
+                    clipTrimStart,
+                    clipDuration,
+                    actualDuration,
+                    originalMaxDuration,
+                    frames: srcFrames,
+                    naturalScenes: localScenes,
+                });
+                timelineCursorRef += actualDuration;
             }
 
-            const clipTrimStart = Number(video.trimStart) || 0;
-            const clipDuration = Number(video.duration) || 10;
-            const videoStart =
-                video.startTime !== undefined &&
-                video.startTime !== null &&
-                !isNaN(video.startTime)
-                    ? Number(video.startTime)
-                    : 0;
-            const originalMaxDuration =
-                Number(video.maxDuration) || clipDuration;
-
-            // 1. Trích xuất frames và mốc thời gian từ FFmpeg
-            const extractRes = await electron.invoke(
-                'detect-video-scenes-and-frames',
-                {
-                    videoPath: originalPath,
-                    startTime: clipTrimStart,
-                    duration: clipDuration,
-                },
-            );
-
-            if (
-                !extractRes ||
-                !extractRes.success ||
-                !extractRes.frames ||
-                extractRes.frames.length === 0
-            ) {
+            if (sources.length === 0) {
                 throw new Error('Không trích xuất được khung hình từ video');
             }
 
-            const frames = extractRes.frames || [];
-            const actualDuration =
-                Number(extractRes.totalDuration) || clipDuration;
-            const naturalScenes: any[] = extractRes.scenes || [];
+            const totalCombinedDuration = Math.max(
+                0.5,
+                Math.round(timelineCursorRef * 100) / 100,
+            );
+            const activeSourceCount = sources.length;
 
+            this.updateAiSwarmPhase('analyze', {
+                sceneCount: allNaturalScenes.length,
+                statusText: isMultiVideo
+                    ? `Phát hiện ${allNaturalScenes.length} cảnh từ ${activeSourceCount} video · AI đang lập kế hoạch trộn chéo`
+                    : hasCustomPrompt
+                      ? `Phát hiện ${allNaturalScenes.length} cảnh gốc · AI đang xem video & lập kế hoạch`
+                      : `Phát hiện ${allNaturalScenes.length} phân cảnh · AI đang đọc nội dung`,
+                relativeScenes: cumulativeScenesForSwarm,
+                frames: allFrames,
+                totalDuration: totalCombinedDuration,
+            });
             this.toastr.info(
-                `Đã phát hiện ${naturalScenes.length} phân cảnh tự nhiên. Đang gửi cho Gemini AI phân tích nội dung và góc quay...`,
+                isMultiVideo
+                    ? `Đã quét ${allNaturalScenes.length} cảnh từ ${activeSourceCount} video. Gemini AI đang chọn và trộn chéo theo prompt...`
+                    : hasCustomPrompt
+                      ? `Đã phát hiện ${allNaturalScenes.length} cảnh gốc. Gemini AI đang tách và sắp xếp lại theo prompt...`
+                      : `Đã phát hiện ${allNaturalScenes.length} phân cảnh tự nhiên. Đang gửi cho Gemini AI phân tích nội dung và góc quay...`,
                 'AI Vision',
                 { timeOut: 10000 },
             );
 
-            // 2. Chuẩn bị ảnh gửi Gemini AI để sinh Prompt cho từng phân cảnh tự nhiên
-            const maxFramesToSend = Math.min(24, frames.length);
-            const step = Math.max(
-                1,
-                Math.floor(frames.length / maxFramesToSend),
-            );
-            const selectedFrames: any[] = [];
-            for (let i = 0; i < frames.length; i += step) {
-                selectedFrames.push(frames[i]);
-                if (selectedFrames.length >= maxFramesToSend) break;
+            // 2. Chọn tối đa 30 khung hình đại diện rải đều (ưu tiên mỗi video nguồn có ít nhất 1 khung hình)
+            const maxFramesToSend = Math.min(30, allNaturalScenes.length);
+            const selectedGlobalIndices: number[] = [];
+            const chosenSet = new Set<number>();
+            if (isMultiVideo) {
+                for (const src of sources) {
+                    if (selectedGlobalIndices.length >= maxFramesToSend) break;
+                    if (src.naturalScenes.length > 0) {
+                        const mid =
+                            src.naturalScenes[
+                                Math.floor(src.naturalScenes.length / 2)
+                            ];
+                        if (!chosenSet.has(mid.globalIndex)) {
+                            chosenSet.add(mid.globalIndex);
+                            selectedGlobalIndices.push(mid.globalIndex);
+                        }
+                    }
+                }
             }
+            if (allNaturalScenes.length === 1) {
+                if (!chosenSet.has(0)) {
+                    chosenSet.add(0);
+                    selectedGlobalIndices.push(0);
+                }
+            } else {
+                for (
+                    let k = 0;
+                    k < maxFramesToSend &&
+                    selectedGlobalIndices.length < maxFramesToSend;
+                    k++
+                ) {
+                    const idx = Math.round(
+                        (k * (allNaturalScenes.length - 1)) /
+                            Math.max(1, maxFramesToSend - 1),
+                    );
+                    if (chosenSet.has(idx)) continue;
+                    chosenSet.add(idx);
+                    selectedGlobalIndices.push(idx);
+                }
+            }
+            selectedGlobalIndices.sort((a, b) => a - b);
 
-            const prompt = `Bạn là chuyên gia phân tích thị giác và đạo diễn điện ảnh AI.
-Dưới đây là các khung hình đại diện cho các phân cảnh tự nhiên vừa được bóc tách từ video (tổng thời lượng ${actualDuration.toFixed(2)}s):
-${selectedFrames.map((f, idx) => `- Ảnh ${idx + 1}: tại ${f.timestamp.toFixed(2)}s (thời lượng phân cảnh: ${(f.duration || 5).toFixed(1)}s)`).join('\n')}
+            const selectedFrameEntries = selectedGlobalIndices.map((gIdx) => {
+                const ns = allNaturalScenes[gIdx];
+                return {
+                    globalIndex: gIdx,
+                    sourceVideoIndex: ns.sourceVideoIndex,
+                    relStart: ns.startTime,
+                    relEnd: ns.endTime,
+                    frame: ns.frame,
+                };
+            });
+
+            const sourcesSummary = sources
+                .map(
+                    (s) =>
+                        `- Video #${s.sourceVideoIndex}: thời lượng cục bộ 0.00s đến ${s.actualDuration.toFixed(2)}s (${s.naturalScenes.length} cảnh tự nhiên)${s.video.prompt ? ` | Mô tả: ${String(s.video.prompt).slice(0, 100)}` : ''}`,
+                )
+                .join('\n');
+
+            const allScenesSummary = allNaturalScenes
+                .map(
+                    (sc) =>
+                        `- Cảnh #${sc.globalIndex} (Video #${sc.sourceVideoIndex}): ${sc.startTime.toFixed(2)}s - ${sc.endTime.toFixed(2)}s (dài ${sc.duration.toFixed(2)}s)`,
+                )
+                .join('\n');
+
+            const attachedImagesSummary = selectedFrameEntries
+                .map(
+                    (entry, idx) =>
+                        `- Ảnh ${idx + 1}: tương ứng Cảnh #${entry.globalIndex} (Video #${entry.sourceVideoIndex}, đoạn ${entry.relStart.toFixed(2)}s - ${entry.relEnd.toFixed(2)}s)`,
+                )
+                .join('\n');
+
+            const prompt = hasCustomPrompt
+                ? `Bạn là đạo diễn dựng phim AI chuyên nghiệp.
+${
+    isMultiVideo
+        ? `Người dùng có ${activeSourceCount} VIDEO NGUỒN cần băm nhỏ và TRỘN CHÉO thành 1 video mới thống nhất trên ${`Track ${finalTrackIndex + 1}`}.`
+        : `Tổng thời lượng video gốc (hệ thời gian tương đối): 0.00s đến ${sources[0].actualDuration.toFixed(2)}s.`
+}
+
+DANH SÁCH VIDEO NGUỒN (mỗi video có hệ thời gian tương đối riêng từ 0.00s):
+${sourcesSummary}
+
+DANH SÁCH TOÀN BỘ PHÂN CẢNH TỰ NHIÊN TỪ FFMPEG:
+${allScenesSummary}
+
+CÁC KHUNG HÌNH ĐẠI DIỆN ĐÍNH KÈM (theo đúng thứ tự ảnh):
+${attachedImagesSummary}
+
+YÊU CẦU TỪ NGƯỜI DÙNG (CUSTOM PROMPT):
+"${customPrompt}"
+
+NHIỆM VỤ:
+Bạn là tổng đạo diễn dựng phim tự vận hành. Hãy tự suy nghĩ ra chiến lược biên tập phù hợp nhất với yêu cầu người dùng, dựa vào hình ảnh và danh sách cảnh từ ${isMultiVideo ? 'TẤT CẢ các video nguồn' : 'video gốc'}:
+1. Lập kế hoạch ngắn gọn gồm "strategy" (1 câu chiến lược tổng thể) và "steps" (3-5 công việc cụ thể bạn sẽ tự thực hiện).
+2. Chọn và băm các đoạn nhỏ phù hợp; mỗi đoạn phải chỉ rõ "sourceVideoIndex" (0 đến ${sources.length - 1}) và cặp [startTime, endTime] nằm trong thời lượng cục bộ của ĐÚNG video nguồn đó.
+3. SẮP XẾP LẠI (và trộn chéo giữa các video nguồn nếu có nhiều video) theo đúng thứ tự phát cuối cùng trong mảng "segments" (được phép đưa cao trào lên đầu làm Hook, đảo thứ tự hoặc bỏ đoạn dư).
+4. Tự quyết định tinh chỉnh thật cho từng đoạn khi cần:
+   - "scale": mức zoom nhẹ (1.0 mặc định, hoặc 1.08 đến 1.25 để nhấn cận cảnh Hook/cao trào).
+   - "muted": true nếu prompt yêu cầu tắt tiếng gốc/chỉ làm hình nền, ngược lại false.
+   - "role": vai trò ngắn gọn (vd: "Hook", "Cao trào", "Chuyển cảnh", "Bối cảnh", "Kết").
+   - "editAction": ghi chú ngắn 1 câu việc bạn tự chỉnh cho đoạn đó.
+5. Mỗi đoạn dài tối thiểu 0.5s.
+
+TRẢ VỀ DUY NHẤT JSON OBJECT THEO ĐÚNG CẤU TRÚC:
+{
+  "strategy": "Trộn chéo các pha cao trào từ các video nguồn, mở màn bằng Hook kịch tính và dựng nhịp nhanh.",
+  "steps": [
+    "Lọc bỏ đoạn mở đầu dài dòng trên các video nguồn",
+    "Lấy pha đắt nhất làm Hook mở màn ở 00:00",
+    "Zoom cận 112% cho các đoạn cao trào",
+    "Lắp ráp nối liền mạch thành 1 video thống nhất"
+  ],
+  "segments": [
+    {
+      "sourceVideoIndex": 0,
+      "sourceIndex": 2,
+      "startTime": 12.5,
+      "endTime": 18.0,
+      "role": "Hook",
+      "editAction": "Đưa lên mở màn, zoom cận 112%",
+      "scale": 1.12,
+      "muted": false,
+      "prompt": "Mô tả điện ảnh ngắn gọn bằng tiếng Việt kèm prompt tiếng Anh ngắn",
+      "cameraMovement": "Close-up punch-in"
+    }
+  ]
+}`
+                : `Bạn là chuyên gia phân tích thị giác và đạo diễn điện ảnh AI.
+Dưới đây là các khung hình đại diện cho các phân cảnh tự nhiên vừa được bóc tách từ ${isMultiVideo ? `${activeSourceCount} video nguồn` : 'video'}:
+${attachedImagesSummary}
 
 NHIỆM VỤ:
 Với mỗi khung hình gửi kèm, hãy quan sát bối cảnh, nhân vật, hành động, ánh sáng để viết mô tả điện ảnh:
-1. "prompt": Mô tả chi tiết phân cảnh bằng tiếng Việt điện ảnh sống động (bối cảnh, nhân vật, hành động, ánh sáng, góc quay) kèm prompt tiếng Anh ngắn gọn.
-2. "cameraMovement": Góc quay / Chuyển động máy (ví dụ: "Toàn cảnh góc rộng", "Cận cảnh nhân vật", "Lia máy", "Dolly zoom", "Camera tĩnh").
+1. "index": giữ đúng chỉ số Cảnh #globalIndex của ảnh đó.
+2. "prompt": Mô tả chi tiết phân cảnh bằng tiếng Việt điện ảnh sống động kèm prompt tiếng Anh ngắn gọn.
+3. "cameraMovement": Góc quay / Chuyển động máy (ví dụ: "Toàn cảnh góc rộng", "Cận cảnh nhân vật", "Lia máy", "Camera tĩnh").
 
 TRẢ VỀ DUY NHẤT MẢNG JSON CÓ CẤU TRÚC:
 [
@@ -10143,18 +10730,20 @@ TRẢ VỀ DUY NHẤT MẢNG JSON CÓ CẤU TRÚC:
 ]`;
 
             const parts: any[] = [{ text: prompt }];
-            for (const f of selectedFrames) {
-                if (f.base64) {
+            for (const entry of selectedFrameEntries) {
+                if (entry.frame?.base64) {
                     parts.push({
                         inlineData: {
                             mimeType: 'image/jpeg',
-                            data: f.base64,
+                            data: entry.frame.base64,
                         },
                     });
                 }
             }
 
             let aiDescriptions: any[] = [];
+            let aiStrategy = '';
+            let aiSteps: string[] = [];
 
             try {
                 const response: any = await this._genaiService.generateContent({
@@ -10166,8 +10755,9 @@ TRẢ VỀ DUY NHẤT MẢNG JSON CÓ CẤU TRÚC:
                         responseMimeType: 'application/json',
                         skipTTS: true,
                         maxTurns: 1,
-                        systemInstruction:
-                            'Bạn là chuyên gia phân tích thị giác video. Hãy mô tả điện ảnh cho từng khung hình phân cảnh được cung cấp.',
+                        systemInstruction: hasCustomPrompt
+                            ? 'Bạn là tổng đạo diễn dựng phim AI tự vận hành. Trả về JSON { strategy, steps, segments } với sourceVideoIndex và [startTime, endTime] hợp lệ theo đúng thứ tự phát cuối cùng.'
+                            : 'Bạn là chuyên gia phân tích thị giác video. Hãy mô tả điện ảnh cho từng khung hình phân cảnh được cung cấp.',
                     } as any,
                 });
 
@@ -10195,129 +10785,347 @@ TRẢ VỀ DUY NHẤT MẢNG JSON CÓ CẤU TRÚC:
                 try {
                     parsed = JSON.parse(cleanText);
                 } catch (e) {
+                    const sObj = cleanText.indexOf('{');
+                    const eObj = cleanText.lastIndexOf('}');
                     const sArr = cleanText.indexOf('[');
                     const eArr = cleanText.lastIndexOf(']');
-                    if (sArr >= 0 && eArr > sArr) {
+                    if (sObj >= 0 && eObj > sObj && (sArr < 0 || sObj < sArr)) {
+                        try {
+                            parsed = JSON.parse(
+                                cleanText.substring(sObj, eObj + 1),
+                            );
+                        } catch (e2) {}
+                    }
+                    if (!parsed && sArr >= 0 && eArr > sArr) {
                         try {
                             parsed = JSON.parse(
                                 cleanText.substring(sArr, eArr + 1),
                             );
-                        } catch (e2) {}
+                        } catch (e3) {}
                     }
                 }
                 if (Array.isArray(parsed)) {
                     aiDescriptions = parsed;
+                } else if (parsed && typeof parsed === 'object') {
+                    if (typeof parsed.strategy === 'string') {
+                        aiStrategy = parsed.strategy.trim();
+                    }
+                    if (Array.isArray(parsed.steps)) {
+                        aiSteps = parsed.steps
+                            .map((s: any) => String(s || '').trim())
+                            .filter(Boolean)
+                            .slice(0, 6);
+                    }
+                    if (Array.isArray(parsed.segments)) {
+                        aiDescriptions = parsed.segments;
+                    } else if (Array.isArray(parsed.scenes)) {
+                        aiDescriptions = parsed.scenes;
+                    }
                 }
             } catch (aiErr) {
                 console.error('[SplitVideoScenesAI] Lỗi gọi AI vision:', aiErr);
             }
 
-            // Gán mô tả AI vào từng phân cảnh tự nhiên
-            let detectedScenes: Array<{
+            const findSourceMeta = (sIdx: number): SourceVideoMeta => {
+                const exact = sources.find((s) => s.sourceVideoIndex === sIdx);
+                return exact || sources[0];
+            };
+
+            const findNearestFrame = (
+                src: SourceVideoMeta,
+                relTime: number,
+            ): any => {
+                const exact = src.naturalScenes.find(
+                    (s) => relTime >= s.startTime && relTime <= s.endTime,
+                );
+                if (exact && src.frames[exact.localIndex]) {
+                    return src.frames[exact.localIndex];
+                }
+                let bestIdx = 0;
+                let bestDist = Infinity;
+                for (const s of src.naturalScenes) {
+                    const d = Math.abs(s.startTime - relTime);
+                    if (d < bestDist) {
+                        bestDist = d;
+                        bestIdx = s.localIndex;
+                    }
+                }
+                return src.frames[bestIdx] || src.frames[0] || null;
+            };
+
+            let selectedScenes: Array<{
+                sourceVideoIndex: number;
                 startTime: number;
                 endTime: number;
                 prompt: string;
                 cameraMovement?: string;
                 keyframeIndex?: number;
+                role?: string;
+                editAction?: string;
+                scale?: number;
+                muted?: boolean;
             }> = [];
+            let usedCustomOrder = false;
 
-            if (naturalScenes.length > 0) {
-                detectedScenes = naturalScenes.map((sc, i) => {
-                    // Tìm mô tả AI gần nhất
+            if (hasCustomPrompt && aiDescriptions.length > 0) {
+                const orderedSegments: typeof selectedScenes = [];
+                for (let i = 0; i < aiDescriptions.length; i++) {
+                    const item = aiDescriptions[i];
+                    if (!item || typeof item !== 'object') continue;
+                    const refGlobalIdx = Number.isFinite(
+                        Number(item.sourceIndex),
+                    )
+                        ? Number(item.sourceIndex)
+                        : Number.isFinite(Number(item.index))
+                          ? Number(item.index)
+                          : -1;
+                    const refGlobalScene =
+                        refGlobalIdx >= 0 &&
+                        refGlobalIdx < allNaturalScenes.length
+                            ? allNaturalScenes[refGlobalIdx]
+                            : null;
+
+                    const rawSrcVidIdx = Number(item.sourceVideoIndex);
+                    const resolvedSrcVidIdx = Number.isFinite(rawSrcVidIdx)
+                        ? rawSrcVidIdx
+                        : refGlobalScene
+                          ? refGlobalScene.sourceVideoIndex
+                          : sources[0].sourceVideoIndex;
+                    const srcMeta = findSourceMeta(resolvedSrcVidIdx);
+                    const srcDur = srcMeta.actualDuration;
+
+                    const rawStart = Number(item.startTime);
+                    const rawEnd = Number(item.endTime);
+                    const sameSourceAsRef =
+                        refGlobalScene &&
+                        refGlobalScene.sourceVideoIndex ===
+                            srcMeta.sourceVideoIndex;
+                    let relStart = Number.isFinite(rawStart)
+                        ? rawStart
+                        : sameSourceAsRef
+                          ? refGlobalScene.startTime
+                          : NaN;
+                    let relEnd = Number.isFinite(rawEnd)
+                        ? rawEnd
+                        : sameSourceAsRef
+                          ? refGlobalScene.endTime
+                          : NaN;
+
+                    if (!Number.isFinite(relStart) || !Number.isFinite(relEnd)) {
+                        continue;
+                    }
+
+                    relStart = Math.max(0, Math.min(srcDur - 0.3, relStart));
+                    relEnd = Math.max(
+                        relStart + 0.3,
+                        Math.min(srcDur, relEnd),
+                    );
+                    relStart = Math.round(relStart * 100) / 100;
+                    relEnd = Math.round(relEnd * 100) / 100;
+                    if (relEnd - relStart < 0.3) continue;
+
+                    const keyframeIdx =
+                        refGlobalIdx >= 0 && refGlobalIdx < allFrames.length
+                            ? refGlobalIdx
+                            : refGlobalScene
+                              ? refGlobalScene.globalIndex
+                              : 0;
+
+                    const rawScale = Number(item.scale);
+                    const safeScale =
+                        Number.isFinite(rawScale) && rawScale > 0
+                            ? Math.round(
+                                  Math.max(1.0, Math.min(1.35, rawScale)) * 100,
+                              ) / 100
+                            : 1;
+                    const safeMuted =
+                        typeof item.muted === 'boolean'
+                            ? item.muted
+                            : Boolean(srcMeta.video.muted);
+
+                    const baseRole = item.role
+                        ? String(item.role).trim()
+                        : '';
+                    const labeledRole = isMultiVideo
+                        ? baseRole
+                            ? `V${srcMeta.sourceVideoIndex + 1} · ${baseRole}`
+                            : `V${srcMeta.sourceVideoIndex + 1} · #${i + 1}`
+                        : baseRole;
+
+                    orderedSegments.push({
+                        sourceVideoIndex: srcMeta.sourceVideoIndex,
+                        startTime: relStart,
+                        endTime: relEnd,
+                        prompt: item.prompt
+                            ? String(item.prompt).trim()
+                            : `Cảnh ${i + 1} (${relStart}s - ${relEnd}s)`,
+                        cameraMovement: item.cameraMovement
+                            ? String(item.cameraMovement).trim()
+                            : 'Cinematic shot',
+                        keyframeIndex: keyframeIdx,
+                        role: labeledRole,
+                        editAction: item.editAction
+                            ? String(item.editAction).trim()
+                            : '',
+                        scale: safeScale,
+                        muted: safeMuted,
+                    });
+                }
+
+                if (orderedSegments.length > 0) {
+                    // Giữ nguyên thứ tự trộn chéo AI trả về, tuyệt đối không sort lại theo startTime
+                    selectedScenes = orderedSegments;
+                    usedCustomOrder = true;
+                } else {
+                    this.toastr.warning(
+                        'AI không trả về đoạn hợp lệ theo prompt, hệ thống chuyển sang tách theo chuyển cảnh tự nhiên.',
+                    );
+                }
+            } else if (hasCustomPrompt) {
+                this.toastr.warning(
+                    'Không phân tích được kết quả theo prompt, hệ thống chuyển sang tách theo chuyển cảnh tự nhiên.',
+                );
+            }
+
+            if (selectedScenes.length === 0) {
+                selectedScenes = allNaturalScenes.map((sc, i) => {
+                    const srcMeta = findSourceMeta(sc.sourceVideoIndex);
                     const desc =
-                        aiDescriptions.find((d) => d.index === i) ||
+                        aiDescriptions.find(
+                            (d) => Number(d?.index) === sc.globalIndex,
+                        ) ||
                         aiDescriptions[
                             Math.min(
-                                aiDescriptions.length - 1,
+                                Math.max(0, aiDescriptions.length - 1),
                                 Math.floor(
-                                    (i / naturalScenes.length) *
+                                    (i / Math.max(1, allNaturalScenes.length)) *
                                         aiDescriptions.length,
                                 ),
                             )
                         ];
                     return {
+                        sourceVideoIndex: sc.sourceVideoIndex,
                         startTime: sc.startTime,
                         endTime: sc.endTime,
                         prompt: desc?.prompt
                             ? String(desc.prompt).trim()
-                            : `Phân cảnh ${i + 1}: ${video.prompt || 'Đoạn video gốc'} (${sc.startTime}s - ${sc.endTime}s)`,
+                            : `Phân cảnh ${i + 1}: ${srcMeta.video.prompt || 'Đoạn video gốc'} (${sc.startTime}s - ${sc.endTime}s)`,
                         cameraMovement: desc?.cameraMovement
                             ? String(desc.cameraMovement).trim()
                             : 'Cinematic shot',
-                        keyframeIndex: i,
+                        keyframeIndex: sc.globalIndex,
+                        role: isMultiVideo
+                            ? `V${sc.sourceVideoIndex + 1} · #${i + 1}`
+                            : '',
+                        scale: 1,
+                        muted: Boolean(srcMeta.video.muted),
                     };
                 });
-            } else {
-                // Fallback nếu không có naturalScenes
-                detectedScenes = [
-                    {
-                        startTime: 0,
-                        endTime: actualDuration,
-                        prompt: video.prompt || 'Phân cảnh gốc',
-                        cameraMovement: 'Cinematic shot',
-                        keyframeIndex: 0,
-                    },
-                ];
             }
 
-            // Sắp xếp và đảm bảo nối liền mạch
-            detectedScenes.sort((a, b) => a.startTime - b.startTime);
-            detectedScenes[0].startTime = 0;
-            detectedScenes[detectedScenes.length - 1].endTime = actualDuration;
-            for (let i = 0; i < detectedScenes.length - 1; i++) {
-                detectedScenes[i + 1].startTime = detectedScenes[i].endTime;
-            }
-
-            this.processingStatusMessage =
-                'AI đã phân tích xong. FFmpeg đang cắt video thành các clip phân cảnh riêng biệt kèm âm thanh...';
+            this.processingStatusMessage = usedCustomOrder
+                ? `AI đã lập kế hoạch và chọn ${selectedScenes.length} đoạn${isMultiVideo ? ` từ ${activeSourceCount} video` : ''}. Đang băm thành từng mảnh...`
+                : 'AI đã phân tích xong. FFmpeg đang băm video thành các clip phân cảnh kèm âm thanh...';
+            this.updateAiSwarmPhase('cut', {
+                selectedCount: selectedScenes.length,
+                plannedScenes: selectedScenes,
+                frames: allFrames,
+                strategy:
+                    aiStrategy ||
+                    (usedCustomOrder
+                        ? `Băm ${selectedScenes.length} mảnh${isMultiVideo ? ` từ ${activeSourceCount} video nguồn` : ''}, trộn chéo và tinh chỉnh theo prompt.`
+                        : `Tách tự động ${selectedScenes.length} phân cảnh tự nhiên và gắn mô tả điện ảnh.`),
+                steps:
+                    aiSteps.length > 0
+                        ? aiSteps
+                        : usedCustomOrder
+                          ? [
+                                isMultiVideo
+                                    ? `Băm mảnh từ ${activeSourceCount} video trên Track ${finalTrackIndex + 1}`
+                                    : 'Băm video gốc thành nhiều mảnh nhỏ',
+                                'Đưa các mảnh lên bàn phân loại',
+                                'Bê lắp ráp chéo theo thứ tự AI đề xuất',
+                                'Chọn từng đoạn và tinh chỉnh thông số',
+                            ]
+                          : [
+                                'Băm theo mốc chuyển cảnh FFmpeg',
+                                'Tạo ảnh đại diện từng mảnh',
+                                'Lắp ráp nối liền mạch trên track',
+                                'Gắn prompt mô tả cho từng cảnh',
+                            ],
+                statusText: usedCustomOrder
+                    ? `Đang băm ${selectedScenes.length} mảnh${isMultiVideo ? ` từ ${activeSourceCount} video` : ''} theo kế hoạch AI`
+                    : `Đang băm thành ${selectedScenes.length} phân cảnh tự nhiên`,
+                totalDuration: totalCombinedDuration,
+            });
             this.cd.detectChanges();
 
-            let splitClipsRes: any = null;
-            try {
-                splitClipsRes = await electron.invoke(
-                    'split-video-clips-ffmpeg',
-                    {
-                        videoPath: originalPath,
-                        scenes: detectedScenes,
-                    },
-                );
-                console.log(
-                    '[SplitVideoScenesAI] Cắt video thành công:',
-                    splitClipsRes,
-                );
-            } catch (cutErr) {
-                console.warn(
-                    '[SplitVideoScenesAI] Cắt video bằng FFmpeg thất bại, dùng clip tham chiếu:',
-                    cutErr,
-                );
+            // 3. Cắt FFmpeg theo từng video nguồn và ánh xạ về đúng thứ tự trộn chéo cuối cùng
+            const cutClips: any[] = new Array(selectedScenes.length).fill(null);
+            const groupedBySource = new Map<
+                number,
+                Array<{ outputIndex: number; sc: (typeof selectedScenes)[number] }>
+            >();
+            selectedScenes.forEach((sc, outputIndex) => {
+                const list = groupedBySource.get(sc.sourceVideoIndex) || [];
+                list.push({ outputIndex, sc });
+                groupedBySource.set(sc.sourceVideoIndex, list);
+            });
+
+            for (const [srcIdx, items] of groupedBySource.entries()) {
+                const srcMeta = findSourceMeta(srcIdx);
+                const scenesForFfmpeg = items.map(({ sc }) => ({
+                    startTime:
+                        Math.round((srcMeta.clipTrimStart + sc.startTime) * 100) /
+                        100,
+                    endTime:
+                        Math.round((srcMeta.clipTrimStart + sc.endTime) * 100) /
+                        100,
+                    prompt: sc.prompt,
+                }));
+                try {
+                    const splitRes = await electron.invoke(
+                        'split-video-clips-ffmpeg',
+                        {
+                            videoPath: srcMeta.cleanPath,
+                            scenes: scenesForFfmpeg,
+                        },
+                    );
+                    items.forEach(({ outputIndex }, localIdx) => {
+                        cutClips[outputIndex] =
+                            splitRes?.clips?.[localIdx] || null;
+                    });
+                } catch (cutErr) {
+                    console.warn(
+                        `[SplitVideoScenesAI] Cắt video #${srcIdx + 1} bằng FFmpeg thất bại, dùng clip tham chiếu:`,
+                        cutErr,
+                    );
+                }
             }
 
-            // 3. Tạo các khối video blocks mới
+            // 4. Tạo các khối video blocks nối tiếp nhau theo đúng thứ tự trộn chéo và giữ nguyên trackIndex
             const newVideoBlocks: any[] = [];
-            for (let i = 0; i < detectedScenes.length; i++) {
-                const sc = detectedScenes[i];
+            let cursor = groupStartTime;
+            for (let i = 0; i < selectedScenes.length; i++) {
+                const sc = selectedScenes[i];
+                const srcMeta = findSourceMeta(sc.sourceVideoIndex);
                 const scDur = Math.max(
                     0.3,
                     Math.round((sc.endTime - sc.startTime) * 100) / 100,
                 );
-                const scStart =
-                    Math.round((videoStart + sc.startTime) * 100) / 100;
-                const clipObj = splitClipsRes?.clips?.[i];
+                const clipObj = cutClips[i];
+                const blockDur = clipObj
+                    ? Number(clipObj.duration) || scDur
+                    : scDur;
+                const blockStart = Math.round(cursor * 100) / 100;
+                cursor += blockDur;
 
-                // Chọn ảnh thumbnail
                 let chosenThumbUrl =
-                    clipObj?.imageUrl || video.imageUrl || null;
+                    clipObj?.imageUrl || srcMeta.video.imageUrl || null;
                 if (!chosenThumbUrl) {
                     const targetFrame =
-                        frames[sc.keyframeIndex ?? 0] ||
-                        frames[
-                            Math.min(
-                                frames.length - 1,
-                                Math.floor(
-                                    (i / detectedScenes.length) * frames.length,
-                                ),
-                            )
-                        ];
+                        allFrames[sc.keyframeIndex ?? 0] ||
+                        findNearestFrame(srcMeta, sc.startTime);
                     if (targetFrame && targetFrame.url) {
                         chosenThumbUrl = targetFrame.url;
                     }
@@ -10325,42 +11133,112 @@ TRẢ VỀ DUY NHẤT MẢNG JSON CÓ CẤU TRÚC:
 
                 newVideoBlocks.push({
                     id: Date.now() + i,
-                    videoUrl: clipObj?.videoUrl || video.videoUrl,
+                    trackIndex: finalTrackIndex,
+                    videoUrl: clipObj?.videoUrl || srcMeta.video.videoUrl,
                     imageUrl: chosenThumbUrl,
                     prompt: sc.prompt || `Phân cảnh ${i + 1}`,
                     cameraMovement: sc.cameraMovement || '',
-                    startTime: scStart,
-                    duration: clipObj ? clipObj.duration : scDur,
+                    startTime: blockStart,
+                    duration: blockDur,
                     maxDuration: clipObj
-                        ? clipObj.duration
-                        : originalMaxDuration,
+                        ? blockDur
+                        : srcMeta.originalMaxDuration,
                     trimStart: clipObj
                         ? 0
-                        : Math.round((clipTrimStart + sc.startTime) * 100) /
-                          100,
+                        : Math.round(
+                              (srcMeta.clipTrimStart + sc.startTime) * 100,
+                          ) / 100,
                     trimEnd: clipObj
-                        ? clipObj.duration
-                        : Math.round((clipTrimStart + sc.endTime) * 100) / 100,
-                    muted: video.muted || false,
+                        ? blockDur
+                        : Math.round(
+                              (srcMeta.clipTrimStart + sc.endTime) * 100,
+                          ) / 100,
+                    muted: Boolean(srcMeta.video.muted),
+                    scale: 1,
                     isAiSplitScene: true,
                     sceneIndex: i + 1,
+                    _aiAssembling: true,
                 });
             }
 
-            // 4. Thay thế video clip cũ bằng danh sách các video clip phân cảnh mới
+            // 5. Loại bỏ toàn bộ các video nguồn trong phạm vi đã chọn, chèn slot mới nối tiếp và dồn khít các clip phía sau cùng track (nếu còn)
+            let targetStartIdx = 0;
             if (scene && scene.videos && Array.isArray(scene.videos)) {
-                const targetIdx =
-                    vIdx !== undefined && vIdx >= 0
-                        ? vIdx
-                        : scene.videos.indexOf(video);
-                if (targetIdx >= 0) {
-                    scene.videos.splice(targetIdx, 1, ...newVideoBlocks);
+                const targetSet = new Set(targetClips);
+                const firstOrigIdx = scene.videos.findIndex((v: any) =>
+                    targetSet.has(v),
+                );
+                const remaining = scene.videos.filter(
+                    (v: any) => !targetSet.has(v),
+                );
+                if (firstOrigIdx >= 0) {
+                    targetStartIdx = scene.videos
+                        .slice(0, firstOrigIdx)
+                        .filter((v: any) => !targetSet.has(v)).length;
                 } else {
-                    scene.videos = newVideoBlocks;
+                    targetStartIdx = 0;
+                }
+
+                const delta = Math.round((cursor - oldGroupEnd) * 100) / 100;
+                if (Math.abs(delta) > 0.01) {
+                    for (const rem of remaining) {
+                        if (
+                            (Number(rem?.trackIndex) || 0) === finalTrackIndex &&
+                            (Number(rem?.startTime) || 0) >= oldGroupEnd - 0.05
+                        ) {
+                            rem.startTime = Math.max(
+                                cursor,
+                                Math.round(
+                                    ((Number(rem.startTime) || 0) + delta) *
+                                        100,
+                                ) / 100,
+                            );
+                        }
+                    }
+                }
+
+                remaining.splice(targetStartIdx, 0, ...newVideoBlocks);
+                scene.videos = remaining;
+            }
+
+            this.cd.markForCheck();
+            this.cd.detectChanges();
+
+            // 6. Diễn hoạt thật: AI bê từng mảnh lắp vào slot -> tự tìm tới từng đoạn để select & chỉnh sửa
+            const swarmToken = this.aiSwarmAbortToken;
+            try {
+                await this.runAiAssembleChoreography(
+                    sceneIdx,
+                    targetStartIdx,
+                    newVideoBlocks,
+                    selectedScenes,
+                    swarmToken,
+                );
+                await this.runAiSelectAndEditChoreography(
+                    sceneIdx,
+                    targetStartIdx,
+                    newVideoBlocks,
+                    selectedScenes,
+                    Boolean(targetClips[0]?.muted),
+                    swarmToken,
+                );
+            } finally {
+                for (let i = 0; i < newVideoBlocks.length; i++) {
+                    const blk = newVideoBlocks[i];
+                    const sc = selectedScenes[i];
+                    delete blk._aiAssembling;
+                    if (sc) {
+                        if (typeof sc.scale === 'number' && sc.scale > 0) {
+                            blk.scale = sc.scale;
+                        }
+                        if (typeof sc.muted === 'boolean') {
+                            blk.muted = sc.muted;
+                        }
+                    }
                 }
             }
 
-            // 5. Cập nhật dữ liệu & Timeline
+            // 7. Cập nhật dữ liệu & Timeline chính thức
             this.normalizeData();
             this.saveData(true);
             this.cd.markForCheck();
@@ -10371,9 +11249,23 @@ TRẢ VỀ DUY NHẤT MẢNG JSON CÓ CẤU TRÚC:
                 this.cd.detectChanges();
             }, 200);
 
+            splitCompleted = true;
+            this.completeAiSwarm(
+                newVideoBlocks.length,
+                usedCustomOrder
+                    ? `Hoàn tất! Đã trộn & lắp ráp ${newVideoBlocks.length} đoạn${isMultiVideo ? ` từ ${activeSourceCount} video` : ''}`
+                    : `Hoàn tất! Đã băm & lắp ráp ${newVideoBlocks.length} phân cảnh`,
+            );
+
             this.toastr.success(
-                `AI đã phân tích và chia video thành ${newVideoBlocks.length} phân cảnh chi tiết!`,
-                'Bóc tách phân cảnh thành công',
+                isMultiVideo && usedCustomOrder
+                    ? `AI đã băm và trộn chéo ${activeSourceCount} video thành ${newVideoBlocks.length} đoạn trên Track ${finalTrackIndex + 1}!`
+                    : usedCustomOrder
+                      ? `AI đã tách và sắp xếp lại thành ${newVideoBlocks.length} đoạn theo yêu cầu prompt!`
+                      : `AI đã phân tích và chia thành ${newVideoBlocks.length} phân cảnh chi tiết!`,
+                usedCustomOrder
+                    ? 'Tách cảnh & sắp xếp thành công'
+                    : 'Bóc tách phân cảnh thành công',
                 { timeOut: 7000 },
             );
         } catch (err: any) {
@@ -10382,11 +11274,1187 @@ TRẢ VỀ DUY NHẤT MẢNG JSON CÓ CẤU TRÚC:
                 'Lỗi khi bóc tách phân cảnh video: ' + (err?.message || err),
             );
         } finally {
-            video.isAnalyzingScenes = false;
+            if (!splitCompleted) {
+                this.stopAiSwarm(true);
+            }
+            for (const clip of targetClips) {
+                clip.isAnalyzingScenes = false;
+            }
             this.isProcessing = false;
             this.processingStatusTitle = '';
             this.processingStatusMessage = '';
             this.cd.detectChanges();
+        }
+    }
+
+    private formatAiSwarmTime(sec: number): string {
+        const s = Math.max(0, Math.floor(sec || 0));
+        const m = Math.floor(s / 60);
+        const r = s % 60;
+        return `${m.toString().padStart(2, '0')}:${r.toString().padStart(2, '0')}`;
+    }
+
+    private measureAiSwarmRegions() {
+        const vw = window.innerWidth || 1280;
+        const vh = window.innerHeight || 720;
+
+        let previewRect = {
+            left: Math.round(vw * 0.16),
+            top: Math.round(vh * 0.12),
+            width: Math.round(vw * 0.66),
+            height: Math.round(vh * 0.58),
+        };
+        const previewEl = this.mainVideoPlayer?.nativeElement;
+        if (previewEl) {
+            const r = previewEl.getBoundingClientRect();
+            if (r.width > 120 && r.height > 80) {
+                let left = r.left;
+                let top = r.top;
+                let width = r.width;
+                let height = r.height;
+                const vwNat = previewEl.videoWidth || 0;
+                const vhNat = previewEl.videoHeight || 0;
+                if (vwNat > 0 && vhNat > 0) {
+                    const boxAspect = r.width / r.height;
+                    const vidAspect = vwNat / vhNat;
+                    if (vidAspect > boxAspect) {
+                        height = r.width / vidAspect;
+                        top = r.top + (r.height - height) / 2;
+                    } else {
+                        width = r.height * vidAspect;
+                        left = r.left + (r.width - width) / 2;
+                    }
+                }
+                previewRect = {
+                    left: Math.round(left),
+                    top: Math.round(top),
+                    width: Math.round(width),
+                    height: Math.round(height),
+                };
+            }
+        }
+
+        const scrollEl = document.getElementById('timeline-scroll-container');
+        const scrollRect = scrollEl ? scrollEl.getBoundingClientRect() : null;
+        let trackRect = {
+            left: Math.round(vw * 0.08),
+            top: Math.round(vh * 0.8),
+            width: Math.round(vw * 0.88),
+            height: 76,
+        };
+        const blockEl = this.aiSwarmBlockId
+            ? document.getElementById(this.aiSwarmBlockId)
+            : null;
+        const trackEl = document.getElementById(
+            `timeline-track-video-${this.aiSwarmTrackIndex}`,
+        );
+        const rawTrackRect =
+            blockEl && blockEl.getBoundingClientRect().width > 40
+                ? blockEl.getBoundingClientRect()
+                : trackEl
+                  ? trackEl.getBoundingClientRect()
+                  : null;
+        if (rawTrackRect && rawTrackRect.height > 20) {
+            const minL = scrollRect ? scrollRect.left + 4 : 8;
+            const maxR = scrollRect ? scrollRect.right - 8 : vw - 16;
+            const clampedL = Math.max(minL, Math.round(rawTrackRect.left));
+            const clampedR = Math.min(maxR, Math.round(rawTrackRect.right));
+            const safeWidth =
+                clampedR - clampedL > 60
+                    ? clampedR - clampedL
+                    : Math.max(120, Math.round(maxR - minL));
+            trackRect = {
+                left: clampedR - clampedL > 60 ? clampedL : Math.round(minL),
+                top: Math.round(rawTrackRect.top + 4),
+                width: safeWidth,
+                height: Math.max(54, Math.round(rawTrackRect.height - 8)),
+            };
+        }
+
+        const mediaRect = {
+            left: 16,
+            top: Math.max(108, previewRect.top),
+            width: Math.min(200, Math.max(120, Math.round(vw * 0.14))),
+            height: Math.max(160, Math.round(previewRect.height * 0.92)),
+        };
+
+        this.aiSwarmPreviewRect = previewRect;
+        this.aiSwarmTrackRect = trackRect;
+        return { vw, vh, previewRect, trackRect, mediaRect };
+    }
+
+    private clampPointInRect(
+        rect: { left: number; top: number; width: number; height: number },
+        x: number,
+        y: number,
+        padRight = 180,
+        padBottom = 36,
+    ): { x: number; y: number } {
+        const minX = rect.left + 12;
+        const maxX = Math.max(minX, rect.left + rect.width - padRight);
+        const minY = rect.top + 12;
+        const maxY = Math.max(minY, rect.top + rect.height - padBottom);
+        return {
+            x: Math.round(Math.max(minX, Math.min(maxX, x))),
+            y: Math.round(Math.max(minY, Math.min(maxY, y))),
+        };
+    }
+
+    private blockAiUserInteraction(event: Event) {
+        event.preventDefault();
+        event.stopPropagation();
+    }
+
+    private seekAiPreviewVideo(relTime: number) {
+        const clampedRel = Math.max(
+            0,
+            Math.min(Math.max(0.1, this.aiSwarmClipDuration), relTime),
+        );
+        this.currentTimelineTime =
+            Math.round((this.aiSwarmVideoStart + clampedRel) * 100) / 100;
+        const vidEl = this.mainVideoPlayer?.nativeElement;
+        if (vidEl) {
+            try {
+                vidEl.pause();
+                vidEl.currentTime = Math.max(
+                    0,
+                    this.aiSwarmClipTrimStart + clampedRel,
+                );
+            } catch (e) {}
+        }
+    }
+
+    private startAiSwarm(
+        sceneIdx: number,
+        vIdx: number,
+        trackIndex: number,
+        hasCustomPrompt: boolean,
+        clipTrimStart: number = 0,
+        clipDuration: number = 10,
+        videoStart: number = 0,
+        isMultiVideo: boolean = false,
+    ) {
+        this.stopAiSwarm(true);
+        this.aiSwarmTrackIndex = trackIndex;
+        this.aiSwarmBlockId = isMultiVideo ? '' : `video_${sceneIdx}_${vIdx}`;
+        this.aiSwarmClipTrimStart = clipTrimStart;
+        this.aiSwarmClipDuration = Math.max(0.1, clipDuration);
+        this.aiSwarmVideoStart = videoStart;
+        this.aiSwarmFrames = [];
+        this.aiSwarmNaturalScenes = [];
+        this.aiSwarmLiveFrame = null;
+        this.aiSwarmHasCustomPrompt = hasCustomPrompt;
+        this.aiSwarmSceneCount = 0;
+        this.aiSwarmSelectedCount = 0;
+        this.aiSwarmPlannedScenes = [];
+        this.aiSwarmSlices = [];
+        this.aiSwarmGhostCards = [];
+        this.aiSwarmTick = 0;
+        this.aiSwarmFading = false;
+        this.aiSwarmPhase = 'detect';
+        this.aiSwarmStatusText = hasCustomPrompt
+            ? 'Đang xem video & quét khung hình để chuẩn bị lập kế hoạch...'
+            : 'Đang xem video & quét chuyển cảnh tự nhiên...';
+        this.aiSwarmActive = true;
+        this.seekAiPreviewVideo(0);
+
+        const { previewRect, trackRect } = this.measureAiSwarmRegions();
+        const visionInit = this.clampPointInRect(
+            previewRect,
+            previewRect.left + previewRect.width * 0.28,
+            previewRect.top + previewRect.height * 0.35,
+            190,
+            40,
+        );
+        const directorInit = this.clampPointInRect(
+            previewRect,
+            previewRect.left + previewRect.width * 0.56,
+            previewRect.top + previewRect.height * 0.56,
+            210,
+            40,
+        );
+        const cutterInit = this.clampPointInRect(
+            trackRect,
+            trackRect.left + trackRect.width * 0.14,
+            trackRect.top + trackRect.height * 0.5,
+            175,
+            30,
+        );
+        const arrangerInit = this.clampPointInRect(
+            trackRect,
+            trackRect.left + trackRect.width * 0.72,
+            trackRect.top + trackRect.height * 0.42,
+            210,
+            30,
+        );
+        this.aiSwarmCursors = [
+            {
+                id: 'vision',
+                name: 'Quét khung',
+                color: '#38bdf8',
+                x: visionInit.x,
+                y: visionInit.y,
+                action: 'Quét chuyển cảnh...',
+                clicking: false,
+                visible: true,
+            },
+            {
+                id: 'director',
+                name: 'Đạo diễn AI',
+                color: '#a855f7',
+                x: directorInit.x,
+                y: directorInit.y,
+                action: hasCustomPrompt
+                    ? 'Đang nghĩ chiến lược...'
+                    : 'Chuẩn bị phân tích',
+                clicking: false,
+                visible: true,
+            },
+            {
+                id: 'cutter',
+                name: 'Cắt & Băm',
+                color: '#10b981',
+                x: cutterInit.x,
+                y: cutterInit.y,
+                action: 'Dò mốc băm clip...',
+                clicking: false,
+                visible: true,
+            },
+            {
+                id: 'arranger',
+                name: 'Lắp ráp & Sửa',
+                color: '#f59e0b',
+                x: arrangerInit.x,
+                y: arrangerInit.y,
+                action: 'Chuẩn bị bàn phân loại',
+                clicking: false,
+                visible: true,
+            },
+        ];
+        this.aiSwarmStrategy = '';
+        this.aiSwarmPlanSteps = [];
+        this.aiSwarmActiveStepIndex = 0;
+        this.aiSwarmTrayRect = null;
+        this.aiSwarmHighlightRect = null;
+
+        this.aiSwarmTimer = setInterval(() => this.stepAiSwarm(), 620);
+    }
+
+    private sleepAi(ms: number, token: number): Promise<boolean> {
+        return new Promise((resolve) => {
+            if (!this.aiSwarmActive || token !== this.aiSwarmAbortToken) {
+                resolve(false);
+                return;
+            }
+            const timer = setTimeout(() => {
+                resolve(
+                    this.aiSwarmActive && token === this.aiSwarmAbortToken,
+                );
+            }, ms);
+            // Keep reference in case immediate stop runs before timeout
+            if (!this.aiSwarmActive) {
+                clearTimeout(timer);
+                resolve(false);
+            }
+        });
+    }
+
+    private setAiCursor(
+        id: string,
+        x: number,
+        y: number,
+        action: string,
+        clicking = false,
+    ) {
+        const c = this.aiSwarmCursors.find((item) => item.id === id);
+        if (!c) return;
+        c.x = Math.round(x);
+        c.y = Math.round(y);
+        c.action = action;
+        c.clicking = clicking;
+    }
+
+    private updateAiSwarmPhase(
+        phase: 'detect' | 'analyze' | 'cut' | 'assemble' | 'edit' | 'done',
+        opts: {
+            statusText?: string;
+            sceneCount?: number;
+            selectedCount?: number;
+            strategy?: string;
+            steps?: string[];
+            frames?: any[];
+            relativeScenes?: Array<{
+                startTime: number;
+                endTime: number;
+                sourceVideoIndex?: number;
+            }>;
+            plannedScenes?: Array<{
+                startTime: number;
+                endTime: number;
+                prompt?: string;
+                keyframeIndex?: number;
+                role?: string;
+                editAction?: string;
+                scale?: number;
+                muted?: boolean;
+            }>;
+            totalDuration?: number;
+        },
+    ) {
+        if (!this.aiSwarmActive) return;
+        this.aiSwarmPhase = phase;
+        if (opts.statusText) this.aiSwarmStatusText = opts.statusText;
+        if (opts.strategy) this.aiSwarmStrategy = opts.strategy;
+        if (opts.steps?.length) {
+            this.aiSwarmPlanSteps = opts.steps;
+            this.aiSwarmActiveStepIndex = 0;
+        }
+        if (typeof opts.sceneCount === 'number') {
+            this.aiSwarmSceneCount = opts.sceneCount;
+        }
+        if (typeof opts.selectedCount === 'number') {
+            this.aiSwarmSelectedCount = opts.selectedCount;
+        }
+        if (opts.plannedScenes) {
+            this.aiSwarmPlannedScenes = opts.plannedScenes;
+        }
+
+        const { trackRect } = this.measureAiSwarmRegions();
+        const totalDur = Math.max(0.1, Number(opts.totalDuration) || 1);
+
+        if (phase === 'analyze' && opts.relativeScenes?.length) {
+            const src = opts.relativeScenes;
+            this.aiSwarmNaturalScenes = src;
+            this.aiSwarmFrames = opts.frames || [];
+            this.aiSwarmClipDuration = totalDur;
+            const maxSlices = Math.min(28, src.length);
+            const slices: typeof this.aiSwarmSlices = [];
+            for (let i = 0; i < maxSlices; i++) {
+                const sc = src[Math.floor((i / maxSlices) * src.length)];
+                const ratio = Math.max(0, Math.min(1, sc.startTime / totalDur));
+                slices.push({
+                    leftPx: Math.round(ratio * trackRect.width),
+                    active: i % 3 === 0,
+                    color: i % 2 === 0 ? 'rgba(192,132,252,0.75)' : 'rgba(56,189,248,0.7)',
+                });
+            }
+            this.aiSwarmSlices = slices;
+        }
+
+        if (phase === 'cut' && opts.plannedScenes?.length) {
+            this.aiSwarmLiveFrame = null;
+            const src = opts.plannedScenes;
+            const frames = opts.frames || [];
+            const maxSlices = Math.min(28, src.length);
+            this.aiSwarmSlices = Array.from({ length: maxSlices }, (_, i) => {
+                const ratio = (i + 0.5) / maxSlices;
+                return {
+                    leftPx: Math.round(ratio * trackRect.width),
+                    active: true,
+                    color: i % 2 === 0 ? 'rgba(52,211,153,0.72)' : 'rgba(251,191,36,0.68)',
+                };
+            });
+
+            // Thiết lập khay bàn phân loại mảnh ngay phía trên timeline
+            const trayWidth = Math.min(
+                Math.max(380, trackRect.width),
+                window.innerWidth - 32,
+            );
+            const trayLeft = Math.max(
+                16,
+                Math.min(
+                    window.innerWidth - trayWidth - 16,
+                    Math.round(trackRect.left),
+                ),
+            );
+            const trayTop = Math.max(120, trackRect.top - 106);
+            this.aiSwarmTrayRect = {
+                left: trayLeft,
+                top: trayTop,
+                width: trayWidth,
+            };
+
+            const palette = ['#38bdf8', '#a855f7', '#10b981', '#f59e0b'];
+            const cardCount = Math.min(8, src.length);
+            this.aiSwarmGhostCards = Array.from({ length: cardCount }, (_, i) => {
+                const sc = src[i];
+                const kf = frames[sc.keyframeIndex ?? 0];
+                const tag =
+                    sc.role ||
+                    (this.aiSwarmHasCustomPrompt && i === 0
+                        ? 'Hook'
+                        : `Mảnh #${i + 1}`);
+                const startX = Math.round(
+                    trackRect.left +
+                        (trackRect.width * (i + 0.5)) / Math.max(1, cardCount) -
+                        58,
+                );
+                return {
+                    id: i,
+                    label: tag,
+                    range: `${this.formatAiSwarmTime(sc.startTime)}-${this.formatAiSwarmTime(sc.endTime)}`,
+                    thumbUrl: kf?.url || null,
+                    role: sc.role || '',
+                    x: startX,
+                    y: Math.round(trackRect.top + 8),
+                    color: palette[i % palette.length],
+                    opacity: 0.98,
+                    scale: 0.85,
+                    rotate: i % 2 === 0 ? -3 : 3,
+                    carrying: false,
+                    carriedBy: null,
+                };
+            });
+        }
+
+        this.stepAiSwarm();
+    }
+
+    private stepAiSwarm() {
+        if (!this.aiSwarmActive) return;
+        this.aiSwarmTick++;
+        const t = this.aiSwarmTick;
+        const { previewRect, trackRect } = this.measureAiSwarmRegions();
+
+        if (this.aiSwarmPhase === 'detect') {
+            const scanRatio = (t * 0.14) % 0.96;
+            const relTime = scanRatio * this.aiSwarmClipDuration;
+            this.seekAiPreviewVideo(relTime);
+            const vp = this.clampPointInRect(
+                previewRect,
+                previewRect.left + previewRect.width * (0.12 + ((t * 0.23) % 0.58)),
+                previewRect.top + previewRect.height * (0.16 + ((t * 0.29) % 0.58)),
+                190,
+                40,
+            );
+            const dp = this.clampPointInRect(
+                previewRect,
+                previewRect.left + previewRect.width * (0.24 + ((t * 0.19) % 0.52)),
+                previewRect.top + previewRect.height * (0.22 + ((t * 0.31) % 0.54)),
+                220,
+                40,
+            );
+            const cp = this.clampPointInRect(
+                trackRect,
+                trackRect.left + trackRect.width * scanRatio,
+                trackRect.top + trackRect.height * 0.52,
+                175,
+                30,
+            );
+            const ap = this.clampPointInRect(
+                trackRect,
+                trackRect.left + trackRect.width * (0.45 + ((t * 0.13) % 0.4)),
+                trackRect.top + trackRect.height * 0.36,
+                220,
+                30,
+            );
+            this.setAiCursor(
+                'vision',
+                vp.x,
+                vp.y,
+                `Đang xem ${this.formatAiSwarmTime(relTime)}`,
+                t % 2 === 0,
+            );
+            this.setAiCursor(
+                'director',
+                dp.x,
+                dp.y,
+                this.aiSwarmHasCustomPrompt
+                    ? 'Phân tích yêu cầu prompt'
+                    : 'Nhận diện bố cục cảnh',
+                t % 3 === 0,
+            );
+            this.setAiCursor(
+                'cutter',
+                cp.x,
+                cp.y,
+                `Dò mốc ${this.formatAiSwarmTime(relTime)}`,
+                t % 2 === 1,
+            );
+            this.setAiCursor(
+                'arranger',
+                ap.x,
+                ap.y,
+                'Chờ dữ liệu khung hình',
+                false,
+            );
+        } else if (this.aiSwarmPhase === 'analyze') {
+            const total = Math.max(1, this.aiSwarmSceneCount);
+            const sceneIdxCur = t % total;
+            const idx = sceneIdxCur + 1;
+            const curSc = this.aiSwarmNaturalScenes[sceneIdxCur];
+            const curFrame = this.aiSwarmFrames[sceneIdxCur];
+            if (curSc) {
+                this.seekAiPreviewVideo(curSc.startTime);
+            }
+            if (curFrame?.url) {
+                const srcPrefix =
+                    typeof curSc?.sourceVideoIndex === 'number' &&
+                    this.aiSwarmBlockId === ''
+                        ? `V${curSc.sourceVideoIndex + 1} · `
+                        : '';
+                this.aiSwarmLiveFrame = {
+                    url: curFrame.url,
+                    label: `AI đang xem ${srcPrefix}cảnh #${idx}/${total}`,
+                    time: this.formatAiSwarmTime(curSc?.startTime || 0),
+                };
+            }
+            const ratio = curSc
+                ? Math.max(
+                      0.03,
+                      Math.min(
+                          0.94,
+                          curSc.startTime /
+                              Math.max(0.1, this.aiSwarmClipDuration),
+                      ),
+                  )
+                : ((t * 0.17) % 0.88) + 0.04;
+            const vp = this.clampPointInRect(
+                previewRect,
+                previewRect.left + previewRect.width * (0.1 + ((t * 0.25) % 0.6)),
+                previewRect.top + previewRect.height * (0.16 + ((t * 0.27) % 0.56)),
+                220,
+                44,
+            );
+            const dp = this.clampPointInRect(
+                previewRect,
+                previewRect.left + previewRect.width * (0.2 + ((t * 0.18) % 0.52)),
+                previewRect.top + previewRect.height * (0.26 + ((t * 0.23) % 0.48)),
+                220,
+                44,
+            );
+            const cp = this.clampPointInRect(
+                trackRect,
+                trackRect.left + trackRect.width * ratio,
+                trackRect.top + trackRect.height * 0.5,
+                215,
+                30,
+            );
+            const ap = this.clampPointInRect(
+                trackRect,
+                trackRect.left + trackRect.width * ((ratio + 0.22) % 0.85),
+                trackRect.top + trackRect.height * 0.28,
+                210,
+                30,
+            );
+            this.setAiCursor(
+                'vision',
+                vp.x,
+                vp.y,
+                `Xem cảnh #${idx}/${total} (${this.formatAiSwarmTime(curSc?.startTime || 0)})`,
+                true,
+            );
+            this.setAiCursor(
+                'director',
+                dp.x,
+                dp.y,
+                this.aiSwarmHasCustomPrompt
+                    ? t % 3 === 0
+                        ? 'Tự nghĩ cấu trúc Hook'
+                        : t % 3 === 1
+                          ? 'Lọc bỏ cảnh dư'
+                          : 'Lập kế hoạch chỉnh sửa'
+                    : `Viết mô tả góc quay #${idx}`,
+                t % 2 === 0,
+            );
+            this.setAiCursor(
+                'cutter',
+                cp.x,
+                cp.y,
+                `Đánh dấu ${this.aiSwarmSlices.length} đường băm`,
+                t % 3 === 0,
+            );
+            this.setAiCursor(
+                'arranger',
+                ap.x,
+                ap.y,
+                'Chuẩn bị thứ tự mới',
+                false,
+            );
+            this.aiSwarmSlices = this.aiSwarmSlices.map((sl, i) => ({
+                ...sl,
+                active: (i + t) % 4 === 0,
+            }));
+        } else if (this.aiSwarmPhase === 'cut') {
+            const total = Math.max(
+                1,
+                this.aiSwarmSelectedCount || this.aiSwarmPlannedScenes.length,
+            );
+            const clipNum = (t % total) + 1;
+            const slotRatio = ((t % Math.max(1, total)) + 0.5) / Math.max(1, total);
+            const tray = this.aiSwarmTrayRect || {
+                left: trackRect.left,
+                top: Math.max(120, trackRect.top - 106),
+                width: Math.max(380, trackRect.width),
+            };
+            const trayBox = { ...tray, height: 96 };
+
+            if (this.aiSwarmPlanSteps.length > 0) {
+                this.aiSwarmActiveStepIndex = t % this.aiSwarmPlanSteps.length;
+            }
+
+            const cp = this.clampPointInRect(
+                trackRect,
+                trackRect.left + trackRect.width * slotRatio,
+                trackRect.top + trackRect.height * 0.48,
+                190,
+                30,
+            );
+            const ap = this.clampPointInRect(
+                trayBox,
+                tray.left + tray.width * (0.08 + ((t * 0.17) % 0.72)),
+                tray.top + 48,
+                225,
+                30,
+            );
+            const vp = this.clampPointInRect(
+                previewRect,
+                previewRect.left + previewRect.width * (0.14 + ((t * 0.21) % 0.54)),
+                previewRect.top + previewRect.height * (0.18 + ((t * 0.23) % 0.56)),
+                195,
+                40,
+            );
+            const dp = this.clampPointInRect(
+                previewRect,
+                previewRect.left + previewRect.width * (0.28 + ((t * 0.18) % 0.46)),
+                previewRect.top + previewRect.height * (0.3 + ((t * 0.19) % 0.44)),
+                190,
+                40,
+            );
+
+            this.setAiCursor(
+                'cutter',
+                cp.x,
+                cp.y,
+                `Băm mảnh #${clipNum}/${total}`,
+                true,
+            );
+            this.setAiCursor(
+                'arranger',
+                ap.x,
+                ap.y,
+                'Xếp mảnh lên bàn phân loại',
+                t % 2 === 0,
+            );
+            this.setAiCursor(
+                'vision',
+                vp.x,
+                vp.y,
+                `Chụp thumbnail #${clipNum}`,
+                t % 3 === 0,
+            );
+            this.setAiCursor(
+                'director',
+                dp.x,
+                dp.y,
+                this.aiSwarmHasCustomPrompt
+                    ? `Rà soát mảnh #${clipNum}`
+                    : 'Kiểm tra nối cảnh',
+                false,
+            );
+
+            // Bật từng mảnh video văng từ timeline lên khay bàn phân loại phía trên
+            const cardCount = this.aiSwarmGhostCards.length;
+            if (cardCount > 0) {
+                const perRow = Math.max(1, Math.min(cardCount, Math.floor(tray.width / 138)));
+                const spacingX = tray.width / Math.max(1, perRow);
+                this.aiSwarmGhostCards = this.aiSwarmGhostCards.map((card, i) => {
+                    const lifted = (t + i) % (cardCount + 2) >= 1;
+                    if (!lifted) return card;
+                    const col = i % perRow;
+                    const row = Math.floor(i / perRow);
+                    return {
+                        ...card,
+                        x: Math.round(tray.left + col * spacingX + 8),
+                        y: Math.round(tray.top + 28 + row * 46),
+                        scale: 0.96,
+                        rotate: ((i % 3) - 1) * 2,
+                        opacity: 0.98,
+                    };
+                });
+            }
+
+            this.aiSwarmSlices = this.aiSwarmSlices.map((sl, i) => ({
+                ...sl,
+                active: i <= Math.floor(((t % 7) / 6) * this.aiSwarmSlices.length),
+            }));
+        }
+
+        try {
+            this.cd.detectChanges();
+        } catch (e) {}
+    }
+
+    private getSlotRectForIndex(
+        sceneIdx: number,
+        slotIdx: number,
+        total: number,
+        positionIdx: number,
+    ): { left: number; top: number; width: number; height: number } {
+        const scrollEl = document.getElementById('timeline-scroll-container');
+        const scrollRect = scrollEl ? scrollEl.getBoundingClientRect() : null;
+        const el = document.getElementById(`video_${sceneIdx}_${slotIdx}`);
+        if (el) {
+            const r = el.getBoundingClientRect();
+            const minL = scrollRect ? scrollRect.left + 8 : 16;
+            const maxR = scrollRect ? scrollRect.right - 20 : window.innerWidth - 24;
+            if (r.width > 6 && r.height > 12) {
+                const clampedL = Math.max(minL, Math.min(maxR - 24, r.left));
+                const clampedW = Math.max(
+                    24,
+                    Math.min(maxR - clampedL, r.width),
+                );
+                return {
+                    left: Math.round(clampedL),
+                    top: Math.round(r.top),
+                    width: Math.round(clampedW),
+                    height: Math.round(r.height),
+                };
+            }
+        }
+        const { trackRect } = this.measureAiSwarmRegions();
+        const w = Math.max(36, Math.round(trackRect.width / Math.max(1, total)));
+        return {
+            left: Math.round(
+                trackRect.left +
+                    Math.min(
+                        trackRect.width - w,
+                        Math.max(0, positionIdx * w),
+                    ),
+            ),
+            top: Math.round(trackRect.top),
+            width: w,
+            height: Math.round(trackRect.height),
+        };
+    }
+
+    private async runAiAssembleChoreography(
+        sceneIdx: number,
+        targetStartIdx: number,
+        newVideoBlocks: any[],
+        selectedScenes: Array<{
+            startTime: number;
+            endTime: number;
+            role?: string;
+            editAction?: string;
+        }>,
+        token: number,
+    ) {
+        if (!this.aiSwarmActive || token !== this.aiSwarmAbortToken) return;
+        if (this.aiSwarmTimer) {
+            clearInterval(this.aiSwarmTimer);
+            this.aiSwarmTimer = null;
+        }
+
+        this.aiSwarmPhase = 'assemble';
+        this.aiSwarmActiveStepIndex = Math.min(
+            Math.max(0, this.aiSwarmPlanSteps.length - 2),
+            2,
+        );
+        this.aiSwarmStatusText = `AI đang bê từng mảnh lắp ráp thành video mới (${newVideoBlocks.length} đoạn)...`;
+
+        const { trackRect } = this.measureAiSwarmRegions();
+        const trayWidth = Math.min(
+            Math.max(380, trackRect.width),
+            window.innerWidth - 32,
+        );
+        const trayLeft = Math.max(
+            16,
+            Math.min(
+                window.innerWidth - trayWidth - 16,
+                Math.round(trackRect.left),
+            ),
+        );
+        const trayTop = Math.max(120, trackRect.top - 108);
+        this.aiSwarmTrayRect = {
+            left: trayLeft,
+            top: trayTop,
+            width: trayWidth,
+        };
+
+        const total = newVideoBlocks.length;
+        const palette = ['#f59e0b', '#a855f7', '#10b981', '#38bdf8'];
+        const carriers = ['arranger', 'director', 'cutter'];
+
+        // Tạo danh sách các mảnh chờ bê lên bàn phân loại (xáo nhẹ để thể hiện AI chọn & lắp lại theo thứ tự mới)
+        const cardCount = Math.min(total, 12);
+        const perRow = Math.max(1, Math.min(cardCount, Math.floor(trayWidth / 140)));
+        const spacingX = trayWidth / Math.max(1, perRow);
+        this.aiSwarmGhostCards = Array.from({ length: cardCount }, (_, i) => {
+            const visualIdx = (i * 3 + 1) % cardCount;
+            const col = visualIdx % perRow;
+            const row = Math.floor(visualIdx / perRow);
+            const blk = newVideoBlocks[i];
+            const sc = selectedScenes[i];
+            return {
+                id: i,
+                label: sc?.role || `#${i + 1}`,
+                range: `${this.formatAiSwarmTime(sc?.startTime || 0)}-${this.formatAiSwarmTime(sc?.endTime || 0)}`,
+                thumbUrl: blk?.imageUrl || null,
+                role: sc?.role || '',
+                x: Math.round(trayLeft + col * spacingX + 8),
+                y: Math.round(trayTop + 28 + row * 48),
+                color: palette[i % palette.length],
+                opacity: 0.98,
+                scale: 0.95,
+                rotate: ((visualIdx % 3) - 1) * 2,
+                carrying: false,
+                carriedBy: null,
+            };
+        });
+        this.cd.detectChanges();
+        if (!(await this.sleepAi(360, token))) return;
+
+        // Xác định batch size để nhiều con trỏ cùng bê mảnh đồng thời, vừa nhanh vừa ảo diệu
+        const batchSize = total > 12 ? 3 : total > 5 ? 2 : 1;
+        for (let b = 0; b < total; b += batchSize) {
+            const batchIndices: number[] = [];
+            for (let k = 0; k < batchSize && b + k < total; k++) {
+                batchIndices.push(b + k);
+            }
+
+            // Bước A: các con trỏ bay tới mảnh trên bàn phân loại và nhấc lên
+            batchIndices.forEach((idx, j) => {
+                const cid = carriers[j % carriers.length];
+                const card = this.aiSwarmGhostCards[idx % cardCount];
+                const blk = newVideoBlocks[idx];
+                const sc = selectedScenes[idx];
+                if (card) {
+                    if (idx >= cardCount) {
+                        const visualIdx = (idx * 3 + 1) % cardCount;
+                        const col = visualIdx % perRow;
+                        const row = Math.floor(visualIdx / perRow);
+                        card.x = Math.round(trayLeft + col * spacingX + 8);
+                        card.y = Math.round(trayTop + 28 + row * 48);
+                        card.thumbUrl = blk?.imageUrl || null;
+                        card.range = `${this.formatAiSwarmTime(sc?.startTime || 0)}-${this.formatAiSwarmTime(sc?.endTime || 0)}`;
+                        card.label = sc?.role || `#${idx + 1}`;
+                        card.role = sc?.role || '';
+                    }
+                    card.opacity = 0.98;
+                    card.carrying = true;
+                    card.carriedBy = cid;
+                    card.scale = 1.07;
+                    card.rotate = j % 2 === 0 ? -3 : 3;
+                    this.setAiCursor(
+                        cid,
+                        card.x + 28,
+                        card.y + 16,
+                        `Nhấc ${sc?.role || 'mảnh #' + (idx + 1)}`,
+                        true,
+                    );
+                }
+            });
+            this.setAiCursor(
+                'vision',
+                trayLeft + trayWidth * 0.85,
+                trayTop + 20,
+                `Còn ${Math.max(0, total - b)} mảnh chưa lắp`,
+                false,
+            );
+            this.cd.detectChanges();
+            if (!(await this.sleepAi(280, token))) return;
+
+            // Bước B: bê mảnh bay thẳng xuống đúng slot thực tế trên Track 1
+            const slotRects: Record<number, { left: number; top: number; width: number; height: number }> = {};
+            batchIndices.forEach((idx, j) => {
+                const cid = carriers[j % carriers.length];
+                const targetSlot = this.getSlotRectForIndex(
+                    sceneIdx,
+                    targetStartIdx + idx,
+                    total,
+                    idx,
+                );
+                slotRects[idx] = targetSlot;
+                const card = this.aiSwarmGhostCards[idx % cardCount];
+                const sc = selectedScenes[idx];
+                if (card) {
+                    card.x = Math.round(targetSlot.left);
+                    card.y = Math.round(targetSlot.top + 6);
+                    card.scale = 0.94;
+                    card.rotate = 0;
+                    card.label = `#${idx + 1} ${sc?.role || ''}`.trim();
+                }
+                this.setAiCursor(
+                    cid,
+                    targetSlot.left + targetSlot.width / 2,
+                    targetSlot.top + targetSlot.height / 2,
+                    `Lắp -> vị trí #${idx + 1}`,
+                    false,
+                );
+            });
+            this.cd.detectChanges();
+            if (!(await this.sleepAi(420, token))) return;
+
+            // Bước C: thả mảnh, click ripple & bật hiển thị clip thật trên Track 1
+            batchIndices.forEach((idx, j) => {
+                const cid = carriers[j % carriers.length];
+                const targetSlot = slotRects[idx];
+                newVideoBlocks[idx]._aiAssembling = false;
+                const card = this.aiSwarmGhostCards[idx % cardCount];
+                if (card && idx < cardCount) {
+                    card.opacity = 0;
+                    card.carrying = false;
+                    card.carriedBy = null;
+                }
+                this.setAiCursor(
+                    cid,
+                    targetSlot.left + targetSlot.width / 2,
+                    targetSlot.top + targetSlot.height / 2,
+                    `Đã chốt mảnh #${idx + 1}`,
+                    true,
+                );
+            });
+            this.aiSwarmStatusText = `Đang lắp ráp video mới: ${Math.min(total, b + batchIndices.length)}/${total} mảnh`;
+            this.cd.detectChanges();
+            if (!(await this.sleepAi(200, token))) return;
+        }
+
+        // Bật sạch mọi block đề phòng index vượt quá cardCount
+        for (const blk of newVideoBlocks) {
+            blk._aiAssembling = false;
+        }
+        this.aiSwarmGhostCards = [];
+        this.aiSwarmTrayRect = null;
+        this.cd.detectChanges();
+    }
+
+    private async runAiSelectAndEditChoreography(
+        sceneIdx: number,
+        targetStartIdx: number,
+        newVideoBlocks: any[],
+        selectedScenes: Array<{
+            startTime: number;
+            endTime: number;
+            role?: string;
+            editAction?: string;
+            scale?: number;
+            muted?: boolean;
+        }>,
+        baseMuted: boolean,
+        token: number,
+    ) {
+        if (!this.aiSwarmActive || token !== this.aiSwarmAbortToken) return;
+        if (newVideoBlocks.length === 0) return;
+
+        this.aiSwarmPhase = 'edit';
+        this.aiSwarmActiveStepIndex = Math.max(
+            0,
+            this.aiSwarmPlanSteps.length - 1,
+        );
+        this.aiSwarmStatusText =
+            'AI đang tự tìm tới từng đoạn để select và chỉnh sửa trực tiếp...';
+
+        // Chọn tối đa 5 đoạn tiêu biểu có chỉnh sửa thật (scale/muted/Hook/Cao trào) để diễn hoạt trực tiếp trên Inspector
+        const scoredIndices = newVideoBlocks
+            .map((_, i) => {
+                const sc = selectedScenes[i] || ({} as any);
+                let score = 0;
+                if (typeof sc.scale === 'number' && sc.scale > 1.01) score += 4;
+                if (typeof sc.muted === 'boolean' && sc.muted !== baseMuted)
+                    score += 3;
+                if (/hook|cao trào|climax|mở màn/i.test(sc.role || ''))
+                    score += 3;
+                if (i === 0) score += 2;
+                if (i === newVideoBlocks.length - 1) score += 1;
+                return { idx: i, score };
+            })
+            .sort((a, b) => b.score - a.score)
+            .slice(0, Math.min(5, newVideoBlocks.length))
+            .map((x) => x.idx)
+            .sort((a, b) => a - b);
+
+        // Áp dụng trước cho các đoạn không được spotlight
+        const spotlightSet = new Set(scoredIndices);
+        newVideoBlocks.forEach((blk, i) => {
+            if (!spotlightSet.has(i)) {
+                const sc = selectedScenes[i];
+                if (sc) {
+                    if (typeof sc.scale === 'number' && sc.scale > 0) {
+                        blk.scale = sc.scale;
+                    }
+                    if (typeof sc.muted === 'boolean') {
+                        blk.muted = sc.muted;
+                    }
+                }
+            }
+        });
+
+        for (let step = 0; step < scoredIndices.length; step++) {
+            const idx = scoredIndices[step];
+            const blk = newVideoBlocks[idx];
+            const sc = selectedScenes[idx] || ({} as any);
+            const slotRect = this.getSlotRectForIndex(
+                sceneIdx,
+                targetStartIdx + idx,
+                newVideoBlocks.length,
+                idx,
+            );
+
+            // Bước 1: con trỏ tự tìm tới đoạn video trên Timeline và CLICK SELECT thật
+            this.aiSwarmHighlightRect = {
+                left: slotRect.left - 2,
+                top: slotRect.top - 2,
+                width: slotRect.width + 4,
+                height: slotRect.height + 4,
+                color: '#38bdf8',
+                label: `Select #${idx + 1}`,
+            };
+            this.setAiCursor(
+                'director',
+                slotRect.left + slotRect.width / 2,
+                slotRect.top + slotRect.height / 2,
+                `Chọn đoạn #${idx + 1}${sc.role ? ' (' + sc.role + ')' : ''}`,
+                true,
+            );
+            this.setActiveItem(blk);
+            this.aiSwarmStatusText =
+                sc.editAction ||
+                `AI đang kiểm tra & tinh chỉnh đoạn #${idx + 1}/${newVideoBlocks.length}...`;
+            this.cd.detectChanges();
+            if (!(await this.sleepAi(360, token))) return;
+
+            // Bước 2: con trỏ bay sang bảng Inspector bên phải để chỉnh thông số thật
+            const willZoom = typeof sc.scale === 'number' && sc.scale > 1.01;
+            const willMuteChange =
+                typeof sc.muted === 'boolean' && sc.muted !== baseMuted;
+            const selector = willZoom
+                ? '[data-ai-inspector="transform"]'
+                : '[data-ai-inspector="prompt"]';
+            const inspectorEl = document.querySelector(selector) as HTMLElement | null;
+            const inspRect = inspectorEl
+                ? inspectorEl.getBoundingClientRect()
+                : {
+                      left: window.innerWidth - 270,
+                      top: willZoom ? 330 : 190,
+                      width: 240,
+                      height: willZoom ? 96 : 82,
+                  };
+
+            if (willZoom) {
+                blk.scale = sc.scale;
+            }
+            if (willMuteChange) {
+                blk.muted = sc.muted;
+            }
+
+            const editLabel = willZoom
+                ? `Scale 100% -> ${Math.round((sc.scale || 1) * 100)}%`
+                : willMuteChange
+                  ? sc.muted
+                      ? 'Tắt tiếng gốc'
+                      : 'Bật lại âm thanh'
+                  : 'Cập nhật prompt & góc quay';
+
+            this.aiSwarmHighlightRect = {
+                left: Math.round(inspRect.left) - 2,
+                top: Math.round(inspRect.top) - 2,
+                width: Math.round(inspRect.width) + 4,
+                height: Math.round(inspRect.height) + 4,
+                color: '#10b981',
+                label: editLabel,
+            };
+            this.setAiCursor(
+                'arranger',
+                inspRect.left + inspRect.width * 0.55,
+                inspRect.top + inspRect.height * 0.45,
+                editLabel,
+                true,
+            );
+            this.setAiCursor(
+                'vision',
+                (this.aiSwarmPreviewRect?.left || 240) +
+                    (this.aiSwarmPreviewRect?.width || 600) * 0.5,
+                (this.aiSwarmPreviewRect?.top || 140) +
+                    (this.aiSwarmPreviewRect?.height || 360) * 0.5,
+                willZoom ? 'Kiểm tra khung zoom' : 'Duyệt khung hình',
+                false,
+            );
+            this.cd.detectChanges();
+            if (!(await this.sleepAi(460, token))) return;
+        }
+
+        this.aiSwarmHighlightRect = null;
+        this.cd.detectChanges();
+    }
+
+    private completeAiSwarm(count: number, statusText: string) {
+        if (!this.aiSwarmActive) return;
+        if (this.aiSwarmTimer) {
+            clearInterval(this.aiSwarmTimer);
+            this.aiSwarmTimer = null;
+        }
+        this.aiSwarmPhase = 'done';
+        this.aiSwarmStatusText = statusText;
+        this.aiSwarmSelectedCount = count;
+        this.aiSwarmGhostCards = [];
+        this.aiSwarmTrayRect = null;
+        this.aiSwarmHighlightRect = null;
+        this.aiSwarmLiveFrame = null;
+
+        const { trackRect } = this.measureAiSwarmRegions();
+        this.aiSwarmCursors = this.aiSwarmCursors.map((c, i) => ({
+            ...c,
+            x: Math.round(
+                trackRect.left +
+                    trackRect.width * Math.min(0.92, 0.15 + i * 0.22),
+            ),
+            y: Math.round(trackRect.top + trackRect.height * 0.45),
+            clicking: i === 1 || i === 3,
+            action:
+                i === 0
+                    ? 'Đã duyệt khung'
+                    : i === 1
+                      ? `Chốt ${count} đoạn`
+                      : i === 2
+                        ? 'Đã băm xong'
+                        : 'Hoàn tất biên tập',
+        }));
+
+        try {
+            this.cd.detectChanges();
+        } catch (e) {}
+
+        this.aiSwarmHideTimer = setTimeout(() => {
+            this.aiSwarmFading = true;
+            try {
+                this.cd.detectChanges();
+            } catch (e) {}
+            this.aiSwarmHideTimer = setTimeout(() => {
+                this.stopAiSwarm(true);
+                try {
+                    this.cd.detectChanges();
+                } catch (e) {}
+            }, 380);
+        }, 1100);
+    }
+
+    private stopAiSwarm(immediate = false) {
+        this.aiSwarmAbortToken++;
+        if (this.aiSwarmTimer) {
+            clearInterval(this.aiSwarmTimer);
+            this.aiSwarmTimer = null;
+        }
+        if (this.aiSwarmHideTimer) {
+            clearTimeout(this.aiSwarmHideTimer);
+            this.aiSwarmHideTimer = null;
+        }
+        if (immediate) {
+            this.aiSwarmActive = false;
+            this.aiSwarmFading = false;
+            this.aiSwarmCursors = [];
+            this.aiSwarmSlices = [];
+            this.aiSwarmGhostCards = [];
+            this.aiSwarmPreviewRect = null;
+            this.aiSwarmTrackRect = null;
+            this.aiSwarmTrayRect = null;
+            this.aiSwarmHighlightRect = null;
+            this.aiSwarmLiveFrame = null;
+            this.aiSwarmFrames = [];
+            this.aiSwarmNaturalScenes = [];
+            this.aiSwarmStrategy = '';
+            this.aiSwarmPlanSteps = [];
+            this.aiSwarmActiveStepIndex = 0;
         }
     }
 
@@ -16555,6 +18623,7 @@ ${JSON.stringify(subsToTranslate, null, 2)}`;
     }
 
     ngOnDestroy() {
+        this.stopAiSwarm(true);
         this.pauseTimeline();
 
         // Huỷ toàn bộ WaveSurfer
@@ -17131,6 +19200,193 @@ export class MagicKlingPromptDialogComponent {
         this.dialogRef.close({
             prompt: this.prompt,
             attachmentUrl: this.attachedFilePath,
+        });
+    }
+}
+
+@Component({
+    selector: 'app-split-video-scenes-prompt-dialog',
+    imports: [
+        CommonModule,
+        MatDialogModule,
+        MatButtonModule,
+        FormsModule,
+        MatIconModule,
+        MatTooltipModule,
+    ],
+    changeDetection: ChangeDetectionStrategy.Eager,
+    template: `
+        <div
+            class="flex flex-col bg-card rounded-xl overflow-hidden w-full max-h-[90vh]"
+        >
+            <!-- Header -->
+            <div
+                class="flex items-center justify-between px-6 py-4 border-b border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800/60 shrink-0"
+            >
+                <div class="flex items-center gap-3 min-w-0">
+                    <div
+                        class="w-9 h-9 rounded-lg bg-primary-100 dark:bg-primary-900/40 flex items-center justify-center shrink-0"
+                    >
+                        <mat-icon
+                            class="icon-size-5 text-primary-600 dark:text-primary-400"
+                            [svgIcon]="'feather:scissors'"
+                        ></mat-icon>
+                    </div>
+                    <div class="min-w-0">
+                        <h2
+                            class="text-[18px] font-bold text-gray-900 dark:text-gray-100 m-0 leading-tight truncate"
+                        >
+                            Tách cảnh và chỉnh sửa
+                        </h2>
+                        <div
+                            class="text-[13px] text-gray-500 dark:text-gray-400 truncate mt-0.5"
+                        >
+                            Động cơ: Gemini AI · {{ activeLabel }}
+                        </div>
+                    </div>
+                </div>
+                <button
+                    type="button"
+                    mat-icon-button
+                    (click)="dialogRef.close()"
+                    matTooltip="Đóng"
+                >
+                    <mat-icon [svgIcon]="'feather:x'"></mat-icon>
+                </button>
+            </div>
+
+            <!-- Body -->
+            <div
+                class="flex-1 overflow-y-auto p-6 flex flex-col gap-4 min-h-0"
+            >
+                @if ((data.clipCount || 1) > 1) {
+                    <div class="flex flex-col gap-1.5">
+                        <span
+                            class="text-[14px] font-semibold text-gray-700 dark:text-gray-200"
+                        >
+                            Phạm vi xử lý
+                        </span>
+                        <div
+                            class="grid grid-cols-2 gap-1 p-1 rounded-lg bg-gray-100 dark:bg-gray-800 border border-gray-200 dark:border-gray-700"
+                        >
+                            <button
+                                type="button"
+                                (click)="scope = 'group'"
+                                class="py-2 px-2 rounded-md text-[13px] text-center transition-colors cursor-pointer select-none border truncate"
+                                [ngClass]="
+                                    scope === 'group'
+                                        ? 'bg-white dark:bg-gray-700 text-emerald-700 dark:text-emerald-300 border-emerald-400 dark:border-emerald-500 font-semibold'
+                                        : 'bg-transparent border-transparent text-gray-500 dark:text-gray-400 hover:text-gray-800 dark:hover:text-gray-200 font-medium'
+                                "
+                            >
+                                {{
+                                    data.multiSelected
+                                        ? data.clipCount + ' video đã chọn'
+                                        : 'Toàn bộ ' +
+                                          (data.trackLabel || 'Track 1') +
+                                          ' (' +
+                                          data.clipCount +
+                                          ' video)'
+                                }}
+                            </button>
+                            <button
+                                type="button"
+                                (click)="scope = 'single'"
+                                class="py-2 px-2 rounded-md text-[13px] text-center transition-colors cursor-pointer select-none border truncate"
+                                [ngClass]="
+                                    scope === 'single'
+                                        ? 'bg-white dark:bg-gray-700 text-emerald-700 dark:text-emerald-300 border-emerald-400 dark:border-emerald-500 font-semibold'
+                                        : 'bg-transparent border-transparent text-gray-500 dark:text-gray-400 hover:text-gray-800 dark:hover:text-gray-200 font-medium'
+                                "
+                            >
+                                Chỉ video đang bấm
+                            </button>
+                        </div>
+                    </div>
+                }
+
+                <div class="flex flex-col gap-1.5">
+                    <span
+                        class="text-[14px] font-semibold text-gray-700 dark:text-gray-200"
+                    >
+                        Prompt tách cảnh & sắp xếp
+                    </span>
+                    <textarea
+                        [(ngModel)]="prompt"
+                        rows="4"
+                        placeholder="VD: Bỏ đoạn mở đầu nói chuyện, tách các cảnh hành động 4-6s, đưa cảnh cao trào nhất lên đầu làm hook rồi trộn và sắp xếp theo nhịp tăng dần... (để trống nếu muốn tách tự động theo chuyển cảnh gốc)"
+                        class="w-full px-3.5 py-2.5 rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 text-[14px] leading-relaxed text-gray-800 dark:text-gray-100 placeholder:text-gray-400 focus:outline-none focus:border-emerald-500 resize-y"
+                    ></textarea>
+                </div>
+            </div>
+
+            <!-- Footer -->
+            <div
+                class="flex items-center justify-between gap-3 px-6 py-5 border-t border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800/60 shrink-0"
+            >
+                <div
+                    class="text-[13px] text-gray-500 dark:text-gray-400 truncate"
+                >
+                    {{ activeLabel }} · {{ prompt.trim() ? 'Theo prompt · Tự sắp xếp' : 'Chuyển cảnh tự nhiên' }}
+                </div>
+
+                <div class="flex items-center gap-2 shrink-0">
+                    <button
+                        type="button"
+                        mat-button
+                        (click)="dialogRef.close()"
+                    >
+                        Hủy
+                    </button>
+                    <button
+                        type="button"
+                        mat-flat-button
+                        [color]="'primary'"
+                        (click)="submit()"
+                    >
+                        <mat-icon
+                            class="icon-size-4 !text-white"
+                            [svgIcon]="'feather:scissors'"
+                        ></mat-icon>
+                        <span class="ml-2">Phân tích & tách cảnh</span>
+                    </button>
+                </div>
+            </div>
+        </div>
+    `,
+})
+export class SplitVideoScenesPromptDialogComponent {
+    prompt: string = '';
+    scope: 'group' | 'single' = 'group';
+
+    get activeLabel(): string {
+        if ((this.data.clipCount || 1) > 1 && this.scope === 'group') {
+            return `${this.data.clipCount} video (${this.data.duration.toFixed(1)}s)`;
+        }
+        const singleDur = this.data.singleDuration ?? this.data.duration;
+        return `Clip ${singleDur.toFixed(1)}s`;
+    }
+
+    constructor(
+        public dialogRef: MatDialogRef<SplitVideoScenesPromptDialogComponent>,
+        @Inject(MAT_DIALOG_DATA)
+        public data: {
+            duration: number;
+            singleDuration?: number;
+            clipCount?: number;
+            trackLabel?: string;
+            multiSelected?: boolean;
+            prompt?: string;
+        },
+    ) {
+        this.prompt = data?.prompt || '';
+        this.scope = (data?.clipCount || 1) > 1 ? 'group' : 'single';
+    }
+
+    submit() {
+        this.dialogRef.close({
+            prompt: this.prompt.trim(),
+            scope: this.scope,
         });
     }
 }

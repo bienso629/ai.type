@@ -39,41 +39,16 @@
             <a
                 mat-flat-button
                 [matMenuTriggerFor]="play"
-                class="ml-2 relative overflow-hidden"
+                class="ml-2"
                 color="primary"
             >
-                @if (isDownloading) {
-                    <mat-progress-spinner
-                        [diameter]="18"
-                        [strokeWidth]="2"
-                        [mode]="'indeterminate'"
-                        class="mr-2"
-                    ></mat-progress-spinner>
-                }
-                @if (!isDownloading) {
-                    <mat-icon
-                        class="icon-size-4"
-                        [svgIcon]="'feather:arrow-down'"
-                    ></mat-icon>
-                }
+                <mat-icon
+                    class="icon-size-4"
+                    [svgIcon]="'feather:arrow-down'"
+                ></mat-icon>
                 <mat-label class="ml-2">
-                    {{
-                        isDownloading
-                            ? "Đang tải: " + downloadPercent + "%"
-                            : ("app.quick_download_video" | transloco)
-                    }}
+                    {{ "app.quick_download_video" | transloco }}
                 </mat-label>
-                <!-- Thanh tiến trình mỏng dưới đáy nút chính -->
-                @if (isDownloading) {
-                    <div
-                        class="absolute bottom-0 left-0 right-0 h-1 bg-black/20 overflow-hidden"
-                    >
-                        <div
-                            class="h-full bg-emerald-400 transition-all duration-200"
-                            [style.width.%]="downloadPercent"
-                        ></div>
-                    </div>
-                }
             </a>
 
             <!-- <a mat-icon-button [color]="'primary'" class="" matTooltipPosition="above"
@@ -114,51 +89,6 @@
                         }}</mat-hint>
                     </mat-form-field>
 
-                    <!-- Khối hiển thị tiến trình tải khi đang chạy hoặc vừa xong -->
-                    @if (isDownloading || downloadStatus) {
-                        <div
-                            class="mt-4 p-3 rounded bg-slate-100 dark:bg-neutral-800 border border-slate-200 dark:border-neutral-700 flex flex-col gap-1.5"
-                        >
-                            <div
-                                class="flex items-center justify-between text-xs font-semibold"
-                            >
-                                <span
-                                    class="text-slate-700 dark:text-slate-200 truncate mr-2"
-                                    >{{ downloadStatus }}</span
-                                >
-                                <span
-                                    class="text-primary font-mono text-sm shrink-0"
-                                    >{{ downloadPercent }}%</span
-                                >
-                            </div>
-                            <!-- Thanh tiến trình chính -->
-                            <div
-                                class="w-full bg-slate-300 dark:bg-neutral-700 rounded-full h-2.5 overflow-hidden"
-                            >
-                                <div
-                                    class="bg-primary h-full transition-all duration-300 rounded-full"
-                                    [style.width.%]="downloadPercent"
-                                ></div>
-                            </div>
-                            @if (downloadSpeed || downloadEta) {
-                                <div
-                                    class="flex justify-between text-[11px] text-slate-500 font-mono"
-                                >
-                                    <span>{{
-                                        downloadSpeed
-                                            ? "Tốc độ: " + downloadSpeed
-                                            : ""
-                                    }}</span>
-                                    <span>{{
-                                        downloadEta
-                                            ? "Còn lại: " + downloadEta
-                                            : ""
-                                    }}</span>
-                                </div>
-                            }
-                        </div>
-                    }
-
                     <div class="flex items-center justify-between gap-3 w-full mt-4">
                         <mat-form-field
                             class="w-44 field-hidden-subscript fuse-mat-dense"
@@ -184,24 +114,19 @@
                             (click)="download()"
                             [disabled]="isDownloading"
                         >
-                            @if (isDownloading) {
-                                <mat-spinner
-                                    [diameter]="16"
-                                    class="mr-2"
-                                ></mat-spinner>
-                            }
-                            @if (!isDownloading) {
-                                <mat-icon
-                                    class="icon-size-4"
-                                    [svgIcon]="'feather:arrow-down'"
-                                ></mat-icon>
-                            }
+                            <mat-icon
+                                class="icon-size-4"
+                                [class.animate-spin]="isDownloading"
+                                [svgIcon]="
+                                    isDownloading
+                                        ? 'feather:loader'
+                                        : 'feather:arrow-down'
+                                "
+                            ></mat-icon>
                             <span class="ml-2">{{
-                                isDownloading
-                                    ? "Đang tải (" + downloadPercent + "%)..."
-                                    : (quality === "audio"
-                                          ? "Tải MP3 ngay"
-                                          : ("app.download_video_1" | transloco) + " ngay")
+                                quality === "audio"
+                                    ? "Tải MP3 ngay"
+                                    : ("app.download_video_1" | transloco) + " ngay"
                             }}</span>
                         </button>
                     </div>

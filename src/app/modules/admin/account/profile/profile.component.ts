@@ -36,6 +36,7 @@ import { FuseConfirmationService } from '@fuse/services/confirmation';
 import { Design3DService, Design3DSnapshot, Design3DPreset } from 'app/_services/design3d.service';
 import { ShopeeOfferItem, ShopeeOffersService } from 'app/_services/shopee-offers.service';
 import { StorefrontPlatform, StorefrontSyncService } from 'app/_services/storefront-sync.service';
+import { Share3dSyncService, Share3dVisibility } from 'app/_services/share3d-sync.service';
 
 // Scene PlayCanvas mặc định trống: không có món đồ mặc định nào (bàn trưng bày built-in đã bị gỡ bỏ), người dùng tự thêm đồ vật.
 const DEFAULT_PROPS: any[] = [];
@@ -277,6 +278,45 @@ export class ProfileComponent implements AfterViewInit, OnDestroy {
     createdAt?: number | string;
   }> = [];
 
+  // ── Chia sẻ kết quả Scene 3D tương tác lên 3d.type.vn ──
+  showShare3dModal = false;
+  share3dSubmitting = false;
+  share3dDeleting = false;
+  share3dBaseUrl = 'https://3d.type.vn';
+  share3dStatusMsg = '';
+  share3dError = '';
+  share3dResultUrl = '';
+  share3dResultEmbedUrl = '';
+  share3dSceneId = '';
+  share3dSceneTitle = '';
+  share3dSceneDesc = '';
+  share3dVisibility: Share3dVisibility = 'public';
+  share3dThumbPreview: string | null = null;
+  share3dIncludeVideo = true;
+  share3dVideoCount = 0;
+  share3dMaxUploadMb = 100;
+  share3dPropsSummary: Array<{
+    id: string;
+    name: string;
+    glbPath: string;
+    hasTimeline: boolean;
+    sizeMb?: number;
+    skippedReason?: string;
+  }> = [];
+  private _share3dTargetSceneData: any = null;
+  private _share3dTargetVideos: Array<{
+    id?: string;
+    resultUrl?: string | null;
+    resultFilePath?: string | null;
+    capturedFilePath?: string | null;
+    base64?: string | null;
+    prompt?: string;
+    duration?: number;
+    aspectRatio?: string;
+    resolution?: string;
+    createdAt?: number | string;
+  }> = [];
+
   constructor(
     private sceneService: SontinhSceneService,
     private profileDataService: ProfileDataService,
@@ -288,6 +328,7 @@ export class ProfileComponent implements AfterViewInit, OnDestroy {
     private _design3dService: Design3DService,
     private _shopeeOffersService: ShopeeOffersService,
     private _storefrontSyncService: StorefrontSyncService,
+    private _share3dSyncService: Share3dSyncService,
     private router: Router
   ) {}
 
@@ -340,6 +381,7 @@ export class ProfileComponent implements AfterViewInit, OnDestroy {
       // 2a. Nạp danh sách mẫu thiết kế 3D
       this.loadDesignPresets();
       void this._storefrontSyncService.refreshStatus().then(() => this.cdr.markForCheck());
+      void this._share3dSyncService.refreshStatus().then(() => this.cdr.markForCheck());
 
       // 2b. Nạp danh sách đồ vật đã lưu NGAY LẬP TỨC (trước khi init scene)
       //     để loadSavedPropGlbs() ở bước 4c có dữ liệu duyệt
@@ -12284,6 +12326,466 @@ ${JSON.stringify({
       this.storefrontSyncStatusMsg = '';
     } finally {
       this.storefrontSyncSubmitting = false;
+      this.cdr.markForCheck();
+    }
+  }
+
+  // ── Chia sẻ Scene 3D tương tác lên 3d.type.vn ──────────────────────────
+
+  private _buildShare3dRemoteId(localSceneId: string): string {
+    const cleanOwner = String(this.username || 'user').trim().toLowerCase().replace(/[^a-z0-9_-]/g, '_');
+    const cleanId = String(localSceneId || '').trim().replace(/[^a-zA-Z0-9_-]/g, '_');
+    if (!cleanId) return '';
+    return cleanId.startsWith(`${cleanOwner}__`) ? cleanId : `${cleanOwner}__${cleanId}`;
+  }
+
+  isSceneSharedTo3d(sceneId: string): boolean {
+    return this._share3dSyncService.isSceneShared(this._buildShare3dRemoteId(sceneId));
+  }
+
+  getSceneShare3dUrl(sceneId: string): string | null {
+    return this._share3dSyncService.getSceneUrl(this._buildShare3dRemoteId(sceneId));
+  }
+
+  formatShare3dEmbedCode(embedUrl: string): string {
+    return `<iframe src="${embedUrl}" width="100%" height="520" style="border:0;border-radius:10px" allowfullscreen loading="lazy"></iframe>`;
+  }
+
+  closeShare3dModal(): void {
+    if (this.share3dSubmitting || this.share3dDeleting) return;
+    this.showShare3dModal = false;
+    this.cdr.markForCheck();
+  }
+
+  copyShare3dLink(text: string, msg = 'Đã sao chép liên kết 3d.type.vn!'): void {
+    if (!text) return;
+    if (navigator.clipboard?.writeText) {
+      navigator.clipboard.writeText(text).then(() => {
+        this.toastr.success(msg);
+      }).catch(() => {});
+    }
+  }
+
+  async openShare3dDialog(preset: Design3DPreset | null = null): Promise<void> {
+    const cfg = this._share3dSyncService.getConfig();
+    this.share3dBaseUrl = cfg.baseUrl;
+    this.share3dMaxUploadMb = this._share3dSyncService.currentStatus.maxUploadMb || 100;
+    this.share3dError = '';
+    this.share3dStatusMsg = '';
+    this.share3dResultUrl = '';
+    this.share3dResultEmbedUrl = '';
+    this.share3dPropsSummary = [];
+    this._share3dTargetSceneData = null;
+    this._share3dTargetVideos = [];
+
+    const activePreset =
+      preset ||
+      (this.activeDesignPresetId
+        ? this.designPresets.find((d) => d.id === this.activeDesignPresetId) || null
+        : null);
+
+    const targetId = this._buildShare3dRemoteId(activePreset?.id || `scene_${Date.now()}`);
+    const existingMeta = this._share3dSyncService.getSceneMeta(targetId);
+
+    this.share3dSceneId = targetId;
+    this.share3dSceneTitle = activePreset?.name || `Cảnh 3D của ${this.username || 'admin'}`;
+    this.share3dSceneDesc = activePreset?.description || '';
+    this.share3dVisibility = existingMeta?.visibility || 'public';
+    this.share3dResultUrl = existingMeta?.url || '';
+    this.share3dResultEmbedUrl = existingMeta?.embedUrl || '';
+    this.share3dThumbPreview = (activePreset ? this.designThumbUrl(activePreset) : null) || null;
+    this.showShare3dModal = true;
+    this.cdr.markForCheck();
+
+    let sceneData: any = null;
+    let aiVidState: any = null;
+
+    if (preset && preset.id !== this.activeDesignPresetId) {
+      try {
+        const res = await this._design3dService.get(preset.id).toPromise();
+        const detail = res?.data || res;
+        sceneData = detail?.sceneData || detail?.data || (Array.isArray(detail?.props) ? detail : null);
+        aiVidState = sceneData?.aiVideo3d || sceneData?.scene?.aiVideo3d || detail?.aiVideo3d || null;
+        if (!this.share3dThumbPreview) {
+          this.share3dThumbPreview = detail?.thumbnailDataUrl || sceneData?.thumbnail || null;
+        }
+      } catch (e) {
+        this.share3dError = 'Không đọc được dữ liệu scene từ ổ đĩa.';
+      }
+    } else {
+      sceneData = {
+        props: this.roomProps || [],
+        character: this.profile?.character || null,
+        scene: {
+          ...(this.profile?.scene || {}),
+          lighting: this.sceneService.getStudioLighting(),
+          camera: this.sceneService.getCameraSnapshot?.() || (this.profile?.scene as any)?.camera || null,
+        },
+      };
+      aiVidState = {
+        prompt: this.aiVideo3dPrompt,
+        duration: this.aiVideo3dDuration,
+        aspectRatio: this.aiVideo3dAspectRatio,
+        resolution: this.aiVideo3dResolution,
+        capturedFilePath: this.aiVideo3dCapturedFilePath,
+        resultFilePath: this.aiVideo3dResultFilePath,
+        resultUrl: this.aiVideo3dResultRemoteUrl,
+        resultBase64: this.aiVideo3dResultBase64,
+        capturedBase64: this.aiVideo3dCapturedMp4Base64,
+        history: this.aiVideo3dHistory,
+      };
+      if (!this.share3dThumbPreview) {
+        try {
+          const snap = this.sceneService.captureSceneSnapshotBase64(960);
+          this.share3dThumbPreview = snap?.dataUrl || this._captureThumbnail();
+        } catch (_) {
+          this.share3dThumbPreview = this._captureThumbnail();
+        }
+      }
+    }
+
+    this._share3dTargetSceneData = sceneData;
+
+    // Lọc chỉ các prop đang hiển thị (visible !== false) và có tệp GLB
+    const rawProps = Array.isArray(sceneData?.props) ? sceneData.props : [];
+    const visibleProps = rawProps.filter((p: any) => p && p.visible !== false && p.glbPath);
+    this.share3dPropsSummary = visibleProps.map((p: any) => ({
+      id: p.id,
+      name: p.name || 'Vật thể 3D',
+      glbPath: p.glbPath,
+      hasTimeline: Boolean(
+        (Array.isArray(p?.boneTimeline?.keyframes) && p.boneTimeline.keyframes.length >= 2) ||
+        (Array.isArray(p?.boneTimeline?.staticPose) && p.boneTimeline.staticPose.length > 0)
+      ),
+    }));
+
+    // Thu thập video AI nếu có
+    const videos: typeof this._share3dTargetVideos = [];
+    const seen = new Set<string>();
+    const pushVid = (v: typeof this._share3dTargetVideos[number]) => {
+      const k = String(v.resultFilePath || v.resultUrl || v.capturedFilePath || (v.base64 ? 'b64' : '')).trim();
+      if (!k || seen.has(k)) return;
+      seen.add(k);
+      videos.push(v);
+    };
+    if (aiVidState) {
+      if (aiVidState.resultFilePath || aiVidState.resultUrl || aiVidState.resultBase64) {
+        pushVid({
+          id: 'main_result',
+          resultFilePath: aiVidState.resultFilePath || null,
+          resultUrl: aiVidState.resultUrl || null,
+          base64: aiVidState.resultBase64 || null,
+          prompt: aiVidState.prompt || '',
+          duration: aiVidState.duration || 0,
+          aspectRatio: aiVidState.aspectRatio || '16:9',
+          resolution: aiVidState.resolution || '720p',
+          createdAt: Date.now(),
+        });
+      }
+      if (Array.isArray(aiVidState.history)) {
+        for (const h of aiVidState.history) {
+          if (h?.resultFilePath || h?.resultUrl) {
+            pushVid({
+              id: h.id,
+              resultFilePath: h.resultFilePath || null,
+              resultUrl: h.resultUrl || null,
+              prompt: h.prompt || '',
+              duration: h.duration || 0,
+              aspectRatio: h.aspectRatio || '16:9',
+              resolution: h.resolution || '720p',
+              createdAt: h.createdAt || Date.now(),
+            });
+          }
+        }
+      }
+    }
+    this._share3dTargetVideos = videos;
+    this.share3dVideoCount = videos.length;
+    this.share3dIncludeVideo = videos.length > 0;
+    this.cdr.markForCheck();
+  }
+
+  private _slimBoneTimelineForShare(bt: any): any {
+    if (!bt || typeof bt !== 'object') return null;
+    const staticPose = Array.isArray(bt.staticPose) ? bt.staticPose : [];
+    const keyframes = Array.isArray(bt.keyframes) ? bt.keyframes : [];
+    if (staticPose.length === 0 && keyframes.length === 0) return null;
+    return {
+      enabled: bt.enabled !== false,
+      playing: keyframes.length >= 2 ? true : Boolean(bt.playing),
+      loop: bt.loop !== false,
+      speed: Number(bt.speed) > 0 ? Number(bt.speed) : 1.0,
+      duration: Math.max(0.5, Number(bt.duration) || 3.0),
+      mode: bt.mode === 'clip' ? 'clip' : 'keyframes',
+      inPlace: typeof bt.inPlace === 'boolean' ? bt.inPlace : true,
+      poseSpace: bt.poseSpace || 'rest',
+      savedTime: Number(bt.savedTime) || 0,
+      activeClipName: bt.activeClipName || null,
+      staticPose,
+      keyframes,
+    };
+  }
+
+  async confirmPublishSceneTo3d(): Promise<void> {
+    if (this.share3dSubmitting) return;
+    const title = (this.share3dSceneTitle || '').trim();
+    if (!title) {
+      this.share3dError = 'Vui lòng nhập tiêu đề hiển thị trên 3d.type.vn.';
+      this.cdr.markForCheck();
+      return;
+    }
+
+    const sceneData = this._share3dTargetSceneData;
+    if (!sceneData) {
+      this.share3dError = 'Chưa có dữ liệu scene để xuất bản.';
+      this.cdr.markForCheck();
+      return;
+    }
+
+    this.share3dSubmitting = true;
+    this.share3dError = '';
+    this.share3dStatusMsg = 'Đang kiểm tra kết nối máy chủ 3d.type.vn...';
+    this.cdr.markForCheck();
+
+    try {
+      const electronWin: any = typeof window !== 'undefined' ? window : null;
+      const readBase64Fn = electronWin?.electron?.readFileBase64;
+      if (!this._share3dSyncService.getAppToken()) {
+        throw new Error('Không tìm thấy appToken bản quyền. Vui lòng kích hoạt tài khoản AI.Type trước khi chia sẻ.');
+      }
+      const status = await this._share3dSyncService.refreshStatus();
+      if (!status.connected) {
+        throw new Error(`Không xác thực được với ${this.share3dBaseUrl}. Kiểm tra bản quyền (appToken) hoặc kết nối mạng.`);
+      }
+      const maxUploadBytes = (status.maxUploadMb || 100) * 1024 * 1024;
+      this.share3dMaxUploadMb = status.maxUploadMb || 100;
+
+      // 1. Đọc & deduplicate các tệp .glb theo đường dẫn và mã băm SHA-1
+      const rawProps = Array.isArray(sceneData.props) ? sceneData.props : [];
+      const visibleProps = rawProps.filter((p: any) => p && p.visible !== false && p.glbPath);
+      const uniquePaths = Array.from(new Set<string>(visibleProps.map((p: any) => String(p.glbPath))));
+      if (sceneData.character?.glbPath) {
+        uniquePaths.push(String(sceneData.character.glbPath));
+      }
+
+      const fileMap = new Map<string, { bytes?: Uint8Array; sha1?: string; size: number; url?: string; skipped?: string }>();
+      const hashesToCheck: string[] = [];
+
+      for (let i = 0; i < uniquePaths.length; i++) {
+        const fp = uniquePaths[i];
+        const fname = fp.split(/[/\\]/).pop() || 'model.glb';
+        if (typeof readBase64Fn !== 'function') {
+          fileMap.set(fp, { size: 0, skipped: 'Môi trường không hỗ trợ đọc file local.' });
+          continue;
+        }
+        this.share3dStatusMsg = `Đang đọc mô hình ${i + 1}/${uniquePaths.length}: ${fname}...`;
+        this.cdr.markForCheck();
+        const readRes = await readBase64Fn(fp).catch(() => null);
+        if (!readRes?.success || !readRes.base64) {
+          fileMap.set(fp, { size: 0, skipped: 'Không tìm thấy tệp GLB trên máy.' });
+          continue;
+        }
+        const { bytes } = this._share3dSyncService.base64ToBytes(readRes.base64);
+        if (bytes.byteLength > maxUploadBytes) {
+          fileMap.set(fp, {
+            size: bytes.byteLength,
+            skipped: `Vượt quá giới hạn ${(bytes.byteLength / 1024 / 1024).toFixed(1)} MB > ${status.maxUploadMb} MB`,
+          });
+          continue;
+        }
+        const sha1 = await this._share3dSyncService.computeSha1Hex(bytes);
+        fileMap.set(fp, { bytes, sha1, size: bytes.byteLength });
+        hashesToCheck.push(sha1);
+      }
+
+      // 2. Kiểm tra tệp GLB nào đã tồn tại sẵn trên máy chủ (tránh upload lặp)
+      const existingAssets = await this._share3dSyncService.checkExistingAssets(hashesToCheck);
+      let totalUploadedBytes = 0;
+
+      let uploadIdx = 0;
+      for (const [fp, entry] of fileMap.entries()) {
+        if (entry.skipped || !entry.sha1 || !entry.bytes) continue;
+        const fname = fp.split(/[/\\]/).pop() || 'model.glb';
+        if (existingAssets[entry.sha1]?.url) {
+          entry.url = existingAssets[entry.sha1].url;
+          totalUploadedBytes += entry.size;
+          continue;
+        }
+        uploadIdx++;
+        this.share3dStatusMsg = `Đang tải mô hình #${uploadIdx}: ${fname} (${(entry.size / 1024 / 1024).toFixed(1)} MB)...`;
+        this.cdr.markForCheck();
+        const up = await this._share3dSyncService.uploadBinaryStream(entry.bytes, fname, 'model/gltf-binary', 'assets');
+        entry.url = up.url;
+        totalUploadedBytes += up.size;
+        delete entry.bytes;
+      }
+
+      // Cập nhật hiển thị dung lượng / cảnh báo bỏ qua lên danh sách prop
+      this.share3dPropsSummary = this.share3dPropsSummary.map((item) => {
+        const entry = fileMap.get(item.glbPath);
+        return {
+          ...item,
+          sizeMb: entry?.size ? Math.round((entry.size / 1024 / 1024) * 10) / 10 : undefined,
+          skippedReason: entry?.skipped || undefined,
+        };
+      });
+
+      // 3. Tải ảnh bìa (thumbnail)
+      let thumbnailUrl = '';
+      const rawThumb = this.share3dThumbPreview || '';
+      if (rawThumb.startsWith('http://') || rawThumb.startsWith('https://')) {
+        thumbnailUrl = rawThumb;
+      } else if (rawThumb.startsWith('data:')) {
+        this.share3dStatusMsg = 'Đang tải ảnh bìa scene...';
+        this.cdr.markForCheck();
+        const upThumb = await this._share3dSyncService.uploadBase64Media(
+          rawThumb,
+          `${this.share3dSceneId}_thumb.jpg`,
+          'image/jpeg',
+          'scenes'
+        );
+        thumbnailUrl = upThumb.url;
+      }
+
+      // 4. Tải kèm Video AI (nếu bật)
+      const uploadedVideos: Array<{
+        id?: string;
+        url: string;
+        prompt?: string;
+        duration?: number;
+        aspectRatio?: string;
+        resolution?: string;
+        createdAt?: number | string;
+      }> = [];
+
+      if (this.share3dIncludeVideo && this._share3dTargetVideos.length > 0) {
+        const pick = this._share3dTargetVideos.slice(0, 3);
+        for (let i = 0; i < pick.length; i++) {
+          const v = pick[i];
+          let publicVideoUrl = '';
+          if (v.resultUrl && /^https?:\/\//i.test(v.resultUrl) && v.resultUrl.includes(this.share3dBaseUrl.replace(/^https?:\/\//i, ''))) {
+            publicVideoUrl = v.resultUrl;
+          } else {
+            let b64 = v.base64 || '';
+            const diskPath = v.resultFilePath || v.capturedFilePath || '';
+            if (!b64 && diskPath && typeof readBase64Fn === 'function') {
+              this.share3dStatusMsg = `Đang đọc video #${i + 1}...`;
+              this.cdr.markForCheck();
+              const readRes = await readBase64Fn(diskPath).catch(() => null);
+              if (readRes?.success && readRes.base64) b64 = readRes.base64;
+            }
+            if (b64) {
+              this.share3dStatusMsg = `Đang tải video #${i + 1}/${pick.length}...`;
+              this.cdr.markForCheck();
+              const upVid = await this._share3dSyncService.uploadBase64Media(
+                b64,
+                `${this.share3dSceneId}_v${i + 1}.mp4`,
+                'video/mp4',
+                'scenes'
+              );
+              publicVideoUrl = upVid.url;
+              totalUploadedBytes += upVid.size;
+            } else if (v.resultUrl && /^https?:\/\//i.test(v.resultUrl)) {
+              publicVideoUrl = v.resultUrl;
+            }
+          }
+          if (publicVideoUrl) {
+            uploadedVideos.push({
+              id: v.id || `vid_${i + 1}`,
+              url: publicVideoUrl,
+              prompt: v.prompt || '',
+              duration: Number(v.duration) || 0,
+              aspectRatio: v.aspectRatio || '16:9',
+              resolution: v.resolution || '720p',
+              createdAt: v.createdAt || Date.now(),
+            });
+          }
+        }
+      }
+
+      // 5. Đóng gói scene_data gọn nhẹ (loại thumbnail base64 & savedPoses/savedClips thừa)
+      const packagedProps: any[] = [];
+      for (const p of visibleProps) {
+        const entry = fileMap.get(String(p.glbPath));
+        if (!entry?.url) continue;
+        packagedProps.push({
+          id: p.id,
+          name: p.name || 'Vật thể 3D',
+          type: p.type || 'model',
+          shape: p.shape || 'model',
+          glbUrl: entry.url,
+          size: entry.size,
+          position: p.position || { x: 0, y: 0, z: 0 },
+          rotation: p.rotation || { x: 0, y: 0, z: 0 },
+          scale: p.scale || { x: 1, y: 1, z: 1 },
+          boneTimeline: this._slimBoneTimelineForShare(p.boneTimeline),
+        });
+      }
+
+      const charEntry = sceneData.character?.glbPath ? fileMap.get(String(sceneData.character.glbPath)) : null;
+      const packagedCharacter = charEntry?.url
+        ? {
+            name: sceneData.character.name || this.username || 'admin',
+            glbUrl: charEntry.url,
+            position: sceneData.character.position || { x: 0, y: 0, z: 0 },
+            scale: Number(sceneData.character.scale) || 1,
+            facingAngle: Number(sceneData.character.facingAngle) || 0,
+          }
+        : null;
+
+      if (packagedProps.length === 0 && !packagedCharacter && uploadedVideos.length === 0) {
+        throw new Error('Không có vật thể GLB hợp lệ hoặc video nào để xuất bản (kiểm tra dung lượng file).');
+      }
+
+      this.share3dStatusMsg = 'Đang xuất bản scene lên 3d.type.vn...';
+      this.cdr.markForCheck();
+
+      const res = await this._share3dSyncService.publishScene({
+        id: this.share3dSceneId,
+        title,
+        description: (this.share3dSceneDesc || '').trim(),
+        visibility: this.share3dVisibility,
+        thumbnail_url: thumbnailUrl,
+        video_url: uploadedVideos[0]?.url || '',
+        videos: uploadedVideos,
+        prop_count: packagedProps.length,
+        total_size: totalUploadedBytes,
+        scene_data: {
+          props: packagedProps,
+          character: packagedCharacter,
+          lighting: sceneData.scene?.lighting || null,
+          camera: sceneData.scene?.camera || null,
+        },
+      });
+
+      this.share3dResultUrl = res.url;
+      this.share3dResultEmbedUrl = res.embedUrl;
+      this.share3dStatusMsg = '';
+      this.toastr.success(`Đã chia sẻ "${title}" lên 3d.type.vn!`);
+    } catch (err: any) {
+      console.error('[ProfileComponent] Lỗi chia sẻ scene lên 3d.type.vn:', err);
+      this.share3dError = err?.message || 'Xuất bản lên 3d.type.vn thất bại.';
+      this.share3dStatusMsg = '';
+    } finally {
+      this.share3dSubmitting = false;
+      this.cdr.markForCheck();
+    }
+  }
+
+  async confirmUnshareSceneFrom3d(): Promise<void> {
+    if (this.share3dDeleting || !this.share3dSceneId) return;
+    this.share3dDeleting = true;
+    this.share3dError = '';
+    this.cdr.markForCheck();
+    try {
+      await this._share3dSyncService.deleteScene(this.share3dSceneId);
+      this.share3dResultUrl = '';
+      this.share3dResultEmbedUrl = '';
+      this.toastr.success('Đã gỡ chia sẻ scene khỏi 3d.type.vn.');
+    } catch (err: any) {
+      this.share3dError = err?.message || 'Không gỡ chia sẻ được scene.';
+    } finally {
+      this.share3dDeleting = false;
       this.cdr.markForCheck();
     }
   }

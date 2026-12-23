@@ -2122,6 +2122,13 @@ input[type=checkbox]:checked:after {
                 max-height: 100vh !important;
                 box-shadow: none !important;
                 background-color: #000000 !important;
+
+                .mat-mdc-dialog-content,
+                .mat-dialog-content,
+                [mat-dialog-content] {
+                    padding: 0 !important;
+                    margin: 0 !important;
+                }
             }
         }
     }
