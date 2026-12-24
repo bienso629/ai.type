@@ -6185,6 +6185,28 @@ function ytComputeTargetFrameCount(durationSec, requestedCount, autoFrameCount) 
     return 48;
 }
 
+const ytStreamUrlCache = new Map();
+const YT_STREAM_CACHE_TTL_MS = 15 * 60 * 1000;
+
+function ytCacheStreamUrls(videoId, urls) {
+    if (!videoId || !Array.isArray(urls) || urls.length === 0) return;
+    ytStreamUrlCache.set(videoId, { urls, fetchedAt: Date.now() });
+    if (ytStreamUrlCache.size > 40) {
+        const oldestKey = ytStreamUrlCache.keys().next().value;
+        if (oldestKey) ytStreamUrlCache.delete(oldestKey);
+    }
+}
+
+function ytGetCachedStreamUrls(videoId) {
+    const entry = ytStreamUrlCache.get(videoId);
+    if (!entry) return [];
+    if (Date.now() - entry.fetchedAt > YT_STREAM_CACHE_TTL_MS) {
+        ytStreamUrlCache.delete(videoId);
+        return [];
+    }
+    return Array.isArray(entry.urls) ? entry.urls : [];
+}
+
 ipcMain.handle("youtube-update-video-context-frames", async (_event, payload) => {
     try {
         const videoId = String(payload?.videoId || "").trim();
@@ -6205,7 +6227,10 @@ ipcMain.handle("youtube-update-video-context-frames", async (_event, payload) =>
         }
         const nextFrames = Array.isArray(payload?.frames) ? payload.frames : [];
         parsed.frames = nextFrames;
-        parsed.framesEditedByUser = true;
+        if (typeof payload?.frameSource === "string" && payload.frameSource.trim()) {
+            parsed.frameSource = payload.frameSource.trim();
+        }
+        parsed.framesEditedByUser = payload?.framesEditedByUser !== false;
         parsed.updatedAt = new Date().toISOString();
         const tmpCachePath = `${ytCachePath}.tmp`;
         fs.writeFileSync(tmpCachePath, JSON.stringify(parsed), "utf-8");
@@ -6213,6 +6238,158 @@ ipcMain.handle("youtube-update-video-context-frames", async (_event, payload) =>
         return { success: true, updated: true, frameCount: nextFrames.length };
     } catch (err) {
         return { success: false, error: err?.message || "Không thể cập nhật cache khung hình." };
+    }
+});
+
+ipcMain.handle("youtube-extract-frames-at-timestamps", async (_event, payload) => {
+    let tempCookiePath = null;
+    try {
+        const videoId = String(payload?.videoId || "").trim();
+        if (!/^[a-zA-Z0-9_-]{6,20}$/.test(videoId)) {
+            return { success: false, error: "Video ID YouTube không hợp lệ." };
+        }
+        const rawList = Array.isArray(payload?.timestamps) ? payload.timestamps : [];
+        const durationSec = Math.max(0, Number(payload?.duration || 0));
+        const points = rawList
+            .map((it) => {
+                const sec = Number(it?.sec ?? it?.timestampSec);
+                if (!Number.isFinite(sec) || sec < 0) return null;
+                const clamped = durationSec > 0 ? Math.min(Math.max(0.2, durationSec - 0.2), Math.max(0.2, sec)) : Math.max(0.2, sec);
+                return {
+                    sec: clamped,
+                    label: String(it?.label || ytFormatTimestampLabel(clamped)),
+                    reason: String(it?.reason || "ai_scene"),
+                    reasonLabel: String(it?.reasonLabel || "Phân cảnh AI").slice(0, 80),
+                    segmentIndex: Number.isFinite(Number(it?.segmentIndex)) ? Number(it.segmentIndex) : null,
+                    segmentText: String(it?.segmentText || "").slice(0, 180),
+                };
+            })
+            .filter(Boolean)
+            .slice(0, 48);
+
+        if (points.length === 0) {
+            return { success: false, error: "Danh sách mốc phân cảnh trống." };
+        }
+
+        const videoUrl = `https://www.youtube.com/watch?v=${videoId}`;
+        const ffmpegPath = binaries.ffmpeg || "ffmpeg";
+        const ytdlpPath = binaries.ytdlp || "yt-dlp";
+        let candidateStreamUrls = ytGetCachedStreamUrls(videoId);
+
+        if (candidateStreamUrls.length === 0) {
+            const customCookies = payload?.customCookies || "";
+            tempCookiePath = await buildYtDlpCookieFile(videoUrl, customCookies, app.getPath("temp"));
+            const runDumpJson = (useCookie) => new Promise((resolve, reject) => {
+                const args = [
+                    "--dump-single-json",
+                    "--skip-download",
+                    "--no-warnings",
+                    "--no-playlist",
+                    "--js-runtimes", "node",
+                ];
+                if (useCookie && tempCookiePath && fs.existsSync(tempCookiePath)) {
+                    args.push("--cookies", tempCookiePath);
+                }
+                args.push(videoUrl);
+                execFile(ytdlpPath, args, { maxBuffer: 25 * 1024 * 1024, timeout: 45000 }, (err, stdout, stderr) => {
+                    if (err) return reject(new Error(stderr || err.message));
+                    try {
+                        resolve(JSON.parse(stdout));
+                    } catch (parseErr) {
+                        reject(new Error(`Không đọc được metadata yt-dlp: ${parseErr.message}`));
+                    }
+                });
+            });
+            let info = null;
+            try {
+                info = await runDumpJson(true);
+            } catch (_) {
+                if (tempCookiePath) {
+                    try { info = await runDumpJson(false); } catch (__) {}
+                }
+            }
+            candidateStreamUrls = ytPickBestVideoStreamUrls(info);
+            ytCacheStreamUrls(videoId, candidateStreamUrls);
+        }
+
+        let frames = [];
+        let frameSource = String(payload?.frameSource || "ai_scenes");
+        for (const streamUrl of candidateStreamUrls) {
+            const extracted = new Array(points.length).fill(null);
+            const concurrency = Math.min(6, points.length);
+            let nextIdx = 0;
+            const worker = async () => {
+                while (nextIdx < points.length) {
+                    const idx = nextIdx++;
+                    const pt = points[idx];
+                    const b64 = await ytExtractFrameFromStream(ffmpegPath, streamUrl, pt.sec);
+                    if (!b64) continue;
+                    extracted[idx] = {
+                        label: pt.label || ytFormatTimestampLabel(pt.sec),
+                        timestampSec: Math.round(pt.sec * 10) / 10,
+                        reason: pt.reason,
+                        reasonLabel: pt.reasonLabel,
+                        changeScore: 0,
+                        segmentIndex: pt.segmentIndex,
+                        segmentText: pt.segmentText,
+                        mimeType: "image/jpeg",
+                        base64: b64,
+                    };
+                }
+            };
+            await Promise.all(Array.from({ length: concurrency }, () => worker()));
+            const validFrames = extracted.filter(Boolean);
+            if (validFrames.length > frames.length) {
+                frames = validFrames;
+            }
+            if (frames.length >= Math.max(2, Math.floor(points.length * 0.65))) {
+                break;
+            }
+        }
+
+        if (frames.length < 2) {
+            const fallbackThumbs = await ytFetchFallbackThumbnails(videoId);
+            if (fallbackThumbs.length > frames.length) {
+                frames = fallbackThumbs;
+                frameSource = "youtube_thumbnails";
+            }
+        }
+
+        // Cập nhật thẳng vào cache cục bộ
+        let docsPath = "";
+        try { docsPath = app.getPath("documents"); } catch (_) {}
+        if (!docsPath) docsPath = path.join(os.homedir(), "Documents");
+        const ytCacheDir = path.join(docsPath, "ai.type", "data", "youtube_context_cache");
+        const ytCachePath = path.join(ytCacheDir, `${videoId}.json`);
+        if (fs.existsSync(ytCachePath) && frames.length > 0) {
+            try {
+                const cached = JSON.parse(fs.readFileSync(ytCachePath, "utf-8"));
+                if (cached && cached.videoId === videoId) {
+                    cached.cacheVersion = 6;
+                    cached.frames = frames;
+                    cached.frameSource = frameSource;
+                    cached.framesRequested = Math.max(Number(payload?.requestedCount || points.length), frames.length);
+                    cached.framesEditedByUser = false;
+                    cached.updatedAt = new Date().toISOString();
+                    const tmpCachePath = `${ytCachePath}.tmp`;
+                    fs.writeFileSync(tmpCachePath, JSON.stringify(cached), "utf-8");
+                    fs.renameSync(tmpCachePath, ytCachePath);
+                }
+            } catch (_) {}
+        }
+
+        return {
+            success: true,
+            frames,
+            frameSource,
+            frameCount: frames.length,
+        };
+    } catch (err) {
+        return { success: false, error: err?.message || "Không thể trích xuất khung hình theo phân cảnh." };
+    } finally {
+        if (tempCookiePath && fs.existsSync(tempCookiePath)) {
+            try { fs.unlinkSync(tempCookiePath); } catch (_) {}
+        }
     }
 });
 
@@ -6249,20 +6426,19 @@ ipcMain.handle("youtube-extract-video-context", async (_event, payload) => {
             } catch (_) {}
         }
 
-        const YT_CONTEXT_CACHE_VERSION = 5;
+        const YT_CONTEXT_CACHE_VERSION = 6;
 
         if (!forceRefresh && prevCache) {
             const hasUpgradedQuality = Number(prevCache.cacheVersion || 0) >= YT_CONTEXT_CACHE_VERSION;
             const cachedFrames = Array.isArray(prevCache.frames) ? prevCache.frames : [];
             const cachedDuration = Number(prevCache.duration || 0);
             const expectedCount = ytComputeTargetFrameCount(cachedDuration, explicitFrameCount, autoFrameCount);
-            const cachedFramesRequested = Number(prevCache.framesRequested || cachedFrames.length || 0);
             const userCuratedFrames = prevCache.framesEditedByUser === true;
+            const minAcceptableFrames = Math.min(expectedCount, Math.max(4, Math.floor(expectedCount * 0.6)));
             const hasEnoughFrames =
                 !includeFrames ||
                 userCuratedFrames ||
-                cachedFrames.length >= expectedCount ||
-                cachedFramesRequested >= expectedCount;
+                cachedFrames.length >= minAcceptableFrames;
             const hasAudioSatisfied = !includeAudio || Boolean(prevCache.audioBase64) || prevCache.audioAttempted === true;
 
             if (hasUpgradedQuality && hasEnoughFrames && hasAudioSatisfied) {
@@ -6372,27 +6548,41 @@ ipcMain.handle("youtube-extract-video-context", async (_event, payload) => {
         // Trích xuất khung hình đại diện chất lượng cao nhất bám sát các đoạn có ý nghĩa xuyên suốt video (chạy pool 6 luồng chống nghẽn YouTube)
         const durationSec = Number(info?.duration || prevCache?.duration || 0);
         const requestedFrameCount = ytComputeTargetFrameCount(durationSec, explicitFrameCount, autoFrameCount);
+        const skipFramesIfTranscriptReady = payload?.skipFramesIfTranscriptReady === true;
+        const candidateStreamUrls = ytPickBestVideoStreamUrls(info);
+        if (candidateStreamUrls.length > 0) {
+            ytCacheStreamUrls(videoId, candidateStreamUrls);
+        }
+        const effectiveSegments = transcriptSegments.length > 0 ? transcriptSegments : (Array.isArray(prevCache?.transcriptSegments) ? prevCache.transcriptSegments : []);
+        const needsAiSceneExtraction =
+            includeFrames &&
+            skipFramesIfTranscriptReady &&
+            durationSec > 0 &&
+            (effectiveSegments.length >= 3 || parsedChapters.length >= 2);
         let frames = [];
         let frameSource = "";
-        if (includeFrames) {
+        if (includeFrames && !needsAiSceneExtraction) {
             const ffmpegPath = binaries.ffmpeg || "ffmpeg";
-            const candidateStreamUrls = ytPickBestVideoStreamUrls(info);
 
             if (candidateStreamUrls.length > 0 && durationSec > 0) {
-                // Pass 1: Quét nhanh bản video nhẹ bằng rawvideo grayscale + lưới 8x6 block để bắt chuyển cảnh & động tác khác nhau (kể cả trên phông nền tĩnh)
+                // Pass 1: Quét nhanh bản video nhẹ bằng rawvideo grayscale + lưới 8x6 block để bắt chuyển cảnh & động tác khác nhau (chỉ dùng nếu quét phủ >= 65% thời lượng)
                 let samplePoints = [];
                 let usedSmartDetection = false;
                 const analysisUrls = ytPickAnalysisVideoStreamUrls(info);
+                const minScanCoverage = Math.min(durationSec * 0.65, 1800 * 0.65);
                 for (const scanUrl of analysisUrls) {
                     const scanRes = await ytScanVideoSignatures(ffmpegPath, scanUrl, durationSec);
-                    if (scanRes && Array.isArray(scanRes.frames) && scanRes.frames.length >= 4) {
+                    const lastScannedSec = (scanRes && Array.isArray(scanRes.frames) && scanRes.frames.length > 0)
+                        ? Number(scanRes.frames[scanRes.frames.length - 1].sec || 0)
+                        : 0;
+                    if (scanRes && Array.isArray(scanRes.frames) && scanRes.frames.length >= 4 && lastScannedSec >= minScanCoverage) {
                         const smartPoints = ytSelectSmartKeyframes(
                             scanRes.frames,
                             durationSec,
                             requestedFrameCount,
-                            transcriptSegments
+                            effectiveSegments
                         );
-                        if (smartPoints.length >= 2) {
+                        if (smartPoints.length >= Math.min(4, requestedFrameCount)) {
                             samplePoints = smartPoints;
                             usedSmartDetection = true;
                             break;
@@ -6400,15 +6590,15 @@ ipcMain.handle("youtube-extract-video-context", async (_event, payload) => {
                     }
                 }
 
-                // Fallback khi stream chặn quét rawvideo: bám sát tâm các đoạn phụ đề có nghĩa (hoặc chia đều)
-                if (samplePoints.length < 2 && transcriptSegments.length >= 2) {
-                    const count = Math.min(requestedFrameCount, transcriptSegments.length);
+                // Fallback khi stream chặn quét rawvideo hoặc bị timeout giữa chừng: bám sát tâm các đoạn phụ đề trải đều 0:00 -> hết video
+                if (samplePoints.length < 2 && effectiveSegments.length >= 2) {
+                    const count = Math.min(requestedFrameCount, effectiveSegments.length);
                     const usedSec = new Set();
                     for (let i = 0; i < count; i++) {
                         const segIdx = count === 1
                             ? 0
-                            : Math.min(transcriptSegments.length - 1, Math.round((i * (transcriptSegments.length - 1)) / (count - 1)));
-                        const seg = transcriptSegments[segIdx];
+                            : Math.min(effectiveSegments.length - 1, Math.round((i * (effectiveSegments.length - 1)) / (count - 1)));
+                        const seg = effectiveSegments[segIdx];
                         const midSec = Math.max(0.2, Math.min(durationSec - 0.2, (seg.startSec + seg.endSec) / 2));
                         const secKey = Math.round(midSec);
                         if (!usedSec.has(secKey)) {
@@ -6667,6 +6857,7 @@ ipcMain.handle("youtube-extract-video-context", async (_event, payload) => {
             frames: includeFrames ? frames : [],
             audioBase64: includeAudio ? audioBase64 : "",
             audioMimeType: includeAudio ? audioMimeType : "",
+            needsAiSceneExtraction,
             fromCache: false,
         };
     } catch (err) {

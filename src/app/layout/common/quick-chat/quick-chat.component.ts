@@ -97,6 +97,7 @@ export interface ToolItem {
     partition?: string;
     launchMode?: 'webview' | 'chrome-app';
     chromeApp?: ChromeAppMetadata;
+    temporary?: boolean;
 }
 
 export const TYPE_FORUM_TOOL: ToolItem = {
@@ -334,10 +335,12 @@ export class QuickChatComponent implements OnInit, AfterViewInit, OnDestroy {
     }
 
     private persistTools(): void {
-        const cloned = (this.tools || []).map((t) => ({
-            ...t,
-            ...(t.chromeApp ? { chromeApp: { ...t.chromeApp } } : {}),
-        }));
+        const cloned = (this.tools || [])
+            .filter((t) => t && !t.temporary)
+            .map((t) => ({
+                ...t,
+                ...(t.chromeApp ? { chromeApp: { ...t.chromeApp } } : {}),
+            }));
         this.multiAccountService.setItem('tools_urls', cloned);
         saveSettingsPartial({ tools_urls: cloned }, this.getCurrentUsername());
         this.syncToolRegistryToMain();
@@ -1033,7 +1036,10 @@ export class QuickChatComponent implements OnInit, AfterViewInit, OnDestroy {
         this.persistTools();
     }
 
-    openTool(tool: ToolItem, options?: { silent?: boolean }): void {
+    openTool(
+        tool: ToolItem,
+        options?: { silent?: boolean; navigateUrl?: string },
+    ): void {
         this.selectedTool = tool;
         const partition = this.getToolPartition(tool);
         const container = document.getElementById('webview-container-div');
@@ -1049,16 +1055,37 @@ export class QuickChatComponent implements OnInit, AfterViewInit, OnDestroy {
             let webview = container.querySelector(
                 `webview[data-tool-id="${tool.id}"]`,
             ) as any;
+            const overrideUrl = options?.navigateUrl
+                ? this.normalizeWebToolTargetUrl(options.navigateUrl)
+                : '';
             const normalizedUrl = this.normalizeWebToolTargetUrl(tool.url);
-            if (normalizedUrl && normalizedUrl !== tool.url) {
+            if (!overrideUrl && normalizedUrl && normalizedUrl !== tool.url) {
                 tool.url = normalizedUrl;
             }
+            const targetSrc = overrideUrl || normalizedUrl || tool.url;
             if (webview) {
                 // Show it
                 webview.style.display = 'flex';
                 try {
-                    const liveUrl = typeof webview.getURL === 'function' ? String(webview.getURL() || '') : '';
-                    if (/^https?:\/\/flow\.google\.com\/about([/?#]|$)/i.test(liveUrl) && normalizedUrl) {
+                    const liveUrl =
+                        typeof webview.getURL === 'function'
+                            ? String(webview.getURL() || '')
+                            : '';
+                    if (overrideUrl) {
+                        const normCur = liveUrl.replace(/\/+$/, '');
+                        const normNext = overrideUrl.replace(/\/+$/, '');
+                        if (normCur !== normNext) {
+                            webview.setAttribute('src', overrideUrl);
+                            if (typeof webview.loadURL === 'function') {
+                                webview.loadURL(overrideUrl).catch(() => {});
+                            }
+                        }
+                    } else if (
+                        /^https?:\/\/flow\.google\.com\/about([/?#]|$)/i.test(
+                            liveUrl,
+                        ) &&
+                        normalizedUrl
+                    ) {
                         webview.setAttribute('src', normalizedUrl);
                         if (typeof webview.loadURL === 'function') {
                             webview.loadURL(normalizedUrl).catch(() => {});
@@ -1074,7 +1101,7 @@ export class QuickChatComponent implements OnInit, AfterViewInit, OnDestroy {
                 if (this._partitionUaCache[partition]) {
                     webview.setAttribute('useragent', this._partitionUaCache[partition]);
                 }
-                webview.setAttribute('src', normalizedUrl || tool.url);
+                webview.setAttribute('src', targetSrc);
                 webview.setAttribute('allowpopups', 'true');
                 webview.setAttribute('plugins', 'true');
                 webview.setAttribute(
@@ -1279,12 +1306,26 @@ export class QuickChatComponent implements OnInit, AfterViewInit, OnDestroy {
         }
     }
 
+    private _normalizeToolDomain(rawUrl: string): string {
+        try {
+            return new URL(String(rawUrl || '').trim()).hostname
+                .toLowerCase()
+                .replace(/^(www|m|web|mobile)\./, '');
+        } catch (_) {
+            return '';
+        }
+    }
+
+    private _ephemeralReusedToolIds = new Set<string>();
+
     @HostListener('window:open-web-tool', ['$event'])
     onOpenWebTool(event: CustomEvent): void {
         const detail = event.detail || {};
         const url = detail.url;
         const toolId = detail.id;
         const keepCurrentUrl = Boolean(detail.keepCurrentUrl);
+        const reuseByDomain = Boolean(detail.reuseByDomain);
+        const ephemeral = Boolean(detail.ephemeral);
         const silent = Boolean(detail.silent);
         let tool: ToolItem = null;
 
@@ -1293,41 +1334,59 @@ export class QuickChatComponent implements OnInit, AfterViewInit, OnDestroy {
                 (t) =>
                     t &&
                     (t.id === toolId ||
-                        (t.url && t.url.toLowerCase().includes(String(toolId).toLowerCase()))),
+                        (t.url &&
+                            t.url
+                                .toLowerCase()
+                                .includes(String(toolId).toLowerCase()))),
             );
         }
 
         if (!tool && url) {
-            const toolName = detail.name || 'Figma Make';
-            const cleanUrl = url.trim();
+            const cleanUrl = String(url).trim();
+            const targetDomain = this._normalizeToolDomain(cleanUrl);
+            const fallbackName = targetDomain || 'Web Tool';
+            const toolName = detail.name || fallbackName;
 
-            // Tìm tool theo tên dự án chuẩn hoặc cùng domain nếu keepCurrentUrl
-            tool = this.tools.find((t) => {
-                if (!t) return false;
-                if (
-                    t.name &&
-                    t.name.trim().toLowerCase() ===
-                        toolName.trim().toLowerCase()
-                )
-                    return true;
-                if (t.url && t.url.trim() === cleanUrl) return true;
-                if (keepCurrentUrl && t.url) {
-                    try {
-                        const a = new URL(t.url).hostname.toLowerCase();
-                        const b = new URL(cleanUrl).hostname.toLowerCase();
-                        if (a === b) return true;
-                    } catch (_) {}
-                }
-                return false;
-            });
+            // Tìm tool có sẵn: ưu tiên đúng tên hoặc đúng URL, hoặc cùng domain khi reuseByDomain / keepCurrentUrl / ephemeral
+            tool =
+                this.tools.find(
+                    (t) =>
+                        t &&
+                        t.name &&
+                        t.name.trim().toLowerCase() ===
+                            toolName.trim().toLowerCase(),
+                ) ||
+                this.tools.find(
+                    (t) => t && t.url && t.url.trim() === cleanUrl,
+                ) ||
+                ((reuseByDomain || keepCurrentUrl || ephemeral) && targetDomain
+                    ? this.tools.find(
+                          (t) =>
+                              t &&
+                              t.url &&
+                              this._normalizeToolDomain(t.url) === targetDomain,
+                      )
+                    : null);
 
             if (!tool) {
                 tool = {
-                    id: Date.now().toString(),
+                    id: ephemeral
+                        ? `__temp_crawl_${targetDomain || Date.now()}`
+                        : Date.now().toString(),
                     name: toolName,
                     url: cleanUrl,
+                    ...(ephemeral ? { temporary: true } : {}),
                 };
-                this.tools.unshift(tool);
+                if (!ephemeral) {
+                    this.tools.unshift(tool);
+                } else {
+                    this.tools.push(tool);
+                }
+            } else if (ephemeral) {
+                // Tái sử dụng tool sẵn có (VD: Facebook của user) mà KHÔNG ghi đè name/url đã lưu
+                if (!tool.temporary) {
+                    this._ephemeralReusedToolIds.add(tool.id);
+                }
             } else if (!keepCurrentUrl) {
                 tool.url = cleanUrl;
                 tool.name = toolName;
@@ -1344,7 +1403,9 @@ export class QuickChatComponent implements OnInit, AfterViewInit, OnDestroy {
                         let currentLoadedUrl = '';
                         try {
                             currentLoadedUrl =
-                                (typeof webview.getURL === 'function' ? webview.getURL() : '') ||
+                                (typeof webview.getURL === 'function'
+                                    ? webview.getURL()
+                                    : '') ||
                                 webview.getAttribute('src') ||
                                 '';
                         } catch (_) {}
@@ -1363,12 +1424,71 @@ export class QuickChatComponent implements OnInit, AfterViewInit, OnDestroy {
         }
 
         if (tool) {
-            this.persistTools();
+            if (!ephemeral) {
+                this.persistTools();
+            }
             if (!silent) {
                 this.open();
             }
-            this.openTool(tool, { silent });
+            this.openTool(tool, {
+                silent,
+                navigateUrl: ephemeral && url ? String(url).trim() : undefined,
+            });
+            this.cd.markForCheck();
         }
+    }
+
+    @HostListener('window:close-web-tool-crawl', ['$event'])
+    onCloseWebToolCrawl(_event: CustomEvent): void {
+        const container = document.getElementById('webview-container-div');
+
+        // 1. Khôi phục URL gốc cho các Web Tool sẵn có đã được mượn tạm để cào bài
+        for (const reusedId of Array.from(this._ephemeralReusedToolIds)) {
+            const reusedTool = this.tools.find((t) => t && t.id === reusedId);
+            if (reusedTool && container) {
+                const webview = container.querySelector(
+                    `webview[data-tool-id="${reusedTool.id}"]`,
+                ) as any;
+                if (webview) {
+                    const origUrl = this.normalizeWebToolTargetUrl(
+                        reusedTool.url,
+                    );
+                    if (origUrl) {
+                        try {
+                            webview.setAttribute('src', origUrl);
+                            if (typeof webview.loadURL === 'function') {
+                                webview.loadURL(origUrl).catch(() => {});
+                            }
+                        } catch (_) {}
+                    }
+                }
+            }
+        }
+        this._ephemeralReusedToolIds.clear();
+
+        // 2. Dọn sạch toàn bộ các tool tạm sinh ra khi cào (không để lại rác trên thanh Web Tools)
+        const tempTools = this.tools.filter((t) => t && t.temporary);
+        if (tempTools.length > 0) {
+            for (const tmp of tempTools) {
+                if (container) {
+                    const wv = container.querySelector(
+                        `webview[data-tool-id="${tmp.id}"]`,
+                    );
+                    if (wv) {
+                        try {
+                            container.removeChild(wv);
+                        } catch (_) {}
+                    }
+                }
+                if (this.selectedTool && this.selectedTool.id === tmp.id) {
+                    this.selectedTool = null;
+                }
+            }
+            this.tools = this.tools.filter((t) => t && !t.temporary);
+        }
+
+        this.cd.markForCheck();
+        this.cd.detectChanges();
     }
 
     ngAfterViewInit(): void {

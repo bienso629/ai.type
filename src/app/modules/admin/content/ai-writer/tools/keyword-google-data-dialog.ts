@@ -113,26 +113,21 @@ import { getSettings } from 'app/_services/user-settings.service';
                         <span class="text-[14px] font-semibold text-gray-700 dark:text-gray-200">
                             Đoạn văn ({{ blocks.length }} đoạn)
                         </span>
-                        <div class="flex items-center gap-2">
-                            <button
-                                mat-button
-                                type="button"
-                                class="text-xs text-primary"
-                                (click)="selectAll()"
-                            >
-                                Chọn tất cả
-                            </button>
-                            <button
-                                mat-button
-                                type="button"
-                                class="text-xs text-secondary"
-                                (click)="deselectAll()"
-                            >
-                                Bỏ chọn
-                            </button>
-                        </div>
+                        <mat-checkbox
+                            color="primary"
+                            labelPosition="before"
+                            [checked]="isAllSelected"
+                            [indeterminate]="isPartiallySelected"
+                            (change)="toggleSelectAll($event.checked)"
+                        >
+                            <span class="text-[13px] font-medium text-gray-700 dark:text-gray-200">Chọn tất cả</span>
+                        </mat-checkbox>
                     </div>
-                    <mat-selection-list class="keyword-google-list m-0 p-0 max-h-[50vh] overflow-y-auto" #item>
+                    <mat-selection-list
+                        class="keyword-google-list m-0 p-0 max-h-[50vh] overflow-y-auto"
+                        #item
+                        (selectionChange)="onSelectionChange()"
+                    >
                         @for (item of blocks; track item) {
                             <mat-list-option
                                 [disableRipple]="true"
@@ -168,7 +163,7 @@ import { getSettings } from 'app/_services/user-settings.service';
                             (click)="get()"
                         >
                             <mat-icon class="icon-size-4 !text-white" [svgIcon]="'feather:check'"></mat-icon>
-                            <span class="ml-2">Sử dụng kết quả ({{ item?.selectedOptions?.selected?.length || 0 }})</span>
+                            <span class="ml-2">Sử dụng kết quả ({{ selectedCount }})</span>
                         </button>
                     }
                 </div>
@@ -425,26 +420,41 @@ export class KeywordGoogleDataDialog implements OnInit, OnDestroy {
         }
     }
 
-    selectAll() {
-        if (this.item) {
+    get selectedCount(): number {
+        return this.item?.selectedOptions?.selected?.length || 0;
+    }
+
+    get isAllSelected(): boolean {
+        return this.blocks.length > 0 && this.selectedCount === this.blocks.length;
+    }
+
+    get isPartiallySelected(): boolean {
+        return this.selectedCount > 0 && this.selectedCount < this.blocks.length;
+    }
+
+    onSelectionChange(): void {
+        this._cd.markForCheck();
+    }
+
+    toggleSelectAll(checked: boolean): void {
+        if (!this.item) return;
+        if (checked) {
             this.item.selectAll();
-            this._cd.markForCheck();
-        }
-    }
-
-    deselectAll() {
-        if (this.item) {
+        } else {
             this.item.deselectAll();
-            this._cd.markForCheck();
         }
+        this._cd.markForCheck();
     }
 
-    getSelected(): string[] {
+    getSelected(): string[][] {
         if (!this.item || !this.blocks.length) return [];
         const selected = this.item.selectedOptions?.selected || [];
-        return selected.map(
-            (s) => `<p id="source-word-${uuid.v4()}">${s.value}</p>`,
-        );
+        if (selected.length === 0) return [];
+        return [
+            selected.map(
+                (s) => `<p id="source-word-${uuid.v4()}">${s.value}</p>`,
+            ),
+        ];
     }
 
     get(): void {

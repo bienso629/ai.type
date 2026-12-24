@@ -39,14 +39,6 @@
         <button
             type="button"
             mat-icon-button
-            (click)="openYoutubeWatch()"
-            matTooltip="Mở xem video trên YouTube"
-        >
-            <mat-icon class="icon-size-5" [svgIcon]="'feather:external-link'"></mat-icon>
-        </button>
-        <button
-            type="button"
-            mat-icon-button
             (click)="close()"
             matTooltip="Đóng hộp thoại"
         >
@@ -68,7 +60,7 @@
                 @if (isExtractingContext) {
                     <span class="yt-write-chip yt-write-chip--loading">
                         <mat-icon class="icon-size-3.5 animate-spin" [svgIcon]="'feather:loader'"></mat-icon>
-                        Đang trích xuất phụ đề, âm thanh &amp; khung hình video...
+                        {{ extractStatusLabel || 'Đang trích xuất phụ đề, âm thanh & khung hình video...' }}
                     </span>
                 } @else {
                     <span class="yt-write-chip yt-write-chip--ok">
@@ -95,9 +87,12 @@
                     }
 
                     @if (frames.length > 0) {
-                        <span class="yt-write-chip yt-write-chip--ok">
+                        <span
+                            class="yt-write-chip yt-write-chip--ok"
+                            [matTooltip]="frameSource === 'ai_scenes' ? 'Các mốc phân cảnh được AI đọc toàn bộ kịch bản & lựa chọn trải đều xuyên suốt video' : 'Danh sách khung hình trích xuất từ video'"
+                        >
                             <mat-icon class="icon-size-3.5" [svgIcon]="'feather:film'"></mat-icon>
-                            {{ frames.length }} khung hình video
+                            {{ frames.length }} khung hình video{{ frameSource === 'ai_scenes' ? ' · AI phân cảnh' : '' }}
                         </span>
                     }
 

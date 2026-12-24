@@ -6217,6 +6217,441 @@
         </button>
     </mat-menu>
 
+    <!-- ===== AI SVG FRAME GENERATOR MODAL ===== -->
+    @if (isAiSvgModalOpen) {
+        <div
+            class="fixed inset-0 z-[560] bg-black/80 backdrop-blur-sm flex items-center justify-center p-4"
+            (paste)="onAiSvgPaste($event)"
+        >
+            <div
+                class="bg-[#14151b] border border-neutral-800 rounded-2xl w-full max-w-4xl overflow-hidden shadow-2xl flex flex-col max-h-[90vh]"
+            >
+                <!-- Header -->
+                <div
+                    class="px-6 py-4 bg-[#181a24] border-b border-neutral-800 flex items-center justify-between gap-3 shrink-0"
+                >
+                    <div class="flex items-center gap-3 min-w-0">
+                        <div
+                            class="w-9 h-9 rounded-lg bg-purple-500/20 border border-purple-500/30 flex items-center justify-center text-purple-300 shrink-0"
+                        >
+                            <mat-icon class="icon-size-5">auto_awesome</mat-icon>
+                        </div>
+                        <div class="min-w-0">
+                            <h3 class="text-[18px] font-bold text-white leading-tight m-0 truncate">
+                                Tạo khung SVG cho video bằng AI
+                            </h3>
+                            <p class="text-[13px] text-neutral-400 m-0 truncate">
+                                Video:
+                                <span class="text-purple-300 font-medium font-mono">
+                                    {{
+                                        currentSelectedVideo
+                                            ? (currentSelectedVideo.duration
+                                                  | number: "1.0-1") +
+                                              "s - " +
+                                              (currentSelectedVideo.prompt ||
+                                                  currentSelectedVideo.id ||
+                                                  "Video đã chọn")
+                                            : "Chưa chọn video nào"
+                                    }}
+                                </span>
+                            </p>
+                        </div>
+                    </div>
+                    <button
+                        type="button"
+                        mat-icon-button
+                        class="text-neutral-400 hover:text-white shrink-0"
+                        (click)="closeAiSvgModal()"
+                        matTooltip="Đóng"
+                    >
+                        <mat-icon class="icon-size-5">close</mat-icon>
+                    </button>
+                </div>
+
+                <!-- Body -->
+                <div class="flex-1 overflow-y-auto p-6 space-y-5 min-h-0 scene-scroll-area">
+                    <!-- Chế độ tạo: Ảnh 3D/Nghệ thuật (mặc định) vs Vector thuần -->
+                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                        <button
+                            type="button"
+                            [disabled]="isGeneratingAiSvg"
+                            (click)="aiSvgMode = 'artwork'"
+                            class="flex items-start gap-3 p-3 rounded-xl border text-left transition-all cursor-pointer"
+                            [ngClass]="
+                                aiSvgMode === 'artwork'
+                                    ? 'border-purple-500 bg-purple-500/15 text-white'
+                                    : 'border-neutral-800 bg-[#0f1015] text-neutral-400 hover:border-neutral-700'
+                            "
+                        >
+                            <mat-icon class="icon-size-5 mt-0.5 shrink-0" [ngClass]="aiSvgMode === 'artwork' ? 'text-purple-300' : 'text-neutral-500'">palette</mat-icon>
+                            <div class="min-w-0">
+                                <div class="text-[13px] font-semibold">Ảnh 3D / Nghệ thuật (đóng gói SVG)</div>
+                                <div class="text-[12px] text-neutral-400 leading-snug mt-0.5">
+                                    Sinh bối cảnh muôn màu như các khung No.1–No.8, tự bắt 4 góc màn hình rồi xuất kèm file .svg
+                                </div>
+                            </div>
+                        </button>
+                        <button
+                            type="button"
+                            [disabled]="isGeneratingAiSvg"
+                            (click)="aiSvgMode = 'vector'"
+                            class="flex items-start gap-3 p-3 rounded-xl border text-left transition-all cursor-pointer"
+                            [ngClass]="
+                                aiSvgMode === 'vector'
+                                    ? 'border-purple-500 bg-purple-500/15 text-white'
+                                    : 'border-neutral-800 bg-[#0f1015] text-neutral-400 hover:border-neutral-700'
+                            "
+                        >
+                            <mat-icon class="icon-size-5 mt-0.5 shrink-0" [ngClass]="aiSvgMode === 'vector' ? 'text-purple-300' : 'text-neutral-500'">polyline</mat-icon>
+                            <div class="min-w-0">
+                                <div class="text-[13px] font-semibold">Vector SVG thuần</div>
+                                <div class="text-[12px] text-neutral-400 leading-snug mt-0.5">
+                                    Vẽ hình học / viền đồ họa vector tối giản để chỉnh sửa path trực tiếp bằng Figma/Illustrator
+                                </div>
+                            </div>
+                        </button>
+                    </div>
+
+                    @if (aiSvgMode === 'artwork') {
+                        <div class="flex flex-col gap-2">
+                            <label class="text-[13px] font-semibold text-neutral-200">
+                                Phong cách gợi ý (chọn nhanh)
+                            </label>
+                            <div class="flex flex-wrap gap-2">
+                                @for (preset of aiSvgStylePresets; track preset.id) {
+                                    <button
+                                        type="button"
+                                        [disabled]="isGeneratingAiSvg"
+                                        (click)="aiSvgStylePreset = preset.id"
+                                        class="px-3 py-1.5 rounded-lg text-[12px] font-medium border transition-colors cursor-pointer"
+                                        [ngClass]="
+                                            aiSvgStylePreset === preset.id
+                                                ? 'border-purple-500 bg-purple-500/20 text-purple-200'
+                                                : 'border-neutral-800 bg-[#0f1015] text-neutral-400 hover:border-neutral-600 hover:text-neutral-200'
+                                        "
+                                    >
+                                        {{ preset.label }}
+                                    </button>
+                                }
+                            </div>
+                        </div>
+                    }
+
+                    <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                        <div class="flex flex-col gap-1.5">
+                            <label class="text-[13px] font-semibold text-neutral-200">
+                                Tên khung (tùy chọn)
+                            </label>
+                            <input
+                                type="text"
+                                [(ngModel)]="aiSvgName"
+                                [disabled]="isGeneratingAiSvg"
+                                placeholder="VD: Khung TikTok Neon Công Nghệ..."
+                                class="w-full rounded-lg bg-[#0f1015] border border-neutral-700 px-3 py-2 text-[14px] text-white placeholder-neutral-500 focus:outline-none focus:border-purple-500 transition-colors"
+                            />
+                        </div>
+                        <div class="flex flex-col gap-1.5">
+                            <label class="text-[13px] font-semibold text-neutral-200">
+                                Tỉ lệ khung
+                            </label>
+                            <select
+                                [(ngModel)]="aiSvgAspectRatio"
+                                [disabled]="isGeneratingAiSvg"
+                                class="w-full rounded-lg bg-[#0f1015] border border-neutral-700 px-3 py-2 text-[14px] text-white focus:outline-none focus:border-purple-500 transition-colors cursor-pointer"
+                            >
+                                <option value="auto">Tự động theo video đang chọn</option>
+                                <option value="9:16">9:16 (Dọc - 1080x1920, TikTok / Shorts)</option>
+                                <option value="16:9">16:9 (Ngang - 1920x1080, YouTube)</option>
+                            </select>
+                        </div>
+                    </div>
+
+                    <div class="flex flex-col gap-1.5">
+                        <label class="text-[13px] font-semibold text-neutral-200">
+                            Prompt mô tả khung SVG
+                        </label>
+                        <textarea
+                            rows="4"
+                            [(ngModel)]="aiSvgPrompt"
+                            [disabled]="isGeneratingAiSvg"
+                            (keydown.control.enter)="generateAiSvgFrame()"
+                            [placeholder]="
+                                aiSvgMode === 'artwork'
+                                    ? 'VD: Sân vận động bóng đá rực đèn đêm, khán đài lung linh, giữa khung là màn hình LED khổng lồ sắc nét, phối màu xanh navy và vàng ánh kim...'
+                                    : 'VD: Khung viền vector tối giản neon tím xanh, góc trên có nhãn REVIEW NÓNG và logo {{ASSET_1}}...'
+                            "
+                            class="w-full rounded-lg bg-[#0f1015] border border-neutral-700 px-3.5 py-2.5 text-[14px] leading-relaxed text-white placeholder-neutral-500 focus:outline-none focus:border-purple-500 transition-colors resize-y"
+                        ></textarea>
+                    </div>
+
+                    <!-- Dropzone đính kèm tệp -->
+                    <div class="flex flex-col gap-2">
+                        <div class="flex items-center justify-between gap-2 flex-wrap">
+                            <label class="text-[13px] font-semibold text-neutral-200">
+                                Tệp đính kèm ({{ aiSvgAttachments.length }}/6)
+                            </label>
+                            <span class="text-[12px] text-neutral-500">
+                                PNG, JPG, WEBP, GIF (tối đa 8MB), SVG (2MB), TXT/MD/JSON (256KB)
+                            </span>
+                        </div>
+                        <div
+                            class="rounded-xl border border-dashed p-4 transition-colors text-center"
+                            [ngClass]="
+                                isAiSvgDragOver
+                                    ? 'border-purple-400 bg-purple-500/15'
+                                    : 'border-neutral-700 bg-[#0f1015] hover:border-purple-500/60'
+                            "
+                            (dragover)="onAiSvgDragOver($event)"
+                            (dragleave)="onAiSvgDragLeave($event)"
+                            (drop)="onAiSvgDrop($event)"
+                        >
+                            <div class="flex flex-col sm:flex-row items-center justify-center gap-3">
+                                <mat-icon class="icon-size-6 text-purple-400">attach_file</mat-icon>
+                                <span class="text-[13px] text-neutral-300">
+                                    Kéo thả tệp vào đây, dán ảnh bằng Ctrl+V, hoặc
+                                </span>
+                                <label
+                                    class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-purple-500/20 border border-purple-500/40 text-purple-200 hover:bg-purple-500/30 text-[13px] font-medium cursor-pointer transition-colors"
+                                >
+                                    <mat-icon class="icon-size-4">upload_file</mat-icon>
+                                    Chọn nhiều tệp
+                                    <input
+                                        type="file"
+                                        multiple
+                                        accept=".png,.jpg,.jpeg,.webp,.gif,.svg,.txt,.md,.json,image/*,text/plain,text/markdown,application/json"
+                                        class="hidden"
+                                        [disabled]="isGeneratingAiSvg"
+                                        (change)="onAiSvgFilesSelected($event)"
+                                    />
+                                </label>
+                            </div>
+                        </div>
+
+                        @if (aiSvgAttachments.length > 0) {
+                            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5 mt-1">
+                                @for (att of aiSvgAttachments; track att.id) {
+                                    <div
+                                        class="flex items-center gap-3 p-2.5 rounded-lg bg-[#0f1015] border border-neutral-800"
+                                    >
+                                        @if (att.dataUrl) {
+                                            <img
+                                                [src]="att.dataUrl"
+                                                [alt]="att.name"
+                                                class="w-12 h-12 rounded-md object-cover bg-black/50 border border-neutral-700 shrink-0"
+                                            />
+                                        } @else {
+                                            <div
+                                                class="w-12 h-12 rounded-md bg-neutral-800 border border-neutral-700 flex items-center justify-center text-neutral-300 shrink-0"
+                                            >
+                                                <mat-icon class="icon-size-5">description</mat-icon>
+                                            </div>
+                                        }
+                                        <div class="flex-1 min-w-0">
+                                            <div class="text-[13px] font-medium text-white truncate" [title]="att.name">
+                                                {{ att.name }}
+                                            </div>
+                                            <div class="flex items-center gap-2 mt-1 flex-wrap">
+                                                <span class="text-[12px] text-neutral-500">
+                                                    {{ formatAiSvgFileSize(att.size) }}
+                                                </span>
+                                                @if (att.token) {
+                                                    <span class="px-1.5 py-0.5 rounded bg-neutral-800 text-purple-300 font-mono text-[11px]">
+                                                        {{ att.token }}
+                                                    </span>
+                                                }
+                                                @if (att.kind === 'image') {
+                                                    <button
+                                                        type="button"
+                                                        (click)="toggleAiSvgEmbedMode(att)"
+                                                        class="px-2 py-0.5 rounded text-[11px] font-medium border cursor-pointer transition-colors"
+                                                        [ngClass]="
+                                                            att.embedMode === 'embed'
+                                                                ? 'bg-emerald-950 text-emerald-300 border-emerald-700/60'
+                                                                : 'bg-neutral-800 text-neutral-300 border-neutral-700'
+                                                        "
+                                                        [matTooltip]="
+                                                            att.embedMode === 'embed'
+                                                                ? 'Cho phép AI nhúng ảnh này trực tiếp vào SVG bằng token'
+                                                                : 'Chỉ gửi làm ảnh tham chiếu phong cách/bố cục'
+                                                        "
+                                                    >
+                                                        {{ att.embedMode === 'embed' ? 'Nhúng SVG' : 'Tham chiếu' }}
+                                                    </button>
+                                                } @else if (att.kind === 'svg') {
+                                                    <span class="px-2 py-0.5 rounded text-[11px] bg-indigo-950 text-indigo-300 border border-indigo-800/60">
+                                                        Mẫu SVG
+                                                    </span>
+                                                } @else {
+                                                    <span class="px-2 py-0.5 rounded text-[11px] bg-neutral-800 text-neutral-300 border border-neutral-700">
+                                                        Văn bản
+                                                    </span>
+                                                }
+                                            </div>
+                                        </div>
+                                        <button
+                                            type="button"
+                                            mat-icon-button
+                                            class="!text-neutral-400 hover:!text-red-400 shrink-0"
+                                            [disabled]="isGeneratingAiSvg"
+                                            (click)="removeAiSvgAttachment(att.id)"
+                                            matTooltip="Gỡ tệp"
+                                        >
+                                            <mat-icon class="icon-size-4">close</mat-icon>
+                                        </button>
+                                    </div>
+                                }
+                            </div>
+                        }
+                    </div>
+
+                    <!-- Tùy chọn gửi kèm frame mẫu từ video -->
+                    <label class="flex items-center gap-2.5 cursor-pointer select-none w-fit">
+                        <input
+                            type="checkbox"
+                            [(ngModel)]="aiSvgIncludeVideoFrame"
+                            [disabled]="isGeneratingAiSvg || !currentSelectedVideo"
+                            class="w-4 h-4 rounded accent-purple-500 cursor-pointer"
+                        />
+                        <span class="text-[13px] text-neutral-300">
+                            Gửi kèm 1 khung hình mẫu trích từ video đang chọn để AI phối màu hài hòa
+                        </span>
+                    </label>
+
+                    @if (aiSvgError) {
+                        <div class="rounded-lg border border-red-500/40 bg-red-950/30 px-4 py-3 text-[13px] text-red-300">
+                            {{ aiSvgError }}
+                        </div>
+                    }
+
+                    <!-- Bản xem trước SVG vừa sinh -->
+                    @if (aiSvgResult; as res) {
+                        <div class="rounded-xl border border-purple-500/40 bg-[#0f1015] p-4 space-y-4">
+                            <div class="flex items-center justify-between gap-3 flex-wrap">
+                                <div class="flex items-center gap-2 min-w-0">
+                                    <mat-icon class="icon-size-5 text-purple-400">check_circle</mat-icon>
+                                    <span class="text-[14px] font-semibold text-white truncate">
+                                        {{ res.name }} ({{ res.canvasWidth }}x{{ res.canvasHeight }} - {{ res.aspectRatio }})
+                                    </span>
+                                    <span
+                                        class="px-2 py-0.5 text-[11px] rounded border"
+                                        [ngClass]="
+                                            res.detectionMethod === 'ai'
+                                                ? 'bg-purple-950 text-purple-300 border-purple-800/60'
+                                                : res.detectionMethod === 'manual'
+                                                  ? 'bg-amber-950 text-amber-300 border-amber-800/60'
+                                                  : 'bg-emerald-950 text-emerald-300 border-emerald-800/60'
+                                        "
+                                    >
+                                        {{
+                                            res.detectionMethod === 'ai'
+                                                ? 'AI định vị vùng video'
+                                                : res.detectionMethod === 'chroma'
+                                                  ? 'Nhận diện màu xanh'
+                                                  : res.detectionMethod === 'polygon'
+                                                    ? 'Nhận diện polygon'
+                                                    : 'Cần kéo tay 4 góc'
+                                        }}
+                                    </span>
+                                </div>
+                                <div class="flex items-center gap-2 flex-wrap">
+                                    <button
+                                        type="button"
+                                        mat-flat-button
+                                        color="accent"
+                                        (click)="downloadSvgText(res.svgText, res.name)"
+                                    >
+                                        <mat-icon class="icon-size-4">download</mat-icon>
+                                        <span class="ml-1.5">Tải xuống .svg</span>
+                                    </button>
+                                    <button
+                                        type="button"
+                                        mat-flat-button
+                                        color="primary"
+                                        (click)="applyAiSvgToPendingEdit()"
+                                    >
+                                        <mat-icon class="icon-size-4">tune</mat-icon>
+                                        <span class="ml-1.5">Đưa vào chỉnh 4 góc & Lưu</span>
+                                    </button>
+                                </div>
+                            </div>
+                            <div
+                                class="relative mx-auto rounded-lg overflow-hidden border border-neutral-800 bg-black"
+                                [style.width.px]="getAiSvgPreviewWidth()"
+                                [style.height.px]="getAiSvgPreviewHeight()"
+                            >
+                                <img
+                                    [src]="res.bgDataUrl"
+                                    class="absolute inset-0 w-full h-full pointer-events-none"
+                                    draggable="false"
+                                />
+                                <svg
+                                    [attr.viewBox]="'0 0 ' + res.canvasWidth + ' ' + res.canvasHeight"
+                                    preserveAspectRatio="none"
+                                    class="absolute inset-0 w-full h-full pointer-events-none"
+                                >
+                                    <polygon
+                                        [attr.points]="getAiSvgPreviewPolygonPoints()"
+                                        fill="rgba(168,85,247,0.22)"
+                                        stroke="#a855f7"
+                                        [attr.stroke-width]="(res.canvasWidth / getAiSvgPreviewWidth()) * 2"
+                                    />
+                                </svg>
+                            </div>
+                            <p class="text-[12px] text-neutral-400 text-center m-0">
+                                Vùng viền tím là vị trí video sẽ được lồng vào. Bấm "Đưa vào chỉnh 4 góc & Lưu" để tinh chỉnh góc và lưu vào thư viện khung.
+                            </p>
+                        </div>
+                    }
+                </div>
+
+                <!-- Footer -->
+                <div
+                    class="px-6 py-4 bg-[#181a24] border-t border-neutral-800 flex items-center justify-between gap-3 shrink-0"
+                >
+                    <div class="flex items-center gap-2 text-[13px] text-neutral-400 min-w-0">
+                        @if (isGeneratingAiSvg) {
+                            <mat-progress-spinner
+                                diameter="16"
+                                strokeWidth="2"
+                                mode="indeterminate"
+                            ></mat-progress-spinner>
+                            <span class="truncate">{{ aiSvgStatus || 'AI đang xử lý...' }}</span>
+                        } @else {
+                            <span class="truncate">Nhấn Ctrl+Enter trong ô prompt để tạo nhanh.</span>
+                        }
+                    </div>
+                    <div class="flex items-center gap-2 shrink-0">
+                        <button
+                            type="button"
+                            mat-button
+                            class="!text-neutral-300"
+                            (click)="closeAiSvgModal()"
+                        >
+                            Đóng
+                        </button>
+                        <button
+                            type="button"
+                            mat-flat-button
+                            color="primary"
+                            [disabled]="isGeneratingAiSvg || (!aiSvgPrompt.trim() && aiSvgAttachments.length === 0 && (aiSvgMode !== 'artwork' || aiSvgStylePreset === 'free'))"
+                            (click)="generateAiSvgFrame()"
+                        >
+                            <mat-icon
+                                class="icon-size-4 !text-white"
+                                [class.animate-spin]="isGeneratingAiSvg"
+                            >
+                                {{ isGeneratingAiSvg ? 'autorenew' : 'auto_awesome' }}
+                            </mat-icon>
+                            <span class="ml-1.5">
+                                {{ isGeneratingAiSvg ? 'Đang tạo...' : (aiSvgResult ? 'Tạo lại SVG' : 'Tạo khung SVG') }}
+                            </span>
+                        </button>
+                    </div>
+                </div>
+            </div>
+        </div>
+    }
+
     <!-- ===== FRAME TEMPLATES SELECTION MODAL ===== -->
     @if (isFrameModalOpen) {
         <div
@@ -6277,6 +6712,14 @@
                                 </option>
                             </select>
                         </div>
+                        <button
+                            type="button"
+                            (click)="openAiSvgModal()"
+                            class="flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-purple-500/50 bg-purple-500/15 text-purple-200 hover:bg-purple-500/25 cursor-pointer transition-colors"
+                        >
+                            <mat-icon class="icon-size-4 text-purple-300">auto_awesome</mat-icon>
+                            Tạo khung SVG (AI)
+                        </button>
                         <label
                             class="flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-indigo-500/50 bg-indigo-500/10 text-indigo-300 hover:bg-indigo-500/20 cursor-pointer transition-colors"
                         >
@@ -6486,7 +6929,12 @@
                                             pendingFrameEdit.canvasHeight
                                         }})
                                     </span>
-                                    @if (pendingFrameEdit.detectionMethod === 'chroma') {
+                                    @if (pendingFrameEdit.detectionMethod === 'ai') {
+                                        <span
+                                            class="px-2 py-0.5 text-[10px] rounded bg-purple-950 text-purple-300 border border-purple-800/50"
+                                            >Khung sinh bởi AI (tọa độ chuẩn)</span
+                                        >
+                                    } @else if (pendingFrameEdit.detectionMethod === 'chroma') {
                                         <span
                                             class="px-2 py-0.5 text-[10px] rounded bg-emerald-950 text-emerald-300 border border-emerald-800/50"
                                             >Tự nhận diện màn hình qua màu
@@ -6507,6 +6955,18 @@
                                     }
                                 </div>
                                 <div class="flex items-center gap-2">
+                                    @if (pendingFrameEdit.svgText) {
+                                        <button
+                                            mat-flat-button
+                                            color="accent"
+                                            (click)="downloadSvgText(pendingFrameEdit.svgText, pendingFrameEdit.name)"
+                                        >
+                                            <mat-icon class="icon-size-4"
+                                                >download</mat-icon
+                                            >
+                                            <span class="ml-2">Tải .svg</span>
+                                        </button>
+                                    }
                                     <button
                                         mat-flat-button
                                         color="accent"

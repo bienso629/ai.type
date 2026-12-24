@@ -228,40 +228,11 @@
                                     <button
                                         type="button"
                                         mat-menu-item
-                                        (click)="openStorefrontSceneSyncDialog(preset)"
-                                    >
-                                        <mat-icon>cloud_upload</mat-icon>
-                                        <span>{{ isSceneSyncedToStorefront(preset.id) ? 'Cập nhật trên s.type.vn' : 'Đồng bộ lên s.type.vn' }}</span>
-                                    </button>
-                                    @if (getSceneStorefrontUrl(preset.id); as sfSceneUrl) {
-                                        <button
-                                            type="button"
-                                            mat-menu-item
-                                            (click)="openStorefrontExternal(sfSceneUrl)"
-                                        >
-                                            <mat-icon>open_in_new</mat-icon>
-                                            <span>Xem trên s.type.vn</span>
-                                        </button>
-                                    }
-                                    <button
-                                        type="button"
-                                        mat-menu-item
                                         (click)="openShare3dDialog(preset)"
                                     >
                                         <mat-icon>view_in_ar</mat-icon>
                                         <span>{{ isSceneSharedTo3d(preset.id) ? 'Cập nhật trên 3d.type.vn' : 'Chia sẻ lên 3d.type.vn' }}</span>
                                     </button>
-                                    @if (getSceneShare3dUrl(preset.id); as s3dUrl) {
-                                        <button
-                                            type="button"
-                                            mat-menu-item
-                                            (click)="openStorefrontExternal(s3dUrl)"
-                                        >
-                                            <mat-icon>open_in_new</mat-icon>
-                                            <span>Xem trên 3d.type.vn</span>
-                                        </button>
-                                    }
-                                    <mat-divider></mat-divider>
                                     <button
                                         type="button"
                                         mat-menu-item

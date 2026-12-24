@@ -497,6 +497,998 @@ export class VideoTimelineDialogComponent
     draggingQuadCorner: string | null = null;
     quadCorners: string[] = ['topLeft', 'topRight', 'bottomRight', 'bottomLeft'];
 
+    // Trạng thái tạo khung SVG bằng AI từ prompt + tệp đính kèm
+    isAiSvgModalOpen: boolean = false;
+    isGeneratingAiSvg: boolean = false;
+    isAiSvgDragOver: boolean = false;
+    aiSvgMode: 'artwork' | 'vector' = 'artwork';
+    aiSvgStylePreset: string = 'free';
+    aiSvgPrompt: string = '';
+    aiSvgName: string = '';
+    aiSvgAspectRatio: 'auto' | '9:16' | '16:9' = 'auto';
+    aiSvgIncludeVideoFrame: boolean = true;
+    aiSvgError: string = '';
+    aiSvgStatus: string = '';
+    readonly aiSvgStylePresets: Array<{
+        id: string;
+        label: string;
+        direction: string;
+    }> = [
+        {
+            id: 'free',
+            label: 'Tự do',
+            direction: '',
+        },
+        {
+            id: 'stadium',
+            label: 'Sân vận động',
+            direction:
+                'Dramatic night football/sports stadium interior with towering floodlights, lush green turf below, cheering bokeh crowd, glowing metallic accents, and a massive sharp-cornered stadium jumbotron / LED display billboard dominating the center as the video screen.',
+        },
+        {
+            id: 'gaming',
+            label: 'Gaming 3D',
+            direction:
+                'Ultra-detailed 3D moody gaming desk setup with RGB mechanical keyboard, collectible figurines, ambient cyan/purple/blue LED strips, dark wood desk surface, and a sleek bezel-less gaming monitor centered in frame as the video screen.',
+        },
+        {
+            id: 'living_room',
+            label: 'Phòng khách TV',
+            direction:
+                'Cozy cinematic modern living room at night, warm lamp lighting, wooden TV console with popcorn bowl and indoor plants, subtle depth of field, and a large wall-mounted flat-screen smart TV centered in frame as the video screen.',
+        },
+        {
+            id: 'cyberpunk',
+            label: 'Cyberpunk Neon',
+            direction:
+                'Vibrant futuristic cyberpunk rooftop/street studio bathed in electric magenta, cyan, and violet neon lighting, glossy reflections, subtle volumetric mist, holographic side accents, and a bold framed futuristic display screen centered in frame.',
+        },
+        {
+            id: 'podcast',
+            label: 'Studio Podcast',
+            direction:
+                'High-end broadcast podcast/news studio with dark acoustic foam panels, sleek boom microphone on the side, warm amber key light and cool blue rim light, glowing desk edge, and a large crisp studio monitor screen centered in frame.',
+        },
+        {
+            id: 'museum',
+            label: 'Bảo tàng nghệ thuật',
+            direction:
+                'Luxurious classical European art gallery / study room with tall wooden bookshelves, soft daylight streaming from a side window, polished wood paneling, and a grand ornate gilded gold picture frame hanging on the wall as the video screen.',
+        },
+        {
+            id: 'cinema',
+            label: 'Rạp chiếu phim',
+            direction:
+                'Grand atmospheric movie theater with plush dark crimson velvet curtains framing the sides, dramatic warm projector beam haze, subtle bokeh aisle lights, and a huge clean cinema projection screen centered in frame.',
+        },
+        {
+            id: 'luxury',
+            label: 'Sang trọng tối giản',
+            direction:
+                'High-fashion editorial studio backdrop with smooth travertine marble, brushed champagne gold accents, soft natural sunlight shadows, subtle botanical silhouette, and a crisp architectural display panel centered in frame.',
+        },
+    ];
+    aiSvgAttachments: Array<{
+        id: string;
+        token: string;
+        name: string;
+        mimeType: string;
+        size: number;
+        kind: 'image' | 'svg' | 'text';
+        dataUrl?: string;
+        base64?: string;
+        textContent?: string;
+        embedMode: 'embed' | 'reference';
+    }> = [];
+    aiSvgResult: {
+        name: string;
+        aspectRatio: '9:16' | '16:9';
+        canvasWidth: number;
+        canvasHeight: number;
+        svgText: string;
+        bgDataUrl: string;
+        quad: {
+            topLeft: { x: number; y: number };
+            topRight: { x: number; y: number };
+            bottomRight: { x: number; y: number };
+            bottomLeft: { x: number; y: number };
+        };
+        detectionMethod: 'ai' | 'chroma' | 'polygon' | 'manual';
+    } | null = null;
+
+    openAiSvgModal(): void {
+        this.aiSvgError = '';
+        this.aiSvgStatus = '';
+        this.isAiSvgDragOver = false;
+        this.isAiSvgModalOpen = true;
+        this.cd.detectChanges();
+    }
+
+    closeAiSvgModal(): void {
+        this.isAiSvgModalOpen = false;
+        this.isAiSvgDragOver = false;
+        this.cd.detectChanges();
+    }
+
+    onAiSvgFilesSelected(event: Event): void {
+        const input = event.target as HTMLInputElement;
+        const files = Array.from(input?.files || []);
+        if (input) input.value = '';
+        if (files.length > 0) {
+            void this.addAiSvgFiles(files);
+        }
+    }
+
+    onAiSvgDragOver(event: DragEvent): void {
+        event.preventDefault();
+        event.stopPropagation();
+        if (!this.isAiSvgDragOver) {
+            this.isAiSvgDragOver = true;
+            this.cd.detectChanges();
+        }
+    }
+
+    onAiSvgDragLeave(event: DragEvent): void {
+        event.preventDefault();
+        event.stopPropagation();
+        this.isAiSvgDragOver = false;
+        this.cd.detectChanges();
+    }
+
+    onAiSvgDrop(event: DragEvent): void {
+        event.preventDefault();
+        event.stopPropagation();
+        this.isAiSvgDragOver = false;
+        const files = Array.from(event.dataTransfer?.files || []);
+        if (files.length > 0) {
+            void this.addAiSvgFiles(files);
+        } else {
+            this.cd.detectChanges();
+        }
+    }
+
+    onAiSvgPaste(event: ClipboardEvent): void {
+        const items = Array.from(event.clipboardData?.items || []);
+        const imageFiles: File[] = [];
+        for (const item of items) {
+            if (item.kind === 'file' && item.type.startsWith('image/')) {
+                const file = item.getAsFile();
+                if (file) imageFiles.push(file);
+            }
+        }
+        if (imageFiles.length > 0) {
+            void this.addAiSvgFiles(imageFiles);
+        }
+    }
+
+    private reindexAiSvgTokens(): void {
+        let idx = 1;
+        for (const att of this.aiSvgAttachments) {
+            if (att.kind === 'image' || att.kind === 'svg') {
+                att.token = `{{ASSET_${idx++}}}`;
+            } else {
+                att.token = '';
+            }
+        }
+    }
+
+    removeAiSvgAttachment(id: string): void {
+        this.aiSvgAttachments = this.aiSvgAttachments.filter((a) => a.id !== id);
+        this.reindexAiSvgTokens();
+        this.cd.detectChanges();
+    }
+
+    toggleAiSvgEmbedMode(att: {
+        kind: 'image' | 'svg' | 'text';
+        embedMode: 'embed' | 'reference';
+    }): void {
+        if (att.kind !== 'image') return;
+        att.embedMode = att.embedMode === 'embed' ? 'reference' : 'embed';
+        this.cd.detectChanges();
+    }
+
+    formatAiSvgFileSize(bytes: number): string {
+        if (!bytes || bytes < 1024) return `${bytes || 0} B`;
+        if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
+        return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+    }
+
+    private readFileAsDataUrl(file: File): Promise<string> {
+        return new Promise((resolve, reject) => {
+            const reader = new FileReader();
+            reader.onload = () => resolve(String(reader.result || ''));
+            reader.onerror = () => reject(reader.error || new Error('Không đọc được tệp'));
+            reader.readAsDataURL(file);
+        });
+    }
+
+    private readImageDimensionsFromDataUrl(
+        dataUrl: string,
+    ): Promise<{ width: number; height: number } | null> {
+        return new Promise((resolve) => {
+            const img = new Image();
+            img.onload = () => resolve({ width: img.naturalWidth, height: img.naturalHeight });
+            img.onerror = () => resolve(null);
+            img.src = dataUrl;
+        });
+    }
+
+    private async addAiSvgFiles(files: File[]): Promise<void> {
+        const MAX_FILES = 6;
+        for (const file of files) {
+            if (this.aiSvgAttachments.length >= MAX_FILES) {
+                this.toastr.warning(`Chỉ đính kèm tối đa ${MAX_FILES} tệp cùng lúc.`);
+                break;
+            }
+            const lowerName = (file.name || '').toLowerCase();
+            const isSvg = lowerName.endsWith('.svg') || file.type === 'image/svg+xml';
+            const isImage =
+                !isSvg &&
+                (/^image\/(png|jpe?g|webp|gif)$/i.test(file.type) ||
+                    /\.(png|jpe?g|webp|gif)$/i.test(lowerName));
+            const isText =
+                /\.(txt|md|json)$/i.test(lowerName) ||
+                /^text\/(plain|markdown)|application\/json$/i.test(file.type);
+
+            try {
+                if (isSvg) {
+                    if (file.size > 2 * 1024 * 1024) {
+                        this.toastr.warning(`Tệp SVG "${file.name}" vượt quá 2MB.`);
+                        continue;
+                    }
+                    const textContent = await file.text();
+                    const utf8B64 = btoa(unescape(encodeURIComponent(textContent)));
+                    this.aiSvgAttachments.push({
+                        id: `${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+                        token: '',
+                        name: file.name || 'template.svg',
+                        mimeType: 'image/svg+xml',
+                        size: file.size,
+                        kind: 'svg',
+                        dataUrl: `data:image/svg+xml;base64,${utf8B64}`,
+                        base64: utf8B64,
+                        textContent,
+                        embedMode: 'reference',
+                    });
+                } else if (isImage) {
+                    if (file.size > 8 * 1024 * 1024) {
+                        this.toastr.warning(`Ảnh "${file.name}" vượt quá 8MB.`);
+                        continue;
+                    }
+                    const dataUrl = await this.readFileAsDataUrl(file);
+                    const mimeMatch = dataUrl.match(/^data:([^;]+);base64,(.*)$/);
+                    this.aiSvgAttachments.push({
+                        id: `${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+                        token: '',
+                        name: file.name || `image-${this.aiSvgAttachments.length + 1}.png`,
+                        mimeType: mimeMatch?.[1] || file.type || 'image/png',
+                        size: file.size,
+                        kind: 'image',
+                        dataUrl,
+                        base64: mimeMatch?.[2] || '',
+                        embedMode: 'embed',
+                    });
+                } else if (isText) {
+                    if (file.size > 256 * 1024) {
+                        this.toastr.warning(`Tệp "${file.name}" vượt quá 256KB.`);
+                        continue;
+                    }
+                    const textContent = await file.text();
+                    this.aiSvgAttachments.push({
+                        id: `${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+                        token: '',
+                        name: file.name || 'brief.txt',
+                        mimeType: file.type || 'text/plain',
+                        size: file.size,
+                        kind: 'text',
+                        textContent,
+                        embedMode: 'reference',
+                    });
+                } else {
+                    this.toastr.warning(
+                        `Bỏ qua "${file.name}": chỉ hỗ trợ ảnh (PNG/JPG/WEBP/GIF), SVG, TXT, MD, JSON.`,
+                    );
+                }
+            } catch (err: any) {
+                this.toastr.warning(`Không đọc được tệp "${file.name}": ${err?.message || err}`);
+            }
+        }
+        this.reindexAiSvgTokens();
+        this.cd.detectChanges();
+    }
+
+    private extractAiSvgPayload(rawText: string): {
+        name?: string;
+        aspectRatio?: string;
+        quad?: any;
+        svg?: string;
+    } | null {
+        const cleaned = String(rawText || '')
+            .replace(/^```(?:json|xml|svg)?\s*/i, '')
+            .replace(/\s*```$/i, '')
+            .trim();
+        if (!cleaned) return null;
+
+        try {
+            const parsed = JSON.parse(cleaned);
+            if (parsed && typeof parsed === 'object') {
+                return parsed;
+            }
+        } catch (_) {}
+
+        const objStart = cleaned.indexOf('{');
+        const objEnd = cleaned.lastIndexOf('}');
+        if (objStart >= 0 && objEnd > objStart) {
+            try {
+                const parsed = JSON.parse(cleaned.slice(objStart, objEnd + 1));
+                if (parsed && typeof parsed === 'object') {
+                    return parsed;
+                }
+            } catch (_) {}
+        }
+
+        const svgMatch = cleaned.match(/<svg[\s\S]*?<\/svg>/i);
+        if (svgMatch) {
+            return { svg: svgMatch[0] };
+        }
+        return null;
+    }
+
+    private sanitizeGeneratedSvg(
+        rawSvg: string,
+        width: number,
+        height: number,
+        assetMap: Record<string, string>,
+    ): { svgText: string; doc: Document } | null {
+        let svg = String(rawSvg || '').trim();
+        if (!svg) return null;
+
+        const svgMatch = svg.match(/<svg[\s\S]*<\/svg>/i);
+        if (svgMatch) svg = svgMatch[0];
+
+        // Thay thế placeholder {{ASSET_N}} bằng data URI thực tế
+        for (const [token, dataUri] of Object.entries(assetMap)) {
+            if (!token || !dataUri) continue;
+            svg = svg.split(token).join(dataUri);
+        }
+
+        // Gỡ script, foreignObject và handler sự kiện inline để an toàn khi render canvas
+        svg = svg
+            .replace(/<script[\s\S]*?<\/script>/gi, '')
+            .replace(/<foreignObject[\s\S]*?<\/foreignObject>/gi, '')
+            .replace(/\s+on[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, '');
+
+        const parseSvgDoc = (markup: string) =>
+            new DOMParser().parseFromString(markup, 'image/svg+xml');
+
+        let doc = parseSvgDoc(svg);
+        if (doc.querySelector('parsererror')) {
+            // Sửa nhanh ký tự & trần trong text node rồi parse lại
+            const fixed = svg.replace(
+                /&(?!(?:amp|lt|gt|quot|apos|#\d+|#x[0-9a-fA-F]+);)/g,
+                '&amp;',
+            );
+            doc = parseSvgDoc(fixed);
+        }
+        if (doc.querySelector('parsererror')) return null;
+
+        const svgEl = doc.querySelector('svg');
+        if (!svgEl) return null;
+
+        svgEl.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
+        svgEl.setAttribute('xmlns:xlink', 'http://www.w3.org/1999/xlink');
+        svgEl.setAttribute('width', String(width));
+        svgEl.setAttribute('height', String(height));
+        if (!svgEl.getAttribute('viewBox')) {
+            svgEl.setAttribute('viewBox', `0 0 ${width} ${height}`);
+        }
+
+        // Gỡ mọi đường dẫn ngoài http(s) để tránh lỗi tainted canvas khi xuất JPEG
+        for (const el of Array.from(svgEl.querySelectorAll('image, use'))) {
+            for (const attr of ['href', 'xlink:href']) {
+                const val = el.getAttribute(attr);
+                if (val && /^https?:\/\//i.test(val.trim())) {
+                    el.removeAttribute(attr);
+                }
+            }
+        }
+
+        const serialized = new XMLSerializer().serializeToString(svgEl);
+        return { svgText: serialized, doc };
+    }
+
+    private isValidAiQuad(q: any, w: number, h: number): boolean {
+        if (!q || !q.topLeft || !q.topRight || !q.bottomRight || !q.bottomLeft) {
+            return false;
+        }
+        const pts = [q.topLeft, q.topRight, q.bottomRight, q.bottomLeft];
+        for (const p of pts) {
+            const x = Number(p.x);
+            const y = Number(p.y);
+            if (!Number.isFinite(x) || !Number.isFinite(y)) return false;
+            if (x < -1 || y < -1 || x > w + 1 || y > h + 1) return false;
+        }
+        const normalizedPts = pts.map((p) => ({ x: Number(p.x), y: Number(p.y) }));
+        const area = this.polygonArea(normalizedPts);
+        const canvasArea = w * h;
+        return area >= canvasArea * 0.05 && area <= canvasArea * 0.96;
+    }
+
+    private extractTaggedScreenQuad(doc: Document): any | null {
+        const el = doc.querySelector('#video-screen, [data-video-screen]');
+        if (!el) return null;
+        const tag = el.tagName.toLowerCase();
+        if (tag === 'polygon') {
+            const pts = this.parseSvgPoints(el.getAttribute('points'));
+            if (pts.length >= 3) return this.normalizeQuad(this.quadFromPoints(pts));
+        } else if (tag === 'rect') {
+            const x = parseFloat(el.getAttribute('x') || '0') || 0;
+            const y = parseFloat(el.getAttribute('y') || '0') || 0;
+            const w = parseFloat(el.getAttribute('width') || '0') || 0;
+            const h = parseFloat(el.getAttribute('height') || '0') || 0;
+            if (w > 0 && h > 0) {
+                return this.normalizeQuad(
+                    this.quadFromPoints([
+                        { x, y },
+                        { x: x + w, y },
+                        { x: x + w, y: y + h },
+                        { x, y: y + h },
+                    ]),
+                );
+            }
+        }
+        return null;
+    }
+
+    private fitImageToCanvasDataUrl(
+        dataUrl: string,
+        targetW: number,
+        targetH: number,
+    ): Promise<string | null> {
+        return new Promise((resolve) => {
+            const img = new Image();
+            img.onload = () => {
+                try {
+                    const canvas = document.createElement('canvas');
+                    canvas.width = targetW;
+                    canvas.height = targetH;
+                    const ctx = canvas.getContext('2d');
+                    if (!ctx) {
+                        resolve(null);
+                        return;
+                    }
+                    const srcW = img.naturalWidth || targetW;
+                    const srcH = img.naturalHeight || targetH;
+                    // Cover-crop giữ nguyên tỉ lệ, không bóp méo hình nền
+                    const scale = Math.max(targetW / srcW, targetH / srcH);
+                    const drawW = srcW * scale;
+                    const drawH = srcH * scale;
+                    const dx = (targetW - drawW) / 2;
+                    const dy = (targetH - drawH) / 2;
+                    ctx.fillStyle = '#090b12';
+                    ctx.fillRect(0, 0, targetW, targetH);
+                    ctx.drawImage(img, dx, dy, drawW, drawH);
+                    resolve(canvas.toDataURL('image/jpeg', 0.92));
+                } catch (e) {
+                    console.warn('[fitImageToCanvasDataUrl] Lỗi:', e);
+                    resolve(null);
+                }
+            };
+            img.onerror = () => resolve(null);
+            img.src = dataUrl;
+        });
+    }
+
+    private buildRasterBackedSvg(
+        bgDataUrl: string,
+        width: number,
+        height: number,
+        quad: {
+            topLeft: { x: number; y: number };
+            topRight: { x: number; y: number };
+            bottomRight: { x: number; y: number };
+            bottomLeft: { x: number; y: number };
+        },
+    ): string {
+        const pts = [
+            `${Math.round(quad.topLeft.x)},${Math.round(quad.topLeft.y)}`,
+            `${Math.round(quad.topRight.x)},${Math.round(quad.topRight.y)}`,
+            `${Math.round(quad.bottomRight.x)},${Math.round(quad.bottomRight.y)}`,
+            `${Math.round(quad.bottomLeft.x)},${Math.round(quad.bottomLeft.y)}`,
+        ].join(' ');
+        return `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}"><image href="${bgDataUrl}" x="0" y="0" width="${width}" height="${height}" preserveAspectRatio="xMidYMid slice"/><polygon id="video-screen" points="${pts}" fill="#00ff00" fill-opacity="0"/></svg>`;
+    }
+
+    private async locateScreenQuadWithVision(
+        bgDataUrl: string,
+        width: number,
+        height: number,
+    ): Promise<any | null> {
+        const m = bgDataUrl.match(/^data:([^;]+);base64,(.*)$/);
+        if (!m?.[2]) return null;
+        try {
+            const resp: any = await this._genaiService.generateContent({
+                model: 'gemini-3.8-flash',
+                contents: [
+                    {
+                        role: 'user',
+                        parts: [
+                            {
+                                text: 'Find the 4 exact corners of the main blank/green/blue display screen (TV, monitor, billboard, picture frame, or placeholder cutout) where a video should be placed. Return ONLY JSON with coordinates normalized on a 0..1000 scale for BOTH x and y:\n{"topLeft":{"x":0,"y":0},"topRight":{"x":0,"y":0},"bottomRight":{"x":0,"y":0},"bottomLeft":{"x":0,"y":0}}',
+                            },
+                            {
+                                inlineData: {
+                                    mimeType: m[1] || 'image/jpeg',
+                                    data: m[2],
+                                },
+                            },
+                        ],
+                    },
+                ],
+                config: {
+                    temperature: 0,
+                    maxOutputTokens: 512,
+                    responseMimeType: 'application/json',
+                    skipTTS: true,
+                    maxTurns: 1,
+                } as any,
+            });
+            let rawText = '';
+            if (typeof resp === 'string') rawText = resp;
+            else if (resp?.text) rawText = typeof resp.text === 'function' ? resp.text() : resp.text;
+            else if (resp?.candidates?.[0]?.content?.parts?.[0]?.text) {
+                rawText = resp.candidates[0].content.parts[0].text;
+            }
+            const clean = String(rawText || '').replace(/```json/gi, '').replace(/```/g, '').trim();
+            const parsed = JSON.parse(clean);
+            if (
+                !parsed?.topLeft ||
+                !parsed?.topRight ||
+                !parsed?.bottomRight ||
+                !parsed?.bottomLeft
+            ) {
+                return null;
+            }
+            const scalePt = (p: any) => ({
+                x: Math.min(width, Math.max(0, Math.round((Number(p.x) / 1000) * width))),
+                y: Math.min(height, Math.max(0, Math.round((Number(p.y) / 1000) * height))),
+            });
+            const candidate = {
+                topLeft: scalePt(parsed.topLeft),
+                topRight: scalePt(parsed.topRight),
+                bottomRight: scalePt(parsed.bottomRight),
+                bottomLeft: scalePt(parsed.bottomLeft),
+            };
+            if (!this.isValidAiQuad(candidate, width, height)) return null;
+            return this.normalizeQuad(candidate);
+        } catch (err) {
+            console.warn('[locateScreenQuadWithVision] Lỗi:', err);
+            return null;
+        }
+    }
+
+    async generateAiSvgFrame(): Promise<void> {
+        const userPrompt = this.aiSvgPrompt.trim();
+        const preset =
+            this.aiSvgStylePresets.find((p) => p.id === this.aiSvgStylePreset) ||
+            this.aiSvgStylePresets[0];
+        if (
+            !userPrompt &&
+            this.aiSvgAttachments.length === 0 &&
+            (this.aiSvgMode !== 'artwork' || !preset.direction)
+        ) {
+            this.toastr.warning(
+                'Vui lòng nhập prompt mô tả, chọn phong cách hoặc đính kèm ít nhất 1 tệp.',
+            );
+            return;
+        }
+        if (this.isGeneratingAiSvg) return;
+
+        this.isGeneratingAiSvg = true;
+        this.aiSvgError = '';
+        this.aiSvgStatus = 'Đang chuẩn bị dữ liệu video & tệp đính kèm...';
+        this.cd.detectChanges();
+
+        try {
+            const curVideo = this.currentSelectedVideo;
+            let sampleFrameDataUrl = '';
+            if (this.aiSvgIncludeVideoFrame && curVideo) {
+                if (curVideo.videoUrl) {
+                    const seekAt = Math.max(0.2, Math.min(2, (Number(curVideo.duration) || 2) * 0.25));
+                    sampleFrameDataUrl = await this.captureVideoThumbnail(curVideo.videoUrl, seekAt);
+                }
+                if (!sampleFrameDataUrl && curVideo.imageUrl) {
+                    const rawImg = String(curVideo.imageUrl);
+                    if (rawImg.startsWith('data:image/')) {
+                        sampleFrameDataUrl = rawImg;
+                    }
+                }
+            }
+
+            let targetRatio: '9:16' | '16:9';
+            if (this.aiSvgAspectRatio === '9:16' || this.aiSvgAspectRatio === '16:9') {
+                targetRatio = this.aiSvgAspectRatio;
+            } else if (sampleFrameDataUrl) {
+                const dims = await this.readImageDimensionsFromDataUrl(sampleFrameDataUrl);
+                targetRatio = dims && dims.width >= dims.height ? '16:9' : '9:16';
+            } else {
+                targetRatio = this.frameFilterRatio === '16:9' ? '16:9' : '9:16';
+            }
+
+            const width = targetRatio === '16:9' ? 1920 : 1080;
+            const height = targetRatio === '16:9' ? 1080 : 1920;
+
+            const assetMap: Record<string, string> = {};
+            const assetNotes: string[] = [];
+            const parts: any[] = [];
+
+            let svgContext = '';
+            let textContext = '';
+
+            for (const att of this.aiSvgAttachments) {
+                if (att.kind === 'image' && att.dataUrl && att.base64) {
+                    if (att.embedMode === 'embed' && att.token) {
+                        assetMap[att.token] = att.dataUrl;
+                        assetNotes.push(
+                            `- ${att.token}: "${att.name}" (chế độ NHÚNG — có thể chèn trực tiếp vào SVG bằng <image href="${att.token}" .../>)`,
+                        );
+                    } else {
+                        assetNotes.push(
+                            `- "${att.name}" (chế độ THAM CHIẾU — chỉ lấy phong cách/màu sắc/bố cục, KHÔNG chèn thẻ <image>)`,
+                        );
+                    }
+                    parts.push({
+                        inlineData: {
+                            mimeType: att.mimeType,
+                            data: att.base64,
+                        },
+                    });
+                } else if (att.kind === 'svg' && att.textContent) {
+                    if (att.token && att.dataUrl) {
+                        assetMap[att.token] = att.dataUrl;
+                    }
+                    svgContext += `\n--- Tệp SVG đính kèm: ${att.name}${att.token ? ` (token ${att.token})` : ''} ---\n${att.textContent.slice(0, 16000)}\n`;
+                } else if (att.kind === 'text' && att.textContent) {
+                    textContext += `\n--- Tệp nội dung đính kèm: ${att.name} ---\n${att.textContent.slice(0, 8000)}\n`;
+                }
+            }
+
+            if (sampleFrameDataUrl) {
+                const m = sampleFrameDataUrl.match(/^data:([^;]+);base64,(.*)$/);
+                if (m?.[2]) {
+                    parts.push({
+                        inlineData: {
+                            mimeType: m[1] || 'image/jpeg',
+                            data: m[2],
+                        },
+                    });
+                }
+            }
+
+            // ===== CHẾ ĐỘ 1 (MẶC ĐỊNH): SINH ẢNH MOCKUP 3D / NGHỆ THUẬT ĐA SẮC -> ĐÓNG GÓI SVG =====
+            if (this.aiSvgMode === 'artwork') {
+                const videoHint = curVideo?.prompt
+                    ? `Video topic context: "${String(curVideo.prompt).slice(0, 240)}".`
+                    : '';
+                const artworkPrompt = `Create an ultra-detailed, photorealistic, vivid, rich cinematic ${targetRatio} video mockup background scene (${width}x${height} aspect ratio).
+${preset.direction ? `Art direction preset: ${preset.direction}` : ''}
+${userPrompt ? `User creative prompt: "${userPrompt}"` : 'Design a stunning, rich, colorful environment that naturally matches the attached reference images and video mood.'}
+${videoHint}
+${textContext ? `Additional design notes:\n${textContext.slice(0, 2000)}` : ''}
+${sampleFrameDataUrl ? 'The last attached image is a frame from the target video — harmonize the surrounding lighting, color palette, and mood with that video.' : ''}
+${this.aiSvgAttachments.some((a) => a.kind === 'image') ? 'Incorporate the style, props, colors, or branding/logos from the attached image(s) naturally onto the surrounding environment/frame/desk/wall (do NOT place them on the green screen surface).' : ''}
+
+CRITICAL TECHNICAL REQUIREMENTS FOR VIDEO MOCKUP MASKING:
+- Inside this rich cinematic scene, feature ONE large, prominent, cleanly framed display screen (e.g., monitor, TV, LED billboard, stadium jumbotron, ornate picture frame, or floating glass screen) occupying roughly 45% to 75% of the image area.
+- The entire inner surface of that display screen MUST be filled with a 100% FLAT, SOLID, UNIFORM PURE BRIGHT CHROMA GREEN (#00FF00) with crisp sharp straight edges and four clearly defined corners (slight natural 3D perspective is welcome, but straight edges!).
+- ABSOLUTELY NO text, NO logos, NO icons, NO watermarks, NO reflections, NO glare, NO shadows, NO gradients, NO hands, NO objects overlapping inside that solid #00FF00 green screen area.
+- Make everything OUTSIDE the #00FF00 screen extraordinarily rich, colorful, atmospheric, textured, cinematic, and visually diverse — NOT flat vector clipart, NOT simple icon shapes! Use real depth of field, volumetric lighting, rich materials, and compelling props/scenery.
+- No extra random UI borders or watermarks on the image edges.`;
+
+                const imageParts = [{ text: artworkPrompt }, ...parts];
+
+                this.aiSvgStatus = 'AI đang vẽ bối cảnh khung mockup 3D nghệ thuật...';
+                this.cd.detectChanges();
+
+                const imgResp: any = await this._genaiService.generateContent({
+                    model: 'gemini-3.1-flash-image-preview',
+                    contents: [{ role: 'user', parts: imageParts }],
+                    config: {
+                        aspectRatio: targetRatio,
+                        responseModalities: ['IMAGE'],
+                        imageConfig: {
+                            aspectRatio: targetRatio,
+                            imageSize: '2K',
+                        },
+                    } as any,
+                });
+
+                let generatedDataUrl = '';
+                const respParts = imgResp?.candidates?.[0]?.content?.parts || [];
+                for (const p of respParts) {
+                    if (p?.inlineData?.data) {
+                        const mime = p.inlineData.mimeType || 'image/png';
+                        generatedDataUrl = `data:${mime};base64,${p.inlineData.data}`;
+                        break;
+                    }
+                }
+                if (!generatedDataUrl) {
+                    throw new Error(
+                        'Model sinh ảnh không trả về hình ảnh. Kiểm tra cấu hình AI tạo ảnh trong Cài đặt hoặc chuyển sang chế độ Vector SVG thuần.',
+                    );
+                }
+
+                this.aiSvgStatus = 'Đang chuẩn hóa kích thước & tự động dò 4 góc màn hình...';
+                this.cd.detectChanges();
+
+                const bgDataUrl = await this.fitImageToCanvasDataUrl(generatedDataUrl, width, height);
+                if (!bgDataUrl) {
+                    throw new Error('Không thể xử lý ảnh khung vừa tạo.');
+                }
+
+                let finalQuad: any = null;
+                let detectionMethod: 'ai' | 'chroma' | 'polygon' | 'manual' = 'manual';
+
+                const chroma = await this.detectGreenScreenQuad(bgDataUrl, width, height);
+                if (chroma) {
+                    finalQuad = chroma.quad;
+                    detectionMethod = 'chroma';
+                } else {
+                    this.aiSvgStatus = 'Đang nhờ AI Vision định vị 4 góc màn hình...';
+                    this.cd.detectChanges();
+                    const visionQuad = await this.locateScreenQuadWithVision(bgDataUrl, width, height);
+                    if (visionQuad) {
+                        finalQuad = visionQuad;
+                        detectionMethod = 'ai';
+                    } else {
+                        finalQuad = this.getDefaultQuad(width, height);
+                        detectionMethod = 'manual';
+                    }
+                }
+
+                const svgText = this.buildRasterBackedSvg(bgDataUrl, width, height, finalQuad);
+                const fallbackName =
+                    preset.id !== 'free'
+                        ? `Khung ${preset.label}`
+                        : (userPrompt ? userPrompt.slice(0, 36) : 'Khung AI 3D');
+                const frameName = (this.aiSvgName.trim() || fallbackName).slice(0, 120);
+
+                this.aiSvgResult = {
+                    name: frameName,
+                    aspectRatio: targetRatio,
+                    canvasWidth: width,
+                    canvasHeight: height,
+                    svgText,
+                    bgDataUrl,
+                    quad: finalQuad,
+                    detectionMethod,
+                };
+                this.aiSvgStatus = '';
+                this.toastr.success(`Đã tạo khung mockup "${frameName}"!`);
+                return;
+            }
+
+            // ===== CHẾ ĐỘ 2: VECTOR SVG THUẦN (CHỈNH SỬA ĐỒ HỌA VECTOR) =====
+
+            const videoDesc = curVideo
+                ? `Video đang chọn: thời lượng ${Number(curVideo.duration || 0).toFixed(1)}s${curVideo.prompt ? `, nội dung: "${String(curVideo.prompt).slice(0, 300)}"` : ''}.`
+                : 'Không có metadata video cụ thể.';
+
+            const instruction = `Hãy thiết kế MỘT khung Mockup Video SVG hoàn chỉnh, đẹp mắt, sắc nét và đúng tỉ lệ ${targetRatio} (${width}x${height}).
+
+${videoDesc}
+${sampleFrameDataUrl ? 'Ảnh cuối cùng trong danh sách ảnh đính kèm là khung hình mẫu trích từ chính video đang chọn — hãy phối màu, ánh sáng và bố cục hài hòa với video này.' : ''}
+${userPrompt ? `Yêu cầu thiết kế của người dùng:\n"""${userPrompt}"""` : 'Người dùng không nhập prompt riêng — hãy thiết kế khung đẹp phù hợp nhất với các tệp đính kèm và khung hình video.'}
+${this.aiSvgName.trim() ? `Tên khung mong muốn: "${this.aiSvgName.trim()}".` : ''}
+${assetNotes.length > 0 ? `\nDanh sách tệp ảnh đính kèm:\n${assetNotes.join('\n')}` : ''}
+${svgContext ? `\nSVG tham khảo / chỉnh sửa:${svgContext}` : ''}
+${textContext ? `\nGhi chú / yêu cầu bổ sung từ tệp văn bản:${textContext}` : ''}
+
+QUY TẮC BẮT BUỘC:
+1. Chỉ trả về đúng JSON hợp lệ theo schema:
+{
+  "name": "Tên ngắn gọn của khung (<= 60 ký tự)",
+  "aspectRatio": "${targetRatio}",
+  "canvasWidth": ${width},
+  "canvasHeight": ${height},
+  "quad": {
+    "topLeft": { "x": number, "y": number },
+    "topRight": { "x": number, "y": number },
+    "bottomRight": { "x": number, "y": number },
+    "bottomLeft": { "x": number, "y": number }
+  },
+  "svg": "<svg xmlns=\\"http://www.w3.org/2000/svg\\" width=\\"${width}\\" height=\\"${height}\\" viewBox=\\"0 0 ${width} ${height}\\">...</svg>"
+}
+2. Thẻ <svg> bắt buộc kích thước đúng ${width}x${height}, viewBox="0 0 ${width} ${height}".
+3. BẮT BUỘC vẽ vùng màn hình lồng video bằng một thẻ <polygon id="video-screen" fill="#00ff00" points="x1,y1 x2,y2 x3,y3 x4,y4" /> (hoặc <rect id="video-screen" fill="#00ff00" ... />) khớp CHÍNH XÁC với 4 tọa độ trong trường "quad". Không đặt chữ/sticker/hình đè che kín bên trong vùng màn hình #video-screen; mọi họa tiết, tiêu đề, badge, logo đặt ở phần khung bao quanh.
+4. Vùng màn hình video nên rộng và rõ (chiếm khoảng 50% đến 85% chiều rộng/chiều cao phù hợp bố cục ${targetRatio}).
+5. TUYỆT ĐỐI KHÔNG dùng URL ngoài (http/https), KHÔNG dùng <script>, KHÔNG dùng <foreignObject>. Chỉ dùng vector SVG thuần (gradient, filter glow/shadow nhẹ, path, shape, text) và các placeholder {{ASSET_N}} được phép nhúng ở trên (nếu có).
+6. Không chèn base64 thật vào SVG — chỉ dùng đúng chuỗi token {{ASSET_N}} trong thuộc tính href nếu muốn nhúng ảnh đó.`;
+
+            parts.unshift({ text: instruction });
+
+            this.aiSvgStatus = 'AI đang phác thảo và vẽ khung SVG...';
+            this.cd.detectChanges();
+
+            const response: any = await this._genaiService.generateContent({
+                model: 'gemini-3.8-flash',
+                contents: [{ role: 'user', parts }],
+                config: {
+                    maxOutputTokens: 16384,
+                    temperature: 0.4,
+                    responseMimeType: 'application/json',
+                    skipTTS: true,
+                    maxTurns: 1,
+                    systemInstruction:
+                        'Bạn là chuyên gia thiết kế khung mockup video SVG cao cấp (TikTok 9:16 & YouTube 16:9). Luôn trả về JSON đúng cấu trúc chứa SVG sạch, thẩm mỹ và vùng #video-screen khớp chính xác với quad.',
+                } as any,
+            });
+
+            let rawText = '';
+            if (typeof response === 'string') {
+                rawText = response;
+            } else if (response?.text) {
+                rawText = typeof response.text === 'function' ? response.text() : response.text;
+            } else if (response?.candidates?.[0]?.content?.parts?.length) {
+                rawText = response.candidates[0].content.parts
+                    .map((p: any) => p?.text || '')
+                    .join('\n');
+            }
+
+            const payload = this.extractAiSvgPayload(rawText);
+            if (!payload?.svg) {
+                throw new Error('AI không trả về mã SVG hợp lệ. Hãy thử lại hoặc mô tả rõ hơn.');
+            }
+
+            this.aiSvgStatus = 'Đang dựng bản xem trước và nhận diện 4 góc màn hình...';
+            this.cd.detectChanges();
+
+            const sanitized = this.sanitizeGeneratedSvg(payload.svg, width, height, assetMap);
+            if (!sanitized) {
+                throw new Error('Mã SVG AI sinh ra bị lỗi cú pháp XML. Vui lòng bấm Tạo lại.');
+            }
+
+            const bgDataUrl = await this.rasterizeSvgToJpeg(sanitized.svgText, width, height);
+            if (!bgDataUrl) {
+                throw new Error('Không thể render bản xem trước từ SVG vừa tạo.');
+            }
+
+            let finalQuad: any = null;
+            let detectionMethod: 'ai' | 'chroma' | 'polygon' | 'manual' = 'manual';
+
+            if (this.isValidAiQuad(payload.quad, width, height)) {
+                finalQuad = this.normalizeQuad({
+                    topLeft: {
+                        x: Math.round(Number(payload.quad.topLeft.x)),
+                        y: Math.round(Number(payload.quad.topLeft.y)),
+                    },
+                    topRight: {
+                        x: Math.round(Number(payload.quad.topRight.x)),
+                        y: Math.round(Number(payload.quad.topRight.y)),
+                    },
+                    bottomRight: {
+                        x: Math.round(Number(payload.quad.bottomRight.x)),
+                        y: Math.round(Number(payload.quad.bottomRight.y)),
+                    },
+                    bottomLeft: {
+                        x: Math.round(Number(payload.quad.bottomLeft.x)),
+                        y: Math.round(Number(payload.quad.bottomLeft.y)),
+                    },
+                });
+                detectionMethod = 'ai';
+            } else {
+                const tagged = this.extractTaggedScreenQuad(sanitized.doc);
+                if (tagged) {
+                    finalQuad = tagged;
+                    detectionMethod = 'polygon';
+                } else {
+                    const extracted = this.extractQuadFromSvgDoc(sanitized.doc);
+                    if (extracted) {
+                        finalQuad = extracted;
+                        detectionMethod = 'polygon';
+                    } else {
+                        const chroma = await this.detectGreenScreenQuad(bgDataUrl, width, height);
+                        if (chroma) {
+                            finalQuad = chroma.quad;
+                            detectionMethod = 'chroma';
+                        } else {
+                            finalQuad = this.getDefaultQuad(width, height);
+                            detectionMethod = 'manual';
+                        }
+                    }
+                }
+            }
+
+            const frameName = (this.aiSvgName.trim() || String(payload.name || '').trim() || 'Khung AI SVG').slice(0, 120);
+            this.aiSvgResult = {
+                name: frameName,
+                aspectRatio: targetRatio,
+                canvasWidth: width,
+                canvasHeight: height,
+                svgText: sanitized.svgText,
+                bgDataUrl,
+                quad: finalQuad,
+                detectionMethod,
+            };
+            this.aiSvgStatus = '';
+            this.toastr.success(`Đã tạo khung SVG "${frameName}"!`);
+        } catch (err: any) {
+            console.error('[generateAiSvgFrame] Lỗi:', err);
+            this.aiSvgError = err?.message || String(err);
+            this.aiSvgStatus = '';
+            this.toastr.error(`Lỗi tạo khung SVG: ${this.aiSvgError}`);
+        } finally {
+            this.isGeneratingAiSvg = false;
+            this.cd.detectChanges();
+        }
+    }
+
+    getAiSvgPreviewHeight(): number {
+        const r = this.aiSvgResult;
+        if (!r || !r.canvasWidth) return 320;
+        const maxW = 280;
+        const maxH = 380;
+        const h = (maxW * r.canvasHeight) / r.canvasWidth;
+        return Math.round(Math.min(h, maxH));
+    }
+
+    getAiSvgPreviewWidth(): number {
+        const r = this.aiSvgResult;
+        if (!r || !r.canvasHeight) return 280;
+        const h = this.getAiSvgPreviewHeight();
+        return Math.round((h * r.canvasWidth) / r.canvasHeight);
+    }
+
+    getAiSvgPreviewPolygonPoints(): string {
+        const q = this.aiSvgResult?.quad;
+        if (!q) return '';
+        return [
+            `${q.topLeft?.x ?? 0},${q.topLeft?.y ?? 0}`,
+            `${q.topRight?.x ?? 0},${q.topRight?.y ?? 0}`,
+            `${q.bottomRight?.x ?? 0},${q.bottomRight?.y ?? 0}`,
+            `${q.bottomLeft?.x ?? 0},${q.bottomLeft?.y ?? 0}`,
+        ].join(' ');
+    }
+
+    downloadSvgText(svgText?: string, name?: string): void {
+        if (!svgText) return;
+        const safeName =
+            String(name || 'ai-video-frame')
+                .toLowerCase()
+                .replace(/[^a-z0-9-_]+/gi, '-')
+                .replace(/^-+|-+$/g, '') || 'ai-video-frame';
+        const blob = new Blob([svgText], { type: 'image/svg+xml;charset=utf-8' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `${safeName}.svg`;
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+    }
+
+    applyAiSvgToPendingEdit(): void {
+        const r = this.aiSvgResult;
+        if (!r) return;
+        this.pendingFrameEdit = {
+            name: r.name,
+            aspectRatio: r.aspectRatio,
+            canvasWidth: r.canvasWidth,
+            canvasHeight: r.canvasHeight,
+            bgDataUrl: r.bgDataUrl,
+            quad: {
+                topLeft: { ...r.quad.topLeft },
+                topRight: { ...r.quad.topRight },
+                bottomRight: { ...r.quad.bottomRight },
+                bottomLeft: { ...r.quad.bottomLeft },
+            },
+            autoDetected: r.detectionMethod !== 'manual',
+            detectionMethod: r.detectionMethod,
+            svgText: r.svgText,
+        };
+        this.isAiSvgModalOpen = false;
+        this.cd.detectChanges();
+    }
+
     startSvgFrameUpload() {
         this.customSvgInput?.nativeElement.click();
     }

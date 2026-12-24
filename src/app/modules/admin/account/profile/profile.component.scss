@@ -837,7 +837,7 @@
   position: relative;
   flex: 1 1 auto;
   overflow: hidden;
-  background: #090d16;
+  background: #ffffff;
   min-width: 0;
   min-height: 0;
   box-shadow: none;
@@ -1046,8 +1046,7 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  background: rgba(9, 13, 22, 0.92);
-  backdrop-filter: blur(12px);
+  background: #ffffff;
 }
 
 .sontinh-loading-content {
@@ -1060,8 +1059,8 @@
 .sontinh-spinner {
   width: 52px;
   height: 52px;
-  border: 3px solid rgba(56, 189, 248, 0.2);
-  border-top-color: #38bdf8;
+  border: 3px solid rgba(13, 148, 136, 0.2);
+  border-top-color: var(--fuse-primary, #0d9488);
   border-radius: 50%;
   animation: sontinh-spin 0.8s linear infinite;
 }
@@ -1074,7 +1073,7 @@
   font-family: 'Outfit', 'Inter', sans-serif;
   font-size: 15px;
   font-weight: 600;
-  color: #94a3b8;
+  color: var(--fuse-text-secondary, #475569);
   letter-spacing: 0.5px;
 }
 
@@ -1086,7 +1085,7 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  background: rgba(9, 13, 22, 0.88);
+  background: #ffffff;
 }
 
 .sontinh-error-content {
@@ -1095,10 +1094,9 @@
   align-items: center;
   gap: 12px;
   padding: 32px 48px;
-  background: rgba(15, 23, 42, 0.75);
-  border: 1px solid rgba(255, 100, 100, 0.3);
+  background: var(--fuse-bg-card, #ffffff);
+  border: 1px solid rgba(239, 68, 68, 0.25);
   border-radius: 20px;
-  backdrop-filter: blur(20px);
 }
 
 .sontinh-error-icon {
@@ -1109,8 +1107,12 @@
   font-family: 'Outfit', 'Inter', sans-serif;
   font-size: 14px;
   font-weight: 500;
-  color: #fca5a5;
+  color: #dc2626;
   text-align: center;
+}
+
+:host-context(.dark) .sontinh-error-text {
+  color: #fca5a5;
 }
 
 /* ── ULTRA-COMPACT SLEEK INSPECTOR FORM FIELDS ── */

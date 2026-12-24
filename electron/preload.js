@@ -89,7 +89,7 @@ const ALLOWED_INVOKE_CHANNELS = new Set([
     'workspace:list-dir', 'workspace:open-item', 'workspace:preview-item', 'workspace:remove-custom-root',
     'workspace:rename-item', 'workspace:save-text-file', 'wp:categories', 'wp:create-category',
     'wp:create-post', 'wp:create-tag', 'wp:delete-post', 'wp:posts', 'wp:tags', 'wp:update-post',
-    'wp:upload-media', 'youtube-extract-video-context', 'youtube-oauth-login', 'youtube-oauth-logout',
+    'wp:upload-media', 'youtube-extract-frames-at-timestamps', 'youtube-extract-video-context', 'youtube-oauth-login', 'youtube-oauth-logout',
     'youtube-oauth-save-config', 'youtube-oauth-status', 'youtube-update-video', 'youtube-update-video-context-frames',
     'zalo-plugin:get-pending-sends', 'zalo-plugin:get-reply'
 ]);
@@ -498,6 +498,7 @@ if (isInternalAppOrigin) contextBridge.exposeInMainWorld('electron', {
     youtubeOAuthLogout: () => ipcRenderer.invoke('youtube-oauth-logout'),
     youtubeOAuthSaveConfig: (payload) => ipcRenderer.invoke('youtube-oauth-save-config', payload),
     youtubeExtractVideoContext: (payload) => ipcRenderer.invoke('youtube-extract-video-context', payload),
+    youtubeExtractFramesAtTimestamps: (payload) => ipcRenderer.invoke('youtube-extract-frames-at-timestamps', payload),
     youtubeUpdateVideoContextFrames: (payload) => ipcRenderer.invoke('youtube-update-video-context-frames', payload),
     youtubeUpdateVideo: (payload) => ipcRenderer.invoke('youtube-update-video', payload),
 });
@@ -571,6 +572,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
     youtubeOAuthLogout: () => ipcRenderer.invoke('youtube-oauth-logout'),
     youtubeOAuthSaveConfig: (payload) => ipcRenderer.invoke('youtube-oauth-save-config', payload),
     youtubeExtractVideoContext: (payload) => ipcRenderer.invoke('youtube-extract-video-context', payload),
+    youtubeExtractFramesAtTimestamps: (payload) => ipcRenderer.invoke('youtube-extract-frames-at-timestamps', payload),
     youtubeUpdateVideoContextFrames: (payload) => ipcRenderer.invoke('youtube-update-video-context-frames', payload),
     youtubeUpdateVideo: (payload) => ipcRenderer.invoke('youtube-update-video', payload),
     onGoogleAuthSynced: (callback) => {

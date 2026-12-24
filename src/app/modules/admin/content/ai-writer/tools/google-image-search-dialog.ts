@@ -213,7 +213,10 @@ export interface GoogleImageSearchDialogData {
             </div>
 
             <!-- Vùng nội dung kết quả -->
-            <div class="flex-1 min-h-0 overflow-y-auto p-4 bg-default">
+            <div
+                class="flex-1 min-h-0 overflow-y-auto p-4 bg-default"
+                (scroll)="onResultsScroll($event)"
+            >
                 @if (activeTab === 'image') {
                     @if (isLoadingApi && apiResults.length === 0) {
                         <div class="h-full flex flex-col items-center justify-center gap-3 text-secondary py-12">
@@ -277,7 +280,12 @@ export interface GoogleImageSearchDialogData {
                                                 [disabled]="insertingUrl === img.url"
                                                 (click)="insertImage(img.url, img.title, 'outline')"
                                             >
-                                                {{ insertingUrl === img.url ? 'Đang chèn...' : 'Chèn dàn ý' }}
+                                                <mat-icon
+                                                    class="icon-size-4 !text-white shrink-0"
+                                                    [class.animate-spin]="insertingUrl === img.url"
+                                                    [svgIcon]="insertingUrl === img.url ? 'feather:loader' : 'feather:plus'"
+                                                ></mat-icon>
+                                                <span class="ml-1.5">{{ insertingUrl === img.url ? 'Đang chèn...' : 'Chèn dàn ý' }}</span>
                                             </button>
                                             <button
                                                 type="button"
@@ -288,7 +296,11 @@ export interface GoogleImageSearchDialogData {
                                                 (click)="insertImage(img.url, img.title, 'source')"
                                                 matTooltip="Lưu vào kho hình ảnh"
                                             >
-                                                Kho ảnh
+                                                <mat-icon
+                                                    class="icon-size-4 !text-white shrink-0"
+                                                    [svgIcon]="'feather:folder-plus'"
+                                                ></mat-icon>
+                                                <span class="ml-1.5">Kho ảnh</span>
                                             </button>
                                         </div>
                                     </div>
@@ -296,22 +308,10 @@ export interface GoogleImageSearchDialogData {
                             }
                         </div>
 
-                        @if (canLoadMoreApi) {
-                            <div class="flex justify-center mt-4 pb-2">
-                                <button
-                                    type="button"
-                                    mat-flat-button
-                                    [color]="'accent'"
-                                    [disabled]="isLoadingApi"
-                                    (click)="loadMoreApi()"
-                                >
-                                    <mat-icon
-                                        class="icon-size-4 !text-white"
-                                        [class.animate-spin]="isLoadingApi"
-                                        [svgIcon]="isLoadingApi ? 'feather:loader' : 'feather:plus'"
-                                    ></mat-icon>
-                                    <span class="ml-1.5">{{ isLoadingApi ? 'Đang tải...' : 'Tải thêm ảnh' }}</span>
-                                </button>
+                        @if (isLoadingApi && apiResults.length > 0) {
+                            <div class="flex items-center justify-center gap-2 mt-4 pb-2 text-secondary text-base">
+                                <mat-icon class="icon-size-4 animate-spin text-primary" [svgIcon]="'feather:loader'"></mat-icon>
+                                <span>Đang tải thêm ảnh...</span>
                             </div>
                         }
                     }
@@ -408,52 +408,14 @@ export interface GoogleImageSearchDialogData {
                 }
             </div>
 
-            <!-- Footer: Dán nhanh URL ảnh + Đóng -->
-            <div class="px-6 py-5 border-t border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800/60 flex flex-wrap items-center gap-2 shrink-0">
-                <mat-form-field
-                    class="flex-1 min-w-[240px] fuse-mat-dense fuse-mat-emphasized-affix"
-                    [subscriptSizing]="'dynamic'"
-                >
-                    <mat-icon
-                        class="icon-size-4"
-                        matPrefix
-                        [svgIcon]="'feather:link-2'"
-                    ></mat-icon>
-                    <input
-                        matInput
-                        type="text"
-                        [(ngModel)]="manualImageUrl"
-                        (keyup.enter)="insertManualUrl('outline')"
-                        [placeholder]="activeTab === 'image' ? 'Hoặc dán trực tiếp đường dẫn ảnh (https://...) để chèn ngay dưới đoạn văn' : 'Hoặc dán trực tiếp đường dẫn YouTube (https://www.youtube.com/watch?v=...) để chèn'"
-                    />
-                    @if (manualImageUrl) {
-                        <button
-                            type="button"
-                            mat-icon-button
-                            matSuffix
-                            (click)="manualImageUrl = ''"
-                            matTooltip="Xóa đường dẫn"
-                        >
-                            <mat-icon class="icon-size-4" [svgIcon]="'feather:x'"></mat-icon>
-                        </button>
-                    }
-                </mat-form-field>
+            <!-- Footer: Đóng -->
+            <div class="px-6 py-4 border-t border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800/60 flex items-center justify-end gap-2 shrink-0">
                 <button
                     type="button"
                     mat-button
                     (click)="close()"
                 >
                     Đóng
-                </button>
-                <button
-                    type="button"
-                    mat-flat-button
-                    [color]="'primary'"
-                    [disabled]="!manualImageUrl.trim() || insertingUrl === manualImageUrl.trim()"
-                    (click)="insertManualUrl('outline')"
-                >
-                    <mat-icon class="icon-size-4 !text-white" [svgIcon]="'feather:plus-circle'"></mat-icon>
-                    <span class="ml-2">Chèn URL</span>
                 </button>
             </div>
         </div>
@@ -462,7 +424,6 @@ export interface GoogleImageSearchDialogData {
 export class GoogleImageSearchDialog implements OnInit, OnDestroy {
     paragraphPreview = '';
     searchQuery = '';
-    manualImageUrl = '';
     suggestedKeywords: string[] = [];
     isSuggestingKeywords = false;
 
@@ -792,6 +753,17 @@ export class GoogleImageSearchDialog implements OnInit, OnDestroy {
         }
     }
 
+    onResultsScroll(event: Event): void {
+        if (this.activeTab !== 'image' || this.isLoadingApi || !this.canLoadMoreApi) {
+            return;
+        }
+        const el = event.target as HTMLElement | null;
+        if (!el) return;
+        if (el.scrollTop + el.clientHeight >= el.scrollHeight - 240) {
+            this.loadMoreApi();
+        }
+    }
+
     loadMoreApi(): void {
         if (this.isLoadingApi || !this.canLoadMoreApi) return;
         this.runSearch(false);
@@ -892,16 +864,6 @@ Chỉ trả về 4 dòng, mỗi dòng 1 cụm từ khóa, không đánh số, kh
                 this.insertingUrl = '';
                 this._cd.markForCheck();
             }
-        }
-    }
-
-    async insertManualUrl(target: 'outline' | 'source'): Promise<void> {
-        const url = String(this.manualImageUrl || '').trim();
-        if (!url) return;
-        await this.insertImage(url, this.searchQuery || 'Hình ảnh Google', target);
-        if (!this._destroyed && this.insertedUrls.has(url)) {
-            this.manualImageUrl = '';
-            this._cd.markForCheck();
         }
     }
 

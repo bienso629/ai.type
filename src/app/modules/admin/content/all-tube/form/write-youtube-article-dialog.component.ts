@@ -126,6 +126,7 @@ export class WriteYoutubeArticleDialogComponent implements OnInit {
     frames: YoutubeVideoFrame[] = [];
     removedFrames: YoutubeVideoFrame[] = [];
     frameSource: string = '';
+    extractStatusLabel: string = '';
     audioBase64: string = '';
     audioMimeType: string = '';
 
@@ -668,12 +669,279 @@ export class WriteYoutubeArticleDialogComponent implements OnInit {
         });
     }
 
+    private _computeTargetAiSceneCount(durationSec: number): number {
+        const dur = Math.max(0, Number(durationSec || 0));
+        if (dur <= 0) return 12;
+        if (dur <= 30) return 8;
+        if (dur <= 90) return 12;
+        if (dur <= 300) return 18;
+        if (dur <= 900) return 26;
+        if (dur <= 2100) return 34;
+        return 40;
+    }
+
+    private _buildFallbackSceneTimestamps(targetCount: number): Array<{
+        sec: number;
+        label: string;
+        reason: string;
+        reasonLabel: string;
+        segmentIndex: number | null;
+        segmentText: string;
+    }> {
+        const dur = Math.max(10, Number(this.durationSec || 0));
+        const segs = this.transcriptSegments || [];
+        const chapters = this.chapters || [];
+        const results: Array<{
+            sec: number;
+            label: string;
+            reason: string;
+            reasonLabel: string;
+            segmentIndex: number | null;
+            segmentText: string;
+        }> = [];
+        const usedSec = new Set<number>();
+
+        const pushPoint = (
+            secRaw: number,
+            reason: string,
+            reasonLabel: string,
+            segIdx: number | null,
+            segText: string,
+        ) => {
+            const sec = Math.max(0.5, Math.min(Math.max(1, dur - 0.5), Math.round(secRaw * 10) / 10));
+            const key = Math.round(sec);
+            if (usedSec.has(key)) return;
+            usedSec.add(key);
+            results.push({
+                sec,
+                label: this.formatDuration(sec) || `${Math.round(sec)}s`,
+                reason,
+                reasonLabel: String(reasonLabel || 'Phân cảnh').slice(0, 72),
+                segmentIndex: segIdx,
+                segmentText: String(segText || '').slice(0, 160),
+            });
+        };
+
+        // Ưu tiên mốc đầu từng chương (nếu có)
+        for (const ch of chapters) {
+            if (results.length >= targetCount) break;
+            const cSec = Number(ch?.start_time ?? 0);
+            if (Number.isFinite(cSec) && cSec >= 0) {
+                pushPoint(cSec + 1, 'chapter', ch.title || 'Chương mới', null, ch.title || '');
+            }
+        }
+
+        // Bổ sung trải đều từ đầu đến cuối theo đoạn thoại
+        const remaining = Math.max(0, targetCount - results.length);
+        if (remaining > 0 && segs.length > 0) {
+            for (let i = 0; i < remaining; i++) {
+                const idx =
+                    remaining === 1
+                        ? 0
+                        : Math.min(segs.length - 1, Math.round((i * (segs.length - 1)) / (remaining - 1)));
+                const seg = segs[idx];
+                const mid = (Number(seg.startSec || 0) + Number(seg.endSec || seg.startSec || 0)) / 2;
+                pushPoint(mid, 'segment', seg.chapter || 'Đoạn nội dung', seg.index ?? idx, seg.text || '');
+            }
+        } else if (remaining > 0) {
+            for (let i = 0; i < remaining; i++) {
+                const ratio = remaining === 1 ? 0.1 : 0.02 + (0.94 * i) / (remaining - 1);
+                pushPoint(dur * ratio, 'keyframe', 'Mốc thời gian', null, '');
+            }
+        }
+
+        return results.sort((a, b) => a.sec - b.sec);
+    }
+
+    private async _selectSceneTimestampsWithAI(targetCount: number): Promise<{
+        timestamps: Array<{
+            sec: number;
+            label: string;
+            reason: string;
+            reasonLabel: string;
+            segmentIndex: number | null;
+            segmentText: string;
+        }>;
+        usedAi: boolean;
+    }> {
+        const dur = Math.max(0, Number(this.durationSec || 0));
+        const segs = this.transcriptSegments || [];
+        const chapters = this.chapters || [];
+        const fallback = this._buildFallbackSceneTimestamps(targetCount);
+        if (dur <= 0 || (segs.length < 2 && chapters.length < 2)) {
+            return { timestamps: fallback, usedAi: false };
+        }
+
+        try {
+            // Đưa toàn bộ diễn biến từ 0:00 đến cuối video vào prompt (lấy mẫu đều nếu > 320 đoạn để không bao giờ bị cắt phần giữa/cuối)
+            const maxLines = 320;
+            const sampledSegs: YoutubeTranscriptSegment[] = [];
+            if (segs.length <= maxLines) {
+                sampledSegs.push(...segs);
+            } else {
+                const step = (segs.length - 1) / (maxLines - 1);
+                const seen = new Set<number>();
+                for (let i = 0; i < maxLines; i++) {
+                    const idx = Math.min(segs.length - 1, Math.round(i * step));
+                    if (!seen.has(idx)) {
+                        seen.add(idx);
+                        sampledSegs.push(segs[idx]);
+                    }
+                }
+            }
+
+            const timelineText = sampledSegs
+                .map((s) => `[${this.formatDuration(s.startSec)} | ${Math.round(s.startSec)}s] (#${s.index}) ${String(s.text || '').replace(/\s+/g, ' ').slice(0, 140)}`)
+                .join('\n');
+
+            const chapterText =
+                chapters.length > 0
+                    ? chapters.map((c) => `- [${this.formatDuration(c.start_time)} | ${Math.round(c.start_time)}s] ${c.title}`).join('\n')
+                    : '(Không chia chương)';
+
+            const prompt = `Bạn là đạo diễn biên tập video & phân tích kịch bản chuyên nghiệp.
+Hãy đọc TOÀN BỘ diễn biến video YouTube từ đầu đến cuối (${this.formatDuration(dur)}, ${Math.round(dur)} giây) và chọn ra **${targetCount} mốc thời gian quan trọng nhất** để chụp khung hình minh họa đầy đủ TỪNG PHÂN CẢNH.
+
+Tiêu đề: ${this.videoTitle || '(Chưa rõ)'}
+Chapters:
+${chapterText}
+
+Toàn bộ diễn biến lời thoại / phụ đề theo mốc thời gian:
+${timelineText}
+
+YÊU CẦU BẮT BUỘC:
+1. Chọn đúng từ ${Math.max(6, targetCount - 4)} đến ${Math.min(44, targetCount + 2)} phân cảnh khác nhau, PHỦ ĐỀU từ mở đầu (0:00) -> diễn biến từng phần/sự kiện/nhân vật/bằng chứng/bước hướng dẫn -> cao trào -> kết thúc (gần ${Math.round(dur)}s).
+2. TUYỆT ĐỐI KHÔNG dồn nhiều mốc vào vài phút đầu hoặc bỏ sót phần giữa/phần cuối video.
+3. Mỗi mốc chọn khoảnh khắc nội dung hình ảnh rõ nét, chuyển sang bối cảnh/chủ đề/chi tiết mới.
+4. Chỉ trả về DUY NHẤT JSON array hợp lệ theo schema:
+[
+  { "timestampSec": 18, "reasonLabel": "Tên phân cảnh ngắn gọn (3-8 từ)", "segmentIndex": 2 }
+]`;
+
+            const resp: any = await this._genaiService.generateContent({
+                model: 'gemini-3.8-flash',
+                contents: [{ role: 'user', parts: [{ text: prompt }] }],
+                config: {
+                    maxOutputTokens: 8192,
+                    temperature: 0.2,
+                    responseMimeType: 'application/json',
+                    skipTTS: true,
+                    maxTurns: 1,
+                } as any,
+            });
+
+            let rawText = '';
+            if (typeof resp === 'string') rawText = resp;
+            else if (resp?.text) rawText = typeof resp.text === 'function' ? resp.text() : resp.text;
+            else if (resp?.candidates?.[0]?.content?.parts?.[0]?.text) {
+                rawText = resp.candidates[0].content.parts[0].text;
+            }
+
+            const cleaned = String(rawText || '').replace(/```json/gi, '').replace(/```/g, '').trim();
+            let parsed: any = null;
+            try {
+                parsed = JSON.parse(cleaned);
+            } catch (_) {
+                const s = cleaned.indexOf('[');
+                const e = cleaned.lastIndexOf(']');
+                if (s >= 0 && e > s) {
+                    parsed = JSON.parse(cleaned.slice(s, e + 1));
+                }
+            }
+            const arr = Array.isArray(parsed)
+                ? parsed
+                : Array.isArray(parsed?.scenes)
+                  ? parsed.scenes
+                  : Array.isArray(parsed?.timestamps)
+                    ? parsed.timestamps
+                    : [];
+
+            if (arr.length < 3) {
+                return { timestamps: fallback, usedAi: false };
+            }
+
+            const minGap = Math.max(3, Math.floor(dur / (targetCount * 2.5)));
+            const out: Array<{
+                sec: number;
+                label: string;
+                reason: string;
+                reasonLabel: string;
+                segmentIndex: number | null;
+                segmentText: string;
+            }> = [];
+
+            const findSeg = (secVal: number, hintIdx: number | null) => {
+                if (hintIdx !== null) {
+                    const hit = segs.find((s) => Number(s.index) === hintIdx);
+                    if (hit) return hit;
+                }
+                let best: YoutubeTranscriptSegment | null = null;
+                let bestDist = Infinity;
+                for (const s of segs) {
+                    const mid = (Number(s.startSec || 0) + Number(s.endSec || s.startSec || 0)) / 2;
+                    const d = Math.abs(mid - secVal);
+                    if (d < bestDist) {
+                        bestDist = d;
+                        best = s;
+                    }
+                }
+                return best;
+            };
+
+            for (const item of arr) {
+                const rawSec = Number(item?.timestampSec ?? item?.sec ?? item?.time);
+                if (!Number.isFinite(rawSec)) continue;
+                const clamped = Math.max(0.5, Math.min(Math.max(1, dur - 1.5), rawSec));
+                if (out.some((x) => Math.abs(x.sec - clamped) < minGap)) continue;
+                const hintIdx = Number.isFinite(Number(item?.segmentIndex)) ? Number(item.segmentIndex) : null;
+                const matchedSeg = findSeg(clamped, hintIdx);
+                out.push({
+                    sec: Math.round(clamped * 10) / 10,
+                    label: this.formatDuration(clamped) || `${Math.round(clamped)}s`,
+                    reason: 'ai_scene',
+                    reasonLabel: String(item?.reasonLabel || item?.label || matchedSeg?.chapter || 'Phân cảnh AI').trim().slice(0, 72),
+                    segmentIndex: matchedSeg ? Number(matchedSeg.index) : hintIdx,
+                    segmentText: String(matchedSeg?.text || '').slice(0, 160),
+                });
+            }
+
+            if (out.length < 3) {
+                return { timestamps: fallback, usedAi: false };
+            }
+
+            // Đảm bảo không bị khoảng trống lớn ở bất kỳ khúc nào (đầu/giữa/cuối)
+            const bucketCount = Math.min(8, Math.max(4, Math.ceil(targetCount / 4)));
+            const bucketSize = dur / bucketCount;
+            for (let b = 0; b < bucketCount; b++) {
+                const start = b * bucketSize;
+                const end = (b + 1) * bucketSize;
+                const hasPoint = out.some((p) => p.sec >= start && p.sec < end);
+                if (!hasPoint) {
+                    const anchor = fallback.find((f) => f.sec >= start && f.sec < end);
+                    if (anchor && out.every((x) => Math.abs(x.sec - anchor.sec) >= minGap)) {
+                        out.push(anchor);
+                    }
+                }
+            }
+
+            out.sort((a, b) => a.sec - b.sec);
+            return {
+                timestamps: out.slice(0, Math.min(44, targetCount + 6)),
+                usedAi: true,
+            };
+        } catch (err) {
+            console.warn('[WriteYoutubeArticleDialog] AI chọn phân cảnh lỗi, chuyển sang rải đều theo phụ đề:', err);
+            return { timestamps: fallback, usedAi: false };
+        }
+    }
+
     async loadVideoContext(forceRefresh: boolean = false): Promise<void> {
         const bridge = this._electronBridge;
         if (!bridge?.youtubeExtractVideoContext || !this.videoId) {
             return;
         }
         this.isExtractingContext = true;
+        this.extractStatusLabel = 'Đang trích xuất phụ đề, âm thanh & thông tin video...';
         this.contextError = '';
         this._cd.markForCheck();
 
@@ -684,6 +952,7 @@ export class WriteYoutubeArticleDialogComponent implements OnInit {
                 customCookies: settings.customCookies || '',
                 includeFrames: true,
                 autoFrameCount: true,
+                skipFramesIfTranscriptReady: true,
                 includeAudio: true,
                 forceRefresh,
                 clientId: String(settings.googleOAuthClientId || '').trim(),
@@ -719,6 +988,42 @@ export class WriteYoutubeArticleDialogComponent implements OnInit {
                 this.frameSource = res.frameSource || '';
                 this.audioBase64 = String(res.audioBase64 || '').trim();
                 this.audioMimeType = res.audioMimeType || (this.audioBase64 ? 'audio/mp3' : '');
+
+                const targetScenes = this._computeTargetAiSceneCount(this.durationSec);
+                const hasNarrativeData = this.transcriptSegments.length >= 3 || this.chapters.length >= 2;
+                const shouldRunAiScenes =
+                    Boolean(bridge.youtubeExtractFramesAtTimestamps || bridge.invoke) &&
+                    hasNarrativeData &&
+                    (res.needsAiSceneExtraction === true || (!res.fromCache && this.frames.length < Math.min(4, targetScenes)));
+
+                if (shouldRunAiScenes) {
+                    this.extractStatusLabel = 'AI đang đọc kịch bản & chọn mốc từng phân cảnh...';
+                    this._cd.markForCheck();
+
+                    const { timestamps, usedAi } = await this._selectSceneTimestampsWithAI(targetScenes);
+                    if (timestamps.length > 0) {
+                        this.extractStatusLabel = `Đang chụp ${timestamps.length} khung hình theo ${usedAi ? 'phân cảnh AI' : 'mốc phụ đề'}...`;
+                        this._cd.markForCheck();
+
+                        const extractPayload = {
+                            videoId: this.videoId,
+                            timestamps,
+                            duration: this.durationSec,
+                            customCookies: settings.customCookies || '',
+                            frameSource: usedAi ? 'ai_scenes' : 'segment_spread',
+                            requestedCount: timestamps.length,
+                        };
+                        const frameRes = bridge.youtubeExtractFramesAtTimestamps
+                            ? await bridge.youtubeExtractFramesAtTimestamps(extractPayload)
+                            : await bridge.invoke('youtube-extract-frames-at-timestamps', extractPayload);
+
+                        if (frameRes?.success && Array.isArray(frameRes.frames) && frameRes.frames.length > 0) {
+                            this.frames = frameRes.frames;
+                            this.frameSource = frameRes.frameSource || extractPayload.frameSource;
+                            this.includeVideoFrames = true;
+                        }
+                    }
+                }
             } else {
                 this.contextError =
                     res?.error || 'Không trích xuất được dữ liệu nâng cao, sẽ dùng tiêu đề và mô tả sẵn có.';
@@ -728,6 +1033,7 @@ export class WriteYoutubeArticleDialogComponent implements OnInit {
                 err?.message || 'Lỗi trích xuất dữ liệu video/audio, sẽ dùng thông tin sẵn có.';
         } finally {
             this.isExtractingContext = false;
+            this.extractStatusLabel = '';
             this._cd.markForCheck();
         }
     }

@@ -1606,24 +1606,6 @@
             </button>
         </div>
 
-        <!-- Toolbar chọn nhiều (Multi-select bar) -->
-        <div
-            class="flex items-center px-6 py-2.5 bg-slate-50 border-b border-gray-200 shrink-0 select-none"
-        >
-            <div class="flex items-center gap-2">
-                <mat-checkbox
-                    color="primary"
-                    [checked]="isAllGroupTasksSelected()"
-                    [indeterminate]="isSomeGroupTasksSelected()"
-                    (change)="toggleSelectAllGroupTasks($event)"
-                >
-                    <span class="text-xs font-semibold text-gray-700"
-                        >Chọn tất cả</span
-                    >
-                </mat-checkbox>
-            </div>
-        </div>
-
         <div
             class="p-6 overflow-y-auto max-h-[70vh] flex flex-col gap-3 bg-white"
         >
@@ -1667,7 +1649,7 @@
                             </span>
                             <div class="min-w-0">
                                 <div
-                                    class="text-base font-semibold text-gray-800 truncate"
+                                    class="text-[16px] leading-snug font-semibold text-gray-800 truncate"
                                     [class.line-through]="task.done"
                                 >
                                     {{
@@ -1821,37 +1803,51 @@
 
         <!-- Dialog Footer -->
         <div
-            class="flex items-center justify-end gap-2 px-6 py-5 border-t border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800/60 shrink-0"
+            class="flex items-center justify-between gap-3 px-6 py-5 border-t border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800/60 shrink-0"
         >
-            <button type="button" mat-button (click)="_matDialog.closeAll()">
-                Đóng
-            </button>
-            <button
-                type="button"
-                mat-flat-button
-                class="!bg-amber-500 hover:!bg-amber-600 !text-white"
-                (click)="markSelectedTasksDone(false)"
-                [matTooltip]="'Chuyển các mục đã chọn về trạng thái Chờ xử lý để làm lại'"
-            >
-                <mat-icon
-                    class="icon-size-4 !text-white"
-                    [svgIcon]="'feather:rotate-ccw'"
-                ></mat-icon>
-                <span class="ml-2">Đánh dấu làm lại</span>
-            </button>
-            <button
-                type="button"
-                mat-flat-button
-                [color]="'primary'"
-                (click)="markSelectedTasksDone(true)"
-                [matTooltip]="'Đánh dấu hoàn thành các mục đã chọn'"
-            >
-                <mat-icon
-                    class="icon-size-4 !text-white"
-                    [svgIcon]="'feather:check-circle'"
-                ></mat-icon>
-                <span class="ml-2">Đã hoàn thành</span>
-            </button>
+            <div class="flex items-center select-none shrink-0">
+                <mat-checkbox
+                    color="primary"
+                    [checked]="isAllGroupTasksSelected()"
+                    [indeterminate]="isSomeGroupTasksSelected()"
+                    (change)="toggleSelectAllGroupTasks($event)"
+                >
+                    <span class="text-[13px] font-semibold text-gray-700 dark:text-gray-200"
+                        >Chọn tất cả</span
+                    >
+                </mat-checkbox>
+            </div>
+            <div class="flex items-center gap-2 shrink-0">
+                <button type="button" mat-button (click)="_matDialog.closeAll()">
+                    Đóng
+                </button>
+                <button
+                    type="button"
+                    mat-flat-button
+                    class="!bg-amber-500 hover:!bg-amber-600 !text-white"
+                    (click)="markSelectedTasksDone(false)"
+                    [matTooltip]="'Chuyển các mục đã chọn về trạng thái Chờ xử lý để làm lại'"
+                >
+                    <mat-icon
+                        class="icon-size-4 !text-white"
+                        [svgIcon]="'feather:rotate-ccw'"
+                    ></mat-icon>
+                    <span class="ml-2">Làm lại</span>
+                </button>
+                <button
+                    type="button"
+                    mat-flat-button
+                    [color]="'primary'"
+                    (click)="markSelectedTasksDone(true)"
+                    [matTooltip]="'Đánh dấu hoàn thành các mục đã chọn'"
+                >
+                    <mat-icon
+                        class="icon-size-4 !text-white"
+                        [svgIcon]="'feather:check-circle'"
+                    ></mat-icon>
+                    <span class="ml-2">Hoàn thành</span>
+                </button>
+            </div>
         </div>
     </div>
 </ng-template>

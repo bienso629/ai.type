@@ -864,7 +864,7 @@ export class SettingsAccountComponent implements OnInit {
     addGeminiKey(): void {
         if (!this.canUsePurchasedPro) {
             this.toastr.warning(
-                'Tài khoản Miễn phí chỉ sử dụng tối đa 1 Gemini API Key. Nâng cấp lên Pro để xoay vòng nhiều API Key.',
+                'Tài khoản Miễn phí chỉ sử dụng tối đa 1 Gemini API Key. Nâng cấp lên Pro để thêm nhiều API Key.',
             );
             return;
         }

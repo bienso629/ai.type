@@ -497,6 +497,8 @@ export class TrendCrawlService implements OnDestroy {
                     url: targetUrl,
                     name: isNetflix ? 'Netflix' : 'Facebook',
                     silent: opts.silent,
+                    reuseByDomain: true,
+                    ephemeral: true,
                 },
             }),
         );
@@ -728,6 +730,10 @@ export class TrendCrawlService implements OnDestroy {
             // Đợi toàn bộ bài viết đã stream được lưu xong trước khi báo hoàn tất
             await this._saveChain;
         } finally {
+            try {
+                window.dispatchEvent(new CustomEvent('close-web-tool-crawl'));
+            } catch (_) {}
+
             const wasCancelled = this._cancelled;
             const snap = this._state$.value;
             this._cancelled = false;
