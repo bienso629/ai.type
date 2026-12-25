@@ -35,7 +35,6 @@ export class SettingsRemoteComponent implements OnInit, OnDestroy {
     clientUrl: string = '';
     clientToken: string = '';
     showClientToken: boolean = false;
-    pasteJson: string = '';
     showTailscaleInput: boolean = false;
 
     private _unsubscribeAll: Subject<void> = new Subject<void>();
@@ -179,26 +178,34 @@ export class SettingsRemoteComponent implements OnInit, OnDestroy {
         }
     }
 
-    applyPastedJson(): void {
-        const raw = String(this.pasteJson || '').trim();
-        if (!raw) return;
+    tryParsePairingInput(rawInput?: string): boolean {
+        const raw = String(rawInput ?? this.clientToken ?? '').trim();
+        if (!raw.startsWith('{')) return false;
         try {
             const parsed = JSON.parse(raw);
+            if (!parsed?.url && !parsed?.token) return false;
             if (parsed.url) this.clientUrl = normalizeBridgeUrl(parsed.url);
             if (parsed.token) this.clientToken = String(parsed.token).trim();
-            this.pasteJson = '';
-            this._toastr.success('Đã nạp thông tin ghép nối từ Desktop.');
+            this._toastr.success('Đã tách thông tin từ mã QR.');
             this._cd.markForCheck();
+            return true;
         } catch (_) {
-            this._toastr.error('JSON ghép nối không hợp lệ.');
+            return false;
         }
     }
 
     async connectToDesktop(): Promise<void> {
+        this.tryParsePairingInput(this.clientToken);
         const url = normalizeBridgeUrl(this.clientUrl);
         const token = String(this.clientToken || '').trim();
         if (!url) {
-            this._toastr.error('Chưa có địa chỉ kết nối. Vui lòng dán JSON ghép nối hoặc nhập địa chỉ thủ công.');
+            this.showTailscaleInput = true;
+            this._toastr.error('Chưa có địa chỉ Desktop. Quét/dán chuỗi từ mã QR hoặc nhập địa chỉ Tailscale.');
+            this._cd.markForCheck();
+            return;
+        }
+        if (!token) {
+            this._toastr.error('Vui lòng nhập token kết nối.');
             return;
         }
         this.isBusy = true;
