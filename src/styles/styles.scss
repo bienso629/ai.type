@@ -92,6 +92,43 @@ body.dark {
     color: #ffffff !important;
 }
 
+/* Nút mặc định (không phải primary/accent) dùng nền xám nhạt để tách rõ khỏi nền trắng */
+.mat-mdc-unelevated-button:not(.mat-primary):not(.mat-accent):not(:disabled),
+.mat-mdc-raised-button:not(.mat-primary):not(.mat-accent):not(:disabled) {
+    --mat-button-filled-container-color: #e5e7eb;
+    --mat-button-filled-label-text-color: #1f2937;
+    --mdc-filled-button-container-color: #e5e7eb;
+    --mdc-filled-button-label-text-color: #1f2937;
+    --mat-button-protected-container-color: #e5e7eb;
+    --mat-button-protected-label-text-color: #1f2937;
+    color: #1f2937;
+
+    &:hover {
+        --mat-button-filled-container-color: #d1d5db;
+        --mdc-filled-button-container-color: #d1d5db;
+        --mat-button-protected-container-color: #d1d5db;
+    }
+}
+
+.dark {
+    .mat-mdc-unelevated-button:not(.mat-primary):not(.mat-accent):not(:disabled),
+    .mat-mdc-raised-button:not(.mat-primary):not(.mat-accent):not(:disabled) {
+        --mat-button-filled-container-color: #334155;
+        --mat-button-filled-label-text-color: #f1f5f9;
+        --mdc-filled-button-container-color: #334155;
+        --mdc-filled-button-label-text-color: #f1f5f9;
+        --mat-button-protected-container-color: #334155;
+        --mat-button-protected-label-text-color: #f1f5f9;
+        color: #f1f5f9;
+
+        &:hover {
+            --mat-button-filled-container-color: #475569;
+            --mdc-filled-button-container-color: #475569;
+            --mat-button-protected-container-color: #475569;
+        }
+    }
+}
+
 .mat-mdc-button.mat-primary {
     --mdc-text-button-label-text-color: var(--fuse-primary, #0d9488) !important;
     color: var(--fuse-primary, #0d9488) !important;
@@ -2761,8 +2798,8 @@ auth-sign-in {
     -webkit-overflow-scrolling: touch;
 }
 
-/* Responsive Footer: Tránh ghim cố định che khuất nội dung và FAB trên mobile */
-@media (max-width: 959px) {
+/* Responsive mobile (< 600px): ẩn footer, giữ tablet (>= 600px) giống hệt desktop */
+@media (max-width: 599px) {
     thin-layout {
         .layout-main-wrapper {
             overflow-y: auto !important;
@@ -2778,15 +2815,13 @@ auth-sign-in {
                 position: relative !important;
                 inset: auto !important;
                 height: auto !important;
-                min-height: calc(100vh - 120px) !important;
+                min-height: calc(100vh - 64px) !important;
                 overflow: visible !important;
             }
         }
 
         .layout-footer {
-            flex-shrink: 0;
-            padding-bottom: 24px !important;
-            padding-right: 80px !important;
+            display: none !important;
         }
     }
 }

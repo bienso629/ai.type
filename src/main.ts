@@ -2,6 +2,9 @@ import { provideZoneChangeDetection } from '@angular/core';
 import { platformBrowserDynamic } from '@angular/platform-browser-dynamic';
 import { DataTableBodyComponent } from '@swimlane/ngx-datatable';
 import { AppModule } from 'app/app.module';
+import { bootstrapRemoteBridgeShim } from 'app/core/services/remote-bridge.client';
+
+bootstrapRemoteBridgeShim();
 
 // Vá toàn cục lỗi ngx-datatable giữ kẹt offsetY cũ khi lọc còn ít bản ghi (không có scrollbar để cuộn ngược về 0)
 (function installNgxDatatableOffsetClamp(): void {

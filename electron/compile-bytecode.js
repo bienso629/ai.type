@@ -50,7 +50,8 @@ const MAIN_MODULES = [
     'opera-codec.js',
     'edge-tts-v2.js',
     'extract_frame.js',
-    'gdrive-updater.js'
+    'gdrive-updater.js',
+    'remote-bridge.js'
 ];
 
 const MIME_MAP = {

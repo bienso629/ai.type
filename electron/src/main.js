@@ -44,6 +44,13 @@ const { generateEdgeAudio } = require("./edge-tts-v2");
 const { registerOperaCodecHandlers } = require("./opera-codec");
 const { registerLocalCliAgentHandlers, detectLocalClis, cancelAllLocalCliAgents } = require("./local-cli-agent");
 const {
+    installIpcRegistry,
+    initRemoteBridge,
+    stopRemoteBridge,
+    broadcastEvent: broadcastRemoteBridgeEvent,
+} = require("./remote-bridge");
+installIpcRegistry(ipcMain);
+const {
     startColabDaemonServer,
     stopColabDaemonServer,
     resolveColabCliBinary,
@@ -7149,6 +7156,7 @@ function sendToRenderer(channel, data) {
     if (mainWindow && mainWindow.webContents) {
         mainWindow.webContents.send(channel, data);
     }
+    broadcastRemoteBridgeEvent(channel, data);
 }
 
 function createUniqueID() {
@@ -11990,6 +11998,7 @@ ipcMain.on('zalo-plugin:is-enabled', (event) => {
 });
 
 app.on('will-quit', () => {
+    stopRemoteBridge();
     stopAiAgent();
     stopZaloPlugin();
     stopColabAgent();
@@ -12175,6 +12184,14 @@ app.whenReady().then(async () => {
     registerOperaCodecHandlers(ipcMain);
     registerLocalCliAgentHandlers(ipcMain);
     initDatabase(app, ipcMain);
+    initRemoteBridge({
+        userDataDir: app.getPath("userData"),
+        preloadPath: path.resolve(__dirname, "..", "preload.js"),
+        dataDir: path.join(os.homedir(), "Documents", "ai.type", "data"),
+        version,
+        isDevInstance,
+        ipcMain,
+    }).catch((err) => console.error("[RemoteBridge] init error:", err));
     if (process.platform === 'win32' && !process.windowsStore) {
         app.setAppUserModelId("ai.type.vn"); // Chỉ đặt AUMID thủ công ngoài bản Microsoft Store (MSIX tự cấp Package Family Name)
     }

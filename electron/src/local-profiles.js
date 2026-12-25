@@ -8,7 +8,7 @@
 //   ├── clothing.json         ← quần áo / phụ kiện (array)
 //   ├── animations.json       ← danh sách animation clips (array)
 //   ├── room.json             ← cài đặt phòng (đèn, màu, theme)
-//   ├── props.json            ← đồ vật trong phòng (array)
+//   ├── props.json            ← đối tượng trong phòng (array)
 //   ├── inventory.json        ← danh sách item user sở hữu
 //   └── assets/              ← file GLB, PNG, ...
 //         ├── {username}.glb  ← character GLB
@@ -267,7 +267,7 @@ const DEFAULT_ROOM = {
     updatedAt: null
 };
 
-// Scene PlayCanvas mặc định trống: người dùng tự thêm đồ vật của họ.
+// Scene PlayCanvas mặc định trống: người dùng tự thêm đối tượng của họ.
 const DEFAULT_PROPS = [];
 
 // ── IPC Handlers ───────────────────────────────────────────────────────────────
@@ -1773,7 +1773,7 @@ function registerProfileHandlers(binaries = null) {
     });
 
     // ─────────────────────────────────────────────────────────────
-    // PROPS (đồ vật trong phòng)
+    // PROPS (đối tượng trong phòng)
     // ─────────────────────────────────────────────────────────────
 
     ipcMain.handle('props:list', async (_event, { username } = {}) => {
@@ -1827,7 +1827,7 @@ function registerProfileHandlers(binaries = null) {
         } catch (e) { return { success: false, error: e.message }; }
     });
 
-    /** Lưu ảnh texture tuỳ chỉnh (do AI tạo hoặc người dùng tải lên) cho đồ vật 3D */
+    /** Lưu ảnh texture tuỳ chỉnh (do AI tạo hoặc người dùng tải lên) cho đối tượng 3D */
     ipcMain.handle('props:save-texture', async (_event, { username, propId, dataUrl } = {}) => {
         try {
             if (!dataUrl || typeof dataUrl !== 'string') {
@@ -1848,7 +1848,7 @@ function registerProfileHandlers(binaries = null) {
         }
     });
 
-    /** Đọc tệp ảnh texture đã lưu cho đồ vật 3D thành dataUrl */
+    /** Đọc tệp ảnh texture đã lưu cho đối tượng 3D thành dataUrl */
     ipcMain.handle('props:read-texture', async (_event, { filePath } = {}) => {
         try {
             if (!filePath || !fs.existsSync(filePath)) {
@@ -1938,7 +1938,7 @@ function registerProfileHandlers(binaries = null) {
         return mocapPy || pyCandidates[0] || 'python3';
     };
 
-    /** Dựng mô hình đồ vật 3D .glb bằng AI Agent / Cloud AI Architect + Python Neural/CAD từ ảnh, video hoặc mô tả */
+    /** Dựng mô hình đối tượng 3D .glb bằng AI Agent / Cloud AI Architect + Python Neural/CAD từ ảnh, video hoặc mô tả */
     ipcMain.handle('props:generate-3d', async (event, {
         username,
         name,
@@ -2061,7 +2061,7 @@ function registerProfileHandlers(binaries = null) {
 
                     const agentPrompt = [
                         `Nhiệm vụ: Dựng mô hình 3D định dạng glTF 2.0 (.glb) chất lượng cao và lưu CHÍNH XÁC tại: "${agentOutGlb}".`,
-                        `Tên đồ vật: "${safePropName}"`,
+                        `Tên đối tượng: "${safePropName}"`,
                         `Mô tả yêu cầu: "${String(prompt || safePropName).trim()}"`,
                         `Chế độ: ${mode || 'auto'}`,
                         `Ảnh tham chiếu:\n${imgsDesc}`,
@@ -2077,7 +2077,7 @@ function registerProfileHandlers(binaries = null) {
                         `   - CHIẾN LƯỢC A (Parametric CAD Python - dùng cho kiến trúc, nội thất, bàn ghế, thiết bị, vũ khí cứng, hình khối cơ học, hoặc khi CHỈ có mô tả chữ không có ảnh):`,
                         `     Viết một script Python hoàn chỉnh tại "${path.join(agentWorkDir, 'build_cad.py')}" định nghĩa hàm \`build_prop_mesh()\` trả về \`trimesh.Scene\` gồm các khối thành phần chi tiết sắc nét có màu/PBR chân thực (hoặc ghép nhiều primitive bo vát mượt, chân thực theo ảnh/mô tả). Sau đó thực thi:`,
                         `     \`"${chosenPy}" "${agentScriptPath}" --exec-builder "${path.join(agentWorkDir, 'build_cad.py')}" --out "${agentOutGlb}"\``,
-                        `   - CHIẾN LƯỢC B (Multi-View Neural Hunyuan3D-2mv + xatlas - dùng cho nhân vật, động vật, thú bông, tượng hữu cơ, đồ vật điêu khắc phức tạp nhiều họa tiết từ ảnh/video):`,
+                        `   - CHIẾN LƯỢC B (Multi-View Neural Hunyuan3D-2mv + xatlas - dùng cho nhân vật, động vật, thú bông, tượng hữu cơ, đối tượng điêu khắc phức tạp nhiều họa tiết từ ảnh/video):`,
                         `     * Nếu có ảnh nhưng THIẾU các góc nhìn (chỉ có 1 ảnh hoặc thiếu mặt sau/trái/phải) và mode không phải 'relief', nếu bạn có công cụ sinh ảnh/chỉnh ảnh hãy tạo thêm ảnh turnaround góc còn thiếu cùng nhân vật/nền trung tính trắng vào "${agentWorkDir}/view_*.png".`,
                         `     * Xác định lại chính xác \`--view-tags\` (front/left/back/right) theo đúng nội dung bạn nhìn thấy trong từng ảnh rồi chạy:`,
                         `     \`"${chosenPy}" "${agentScriptPath}" --out "${agentOutGlb}" --ai-model hunyuan --allow-network ${ai3dLibsDir ? `--ai3d-libs "${ai3dLibsDir}" ` : ''}--images <danh_sach_anh> --view-tags <front|left|back|right> ${localVideoPath ? `--video "${localVideoPath}"` : ''}\``,
@@ -2286,7 +2286,7 @@ function registerProfileHandlers(binaries = null) {
                     return {
                         success: false,
                         error: colabConn.ok
-                            ? 'Phiên Colab GPU hiện tại chưa bật API dựng Đồ vật 3D. Vui lòng khởi chạy lại Colab GPU trong Cài đặt > Plugins hoặc chọn chế độ Cục bộ.'
+                            ? 'Phiên Colab GPU hiện tại chưa bật API dựng Đối tượng 3D. Vui lòng khởi chạy lại Colab GPU trong Cài đặt > Plugins hoặc chọn chế độ Cục bộ.'
                             : (colabConn.error || 'Chưa kết nối được Google Colab GPU.')
                     };
                 }
@@ -2421,7 +2421,7 @@ function registerProfileHandlers(binaries = null) {
             }
 
             // Chuẩn hóa GLB và lưu vĩnh viễn vào assets/props của profile
-            sendProgress(96, 'Đang chuẩn hóa hình học GLB và lưu vào kho đồ vật...', 1, 1);
+            sendProgress(96, 'Đang chuẩn hóa hình học GLB và lưu vào kho đối tượng...', 1, 1);
             const sanitizedGlb = sanitizeGlbBuffer(glbBuffer);
             const propDir = getAssetsDir(username, 'props');
             const finalFileName = `${safeFile}_${stamp}.glb`;

@@ -464,8 +464,8 @@ export class ThinLayoutComponent
         this._fuseMediaWatcherService.onMediaChange$
             .pipe(takeUntil(this._unsubscribeAll))
             .subscribe(({ matchingAliases }) => {
-                // Check if the screen is small
-                this.isScreenSmall = !matchingAliases.includes('md');
+                // Giữ giao diện tablet (>= 600px) giống hệt desktop, chỉ thu sidebar trên mobile (< 600px)
+                this.isScreenSmall = !matchingAliases.includes('sm');
                 this._changeDetectorRef.markForCheck();
             });
 

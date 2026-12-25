@@ -163,8 +163,8 @@ MODEL_CATALOG = [
     },
     {
         "id": "prop_3d",
-        "name": "AI Dựng Đồ Vật 3D GLB",
-        "description": "Dựng mô hình đồ vật 3D .glb từ ảnh hoặc video tham chiếu (Depth-Anything + Visual Hull)",
+        "name": "AI Dựng Đối Tượng 3D GLB",
+        "description": "Dựng mô hình đối tượng 3D .glb từ ảnh hoặc video tham chiếu (Depth-Anything + Visual Hull)",
         "persistent_vram": False,
     },
     {
@@ -1050,7 +1050,7 @@ def run_prop_3d_task(task_id: str, req: Prop3dAsyncRequest):
         tasks_db[task_id] = {
             "status": "done",
             "progress": 100,
-            "stage": "Hoàn tất dựng mô hình đồ vật 3D GLB trên Colab GPU!",
+            "stage": "Hoàn tất dựng mô hình đối tượng 3D GLB trên Colab GPU!",
             "result_url": f"/prop_3d_result/{task_id}",
             "gpu": gpu_label,
         }

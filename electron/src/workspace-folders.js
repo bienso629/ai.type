@@ -149,7 +149,7 @@ function getDefaultWorkspaceRoots() {
             id: 'root_profiles_3d',
             name: 'Hồ sơ & Không gian 3D (data/profiles)',
             badge: '3D Studio',
-            description: 'Chứa nhân vật 3D, đồ vật .GLB, mẫu thiết kế phòng 3D và video quay màn hình 3D.',
+            description: 'Chứa nhân vật 3D, đối tượng .GLB, mẫu thiết kế phòng 3D và video quay màn hình 3D.',
             path: path.join(aiTypeDocRoot, 'data', 'profiles'),
             isCustom: false
         },

@@ -1,0 +1,278 @@
+<div class="w-full max-w-4xl space-y-6">
+    @if (isDesktopElectron) {
+        <!-- Desktop Electron: chi ket noi qua Tailscale -->
+        <div class="p-6 rounded-2xl border border-slate-200 dark:border-slate-700 bg-card space-y-5">
+            <div class="flex flex-wrap items-start justify-between gap-4">
+                <div class="space-y-1">
+                    <div class="text-[20px] font-bold text-slate-900 dark:text-slate-100 leading-snug">
+                        Desktop Bridge (Tailscale)
+                    </div>
+                    <div class="text-[14px] text-slate-600 dark:text-slate-300 leading-relaxed">
+                        Chỉ nhận kết nối từ Mobile/Tablet qua mạng riêng Tailscale để dùng chung dữ liệu trên máy tính này.
+                    </div>
+                </div>
+                <mat-slide-toggle
+                    [color]="'primary'"
+                    [checked]="!!serverInfo?.enabled"
+                    [disabled]="isBusy"
+                    (change)="toggleServerEnabled($event.checked)"
+                >
+                    <span class="font-semibold text-[14px] text-slate-800 dark:text-slate-100">
+                        {{ serverInfo?.running ? 'Đang chạy' : 'Đang tắt' }}
+                    </span>
+                </mat-slide-toggle>
+            </div>
+
+            @if (serverInfo) {
+                <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                    <div class="p-4 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700">
+                        <div class="text-[13px] font-medium text-slate-500 dark:text-slate-400">Máy chủ</div>
+                        <div class="mt-1 text-[18px] font-bold text-slate-900 dark:text-slate-100 truncate">{{ serverInfo.hostname }}</div>
+                    </div>
+                    <div class="p-4 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700">
+                        <div class="text-[13px] font-medium text-slate-500 dark:text-slate-400">Cổng</div>
+                        <div class="mt-1 text-[18px] font-bold text-slate-900 dark:text-slate-100">{{ serverInfo.port }}</div>
+                    </div>
+                    <div class="p-4 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700">
+                        <div class="text-[13px] font-medium text-slate-500 dark:text-slate-400">Kênh cho phép</div>
+                        <div class="mt-1 text-[18px] font-bold text-slate-900 dark:text-slate-100">{{ serverInfo.channelsCount }}</div>
+                    </div>
+                    <div class="p-4 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700">
+                        <div class="text-[13px] font-medium text-slate-500 dark:text-slate-400">Thiết bị đang nối</div>
+                        <div class="mt-1 text-[18px] font-bold text-slate-900 dark:text-slate-100">{{ serverInfo.connectedClients }}</div>
+                    </div>
+                </div>
+
+                @if (!tailscaleUrl) {
+                    <div class="p-3.5 rounded-xl bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 text-[14px] text-amber-800 dark:text-amber-200">
+                        {{ serverInfo.error || 'Chưa phát hiện Tailscale (100.64.0.0/10) trên máy tính. Hãy bật Tailscale rồi mở lại.' }}
+                    </div>
+                }
+
+                <div class="flex flex-col sm:flex-row gap-5 items-start pt-1">
+                    @if (pairingJson) {
+                        <div class="p-3 bg-white rounded-xl border border-slate-200 shrink-0 shadow-sm">
+                            <qrcode
+                                [qrdata]="pairingJson"
+                                [width]="196"
+                                [errorCorrectionLevel]="'M'"
+                            ></qrcode>
+                        </div>
+                    }
+                    <div class="flex-1 min-w-0 space-y-4 w-full">
+                        <mat-form-field
+                            class="w-full fuse-mat-dense fuse-mat-emphasized-affix"
+                            [subscriptSizing]="'dynamic'"
+                        >
+                            <mat-label>Token ghép nối (nhập tay hoặc dùng mã tự sinh)</mat-label>
+                            <mat-icon
+                                class="icon-size-4"
+                                [svgIcon]="'heroicons_outline:key'"
+                                matPrefix
+                            ></mat-icon>
+                            <input
+                                matInput
+                                [type]="showDesktopToken ? 'text' : 'password'"
+                                [(ngModel)]="customToken"
+                                placeholder="Tối thiểu 8 ký tự, không khoảng trắng"
+                            />
+                            <button
+                                mat-icon-button
+                                type="button"
+                                matSuffix
+                                (click)="showDesktopToken = !showDesktopToken"
+                            >
+                                <mat-icon class="icon-size-4">{{
+                                    showDesktopToken ? 'visibility_off' : 'visibility'
+                                }}</mat-icon>
+                            </button>
+                        </mat-form-field>
+                        <div class="flex flex-wrap gap-2">
+                            <button
+                                type="button"
+                                mat-flat-button
+                                color="primary"
+                                [disabled]="isBusy"
+                                (click)="saveCustomToken()"
+                            >
+                                Lưu Token
+                            </button>
+                            <button
+                                type="button"
+                                mat-flat-button
+                                [disabled]="!pairingJson"
+                                (click)="copyText(pairingJson, 'JSON ghép nối')"
+                            >
+                                Sao chép JSON ghép nối
+                            </button>
+                            <button
+                                type="button"
+                                mat-flat-button
+                                (click)="copyText(serverInfo.token, 'Token')"
+                            >
+                                Sao chép Token
+                            </button>
+                            <button
+                                type="button"
+                                mat-flat-button
+                                class="!bg-red-600 hover:!bg-red-700 !text-white"
+                                [disabled]="isBusy"
+                                (click)="rotateToken()"
+                            >
+                                Đổi Token mới
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            }
+        </div>
+    } @else {
+        <!-- Mobile / Tablet / Web: chi ket noi qua Tailscale -->
+        <div class="p-6 rounded-2xl border border-slate-200 dark:border-slate-700 bg-card space-y-5">
+            <div class="flex flex-wrap items-start justify-between gap-3">
+                <div class="space-y-1">
+                    <div class="text-[20px] font-bold text-slate-900 dark:text-slate-100 leading-snug">
+                        Kết nối AI.Type Desktop (Tailscale)
+                    </div>
+                    <div class="text-[14px] text-slate-600 dark:text-slate-300 leading-relaxed">
+                        Cài app Tailscale và đăng nhập cùng tài khoản với Desktop để điều khiển dữ liệu tập trung.
+                    </div>
+                </div>
+                <span
+                    class="px-3.5 py-1.5 rounded-full text-[13px] font-semibold shrink-0"
+                    [ngClass]="{
+                        'bg-green-100 text-green-800': status.mode === 'remote-connected',
+                        'bg-amber-100 text-amber-800': status.mode === 'remote-connecting',
+                        'bg-red-100 text-red-800': status.mode === 'remote-error',
+                        'bg-slate-200 text-slate-700': status.mode === 'standalone'
+                    }"
+                >
+                    @switch (status.mode) {
+                        @case ('remote-connected') { Đã kết nối }
+                        @case ('remote-connecting') { Đang kết nối... }
+                        @case ('remote-error') { Lỗi kết nối }
+                        @default { Chưa kết nối }
+                    }
+                </span>
+            </div>
+
+            @if (status.mode === 'remote-connected') {
+                <div class="p-3.5 rounded-xl bg-green-50 dark:bg-green-900/20 border border-green-200 dark:border-green-800 text-[14px] text-green-900 dark:text-green-200">
+                    Đang điều khiển: <strong>{{ status.hostname || 'Desktop' }}</strong>
+                    @if (status.version) { <span> (v{{ status.version }})</span> }
+                    @if (status.channelsCount) { <span> · {{ status.channelsCount }} kênh</span> }
+                </div>
+            }
+            @if (status.mode === 'remote-error' && status.error) {
+                <div class="p-3.5 rounded-xl bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 text-[14px] text-red-700 dark:text-red-300">
+                    {{ status.error }}
+                </div>
+            }
+
+            <mat-form-field
+                class="w-full fuse-mat-dense fuse-mat-emphasized-affix"
+                [subscriptSizing]="'dynamic'"
+            >
+                <mat-label>Dán nhanh JSON ghép nối từ Desktop (tùy chọn)</mat-label>
+                <mat-icon
+                    class="icon-size-4"
+                    [svgIcon]="'mat_solid:qr_code_scanner'"
+                    matPrefix
+                ></mat-icon>
+                <input
+                    matInput
+                    type="text"
+                    [(ngModel)]="pasteJson"
+                    (blur)="applyPastedJson()"
+                    placeholder="Dán chuỗi JSON ghép nối từ Desktop"
+                />
+            </mat-form-field>
+
+            <mat-form-field
+                class="w-full fuse-mat-dense fuse-mat-emphasized-affix"
+                [subscriptSizing]="'dynamic'"
+            >
+                <mat-label>Mã Token ghép nối</mat-label>
+                <mat-icon
+                    class="icon-size-4"
+                    [svgIcon]="'heroicons_outline:key'"
+                    matPrefix
+                ></mat-icon>
+                <input
+                    matInput
+                    [type]="showClientToken ? 'text' : 'password'"
+                    [(ngModel)]="clientToken"
+                    placeholder="Nhập hoặc dán token từ Desktop"
+                />
+                <button
+                    mat-icon-button
+                    type="button"
+                    matSuffix
+                    (click)="showClientToken = !showClientToken"
+                >
+                    <mat-icon class="icon-size-4">{{
+                        showClientToken ? 'visibility_off' : 'visibility'
+                    }}</mat-icon>
+                </button>
+            </mat-form-field>
+
+            @if (showTailscaleInput) {
+                <mat-form-field
+                    class="w-full fuse-mat-dense fuse-mat-emphasized-affix"
+                    [subscriptSizing]="'dynamic'"
+                >
+                    <mat-label>Địa chỉ Tailscale của Desktop</mat-label>
+                    <mat-icon
+                        class="icon-size-4"
+                        [svgIcon]="'feather:link'"
+                        matPrefix
+                    ></mat-icon>
+                    <input
+                        matInput
+                        type="password"
+                        [(ngModel)]="clientUrl"
+                        placeholder="Nhập địa chỉ Tailscale của Desktop"
+                    />
+                </mat-form-field>
+            }
+
+            <div class="flex flex-wrap gap-2 pt-1">
+                <button
+                    type="button"
+                    mat-flat-button
+                    color="primary"
+                    [disabled]="isBusy"
+                    (click)="connectToDesktop()"
+                >
+                    {{ isBusy ? 'Đang kiểm tra...' : 'Kiểm tra và kết nối' }}
+                </button>
+                <button
+                    type="button"
+                    mat-flat-button
+                    (click)="showTailscaleInput = !showTailscaleInput"
+                >
+                    {{ showTailscaleInput ? 'Ẩn địa chỉ' : 'Nhập địa chỉ thủ công' }}
+                </button>
+                @if (pasteJson) {
+                    <button
+                        type="button"
+                        mat-flat-button
+                        (click)="applyPastedJson()"
+                    >
+                        Tách JSON
+                    </button>
+                }
+                @if (status.url) {
+                    <button
+                        type="button"
+                        mat-flat-button
+                        class="!bg-red-600 hover:!bg-red-700 !text-white"
+                        (click)="disconnectDesktop()"
+                    >
+                        Ngắt kết nối
+                    </button>
+                }
+            </div>
+        </div>
+    }
+</div>

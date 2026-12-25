@@ -30,10 +30,10 @@
 <div class="layout-main-wrapper flex flex-col flex-auto w-full min-w-0 min-h-0 overflow-hidden">
     <!-- Header -->
     <div
-        class="relative flex flex-0 items-center w-full h-16 px-4 md:px-6 z-49 shadow-none dark:shadow-none border-b dark:border-b bg-card dark:bg-transparent print:hidden"
+        class="relative flex flex-0 items-center w-full h-16 px-2 sm:px-6 z-49 shadow-none dark:shadow-none border-b dark:border-b bg-card dark:bg-transparent print:hidden"
     >
         <!-- Navigation toggle button -->
-        <div class="flex flex-1 basis-0 items-center space-x-1 sm:space-x-1 shrink-0">
+        <div class="flex sm:flex-1 sm:basis-0 items-center space-x-1 sm:space-x-1 shrink-0">
             <button
                 mat-icon-button
                 (click)="toggleNavigation('mainNavigation')"
@@ -72,13 +72,19 @@
             <!-- <search [appearance]="'bar'"></search> -->
         </div>
 
-        <!-- Ô input tìm kiếm nằm chính giữa Header -->
+        <!-- Ô input tìm kiếm nằm chính giữa Header (giữ nguyên bản desktop & tablet) -->
         <quick-search
-            class="mx-2 sm:mx-4 w-full max-w-xs sm:max-w-md lg:max-w-lg shrink min-w-[160px]"
+            class="hidden sm:block mx-2 sm:mx-4 w-full max-w-xs sm:max-w-md lg:max-w-lg shrink min-w-[160px]"
         ></quick-search>
 
         <!-- Components -->
-        <div class="flex flex-1 basis-0 items-center justify-end pl-0 space-x-1 sm:space-x-1 shrink-0">
+        <div class="flex sm:flex-1 sm:basis-0 items-center justify-end ml-auto sm:ml-0 pl-0 space-x-0.5 sm:space-x-1 shrink-0">
+            <!-- Mobile: nút mở dialog tìm kiếm thay cho ô input -->
+            <quick-search
+                class="sm:hidden"
+                [mode]="'icon'"
+            ></quick-search>
+
             <div
                 class="flex items-center px-3 hidden sm:flex"
                 [matTooltip]="
@@ -122,9 +128,9 @@
         }
     </div>
 
-    <!-- Footer -->
+    <!-- Footer (ẩn riêng trên mobile < 600px, giữ nguyên bản tablet & desktop) -->
     <div
-        class="layout-footer relative flex flex-wrap items-center justify-between w-full p-3 sm:p-4 md:px-6 z-49 border-t bg-card dark:bg-transparent print:hidden gap-x-2 gap-y-1"
+        class="layout-footer relative hidden sm:flex flex-wrap items-center justify-between w-full p-3 sm:p-4 sm:px-6 z-49 border-t bg-card dark:bg-transparent print:hidden gap-x-2 gap-y-1"
     >
         <div class="font-normal text-xs sm:text-base text-secondary flex flex-wrap items-center gap-x-2 gap-y-1">
             <span>

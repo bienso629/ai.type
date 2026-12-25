@@ -26,7 +26,9 @@ import {
   STUDIO_LIGHTING_PRESETS,
   CaptureScenePropInfo,
   CaptureSceneSummary,
-  CameraKeyframe
+  CameraKeyframe,
+  Character3DAttributes,
+  DEFAULT_CHARACTER_3D_ATTRIBUTES
 } from './sontinh-scene.service';
 import { ProfileDataService, UserProfile } from './profile-data.service';
 import { GenaiService } from 'app/genai.service';
@@ -38,7 +40,7 @@ import { ShopeeOfferItem, ShopeeOffersService } from 'app/_services/shopee-offer
 import { StorefrontPlatform, StorefrontSyncService } from 'app/_services/storefront-sync.service';
 import { Share3dSyncService, Share3dVisibility } from 'app/_services/share3d-sync.service';
 
-// Scene PlayCanvas mặc định trống: không có món đồ mặc định nào (bàn trưng bày built-in đã bị gỡ bỏ), người dùng tự thêm đồ vật.
+// Scene PlayCanvas mặc định trống: không có món đồ mặc định nào (bàn trưng bày built-in đã bị gỡ bỏ), người dùng tự thêm đối tượng.
 const DEFAULT_PROPS: any[] = [];
 
 @Component({
@@ -75,7 +77,7 @@ export class ProfileComponent implements AfterViewInit, OnDestroy {
   profile: UserProfile | null = null;
   roomProps: any[] = DEFAULT_PROPS;
 
-  // Đồ vật đang được select trên scene 3D (hiển thị trục XYZ + tọa độ)
+  // Đối tượng đang được select trên scene 3D (hiển thị trục XYZ + tọa độ)
   selectedPropId: string | null = null;
   selectedPropPos: { x: number; y: number; z: number } | null = null;
   selectedPropRot: { x: number; y: number; z: number } | null = null;
@@ -141,7 +143,7 @@ export class ProfileComponent implements AfterViewInit, OnDestroy {
     }
 
     if (!queryStr || !queryStr.trim()) {
-      // Ẩn các bản sao duplicate từ canvas (hiddenFromList) khỏi menu ĐỒ VẬT
+      // Ẩn các bản sao duplicate từ canvas (hiddenFromList) khỏi menu ĐỐI TƯỢNG
       return (this.roomProps || []).filter(p => p && !p.hiddenFromList);
     }
     const q = queryStr.toLowerCase().trim();
@@ -383,12 +385,12 @@ export class ProfileComponent implements AfterViewInit, OnDestroy {
       void this._storefrontSyncService.refreshStatus().then(() => this.cdr.markForCheck());
       void this._share3dSyncService.refreshStatus().then(() => this.cdr.markForCheck());
 
-      // 2b. Nạp danh sách đồ vật đã lưu NGAY LẬP TỨC (trước khi init scene)
+      // 2b. Nạp danh sách đối tượng đã lưu NGAY LẬP TỨC (trước khi init scene)
       //     để loadSavedPropGlbs() ở bước 4c có dữ liệu duyệt
       this.roomProps = this.mergeProps((profile as any)?.props || []);
       (this.profile as any).props = this.roomProps;
 
-      // 3. Khởi động 3D scene (mọi mô hình/nhân vật 3D được quản lý thống nhất qua danh sách Đồ vật GLB)
+      // 3. Khởi động 3D scene (mọi mô hình/nhân vật 3D được quản lý thống nhất qua danh sách Đối tượng GLB)
       await this.sceneService.initScene(this.canvasRef.nativeElement, this.profile, null);
       this.lightingConfig = this.sceneService.getStudioLighting();
       this.sceneService.rerunAllFxEffects();
@@ -398,7 +400,7 @@ export class ProfileComponent implements AfterViewInit, OnDestroy {
         this.photoFileInput?.nativeElement?.click();
       };
 
-      // 4b2. Wire callback: kéo thả đồ vật trên canvas 3D — lưu vị trí mới vào props
+      // 4b2. Wire callback: kéo thả đối tượng trên canvas 3D — lưu vị trí mới vào props
       this.sceneService.onPropDragged = (propId: string, pos: { x: number; y: number; z: number }) => {
         const prop = this.roomProps.find(p => p && p.id === propId);
         if (!prop) return;
@@ -408,7 +410,7 @@ export class ProfileComponent implements AfterViewInit, OnDestroy {
         this.cdr.markForCheck();
       };
 
-      // 4b3. Wire callback: hiển thị trục XYZ và tọa độ khi select đồ vật (cập nhật realtime khi kéo)
+      // 4b3. Wire callback: hiển thị trục XYZ và tọa độ khi select đối tượng (cập nhật realtime khi kéo)
       this.sceneService.onPropLockChanged = (propId: string, locked: boolean) => {
         this.cdr.markForCheck();
       };
@@ -420,7 +422,7 @@ export class ProfileComponent implements AfterViewInit, OnDestroy {
       this.sceneService.onPropSelected = (propId: string | null, pos: { x: number; y: number; z: number } | null) => {
         this.selectedPropId = propId;
         this.selectedPropPos = pos ? { ...pos } : null;
-        // Đổi đồ vật chọn: nạp góc xoay/scale hiện có của prop lên overlay
+        // Đổi đối tượng chọn: nạp góc xoay/scale hiện có của prop lên overlay
         if (propId && propId !== this._lastSelectedPropId) {
           const prop = this.roomProps?.find(pr => pr && pr.id === propId);
           const rot = prop?.rotation;
@@ -433,6 +435,9 @@ export class ProfileComponent implements AfterViewInit, OnDestroy {
           if (this.isTextureStudioOpen && this.texStudioPropId !== propId) {
             this.openPropTextureStudio(propId);
           }
+          if (this.isCharacterStudioOpen && this.charStudioPropId !== propId && this.sceneService.isCharacterProp(propId, prop?.name)) {
+            this.openPropCharacterStudio(propId);
+          }
         }
         if (!propId) {
           this.selectedPropRot = null;
@@ -442,7 +447,7 @@ export class ProfileComponent implements AfterViewInit, OnDestroy {
         this.cdr.markForCheck();
       };
 
-      // 4b3b. Wire callback: sau khi service reset đồ vật, nạp lại panel ĐỒ VẬT
+      // 4b3b. Wire callback: sau khi service reset đối tượng, nạp lại panel ĐỐI TƯỢNG
       this.sceneService.onPropsReset = () => {
         this.roomProps = DEFAULT_PROPS.map(p => JSON.parse(JSON.stringify(p)));
         (this.profile as any).props = this.roomProps;
@@ -480,10 +485,14 @@ export class ProfileComponent implements AfterViewInit, OnDestroy {
             this.isTextureStudioOpen = false;
             this.texStudioPropId = null;
           }
+          if (this.charStudioPropId === pid) {
+            this.isCharacterStudioOpen = false;
+            this.charStudioPropId = null;
+          }
           const delMsg = (prop as any)?.hiddenFromList
             ? 'Đã xóa bản sao khỏi canvas'
-            : 'Đã gỡ khỏi canvas (vẫn còn trong menu ĐỒ VẬT)';
-          this.toastr.info(delMsg, 'Xóa đồ vật');
+            : 'Đã gỡ khỏi canvas (vẫn còn trong menu ĐỐI TƯỢNG)';
+          this.toastr.info(delMsg, 'Xóa đối tượng');
         } else if (action === 'duplicate' && newId) {
           // Bảo đảm bản sao luôn có mặt trong roomProps ngay cả khi tham chiếu mảng từng bị tách sau thao tác xóa
           if (!this.roomProps.some(p => p && p.id === newId)) {
@@ -527,7 +536,7 @@ export class ProfileComponent implements AfterViewInit, OnDestroy {
         this.cdr.markForCheck();
       };
 
-      // 4c. Nạp lại các đồ vật GLB đã upload trước đó (dựa vào glbPath lưu trong props)
+      // 4c. Nạp lại các đối tượng GLB đã upload trước đó (dựa vào glbPath lưu trong props)
       this.loadSavedPropGlbs();
 
       // 4d. Khôi phục scene đang kích hoạt & toàn bộ trạng thái + lịch sử VIDEO CẢNH 3D sau F5
@@ -589,7 +598,7 @@ export class ProfileComponent implements AfterViewInit, OnDestroy {
           delete saved._modifiedPosition;
         }
 
-        // Tự động phục hồi đồ vật bị văng quá xa khỏi lưới Studio (|x| > 150 hoặc |z| > 150) về tâm sàn (0, y, 0)
+        // Tự động phục hồi đối tượng bị văng quá xa khỏi lưới Studio (|x| > 150 hoặc |z| > 150) về tâm sàn (0, y, 0)
         if (!isStructural && saved.position && (Math.abs(Number(saved.position.z) || 0) > 150 || Math.abs(Number(saved.position.x) || 0) > 150)) {
           saved.position = {
             x: 0,
@@ -686,7 +695,7 @@ export class ProfileComponent implements AfterViewInit, OnDestroy {
     if (!prop) return;
     const propId = prop.id || '';
 
-    // Đồ vật GLB chưa insert vào canvas (visible=false) HOẶC entity đã mất trên canvas
+    // Đối tượng GLB chưa insert vào canvas (visible=false) HOẶC entity đã mất trên canvas
     // (kẹt trạng thái visible=true sau khi xóa / load lỗi): bấm = insert + tự chữa
     // Lưu ý: bản sao duplicate (hiddenFromList) không có GLB riêng — đã tồn tại trên
     // canvas ngay khi nhân bản, chỉ bấm để chọn nên không được tái insert.
@@ -695,18 +704,18 @@ export class ProfileComponent implements AfterViewInit, OnDestroy {
       return;
     }
 
-    // FIX: đồ vật KHÔNG có GLB mà entity không còn/không có trên canvas -> bấm đang chết im, báo lỗi rõ ràng thay vì im lặng
+    // FIX: đối tượng KHÔNG có GLB mà entity không còn/không có trên canvas -> bấm đang chết im, báo lỗi rõ ràng thay vì im lặng
     // (bàn trưng bày mặc định prop_display_table đã bị gỡ khỏi scene nên mọi món thiếu GLB đều báo như nhau)
     if (propId && !prop.glbPath && !this.sceneService.hasPropEntity(propId)) {
       this.toastr.warning(
         `"${prop.name}" không có dữ liệu 3D (GLB) nên không thể hiển thị trên canvas. Bạn có thể xóa món này khỏi danh sách.`,
-        'Đồ vật thiếu mô hình'
+        'Đối tượng thiếu mô hình'
       );
       return;
     }
 
     if (propId) {
-      // Chọn đồ vật từ menu: highlight ring + bảng tọa độ như click trực tiếp trên canvas
+      // Chọn đối tượng từ menu: highlight ring + bảng tọa độ như click trực tiếp trên canvas
       this.sceneService.selectPropById(propId);
       this.setCameraPreset(propId);
     } else if (prop.position) {
@@ -722,8 +731,8 @@ export class ProfileComponent implements AfterViewInit, OnDestroy {
     const propName = targetProp?.name || propId;
 
     const dialogRef = this._fuseConfirmationService.open({
-      title: 'Xóa đồ vật 3D',
-      message: `Bạn có chắc chắn muốn xóa đồ vật <span class="font-semibold text-red-600">${propName}</span> khỏi Căn phòng 306 không?<br>Hành động này không thể hoàn tác!`,
+      title: 'Xóa đối tượng 3D',
+      message: `Bạn có chắc chắn muốn xóa đối tượng <span class="font-semibold text-red-600">${propName}</span> khỏi Căn phòng 306 không?<br>Hành động này không thể hoàn tác!`,
       icon: {
         show: true,
         name: 'feather:alert-triangle',
@@ -753,17 +762,17 @@ export class ProfileComponent implements AfterViewInit, OnDestroy {
           this.sceneService.applyProfile(this.profile, { skipCamera: true });
           this.sceneService.syncProps(this.roomProps);
           this.onSearchChange();
-          this.toastr.success(`Đã xóa đồ vật "${propName}" thành công!`, 'Xóa đồ vật 3D');
+          this.toastr.success(`Đã xóa đối tượng "${propName}" thành công!`, 'Xóa đối tượng 3D');
           this.cdr.markForCheck();
         } catch (err) {
           console.error('[Profile] Delete prop error:', err);
-          this.toastr.error('Không thể xóa đồ vật.', 'Lỗi');
+          this.toastr.error('Không thể xóa đối tượng.', 'Lỗi');
         }
       }
     });
   }
 
-  /** Reset toàn bộ đồ vật về mặc định: xóa đồ đã thêm, chỉ giữ đồ mặc định của app */
+  /** Reset toàn bộ đối tượng về mặc định: xóa đồ đã thêm, chỉ giữ đồ mặc định của app */
   resetPropsToDefault(event: Event): void {
     event.stopPropagation();
     event.preventDefault();
@@ -771,8 +780,8 @@ export class ProfileComponent implements AfterViewInit, OnDestroy {
 
     const userCount = this.roomProps.length;
     const dialogRef = this._fuseConfirmationService.open({
-      title: 'Reset đồ vật về mặc định',
-      message: `Xóa toàn bộ <span class="font-semibold text-red-600">${userCount}</span> đồ vật đã thêm và trả Căn phòng 306 về trạng thái mặc định?<br>Chỉ giữ lại đồ vật mặc định của app. Hành động này không thể hoàn tác!`,
+      title: 'Reset đối tượng về mặc định',
+      message: `Xóa toàn bộ <span class="font-semibold text-red-600">${userCount}</span> đối tượng đã thêm và trả Căn phòng 306 về trạng thái mặc định?<br>Chỉ giữ lại đối tượng mặc định của app. Hành động này không thể hoàn tác!`,
       icon: {
         show: true,
         name: 'feather:alert-triangle',
@@ -803,18 +812,18 @@ export class ProfileComponent implements AfterViewInit, OnDestroy {
         await this.profileDataService.saveProps(this.roomProps).toPromise();
         this.profileDataService.saveProfile({ props: this.roomProps } as any).subscribe();
 
-        // 3. Cập nhật scene: xóa toàn bộ entity đồ vật trên canvas
+        // 3. Cập nhật scene: xóa toàn bộ entity đối tượng trên canvas
         this.sceneService.applyProfile(this.profile, { skipCamera: true });
         this.sceneService.resetPropsToDefault();
         this.sceneService.syncProps(this.roomProps);
 
-        // 4. Nạp lại panel ĐỒ VẬT + thông báo
+        // 4. Nạp lại panel ĐỐI TƯỢNG + thông báo
         this.onSearchChange();
-        this.toastr.success('Đã reset về đồ vật mặc định!', 'Reset Căn phòng 306');
+        this.toastr.success('Đã reset về đối tượng mặc định!', 'Reset Căn phòng 306');
         this.cdr.markForCheck();
       } catch (err) {
         console.error('[Profile] Reset props error:', err);
-        this.toastr.error('Không thể reset đồ vật.', 'Lỗi');
+        this.toastr.error('Không thể reset đối tượng.', 'Lỗi');
       }
     });
   }
@@ -1162,9 +1171,9 @@ export class ProfileComponent implements AfterViewInit, OnDestroy {
       curtain: 'Rèm cửa tự động',
       sensor: 'Cảm biến an ninh',
       tv: 'Màn hình TV chạm',
-      custom: 'Thành phần / Đồ vật con'
+      custom: 'Thành phần / Đối tượng con'
     };
-    const name = defaultName || typeNames[type] || 'Đồ vật con';
+    const name = defaultName || typeNames[type] || 'Đối tượng con';
     const count = this.inspectingProp.subDevices.length + 1;
     const sub = {
       id: 'sub_' + Date.now(),
@@ -1179,7 +1188,7 @@ export class ProfileComponent implements AfterViewInit, OnDestroy {
     };
     this.inspectingProp.subDevices.push(sub);
     this.cdr.markForCheck();
-    this.toastr.success(`Đã thêm đồ vật con "${sub.name}"!`, 'Thêm Đồ Vật Con');
+    this.toastr.success(`Đã thêm đối tượng con "${sub.name}"!`, 'Thêm Đối Tượng Con');
   }
 
   removeSubDevice(index: number): void {
@@ -1441,12 +1450,12 @@ export class ProfileComponent implements AfterViewInit, OnDestroy {
         }
       }
 
-      this.toastr.success(`Đã cập nhật thuộc tính cho "${this.inspectingProp.name}"!`, 'Thuộc tính Đồ vật 3D');
+      this.toastr.success(`Đã cập nhật thuộc tính cho "${this.inspectingProp.name}"!`, 'Thuộc tính Đối tượng 3D');
       this.inspectingProp = null;
       this.cdr.markForCheck();
     } catch (err) {
       console.error('[Profile] Save prop inspector error:', err);
-      this.toastr.error('Không thể lưu thuộc tính đồ vật.', 'Lỗi');
+      this.toastr.error('Không thể lưu thuộc tính đối tượng.', 'Lỗi');
     }
   }
 
@@ -1466,7 +1475,7 @@ export class ProfileComponent implements AfterViewInit, OnDestroy {
       if (idx >= 0) this.roomProps[idx].visible = prop.visible;
       this.profileDataService.saveProps(this.roomProps).subscribe();
       this.sceneService.syncProps(this.roomProps);
-      this.toastr.info(`Đã ${prop.visible ? 'bật hiển thị' : 'ẩn'} đồ vật "${prop.name}"`, 'Bật/Tắt Đồ vật');
+      this.toastr.info(`Đã ${prop.visible ? 'bật hiển thị' : 'ẩn'} đối tượng "${prop.name}"`, 'Bật/Tắt Đối tượng');
       return;
     }
 
@@ -1577,11 +1586,11 @@ export class ProfileComponent implements AfterViewInit, OnDestroy {
     }
   }
 
-  /** Nạp lại toàn bộ đồ vật GLB đã lưu khi khởi động scene */
+  /** Nạp lại toàn bộ đối tượng GLB đã lưu khi khởi động scene */
   private async loadSavedPropGlbs(): Promise<void> {
     const glbProps = this.roomProps.filter(p => p?.glbPath && p.visible === true);
     if (glbProps.length === 0) return;
-    console.log('[Profile] Nạp lại', glbProps.length, 'đồ vật GLB đã lưu...');
+    console.log('[Profile] Nạp lại', glbProps.length, 'đối tượng GLB đã lưu...');
     let anyFailed = false;
     for (const prop of glbProps) {
       try {
@@ -1614,12 +1623,12 @@ export class ProfileComponent implements AfterViewInit, OnDestroy {
         } else {
           prop.visible = false;
           anyFailed = true;
-          console.warn('[Profile] Blob URL rỗng cho đồ vật:', prop?.name);
+          console.warn('[Profile] Blob URL rỗng cho đối tượng:', prop?.name);
         }
       } catch (e) {
         prop.visible = false;
         anyFailed = true;
-        console.warn('[Profile] Không nạp được GLB của đồ vật:', prop?.name, prop?.glbPath, e);
+        console.warn('[Profile] Không nạp được GLB của đối tượng:', prop?.name, prop?.glbPath, e);
       }
     }
     if (anyFailed) {
@@ -1629,12 +1638,12 @@ export class ProfileComponent implements AfterViewInit, OnDestroy {
     }
   }
 
-  /** Mở hộp thoại chọn file GLB cho đồ vật */
+  /** Mở hộp thoại chọn file GLB cho đối tượng */
   triggerAddPropGlb(): void {
     this.propGlbFileInput?.nativeElement?.click();
   }
 
-  /** Xử lý khi user chọn file GLB: thêm NHIỀU file, chỉ vào DANH SÁCH ĐỒ VẬT (chưa insert scene) */
+  /** Xử lý khi user chọn file GLB: thêm NHIỀU file, chỉ vào DANH SÁCH ĐỐI TƯỢNG (chưa insert scene) */
   async onPropGlbSelected(event: Event): Promise<void> {
     const input = event.target as HTMLInputElement;
     const files = Array.from(input.files || []);
@@ -1695,7 +1704,7 @@ export class ProfileComponent implements AfterViewInit, OnDestroy {
 
     this.onSearchChange();
     if (okCount > 0 && failCount === 0) {
-      this.toastr.success(`Đã thêm ${okCount} đồ vật vào danh sách (chưa hiện trên canvas)`, 'Upload GLB');
+      this.toastr.success(`Đã thêm ${okCount} đối tượng vào danh sách (chưa hiện trên canvas)`, 'Upload GLB');
     } else if (okCount > 0 && failCount > 0) {
       this.toastr.warning(`Thêm ${okCount} thành công, ${failCount} thất bại`, 'Upload GLB');
     } else {
@@ -1705,8 +1714,8 @@ export class ProfileComponent implements AfterViewInit, OnDestroy {
   }
 
   /**
-   * Insert đồ vật từ danh sách vào scene canvas: visible=true + load GLB thật.
-   * Sau khi insert thành công: prop hiển thị trên canvas như đồ vật thường.
+   * Insert đối tượng từ danh sách vào scene canvas: visible=true + load GLB thật.
+   * Sau khi insert thành công: prop hiển thị trên canvas như đối tượng thường.
    */
   async insertPropToScene(inputProp: any): Promise<void> {
     if (!inputProp || !inputProp.glbPath || !this.profile) return;
@@ -1755,7 +1764,7 @@ export class ProfileComponent implements AfterViewInit, OnDestroy {
               // FIX: GLB nạp thất bại (file hỏng / parse lỗi) -> hoàn tra visible=false
               // để món đồ KHÔNG kẹt ở trạng thái "đã dùng" mà canvas trắng
               prop.visible = false;
-              this.toastr.warning(`"${prop.name}" không nạp được vào canvas (file GLB lỗi?), thử upload lại.`, 'Nạp đồ vật');
+              this.toastr.warning(`"${prop.name}" không nạp được vào canvas (file GLB lỗi?), thử upload lại.`, 'Nạp đối tượng');
             }
             done();
           });
@@ -1774,12 +1783,12 @@ export class ProfileComponent implements AfterViewInit, OnDestroy {
       this.profileDataService.saveProps(this.roomProps).subscribe();
       this.onSearchChange();
       if (prop.visible !== false) {
-        this.toastr.success(`Đã insert "${prop.name}" vào scene!`, 'Thêm đồ vật');
+        this.toastr.success(`Đã insert "${prop.name}" vào scene!`, 'Thêm đối tượng');
       }
       this.cdr.markForCheck();
     } catch (err: any) {
       console.error('[Profile] Insert prop error:', err);
-      this.toastr.error('Insert đồ vật thất bại: ' + (err?.message ?? 'Lỗi không xác định'), 'Lỗi');
+      this.toastr.error('Insert đối tượng thất bại: ' + (err?.message ?? 'Lỗi không xác định'), 'Lỗi');
       prop.visible = false;
     } finally {
       this._insertingPropIds.delete(propId);
@@ -1892,6 +1901,127 @@ export class ProfileComponent implements AfterViewInit, OnDestroy {
     };
   }> = [];
 
+  // =========================================================================
+  // STUDIO TÙY CHỈNH THUỘC TÍNH NHÂN VẬT 3D (CHIỀU CAO, CÂN NẶNG, KHUÔN MẶT, TÓC)
+  // =========================================================================
+  isCharacterStudioOpen = false;
+  charStudioPropId: string | null = null;
+  charStudioPropName = '';
+  charStudioAttrs: Character3DAttributes = { ...DEFAULT_CHARACTER_3D_ATTRIBUTES };
+
+  readonly charSkinPresets = [
+    { name: 'Gốc', hex: '' },
+    { name: 'Sáng hồng', hex: '#f6d5c1' },
+    { name: 'Tự nhiên', hex: '#e6bc98' },
+    { name: 'Vàng ấm', hex: '#d8a67a' },
+    { name: 'Nâu mật', hex: '#b67c52' },
+    { name: 'Nâu sẫm', hex: '#7c4b2d' },
+  ];
+
+  readonly charHairStyleOptions: Array<{ id: Character3DAttributes['hairStyle']; label: string }> = [
+    { id: 'none', label: 'Không' },
+    { id: 'short', label: 'Ngắn' },
+    { id: 'bob', label: 'Bob' },
+    { id: 'long', label: 'Dài' },
+    { id: 'ponytail', label: 'Đuôi ngựa' },
+    { id: 'bun', label: 'Búi cao' },
+    { id: 'spiky', label: 'Spiky' },
+  ];
+
+  readonly charHairColorPresets = [
+    { name: 'Đen', hex: '#18181b' },
+    { name: 'Nâu đậm', hex: '#2b1e16' },
+    { name: 'Hạt dẻ', hex: '#6b3e26' },
+    { name: 'Vàng mật', hex: '#d4a259' },
+    { name: 'Bạch kim', hex: '#e5e7eb' },
+    { name: 'Đỏ rượu', hex: '#7f1d1d' },
+    { name: 'Tím neon', hex: '#7e22ce' },
+    { name: 'Xanh khói', hex: '#0f766e' },
+  ];
+
+  readonly charFaceStyleOptions: Array<{ id: Character3DAttributes['faceStyle']; label: string }> = [
+    { id: 'none', label: 'Gốc' },
+    { id: 'gentle', label: 'Dịu dàng' },
+    { id: 'sharp', label: 'Sắc sảo' },
+    { id: 'cute', label: 'Dễ thương' },
+    { id: 'cool', label: 'Kính râm' },
+  ];
+
+  readonly charEyeColorPresets = [
+    { name: 'Đen', hex: '#1e293b' },
+    { name: 'Nâu', hex: '#5c4033' },
+    { name: 'Xanh dương', hex: '#2563eb' },
+    { name: 'Xanh ngọc', hex: '#0d9488' },
+    { name: 'Xanh lá', hex: '#16a34a' },
+    { name: 'Hổ phách', hex: '#a16207' },
+  ];
+
+  get selectedPropIsCharacter(): boolean {
+    const pid = this.selectedPropId || this.propActionAnchor.propId;
+    if (!pid) return false;
+    const prop = this.roomProps?.find((p) => p && p.id === pid);
+    return this.sceneService.isCharacterProp(pid, prop?.name);
+  }
+
+  openPropCharacterStudio(propId?: string | null, event?: Event): void {
+    if (event) {
+      event.stopPropagation();
+      event.preventDefault();
+    }
+    const pid = propId || this.selectedPropId || this.propActionAnchor.propId;
+    if (!pid) return;
+    this.isTextureStudioOpen = false;
+    this.isGlbTimelineOpen = false;
+    this.isLightingStudioOpen = false;
+    this.isAiVideo3dOpen = false;
+    this.isAddPropStudioOpen = false;
+    this.charStudioPropId = pid;
+    const prop = this.roomProps?.find((p) => p && p.id === pid);
+    this.charStudioPropName = prop?.name || pid;
+    this.charStudioAttrs = {
+      ...DEFAULT_CHARACTER_3D_ATTRIBUTES,
+      ...(prop?.characterAttributes || {}),
+    };
+    this.isCharacterStudioOpen = true;
+    this.cdr.markForCheck();
+  }
+
+  closePropCharacterStudio(): void {
+    this.isCharacterStudioOpen = false;
+    this.cdr.markForCheck();
+  }
+
+  onCharAttrChange(patch?: Partial<Character3DAttributes>, persistNow = false): void {
+    if (!this.charStudioPropId) return;
+    if (patch) {
+      this.charStudioAttrs = { ...this.charStudioAttrs, ...patch };
+    }
+    this.sceneService.applyCharacterAttributes(this.charStudioPropId, this.charStudioAttrs);
+    const prop = this.roomProps?.find((p) => p && p.id === this.charStudioPropId);
+    if (prop) {
+      prop.characterAttributes = { ...this.charStudioAttrs };
+    }
+    if (persistNow) {
+      this.saveCharStudioAttrs();
+    }
+    this.cdr.markForCheck();
+  }
+
+  saveCharStudioAttrs(): void {
+    if (!this.charStudioPropId) return;
+    const prop = this.roomProps?.find((p) => p && p.id === this.charStudioPropId);
+    if (prop) {
+      prop.characterAttributes = { ...this.charStudioAttrs };
+    }
+    this.profileDataService.saveProps(this.roomProps).subscribe();
+    this.toastr.success('Đã lưu thuộc tính nhân vật 3D!', 'Nhân vật');
+  }
+
+  resetCharStudioAttrs(): void {
+    this.charStudioAttrs = { ...DEFAULT_CHARACTER_3D_ATTRIBUTES };
+    this.onCharAttrChange(undefined, true);
+  }
+
   get canUndoAiPose(): boolean {
     return (
       this._aiPoseUndoStack.length > 0 &&
@@ -1905,7 +2035,7 @@ export class ProfileComponent implements AfterViewInit, OnDestroy {
   }
 
   // =========================================================================
-  // STUDIO DỰNG ĐỒ VẬT 3D GLB TỪ ẢNH HOẶC VIDEO THAM CHIẾU (PYTHON / COLAB GPU)
+  // STUDIO DỰNG ĐỐI TƯỢNG 3D GLB TỪ ẢNH HOẶC VIDEO THAM CHIẾU (PYTHON / COLAB GPU)
   // =========================================================================
   isAddPropStudioOpen = false;
   addPropName = '';
@@ -1939,7 +2069,7 @@ export class ProfileComponent implements AfterViewInit, OnDestroy {
   private _addPropRunSeq = 0;
 
   // =========================================================================
-  // STUDIO TẠO VIDEO AI TỪ CẢNH 3D (ĐA ĐỒ VẬT + HIỆU ỨNG FX + ẢNH MẪU -> AI PROXY)
+  // STUDIO TẠO VIDEO AI TỪ CẢNH 3D (ĐA ĐỐI TƯỢNG + HIỆU ỨNG FX + ẢNH MẪU -> AI PROXY)
   // =========================================================================
   isAiVideo3dOpen = false;
   isCameraZoomLocked = false;
@@ -2085,7 +2215,7 @@ export class ProfileComponent implements AfterViewInit, OnDestroy {
     const summary = this.sceneService.getCaptureSceneSummary();
     this.aiVideo3dSceneProps = summary.props;
     this.aiVideo3dActiveFxNames = summary.fxNames;
-    // Chỉ đặt lại targetKey khi scene đã nạp xong đồ vật và prop tương ứng thực sự không còn hiển thị
+    // Chỉ đặt lại targetKey khi scene đã nạp xong đối tượng và prop tương ứng thực sự không còn hiển thị
     if (summary.props.length > 0) {
       const validIds = new Set(summary.props.map((p) => p.id));
       const roomVisibleIds = new Set(
@@ -2121,7 +2251,7 @@ export class ProfileComponent implements AfterViewInit, OnDestroy {
     const frameMode: 'all' | 'selected' = this.aiVideo3dCameraMode === 'selected' ? 'selected' : 'all';
     const ok = this.sceneService.autoFrameSceneForCapture(frameMode, activePid, 0.68, this.aiVideo3dAspectRatio);
     if (!ok) {
-      this.toastr.info('Chưa tìm thấy đồ vật hoặc nhân vật 3D đang hiển thị trên canvas.', 'AI Video 3D');
+      this.toastr.info('Chưa tìm thấy đối tượng hoặc nhân vật 3D đang hiển thị trên canvas.', 'AI Video 3D');
       return;
     }
     requestAnimationFrame(() => this.refreshAiVideo3dSceneSummary());
@@ -2951,7 +3081,7 @@ Nhiệm vụ: Dựa vào mô tả cú máy của người dùng, hãy thiết k�
 - \`yaw\`: ${baseSnap.yaw.toFixed(1)} (độ xoay ngang quanh nhân vật; tăng +90 là xoay vòng sang phải, giảm -90 là xoay vòng sang trái, +180 là vòng ra sau lưng, +360 là quay trọn 1 vòng)
 - \`pitch\`: ${baseSnap.pitch.toFixed(1)} (góc nghiêng cao độ tính bằng độ, phạm vi an toàn 4..65; thấp ~6-10 là góc nhìn thấp oai vệ, cao ~35-55 là góc trên cao nhìn xuống)
 - \`distance\`: ${baseSnap.distance.toFixed(2)} (khoảng cách camera tới pivot; giảm distance = **ZOOM IN** cận cảnh, tăng distance = **ZOOM OUT** toàn cảnh; phạm vi an toàn ${(Math.max(1.5, baseSnap.distance * 0.25)).toFixed(1)}..${(Math.max(25, baseSnap.distance * 2.8)).toFixed(1)})
-- Đồ vật đang có trong cảnh: ${JSON.stringify(summary.props.map((p) => p.name))}
+- Đối tượng đang có trong cảnh: ${JSON.stringify(summary.props.map((p) => p.name))}
 
 ### QUY TẮC THIẾT KẾ CÚ MÁY ĐẸP:
 1. Tạo từ 3 đến 6 mốc \`keyframes\` từ \`time: 0\` đến \`time: ${dur}\`.
@@ -3069,7 +3199,7 @@ Nhiệm vụ: Dựa vào mô tả cú máy của người dùng, hãy thiết k�
 
   private _pickDefaultRefTargetKey(): string {
     const used = new Set(this.aiVideo3dRefImages.map((it) => it.targetKey));
-    // Ưu tiên gán nhân vật có khung xương chưa được gán, tiếp đến các đồ vật 3D còn lại từ trái sang phải
+    // Ưu tiên gán nhân vật có khung xương chưa được gán, tiếp đến các đối tượng 3D còn lại từ trái sang phải
     const orderedProps = [
       ...this.aiVideo3dSceneProps.filter((p) => p.hasRig),
       ...this.aiVideo3dSceneProps.filter((p) => !p.hasRig)
@@ -3613,7 +3743,7 @@ OUTPUT ONLY THE FINAL PROMPT PARAGRAPH.`;
 
   private _addAiVideo3dRefFile(file: File): void {
     if (this.aiVideo3dRefImages.length >= 4) {
-      this.toastr.warning('Tối đa 4 ảnh tham chiếu đồ vật / nhân vật / bối cảnh.', 'AI Video 3D');
+      this.toastr.warning('Tối đa 4 ảnh tham chiếu đối tượng / nhân vật / bối cảnh.', 'AI Video 3D');
       return;
     }
     this.refreshAiVideo3dSceneSummary();
@@ -4153,7 +4283,7 @@ OUTPUT ONLY THE FINAL PROMPT PARAGRAPH.`;
       this.sceneService.applyStudioLighting(lightingTempPatch);
     }
 
-    // Đồng bộ tua toàn bộ nhân vật/đồ vật có khung xương về t=0 và chạy cùng lúc
+    // Đồng bộ tua toàn bộ nhân vật/đối tượng có khung xương về t=0 và chạy cùng lúc
     this.sceneService.syncAllRiggedPropsForCapture();
     if (useCameraPath) {
       this.sceneService.seekCameraKeyframesAtTime(this.aiVideo3dCameraKeyframes, 0);
@@ -4605,7 +4735,7 @@ OUTPUT ONLY THE FINAL PROMPT PARAGRAPH.`;
         visibleProps.some((p) => p.depthLayer === 'back');
       const videoRef = isSeedanceTarget ? '@Video 1' : 'the driving video';
 
-      // Xây dựng câu lệnh ánh xạ chính xác từng ảnh @Image k vào từng đồ vật 3D theo đúng cấu trúc chiều sâu trước-sau & trái-phải
+      // Xây dựng câu lệnh ánh xạ chính xác từng ảnh @Image k vào từng đối tượng 3D theo đúng cấu trúc chiều sâu trước-sau & trái-phải
       const mappedPropIds = new Set<string>();
       const mappingLines: string[] = [];
       const bgImageTags: string[] = [];
@@ -4772,7 +4902,7 @@ OUTPUT ONLY THE FINAL PROMPT PARAGRAPH.`;
       }
 
       this.toastr.info(
-        `Đã gửi cảnh 3D (${visibleProps.length} đồ vật${activeFxNames.length ? ' + ' + activeFxNames.length + ' FX' : ''}) + ${this.aiVideo3dRefImages.length} ảnh mẫu tới AI Proxy (${targetModel})...`,
+        `Đã gửi cảnh 3D (${visibleProps.length} đối tượng${activeFxNames.length ? ' + ' + activeFxNames.length + ' FX' : ''}) + ${this.aiVideo3dRefImages.length} ảnh mẫu tới AI Proxy (${targetModel})...`,
         'AI Video 3D',
         { timeOut: 6000 }
       );
@@ -4994,7 +5124,7 @@ OUTPUT ONLY THE FINAL PROMPT PARAGRAPH.`;
   texStudioSaving = false;
   texStudioShowUvControls = false;
 
-  // Chế độ Dán Logo lên thân đồ vật (tự ghép canvas 1024x1024 chống méo tỷ lệ)
+  // Chế độ Dán Logo lên thân đối tượng (tự ghép canvas 1024x1024 chống méo tỷ lệ)
   texStudioLogoMode = false;
   texStudioLogoScale = 0.56;
   texStudioLogoOffsetX = 0;
@@ -5029,6 +5159,7 @@ OUTPUT ONLY THE FINAL PROMPT PARAGRAPH.`;
     this.isLightingStudioOpen = false;
     this.isAiVideo3dOpen = false;
     this.isAddPropStudioOpen = false;
+    this.isCharacterStudioOpen = false;
     this.texStudioPropId = pid;
     const prop = this.roomProps?.find((p) => p && p.id === pid);
     this.texStudioPropName = prop?.name || pid;
@@ -5058,7 +5189,7 @@ OUTPUT ONLY THE FINAL PROMPT PARAGRAPH.`;
     this.texStudioOriginalAtlasDataUrl = extracted.atlasDataUrl;
     this.texStudioOriginalUvDataUrl = extracted.uvGuideDataUrl || extracted.atlasDataUrl;
 
-    // Nạp lại bản xem trước của texture tùy chỉnh nếu đồ vật đã từng lưu trước đó
+    // Nạp lại bản xem trước của texture tùy chỉnh nếu đối tượng đã từng lưu trước đó
     const electronWin = typeof window !== 'undefined' ? (window as any) : null;
     if (prop?.customTexturePath && electronWin?.electron?.readPropTexture) {
       electronWin.electron.readPropTexture(prop.customTexturePath).then((res: any) => {
@@ -5398,7 +5529,7 @@ OUTPUT ONLY THE FINAL PROMPT PARAGRAPH.`;
       this.texStudioOriginalUvDataUrl = extracted.uvGuideDataUrl || extracted.atlasDataUrl;
       if (showToast) {
         this.toastr.success(
-          'Đã dán Logo lên đồ vật 3D! Bạn có thể kéo thanh Cỡ Logo / Xoay ngang rồi bấm "Lưu".',
+          'Đã dán Logo lên đối tượng 3D! Bạn có thể kéo thanh Cỡ Logo / Xoay ngang rồi bấm "Lưu".',
           'Dán Logo 3D'
         );
       }
@@ -5408,7 +5539,7 @@ OUTPUT ONLY THE FINAL PROMPT PARAGRAPH.`;
     this.cdr.markForCheck();
   }
 
-  /** Dán ảnh mẫu / Logo trực tiếp lên thân đồ vật 3D (tự tạo UV trụ, bù méo tỷ lệ và không cần AI) */
+  /** Dán ảnh mẫu / Logo trực tiếp lên thân đối tượng 3D (tự tạo UV trụ, bù méo tỷ lệ và không cần AI) */
   async applyReferenceDirectlyAsTexture(): Promise<void> {
     if (!this.texStudioPropId || !this.texStudioRefImageDataUrl) {
       this.toastr.warning('Vui lòng chọn hoặc dán một ảnh mẫu / Logo trước.', 'Texture 3D');
@@ -5586,7 +5717,7 @@ ${userExtra ? `5. USER SPECIFIC INSTRUCTIONS: ${userExtra}` : ''}`;
       } catch (_) {}
     }
 
-    this.toastr.info('Đã khôi phục màu sắc và Texture gốc của đồ vật.', 'Màu sắc & Texture 3D');
+    this.toastr.info('Đã khôi phục màu sắc và Texture gốc của đối tượng.', 'Màu sắc & Texture 3D');
     this.cdr.markForCheck();
   }
 
@@ -5642,7 +5773,7 @@ ${userExtra ? `5. USER SPECIFIC INSTRUCTIONS: ${userExtra}` : ''}`;
       this.toastr.success(`Đã lưu màu sắc & Texture cho "${target.name}"!`, 'Màu sắc & AI Texture 3D');
     } catch (err: any) {
       console.error('[Profile] saveTextureStudioChanges error:', err);
-      this.toastr.error('Không thể lưu Texture của đồ vật.', 'Lỗi');
+      this.toastr.error('Không thể lưu Texture của đối tượng.', 'Lỗi');
     } finally {
       this.texStudioSaving = false;
       this.cdr.markForCheck();
@@ -5781,7 +5912,7 @@ ${userExtra ? `5. USER SPECIFIC INSTRUCTIONS: ${userExtra}` : ''}`;
     const pid = propId || this.selectedPropId || this.propActionAnchor.propId;
     if (!pid) return;
     if (!this.sceneService.hasPropRig(pid)) {
-      this.toastr.info('Đồ vật này chưa nạp mô hình GLB trên canvas.', 'Timeline 3D');
+      this.toastr.info('Đối tượng này chưa nạp mô hình GLB trên canvas.', 'Timeline 3D');
       return;
     }
     if (this.timelinePropId !== pid) {
@@ -5825,7 +5956,7 @@ ${userExtra ? `5. USER SPECIFIC INSTRUCTIONS: ${userExtra}` : ''}`;
     if (cleared) {
       this.timelineData = this.sceneService.getPropTimeline(pid);
       this.saveTimelineToProp(true);
-      this.toastr.info('Đã thả liên kết tay và trả đồ vật về vị trí ban đầu.', 'Timeline 3D');
+      this.toastr.info('Đã thả liên kết tay và trả đối tượng về vị trí ban đầu.', 'Timeline 3D');
     }
     this.cdr.markForCheck();
   }
@@ -5835,7 +5966,7 @@ ${userExtra ? `5. USER SPECIFIC INSTRUCTIONS: ${userExtra}` : ''}`;
     if (!targetPropId || !this.sceneService.hasPropRig(targetPropId)) return;
     let changed = false;
 
-    // 1. Đồng bộ từ các đồ vật 3D khác trong cùng căn phòng (không ghi đè clip cùng tên đã có trên nhân vật hiện tại)
+    // 1. Đồng bộ từ các đối tượng 3D khác trong cùng căn phòng (không ghi đè clip cùng tên đã có trên nhân vật hiện tại)
     for (const p of this.roomProps || []) {
       if (!p || p.id === targetPropId) continue;
       const savedList = p?.boneTimeline?.savedClips;
@@ -7270,7 +7401,7 @@ Nhiệm vụ của bạn: Đọc kỹ dữ liệu Clip hiện tại bên dưới
 - Hướng tiến gốc: ${rigSummary.forwardAxis}, kích thước X=${rigSummary.modelSize.x.toFixed(2)}, Y=${rigSummary.modelSize.y.toFixed(2)}, Z=${rigSummary.modelSize.z.toFixed(2)}
 - Các khớp/node an toàn: ${JSON.stringify(boneNames)}
 - Các clip mocap gốc nhúng sẵn trong GLB: ${JSON.stringify(embeddedClips)}
-${editSceneTargets.length > 0 ? `- Bản đồ các đồ vật / nhân vật khác trong cảnh 3D (tọa độ tương đối theo nhân vật): ${JSON.stringify(editSceneTargets.map((t) => ({ id: t.id, name: t.name, isHumanoid: t.isHumanoid, distanceMeters: t.distanceMeters, angleDeg: t.angleDeg, forwardM: t.relForwardMeters, leftM: t.relLeftMeters, heightM: t.heightMeters, height: t.heightLabel })))}` : ''}
+${editSceneTargets.length > 0 ? `- Bản đồ các đối tượng / nhân vật khác trong cảnh 3D (tọa độ tương đối theo nhân vật): ${JSON.stringify(editSceneTargets.map((t) => ({ id: t.id, name: t.name, isHumanoid: t.isHumanoid, distanceMeters: t.distanceMeters, angleDeg: t.angleDeg, forwardM: t.relForwardMeters, leftM: t.relLeftMeters, heightM: t.heightMeters, height: t.heightLabel })))}` : ''}
 
 ### DỮ LIỆU CLIP CHUYỂN ĐỘNG HIỆN TẠI CẦN SỬA:
 ${currentClipJson}
@@ -7279,7 +7410,7 @@ ${currentClipJson}
 - "${instruction}"
 
 ### HƯỚNG DẪN CHỈNH SỬA CHÍNH XÁC:
-1. Nếu Clip hiện tại đã có \`currentSegments\` hoặc có quỹ đạo di chuyển không gian (\`rootTrajectorySamples\` có dịch chuyển X/Z hoặc người dùng yêu cầu sửa quãng đường/hướng rẽ/góc quay/tốc độ/thêm hành động nối tiếp/tương tác đồ vật trong cảnh):
+1. Nếu Clip hiện tại đã có \`currentSegments\` hoặc có quỹ đạo di chuyển không gian (\`rootTrajectorySamples\` có dịch chuyển X/Z hoặc người dùng yêu cầu sửa quãng đường/hướng rẽ/góc quay/tốc độ/thêm hành động nối tiếp/tương tác đối tượng trong cảnh):
    - Hãy trả về mảng \`segments\` đã được chỉnh sửa hoàn chỉnh!
    - Các loại đoạn hợp lệ (tự do ghép nối theo mọi thứ tự):
      * \`{ "type": "move", "distance": number (mét, âm hoặc reverse:true=lùi), "duration": number, "dy": 0, "angleDeg": 0, "reverse": false, "gait": "${isRigidModel ? 'none' : (embeddedClips.length > 0 ? 'embedded' : 'walk')}" | "walk" | "run" | "none"${embeddedClips.length > 0 ? `, "clipName": "${embeddedClips[0]}"` : ''}, "keyframes": [] }\`
@@ -7289,7 +7420,7 @@ ${currentClipJson}
      * \`{ "type": "figure8", "width": number, "duration": number, "leanDeg": ${autoWheelCount >= 3 || !isRigidModel ? '0' : '10'}, "gait": "${isRigidModel ? 'none' : (embeddedClips.length > 0 ? 'embedded' : 'walk')}" }\`
      * \`{ "type": "pose", "duration": number, "keyframes": [ { "time": 0, "boneName": "...", "rot": {"x":0,"y":0,"z":0}, "pos": {"x":0,"y":0,"z":0} } ] }\`
      * \`{ "type": "wait", "duration": number }\`${!isRigidModel ? `
-     * \`{ "type": "approach", "targetPropId": "<id>", "stopDistance": 0.55, "gait": "walk" | "run", "duration": number }\` — tự quay mặt và đi/chạy tới sát đồ vật/nhân vật đích trong cảnh.
+     * \`{ "type": "approach", "targetPropId": "<id>", "stopDistance": 0.55, "gait": "walk" | "run", "duration": number }\` — tự quay mặt và đi/chạy tới sát đối tượng/nhân vật đích trong cảnh.
      * \`{ "type": "reach_and_grab", "targetPropId": "<id>", "hand": "right" | "left", "attach": true, "duration": 0.55 }\` — giải 2-Bone IK đưa tay chạm đúng món đồ, gập ngón nắm và gắn đồ đi theo tay xuyên suốt các đoạn sau.
      * \`{ "type": "reach_pose", "hand": "right" | "left", "targetOffset": { "forward": 0.35, "up": 1.25, "side": 0.14 }, "duration": 0.75, "keyframes": [] }\` — giải 2-Bone IK đưa tay (cùng món đồ đang cầm) tới vị trí 3D bất kỳ (giơ lên cao, đưa trước mặt xem, hạ xuống sàn, hoặc truyền \`targetPropId\` để đưa tới đồ/người khác).
      * \`{ "type": "release", "targetPropId": "<id>", "hand": "right" | "left", "duration": 0.35 }\` — mở ngón tay và thả món đồ tại đúng vị trí hiện tại.` : ''}
@@ -7443,7 +7574,7 @@ ${currentClipJson}
     const currentPropId = this.timelinePropId;
     let removed = this.sceneService.deletePropCustomClip(currentPropId, clipName);
 
-    // Xóa đồng bộ Clip này khỏi TẤT CẢ các đồ vật/nhân vật khác trong phòng (kể cả nhân vật đang ẩn trong props.json)
+    // Xóa đồng bộ Clip này khỏi TẤT CẢ các đối tượng/nhân vật khác trong phòng (kể cả nhân vật đang ẩn trong props.json)
     // để syncSharedClipsToProp không nạp lại bản sao cũ sau khi F5
     for (const p of this.roomProps || []) {
       if (!p) continue;
@@ -7822,7 +7953,7 @@ ${currentClipJson}
     this.aiMotionMentionIndex = 0;
     this.showAiMotionMentionMenu = candidates.length > 0;
     if (candidates.length === 0) {
-      this.toastr.info('Chưa có đồ vật hoặc nhân vật nào khác đang hiển thị trong cảnh 3D.', 'AI Motion Studio');
+      this.toastr.info('Chưa có đối tượng hoặc nhân vật nào khác đang hiển thị trong cảnh 3D.', 'AI Motion Studio');
     }
     this.cdr.markForCheck();
     setTimeout(() => {
@@ -7995,7 +8126,7 @@ ${currentClipJson}
         seg.targetPropId = singleMentionId;
       }
 
-      // Nếu người dùng chỉ @mention đúng 1 đồ vật duy nhất, bảo đảm approach/reach_and_grab/release luôn nhắm đúng đồ vật đó
+      // Nếu người dùng chỉ @mention đúng 1 đối tượng duy nhất, bảo đảm approach/reach_and_grab/release luôn nhắm đúng đối tượng đó
       if (singleMentionId && isTargetSeg && seg.targetPropId && !mentionedIdSet.has(seg.targetPropId)) {
         seg.targetPropId = singleMentionId;
       }
@@ -8017,7 +8148,7 @@ ${currentClipJson}
   }
 
   /**
-   * Nhận diện các câu lệnh thuần bắt chước / nhảy theo Video mẫu (không chứa @mention, không chứa lệnh tương tác đồ vật hay quãng đường mét)
+   * Nhận diện các câu lệnh thuần bắt chước / nhảy theo Video mẫu (không chứa @mention, không chứa lệnh tương tác đối tượng hay quãng đường mét)
    * để ưu tiên chạy thẳng 3D NLF SMPL MoCap chi tiết cao, TUYỆT ĐỐI không để LLM sinh keyframe giả đè hỏng chuyển động video!
    */
   private isPureVideoImitationPrompt(rawPrompt: string): boolean {
@@ -8026,7 +8157,7 @@ ${currentClipJson}
     if (/@\S+/.test(p)) return false;
 
     const lower = p.toLowerCase();
-    // Nếu có yêu cầu tương tác đồ vật hoặc di chuyển quỹ đạo không gian cụ thể -> để AI Motion Director biên đạo segments
+    // Nếu có yêu cầu tương tác đối tượng hoặc di chuyển quỹ đạo không gian cụ thể -> để AI Motion Director biên đạo segments
     const hasSceneOrRouteCommand =
       /\b\d+(?:[.,]\d+)?\s*(?:m|mét|met)\b/i.test(lower) ||
       /(?:đi tới|di toi|chạy tới|chay toi|tiến tới|tien toi|tiếp cận|tiep can|nhặt|nhat|cầm|cam|nắm|nam|lấy|lay|đặt xuống|dat xuong|thả|tha|vòng tròn|vong tron|hình vuông|hinh vuong|số 8|so 8|zig-?zag|tránh|tranh|quay đầu đi|quay dau di|mang đi|mang di)/i.test(
@@ -8675,7 +8806,7 @@ ${currentClipJson}
       this.roomProps.find((p) => p && p.visible && this.sceneService.hasPropRig(p.id))?.id ||
       null;
     if (!pid || !this.sceneService.hasPropRig(pid)) {
-      this.toastr.warning('Vui lòng chọn một nhân vật hoặc đồ vật 3D có khớp xương trước.', 'AI Thiết kế chuyển động');
+      this.toastr.warning('Vui lòng chọn một nhân vật hoặc đối tượng 3D có khớp xương trước.', 'AI Thiết kế chuyển động');
       return;
     }
     const prompt = (this.aiMotionPrompt || '').trim();
@@ -8793,7 +8924,7 @@ ${currentClipJson}
     }));
     const resolvedMentionTargets = this._resolveAiMotionMentionTargets(prompt, sceneInteractTargets);
     const mentionDirectiveBlock = resolvedMentionTargets.length > 0
-      ? `\n- **ĐỒ VẬT / NHÂN VẬT ĐƯỢC NGƯỜI DÙNG CHỈ ĐỊNH CHÍNH XÁC QUA @MENTION (BẮT BUỘC DÙNG ĐÚNG \`targetPropId\` NÀY)**: ${JSON.stringify(
+      ? `\n- **ĐỐI TƯỢNG / NHÂN VẬT ĐƯỢC NGƯỜI DÙNG CHỈ ĐỊNH CHÍNH XÁC QUA @MENTION (BẮT BUỘC DÙNG ĐÚNG \`targetPropId\` NÀY)**: ${JSON.stringify(
           resolvedMentionTargets.map((m) => ({
             mention: m.mentionText,
             targetPropId: m.target.id,
@@ -8806,7 +8937,7 @@ ${currentClipJson}
             heightM: m.target.heightMeters,
             height: m.target.heightLabel
           }))
-        )}\n  QUY TẮC BẮT BUỘC VỚI @MENTION: Mọi đoạn \`approach\`, \`reach_and_grab\`, \`reach_pose\`, \`release\` tương tác với \`@mention\` PHẢI truyền chính xác chuỗi \`"targetPropId"\` từ danh sách trên (KHÔNG dùng tên hay chuỗi \`@...\`, KHÔNG tự chọn nhầm đồ vật khác).`
+        )}\n  QUY TẮC BẮT BUỘC VỚI @MENTION: Mọi đoạn \`approach\`, \`reach_and_grab\`, \`reach_pose\`, \`release\` tương tác với \`@mention\` PHẢI truyền chính xác chuỗi \`"targetPropId"\` từ danh sách trên (KHÔNG dùng tên hay chuỗi \`@...\`, KHÔNG tự chọn nhầm đối tượng khác).`
       : '';
     const boneNames = rigSummary?.safeBoneNames?.length
       ? rigSummary.safeBoneNames
@@ -8870,10 +9001,10 @@ ${currentClipJson}
           `. Hãy quan sát kỹ tư thế người trong từng khung hình kết hợp thông số đo tư thế để tái tạo chuẩn xác động tác của video.${poseTelemetrySummary}`
         : (hasExtractedVideoClip
             ? (visionFrames.length > 0
-                ? `${visionFrames.map((f, idx) => `Ảnh #${idx + 1}: khung hình đại diện tư thế gốc của Video mẫu "${this.aiMotionVideoName}" tại t=${f.time.toFixed(2)}s`).join('; ')}${includeSceneSnap ? `; Ảnh #${visionFrames.length + 1}: ảnh chụp trực tiếp khung cảnh 3D hiện tại cùng bản đồ tọa độ 3D của các đồ vật/nhân vật khác` : ''}. Toàn bộ chuyển động 3D thật (chân, hông, cột sống, vai và 2 tay đúng như Video mẫu) ĐÃ được trích xuất sẵn vào clip "${reusableVideoClipName}". Hãy kế thừa trực tiếp clip này bằng \`"gait": "embedded", "clipName": "${reusableVideoClipName}"\` và dùng \`"keepFromClip"\` khi cần giữ nguyên tay/dáng từ video ở các đoạn sau.`
+                ? `${visionFrames.map((f, idx) => `Ảnh #${idx + 1}: khung hình đại diện tư thế gốc của Video mẫu "${this.aiMotionVideoName}" tại t=${f.time.toFixed(2)}s`).join('; ')}${includeSceneSnap ? `; Ảnh #${visionFrames.length + 1}: ảnh chụp trực tiếp khung cảnh 3D hiện tại cùng bản đồ tọa độ 3D của các đối tượng/nhân vật khác` : ''}. Toàn bộ chuyển động 3D thật (chân, hông, cột sống, vai và 2 tay đúng như Video mẫu) ĐÃ được trích xuất sẵn vào clip "${reusableVideoClipName}". Hãy kế thừa trực tiếp clip này bằng \`"gait": "embedded", "clipName": "${reusableVideoClipName}"\` và dùng \`"keepFromClip"\` khi cần giữ nguyên tay/dáng từ video ở các đoạn sau.`
                 : `Clip mocap 3D toàn thân thật "${reusableVideoClipName}" ĐÃ trích xuất sẵn chuyển động từ Video mẫu (gồm cả bước chân, hông, cột sống, vai và 2 tay).${includeSceneSnap ? ' Đã đính kèm 1 ảnh chụp trực tiếp khung cảnh 3D hiện tại.' : ''} Hãy kế thừa trực tiếp clip "${reusableVideoClipName}" và dùng \`"keepFromClip"\` khi cần giữ nguyên tư thế tay/thân của video.`)
             : (includeSceneSnap
-                ? `Đã đính kèm 1 ảnh chụp trực tiếp khung cảnh 3D hiện tại cùng bản đồ tọa độ 3D của các đồ vật/nhân vật khác. Hãy quan sát ảnh và biên đạo đầy đủ mảng \`segments\` (di chuyển, tiếp cận, nắm/cầm/nâng/thả đồ vật...) đáp ứng chính xác kịch bản của người dùng.`
+                ? `Đã đính kèm 1 ảnh chụp trực tiếp khung cảnh 3D hiện tại cùng bản đồ tọa độ 3D của các đối tượng/nhân vật khác. Hãy quan sát ảnh và biên đạo đầy đủ mảng \`segments\` (di chuyển, tiếp cận, nắm/cầm/nâng/thả đối tượng...) đáp ứng chính xác kịch bản của người dùng.`
                 : `Hãy tự do suy nghĩ, phân tích và biên đạo kế hoạch chuyển động chuẩn xác nhất theo đúng mô tả của người dùng.`));
 
       const systemPrompt = isRigidModel
@@ -8881,10 +9012,10 @@ ${currentClipJson}
 Nhiệm vụ: Tự do suy nghĩ và biên đạo chuỗi hành động / quỹ đạo chuyển động 3D đáp ứng CHÍNH XÁC mọi yêu cầu của người dùng (kể cả kịch bản nhiều bước phức tạp như đi thẳng, rẽ trái/phải, lùi xe, chạy vòng tròn, hình vuông, zig-zag, hình số 8, dừng chờ...).
 
 ### THÔNG TIN MÔ HÌNH HIỆN TẠI:
-- Loại mô hình: Vật thể cứng / phương tiện (\`isRigidModel: true\`), số cụm bánh xe tự động lăn/đánh lái: \`${autoWheelCount}\` (${autoWheelCount >= 3 ? 'Xe 4 bánh — PHẢI giữ thân xe cân phẳng bám sàn, leanDeg = 0; engine sẽ tự quay lăn cả 4 bánh & đánh lái bánh trước theo quỹ đạo!' : autoWheelCount > 0 ? 'Xe 2 bánh — có thể đặt leanDeg nhẹ 8..10 độ khi vào cua; engine sẽ tự động quay lăn cả 2 bánh theo đúng quãng đường di chuyển!' : 'Đồ vật / phương tiện cứng'}).
+- Loại mô hình: Vật thể cứng / phương tiện (\`isRigidModel: true\`), số cụm bánh xe tự động lăn/đánh lái: \`${autoWheelCount}\` (${autoWheelCount >= 3 ? 'Xe 4 bánh — PHẢI giữ thân xe cân phẳng bám sàn, leanDeg = 0; engine sẽ tự quay lăn cả 4 bánh & đánh lái bánh trước theo quỹ đạo!' : autoWheelCount > 0 ? 'Xe 2 bánh — có thể đặt leanDeg nhẹ 8..10 độ khi vào cua; engine sẽ tự động quay lăn cả 2 bánh theo đúng quãng đường di chuyển!' : 'Đối tượng / phương tiện cứng'}).
 - Các node an toàn: ${JSON.stringify(boneNames)}
 - Kích thước gốc: rộng X=${rigSummary?.modelSize.x.toFixed(2)}, cao Y=${rigSummary?.modelSize.y.toFixed(2)}, dài Z=${rigSummary?.modelSize.z.toFixed(2)} (hướng tiến: ${rigSummary?.forwardAxis || '+z'}).
-${sceneInteractTargets.length > 0 ? `- Bản đồ các đồ vật / nhân vật khác đang có trong cảnh 3D: ${JSON.stringify(sceneInteractTargets.map((t) => ({ id: t.id, name: t.name, isHumanoid: t.isHumanoid, distanceMeters: t.distanceMeters, angleDeg: t.angleDeg, forwardM: t.relForwardMeters, leftM: t.relLeftMeters, heightM: t.heightMeters })))}` : ''}${mentionDirectiveBlock}
+${sceneInteractTargets.length > 0 ? `- Bản đồ các đối tượng / nhân vật khác đang có trong cảnh 3D: ${JSON.stringify(sceneInteractTargets.map((t) => ({ id: t.id, name: t.name, isHumanoid: t.isHumanoid, distanceMeters: t.distanceMeters, angleDeg: t.angleDeg, forwardM: t.relForwardMeters, leftM: t.relLeftMeters, heightM: t.heightMeters })))}` : ''}${mentionDirectiveBlock}
 
 ### NGÔN NGỮ BIÊN ĐẠO QUỸ ĐẠO (\`segments\` — KHUYÊN DÙNG CHO MỌI QUỸ ĐẠO DI CHUYỂN):
 Bạn có thể tự do kết hợp BẤT KỲ số lượng và thứ tự các đoạn \`segments\` nối tiếp liên tục (mỗi đoạn tự nối từ vị trí & hướng kết thúc của đoạn trước):
@@ -8893,7 +9024,7 @@ Bạn có thể tự do kết hợp BẤT KỲ số lượng và thứ tự các
 3. \`{ "type": "arc", "radius": number (bán kính mét; nếu đề bài cho đường kính/rộng D mét thì radius = D/2), "sweepDeg": number (góc cung độ: dương = cua TRÁI, âm = cua PHẢI; vòng tròn kín = -360 hoặc +360; cua vuông góc = -90 hoặc +90; quay chữ U = 180), "duration": number, "reverse": false, "leanDeg": ${autoWheelCount >= 3 ? '0' : '9'}, "centerOnOrigin": true/false }\`
 4. \`{ "type": "waypoints", "points": [{"x": 0, "y": 0, "z": 5}, ...], "relative": true, "duration": number, "faceVelocity": true, "reverse": false }\` — đi qua chuỗi điểm bất kỳ (hình vuông, zig-zag, chữ L, bay lên/xuống).
 5. \`{ "type": "figure8", "width": number (chiều rộng mét), "duration": number, "leanDeg": ${autoWheelCount >= 3 ? '0' : '10'} }\`
-6. \`{ "type": "approach", "targetPropId": "<id chính xác từ bản đồ cảnh / @mention>", "stopDistance": 1.2, "duration": number }\` — tự quay đầu và di chuyển tới sát đồ vật/nhân vật đích trong cảnh.
+6. \`{ "type": "approach", "targetPropId": "<id chính xác từ bản đồ cảnh / @mention>", "stopDistance": 1.2, "duration": number }\` — tự quay đầu và di chuyển tới sát đối tượng/nhân vật đích trong cảnh.
 7. \`{ "type": "wait", "duration": number }\` — dừng nghỉ tại chỗ.
 
 ### QUY TẮC BẮT BUỘC:
@@ -8918,26 +9049,26 @@ Nhiệm vụ: Tự do suy nghĩ, hiểu sâu mọi kịch bản tự nhiên củ
 ### THÔNG TIN NHÂN VẬT HIỆN TẠI:
 - Các khớp xương an toàn (CHỈ dùng tên trong danh sách này): ${JSON.stringify(boneNames)}
 - Các clip dáng đi/chạy mocap có sẵn trên nhân vật (gồm cả clip nhúng GLB và clip đã trích từ video mẫu): ${JSON.stringify(allReusableGaitClips)} ${allReusableGaitClips.length > 0 ? `(KHUYÊN DÙNG: gán \`"gait": "embedded"\` và \`"clipName": "${allReusableGaitClips[0]}"\` trong các đoạn \`approach\` / \`move\` / \`waypoints\` / \`arc\` để tái sử dụng dáng bước chân mocap thật của nhân vật!)` : '(Không có clip mocap sẵn — dùng `gait: "walk"` hoặc `"run"` để engine đồng bộ bước chân theo tốc độ)'}
-${sceneInteractTargets.length > 0 ? `- Bản đồ các đồ vật / nhân vật khác đang có trong cảnh 3D (tính trong hệ tọa độ của chính nhân vật đang chọn: \`forwardM\` dương=trước mặt, \`leftM\` dương=bên trái, \`angleDeg\` dương=quay trái / âm=quay phải, \`heightM\`=độ cao tính từ sàn): ${JSON.stringify(sceneInteractTargets.map((t) => ({ id: t.id, name: t.name, isHumanoid: t.isHumanoid, distanceMeters: t.distanceMeters, angleDeg: t.angleDeg, forwardM: t.relForwardMeters, leftM: t.relLeftMeters, heightM: t.heightMeters, height: t.heightLabel })))}` : ''}${mentionDirectiveBlock}
+${sceneInteractTargets.length > 0 ? `- Bản đồ các đối tượng / nhân vật khác đang có trong cảnh 3D (tính trong hệ tọa độ của chính nhân vật đang chọn: \`forwardM\` dương=trước mặt, \`leftM\` dương=bên trái, \`angleDeg\` dương=quay trái / âm=quay phải, \`heightM\`=độ cao tính từ sàn): ${JSON.stringify(sceneInteractTargets.map((t) => ({ id: t.id, name: t.name, isHumanoid: t.isHumanoid, distanceMeters: t.distanceMeters, angleDeg: t.angleDeg, forwardM: t.relForwardMeters, leftM: t.relLeftMeters, heightM: t.heightMeters, height: t.heightLabel })))}` : ''}${mentionDirectiveBlock}
 
 ### HỆ THỐNG BIÊN ĐẠO TỰ DO (\`segments\` + \`keyframes\` — TỰ DO GHÉP NỐI MỌI KỊCH BẢN):
-- **Khi yêu cầu có di chuyển không gian, tương tác/nắm đồ vật trong cảnh, đi vòng tránh vật cản, quay đầu, hoặc chuỗi nhiều hành động nối tiếp**: trả về mảng \`segments\` nối tiếp nhau liên tục (engine tự nối tọa độ & hướng, ghép dáng đi/chạy đồng bộ không trượt chân, giải 2-Bone IK chạm đúng đồ vật và tự giữ ổn định tay đang cầm đồ xuyên suốt các đoạn sau):
+- **Khi yêu cầu có di chuyển không gian, tương tác/nắm đối tượng trong cảnh, đi vòng tránh vật cản, quay đầu, hoặc chuỗi nhiều hành động nối tiếp**: trả về mảng \`segments\` nối tiếp nhau liên tục (engine tự nối tọa độ & hướng, ghép dáng đi/chạy đồng bộ không trượt chân, giải 2-Bone IK chạm đúng đối tượng và tự giữ ổn định tay đang cầm đồ xuyên suốt các đoạn sau):
   1. \`{ "type": "move", "distance": number (mét, dương=tiến tới, âm hoặc reverse:true=đi lùi), "duration": number (~distance/1.35 cho đi bộ, ~distance/2.5 cho chạy), "gait": "${allReusableGaitClips.length > 0 ? 'embedded' : 'walk'}" | "walk" | "run" | "none", ${allReusableGaitClips.length > 0 ? `"clipName": "${allReusableGaitClips[0]}", ` : ''}"keyframes": [/* tùy chọn: cử chỉ tay/đầu khi đang đi */] }\`
   2. \`{ "type": "turn", "angleDeg": number (độ xoay tại chỗ: dương = quay TRÁI, âm = quay PHẢI, quay đầu 180° = 180), "duration": 0.85, "gait": "walk" | "none" }\`
   3. \`{ "type": "arc", "radius": number (bán kính mét; đường kính D => radius = D/2), "sweepDeg": number (dương=cua trái, âm=cua phải; vòng tròn kín = -360 hoặc +360), "duration": number, "gait": "${allReusableGaitClips.length > 0 ? 'embedded' : 'walk'}" | "run", ${allReusableGaitClips.length > 0 ? `"clipName": "${allReusableGaitClips[0]}", ` : ''}"centerOnOrigin": true/false }\`
   4. \`{ "type": "waypoints", "points": [{"x": 0, "y": 0, "z": 5}, ...], "relative": true, "duration": number, "gait": "${allReusableGaitClips.length > 0 ? 'embedded' : 'walk'}" | "run"${allReusableGaitClips.length > 0 ? `, "clipName": "${allReusableGaitClips[0]}"` : ''} }\` — đi theo đường gấp khúc / vòng tránh người hoặc vật cản (\`x\` dương=sang trái, \`z\` dương=tiến trước theo hướng nhân vật).
   5. \`{ "type": "figure8", "width": number, "duration": number, "gait": "${allReusableGaitClips.length > 0 ? 'embedded' : 'walk'}" | "run" }\`
   6. \`{ "type": "pose", "duration": number, "keepFromClip": ["rightArm" | "leftArm" | "arms" | "upperBody"], "keyframes": [ { "time": 0.0, "boneName": "RightArm", "rot": {"x": -35, "y": 0, "z": -70} }, ... ] }\` — đứng tại chỗ diễn tả cảm xúc/cử chỉ khớp xương tự do (vẫy tay, cúi chào, nhảy, đấm, đá, nhìn quanh, ăn mừng...).
-  7. \`{ "type": "approach", "targetPropId": "<id chính xác từ bản đồ cảnh>", "stopDistance": 0.55, "gait": "${allReusableGaitClips.length > 0 ? 'embedded' : 'walk'}" | "walk" | "run"${allReusableGaitClips.length > 0 ? `, "clipName": "${allReusableGaitClips[0]}"` : ''}, "duration": number }\` — tự xoay mặt và đi/chạy tới sát đồ vật hoặc nhân vật đích trong cảnh (có thể ghép sau \`waypoints\` nếu cần đi vòng tránh vật cản trước!).
+  7. \`{ "type": "approach", "targetPropId": "<id chính xác từ bản đồ cảnh>", "stopDistance": 0.55, "gait": "${allReusableGaitClips.length > 0 ? 'embedded' : 'walk'}" | "walk" | "run"${allReusableGaitClips.length > 0 ? `, "clipName": "${allReusableGaitClips[0]}"` : ''}, "duration": number }\` — tự xoay mặt và đi/chạy tới sát đối tượng hoặc nhân vật đích trong cảnh (có thể ghép sau \`waypoints\` nếu cần đi vòng tránh vật cản trước!).
   8. \`{ "type": "reach_and_grab", "targetPropId": "<id chính xác từ bản đồ cảnh>", "hand": "right" | "left", "attach": true, "keepFromClip": ["rightArm" | "leftArm"], "duration": 0.55 }\` — tự giải 2-Bone Analytical IK đưa bàn tay chạm chính xác tâm món đồ (tự cúi/vươn theo độ cao thật), gập ngón tay nắm và gắn dính món đồ đi theo bàn tay. Từ sau đoạn này, món đồ tự di chuyển theo tay qua mọi đoạn tiếp theo!
-  9. \`{ "type": "reach_pose", "hand": "right" | "left", "targetOffset": { "forward": 0.34, "up": 1.28, "side": 0.12 }, "keepFromClip": ["rightArm" | "leftArm"], "duration": 0.75, "keyframes": [/* tùy chọn: xoay đầu/mắt nhìn vào đồ vật */] }\` — tự giải 2-Bone IK đưa bàn tay (cùng món đồ đang cầm) đến vị trí 3D bất kỳ theo ý bạn (\`forward\`: mét phía trước mặt, \`up\`: độ cao tính từ sàn 0.15m=sàn .. 1.25m=ngực .. 1.95m=giơ cao trên đầu, \`side\`: lệch sang phía tay cầm; hoặc truyền \`targetPropId\` thay \`targetOffset\` để đưa món đồ tới gần nhân vật/vật thể khác!).
+  9. \`{ "type": "reach_pose", "hand": "right" | "left", "targetOffset": { "forward": 0.34, "up": 1.28, "side": 0.12 }, "keepFromClip": ["rightArm" | "leftArm"], "duration": 0.75, "keyframes": [/* tùy chọn: xoay đầu/mắt nhìn vào đối tượng */] }\` — tự giải 2-Bone IK đưa bàn tay (cùng món đồ đang cầm) đến vị trí 3D bất kỳ theo ý bạn (\`forward\`: mét phía trước mặt, \`up\`: độ cao tính từ sàn 0.15m=sàn .. 1.25m=ngực .. 1.95m=giơ cao trên đầu, \`side\`: lệch sang phía tay cầm; hoặc truyền \`targetPropId\` thay \`targetOffset\` để đưa món đồ tới gần nhân vật/vật thể khác!).
   10. \`{ "type": "release", "targetPropId": "<id>", "hand": "right" | "left", "keepFromClip": ["rightArm" | "leftArm"], "duration": 0.35 }\` — mở ngón tay và thả món đồ đang cầm xuống đúng vị trí hiện tại của bàn tay (sau đó có thể đi tiếp tay không!).
   11. \`{ "type": "wait", "duration": number, "keepFromClip": ["rightArm" | "leftArm" | "arms"] }\` — dừng giữ tư thế hiện tại (kể cả khi đang cầm đồ và giữ nguyên tay còn lại từ video mẫu).
 ${hasExtractedVideoClip ? `- **QUY TẮC BẮT BUỘC BẢO TOÀN ĐỘNG TÁC VIDEO MẪU ("${reusableVideoClipName}")**:
   1. Clip \`"${reusableVideoClipName}"\` ĐÃ chứa mocap 3D thật cho TOÀN BỘ cơ thể (chân, hông, cột sống, vai/xương đòn và CẢ 2 CÁNH TAY/CỔ TAY đúng như dáng người trong Video mẫu).
   2. Trên mọi đoạn di chuyển (\`approach\`, \`move\`, \`waypoints\`, \`arc\`, \`figure8\`), BẮT BUỘC dùng \`"gait": "embedded", "clipName": "${reusableVideoClipName}"\` và **TUYỆT ĐỐI KHÔNG** viết thêm \`keyframes\` cho tay/vai/thân nếu tư thế đó ĐÃ có sẵn trong Video mẫu (viết \`keyframes\` đè lên sẽ phá hỏng động tác mocap thật của video!). CHỈ viết \`keyframes\` kèm \`"overrideVideoBones": true\` khi người dùng yêu cầu thay đổi 1 bộ phận KHÁC HẲN với Video mẫu.
   3. Trên các đoạn tương tác/dừng sau đó (\`reach_and_grab\`, \`reach_pose\`, \`wait\`, \`pose\`, \`release\`), nếu muốn giữ nguyên tư thế thật từ Video mẫu cho cánh tay kia (VD: tay trái cầm điện thoại còn *"tay phải vẫn giữ nguyên"* dáng chống nạnh từ video), HÃY DÙNG \`"keepFromClip": ["rightArm"]\` (hoặc \`"leftArm"\`, \`"arms"\`, \`"upperBody"\`; truyền \`[]\` nếu muốn thả lỏng tay về nghỉ) và **KHÔNG** tự bịa góc Euler \`keyframes\` cho cánh tay được giữ nguyên!` : ''}
-- **Lưu ý đạo diễn tương tác đồ vật**: Tự do biên đạo trọn vẹn ý đồ người dùng bằng cách ghép nối các đoạn trên (VD: \`waypoints\` vòng qua người -> \`approach\` -> \`reach_and_grab\` -> \`reach_pose\` giơ lên xem hoặc giơ cao ăn mừng -> \`turn\` -> \`move\` mang đi -> \`reach_pose\` hạ thấp -> \`release\` đặt xuống!). Đặt \`"loop": false\` khi kịch bản là một hành động tương tác có đầu có cuối (lấy đồ, đặt đồ, mang đi...).
+- **Lưu ý đạo diễn tương tác đối tượng**: Tự do biên đạo trọn vẹn ý đồ người dùng bằng cách ghép nối các đoạn trên (VD: \`waypoints\` vòng qua người -> \`approach\` -> \`reach_and_grab\` -> \`reach_pose\` giơ lên xem hoặc giơ cao ăn mừng -> \`turn\` -> \`move\` mang đi -> \`reach_pose\` hạ thấp -> \`release\` đặt xuống!). Đặt \`"loop": false\` khi kịch bản là một hành động tương tác có đầu có cuối (lấy đồ, đặt đồ, mang đi...).
 - **Khi yêu cầu là động tác thuần tại chỗ hoặc bắt chước Video mẫu** (nhảy múa, đấm bốc, đá, moonwalk, cúi chào, tạo dáng... không có quãng đường): trả về trực tiếp \`keyframes\` (35-90 keyframes phân bố đều trên các khớp chính từ \`0\` đến \`duration\`).
 - **Mẹo khép vòng lặp mượt**: Nếu muốn kịch bản quay đầu khép kín vòng lặp \`loop: true\` (vd: đi 10m rồi quay đầu đi lại 10m), hãy thêm 1 đoạn \`turn\` 180° ở cuối để nhân vật xoay lại đúng hướng ban đầu trước khi lặp!
 
@@ -8973,7 +9104,7 @@ ${hasExtractedVideoClip ? `- **QUY TẮC BẮT BUỘC BẢO TOÀN ĐỘNG TÁC V
         }
       }
       if (includeSceneSnap) {
-        // Đính kèm 1 ảnh chụp khung cảnh 3D hiện tại để AI Vision quan sát trực tiếp bố cục các nhân vật và đồ vật trong cảnh
+        // Đính kèm 1 ảnh chụp khung cảnh 3D hiện tại để AI Vision quan sát trực tiếp bố cục các nhân vật và đối tượng trong cảnh
         const sceneSnap = this.sceneService.captureSceneSnapshotBase64(640);
         if (sceneSnap?.base64) {
           parts.push({
@@ -9090,7 +9221,7 @@ ${hasExtractedVideoClip ? `- **QUY TẮC BẮT BUỘC BẢO TOÀN ĐỘNG TÁC V
     }
   }
 
-  /** Trigger thêm đồ vật mới: mở Studio dựng mô hình 3D GLB từ ảnh hoặc video */
+  /** Trigger thêm đối tượng mới: mở Studio dựng mô hình 3D GLB từ ảnh hoặc video */
   triggerAddProp(): void {
     this.openAddPropStudio();
   }
@@ -9248,7 +9379,7 @@ ${hasExtractedVideoClip ? `- **QUY TẮC BẮT BUỘC BẢO TOÀN ĐỘNG TÁC V
           }
           addedImg++;
         } catch (err: any) {
-          this.toastr.error(err?.message || `Không đọc được ảnh "${file.name}".`, 'Thêm đồ vật 3D');
+          this.toastr.error(err?.message || `Không đọc được ảnh "${file.name}".`, 'Thêm đối tượng 3D');
         }
       } else if (isVideo) {
         try {
@@ -9269,14 +9400,14 @@ ${hasExtractedVideoClip ? `- **QUY TẮC BẮT BUỘC BẢO TOÀN ĐỘNG TÁC V
           this.addPropStatusText = '';
           this.toastr.success(
             `Đã gắn video "${file.name}" (${extracted?.duration || 0}s). AI sẽ tự trích xuất góc quay 3D!`,
-            'Thêm đồ vật 3D'
+            'Thêm đối tượng 3D'
           );
         } catch (err: any) {
           this.addPropStatusText = '';
-          this.toastr.error(err?.message || `Không đọc được video "${file.name}".`, 'Thêm đồ vật 3D');
+          this.toastr.error(err?.message || `Không đọc được video "${file.name}".`, 'Thêm đối tượng 3D');
         }
       } else {
-        this.toastr.warning(`Bỏ qua tệp "${file.name}": chỉ hỗ trợ ảnh (PNG/JPG/WebP) hoặc video (MP4/WebM/MOV).`, 'Thêm đồ vật 3D');
+        this.toastr.warning(`Bỏ qua tệp "${file.name}": chỉ hỗ trợ ảnh (PNG/JPG/WebP) hoặc video (MP4/WebM/MOV).`, 'Thêm đối tượng 3D');
       }
     }
 
@@ -9566,7 +9697,7 @@ STRICT RULES:
       this.addPropProgressPercent = 12;
       this.cdr.markForCheck();
       const front = await generateView('front', []);
-      if (!front) throw new Error(`${provName} không trả về ảnh góc trước cho đồ vật.`);
+      if (!front) throw new Error(`${provName} không trả về ảnh góc trước cho đối tượng.`);
       out.push(front);
 
       this.addPropStatusText = `[${provName}] Đang vẽ thêm góc trái, mặt sau & phải (360°) để dựng 3D chuẩn xác...`;
@@ -9676,14 +9807,14 @@ Reply STRICTLY as a JSON array of ${imagesPayload.length} lowercase strings matc
 
     const electron = (window as any).electron;
     if (!electron?.generateProp3d) {
-      this.toastr.error('API dựng đồ vật 3D Python chưa sẵn sàng trong bản Electron hiện tại.', 'Thêm đồ vật 3D');
+      this.toastr.error('API dựng đối tượng 3D Python chưa sẵn sàng trong bản Electron hiện tại.', 'Thêm đối tượng 3D');
       return;
     }
 
     const hasMedia = this.addPropImages.length > 0 || !!this.addPropVideo;
     const promptTrim = this.addPropPrompt.trim();
     if (!hasMedia && !promptTrim) {
-      this.toastr.warning('Vui lòng đính kèm ít nhất 1 ảnh, 1 video hoặc nhập mô tả đồ vật.', 'Thêm đồ vật 3D');
+      this.toastr.warning('Vui lòng đính kèm ít nhất 1 ảnh, 1 video hoặc nhập mô tả đối tượng.', 'Thêm đối tượng 3D');
       return;
     }
 
@@ -9692,15 +9823,15 @@ Reply STRICTLY as a JSON array of ${imagesPayload.length} lowercase strings matc
     const googleOk = this.genaiService.hasGoogleStudioKey();
 
     if (this.addPropAiProvider === 'ai_agent' && !agentCfg.enabled) {
-      this.toastr.error('AI Agent Plugin chưa được bật trong Cài đặt -> Plugins.', 'Thêm đồ vật 3D');
+      this.toastr.error('AI Agent Plugin chưa được bật trong Cài đặt -> Plugins.', 'Thêm đối tượng 3D');
       return;
     }
     if (this.addPropAiProvider === 'mitom' && !mitomOk) {
-      this.toastr.error('AI Proxy chưa được bật hoặc chưa cấu hình URL / API Key trong Cài đặt.', 'Thêm đồ vật 3D');
+      this.toastr.error('AI Proxy chưa được bật hoặc chưa cấu hình URL / API Key trong Cài đặt.', 'Thêm đối tượng 3D');
       return;
     }
     if (this.addPropAiProvider === 'google_studio' && !googleOk) {
-      this.toastr.error('Google Studio chưa có API Key trong Cài đặt.', 'Thêm đồ vật 3D');
+      this.toastr.error('Google Studio chưa có API Key trong Cài đặt.', 'Thêm đối tượng 3D');
       return;
     }
 
@@ -9733,7 +9864,7 @@ Reply STRICTLY as a JSON array of ${imagesPayload.length} lowercase strings matc
         this.addPropName.trim() ||
         (promptTrim ? promptTrim.slice(0, 36).trim() : '') ||
         (this.addPropVideo?.name ? this.addPropVideo.name.replace(/\.[^.]+$/, '') : '') ||
-        'Đồ vật 3D ' + (this.roomProps.length + 1);
+        'Đối tượng 3D ' + (this.roomProps.length + 1);
 
       let imagesPayload: Array<{
         name: string;
@@ -9813,7 +9944,7 @@ Reply STRICTLY as a JSON array of ${imagesPayload.length} lowercase strings matc
         }
 
         if (!hasMedia && !cloudProvider) {
-          throw new Error('Để tạo đồ vật 3D chỉ từ mô tả chữ, vui lòng bật AI Agent Plugin, AI Proxy hoặc Google Studio trong Cài đặt.');
+          throw new Error('Để tạo đối tượng 3D chỉ từ mô tả chữ, vui lòng bật AI Agent Plugin, AI Proxy hoặc Google Studio trong Cài đặt.');
         }
 
         let effectivePrompt = promptTrim;
@@ -9987,7 +10118,7 @@ Reply STRICTLY as a JSON array of ${imagesPayload.length} lowercase strings matc
         (this.profile as any).props = this.roomProps;
       }
 
-      this.addPropStatusText = 'Đang tạo ảnh đại diện 3D cho danh sách đồ vật...';
+      this.addPropStatusText = 'Đang tạo ảnh đại diện 3D cho danh sách đối tượng...';
       this.addPropProgressPercent = 97;
       this.cdr.markForCheck();
 
@@ -10010,7 +10141,7 @@ Reply STRICTLY as a JSON array of ${imagesPayload.length} lowercase strings matc
       this.onSearchChange();
       this.addPropProgressPercent = 100;
       const triCount = res?.meta?.triangleCount ? ` (${Number(res.meta.triangleCount).toLocaleString()} tam giác)` : '';
-      this.toastr.success(`Đã dựng xong đồ vật 3D "${derivedName}"${triCount}!`, 'Thêm đồ vật 3D');
+      this.toastr.success(`Đã dựng xong đối tượng 3D "${derivedName}"${triCount}!`, 'Thêm đối tượng 3D');
 
       // Dọn form và đóng panel sau khi hoàn tất
       this.addPropName = '';
@@ -10306,7 +10437,7 @@ Reply STRICTLY as a JSON array of ${imagesPayload.length} lowercase strings matc
     let fullPromptText = text;
     if (propsToProcess.length > 0) {
       const propDetails = propsToProcess.map(p => `[Item: "${p.name}", ID: "${p.id}"]`).join(', ');
-      fullPromptText = `${text} (Đồ vật chỉ định: ${propDetails})`;
+      fullPromptText = `${text} (Đối tượng chỉ định: ${propDetails})`;
     }
     // Nhúng mã JS hiệu ứng đính kèm vào prompt để AI đọc và áp dụng lên scene
     if (scriptsToProcess.length > 0) {
@@ -10437,11 +10568,11 @@ Reply STRICTLY as a JSON array of ${imagesPayload.length} lowercase strings matc
           const names = targetProps.map(p => `"${p.name}" (ID: "${p.id}")`).join(', ');
           targetPropInstruction = `
 ⚠️ CHÚ Ý QUAN TRỌNG VỀ TARGET SCOPE:
-Người dùng đang ĐÍNH KÈM / @MENTION ĐỒ VẬT CHỈ ĐỊNH: [${names}].
-- Bạn CHỈ ĐƯỢC PHÉP trả về 'modifyProp' (hoặc 'designBoneAnimation' nếu yêu cầu tạo chuyển động khớp xương cho đối tượng này) để chỉnh sửa thuộc tính JSON Data (như \`activeScreenState: "clock"\`, \`screenOptions\`, \`color\`, \`position\`, \`rotation\`, \`scale\`, \`visible\`,...) CỦA ĐÚNG MÓN ĐỒ VẬT ĐƯỢC MENTION NÀY!
+Người dùng đang ĐÍNH KÈM / @MENTION ĐỐI TƯỢNG CHỈ ĐỊNH: [${names}].
+- Bạn CHỈ ĐƯỢC PHÉP trả về 'modifyProp' (hoặc 'designBoneAnimation' nếu yêu cầu tạo chuyển động khớp xương cho đối tượng này) để chỉnh sửa thuộc tính JSON Data (như \`activeScreenState: "clock"\`, \`screenOptions\`, \`color\`, \`position\`, \`rotation\`, \`scale\`, \`visible\`,...) CỦA ĐÚNG MÓN ĐỐI TƯỢNG ĐƯỢC MENTION NÀY!
 - Trả về object \`modifyProp\` chứa \`targetPropId\` (hoặc \`targetPropName\`) và \`patch\` chứa ĐÚNG CÁC KEY & GIÁ TRỊ CẦN SỬA (ví dụ khi người dùng yêu cầu đổi màu nền màn hình, hãy sửa \`activeScreenState: "clock"\` và \`screenOptions: { "bgColor": "#HexColor" }\`).
 - ĐẶC BIỆT DÀNH CHO MÀN HÌNH (MONITOR): Nếu người dùng yêu cầu hiển thị HÌNH ẢNH / FILE ẢNH (chứa đường dẫn file ảnh .png, .jpg, .webp hoặc url), hãy đặt \`activeScreenState: "image"\` và \`screenOptions: { "imageUrl": "đường_dẫn_file_ảnh" }\`.
-- TUYỆT ĐỐI KHÔNG thay đổi hệ thống đèn (lightsOn) khi người dùng đang chỉ định đồ vật!`;
+- TUYỆT ĐỐI KHÔNG thay đổi hệ thống đèn (lightsOn) khi người dùng đang chỉ định đối tượng!`;
         }
 
         const domainSystemPrompt = `Bạn là **PlayCanvas 3D Master & Director**, Chuyên gia AI có toàn quyền điều khiển toàn bộ tính năng và thuộc tính trong thế giới 3D PlayCanvas.
@@ -10454,8 +10585,8 @@ Người dùng đang ĐÍNH KÈM / @MENTION ĐỒ VẬT CHỈ ĐỊNH: [${names}
 - Bạn có thể thay đổi màu sắc Studio: màu nền Background, màu mặt bàn Table, màu khăn vải phủ Cloth.
 
 ### DANH MỤC TÍNH NĂNG PLAYCANVAS BẠN CÓ THỂ ĐIỀU KHIỂN
-1. THÊM ĐỒ VẬT TÙY Ý ('newProp'):
-   - name: Tên đồ vật (VD: Quả cầu năng lượng, Hộp quà Noel, Bình hoa, Khối trụ pha lê)
+1. THÊM ĐỐI TƯỢNG TÙY Ý ('newProp'):
+   - name: Tên đối tượng (VD: Quả cầu năng lượng, Hộp quà Noel, Bình hoa, Khối trụ pha lê)
    - shape: 'box' | 'sphere' | 'cylinder' | 'cone' | 'capsule' | 'plane'
    - color: Mã màu Hex (VD: '#06b6d4', '#ef4444', '#fbbf24', '#a855f7', '#ffffff')
    - position: { x, y, z } (mặt sàn: { x: 0, y: 0, z: 0 })
@@ -10464,12 +10595,12 @@ Người dùng đang ĐÍNH KÈM / @MENTION ĐỒ VẬT CHỈ ĐỊNH: [${names}
    - animation: 'spin' (tự xoay tròn liên tục) | 'bounce' (nhún nhảy nhịp nhàng) | 'float' (lơ lửng bay bổng) | 'pulse' (phập phồng to nhỏ) | 'none'
    - animSpeed: Tốc độ hiệu ứng (spin mặc định 45-90, float/bounce mặc định 2.5)
 
-2. CHỈNH SỬA MỌI THUỘC TÍNH ĐỒ VẬT HIỆN CÓ ('modifyProp'):
+2. CHỈNH SỬA MỌI THUỘC TÍNH ĐỐI TƯỢNG HIỆN CÓ ('modifyProp'):
    - Sửa bất kỳ món nào theo targetPropId hoặc targetPropName.
    - patch có thể chứa: color, position, scale, rotation, shape, animation, animSpeed, visible.
 ${targetPropInstruction}
 
-3. XOÁ ĐỒ VẬT ('removePropName'): Tên đồ vật người dùng yêu cầu bỏ.
+3. XOÁ ĐỐI TƯỢNG ('removePropName'): Tên đối tượng người dùng yêu cầu bỏ.
 
 4. ĐỔI MÀU MÔI TRƯỜNG SHOWROOM STUDIO ('environment'):
    - background: Đổi màu nền Studio (Hex).
@@ -10488,10 +10619,10 @@ ${targetPropInstruction}
      * Nếu người dùng đính kèm tệp .js (phần "TỆP SCRIPT HIỆU ỨNG ĐÍNH KÈM"), hãy COPY NGUYÊN VĂN code đó vào trường script (chỉ điều chỉnh tham số theo yêu cầu của người dùng).
      * Nếu không có tệp đính kèm, TỰ VIẾT script theo API chuẩn sau:
        - fx.params: object tham số từ lệnh applyEffect (count, speed, size, color...).
-       - fx.spawnParticles({ count, size, color: '#hex', opacity, fallSpeed, radius, topY, center, wind, settle, autoFall, meltMin, meltMax }): tạo hạt cầu RẢI ĐỀU khắp vùng hiệu ứng (mặc định phủ toàn scene; truyền center {x,y,z} + radius để gom hạt quanh một món đồ). VÒNG ĐỜI HẠT TỰ ĐỘNG ĐẦY ĐỦ, script KHÔNG cần viết code rơi: hạt TỰ RƠI (fallSpeed + gió + bồng bềnh) -> TỰ ĐỌNG khi chạm mặt sàn hoặc NÓC đồ vật/nhân vật (restY ĐỘNG: hạt bám theo bề mặt kể cả khi đồ vật bị kéo đi, và ĐỌNG CHỒNG LỚP lên hạt đã nằm dưới → tuyết TÍCH TỤ dần) -> NẰM một thời gian RANDOM (meltMin..meltMax giây, mặc định 4..12) -> TAN CHẢY co nhỏ dần -> TÁI SINH ở đỉnh vùng rơi -> rơi tiếp → tuyết luôn RƠI LIÊN TỤC. Truyền settle: false để hạt chạm bề mặt là quay về đỉnh ngay (mưa/lá, không nằm). Trả về mảng hạt { node, x, y, z, vx, vy, vz, ph, restY, settled, melting, snowAge }.
+       - fx.spawnParticles({ count, size, color: '#hex', opacity, fallSpeed, radius, topY, center, wind, settle, autoFall, meltMin, meltMax }): tạo hạt cầu RẢI ĐỀU khắp vùng hiệu ứng (mặc định phủ toàn scene; truyền center {x,y,z} + radius để gom hạt quanh một món đồ). VÒNG ĐỜI HẠT TỰ ĐỘNG ĐẦY ĐỦ, script KHÔNG cần viết code rơi: hạt TỰ RƠI (fallSpeed + gió + bồng bềnh) -> TỰ ĐỌNG khi chạm mặt sàn hoặc NÓC đối tượng/nhân vật (restY ĐỘNG: hạt bám theo bề mặt kể cả khi đối tượng bị kéo đi, và ĐỌNG CHỒNG LỚP lên hạt đã nằm dưới → tuyết TÍCH TỤ dần) -> NẰM một thời gian RANDOM (meltMin..meltMax giây, mặc định 4..12) -> TAN CHẢY co nhỏ dần -> TÁI SINH ở đỉnh vùng rơi -> rơi tiếp → tuyết luôn RƠI LIÊN TỤC. Truyền settle: false để hạt chạm bề mặt là quay về đỉnh ngay (mưa/lá, không nằm). Trả về mảng hạt { node, x, y, z, vx, vy, vz, ph, restY, settled, melting, snowAge }.
        - fx.onTick((dt) => { ... }): đăng ký hàm chạy MỖI KHUNG HÌNH — chỉ dành cho hiệu ứng phụ (đổi màu, đếm, nhấp nháy...). TUYỆT ĐỐI KHÔNG giữ hạt đứng lơ lửng giữa không trung: hạt luôn phải rơi và đọng xuống bề mặt. Mặc định tuyết dùng settle: true (đọng + tích tụ + tan chảy rồi tái sinh). Chỉ đặt autoFall: false khi bạn TỰ cập nhật hoàn toàn vị trí hạt mỗi khung hình (y giảm dần theo dt; khi y <= restY thì đặt y = restY — hạt đọng lại, KHÔNG xuyên xuống, KHÔNG lơ lửng).
        - fx.root: pc.Entity gốc của hiệu ứng, luôn nằm ở tọa độ (0,0,0) — vì vậy h.node.setPosition(h.x, h.y, h.z) chính là tọa độ thế giới; biến pc (PlayCanvas engine) có sẵn trong script; fx.log(msg) để debug console.
-       - Quy ước: Y=0 là mặt sàn; mỗi hạt có sẵn restY = độ cao bề mặt (sàn/nóc đồ vật) ngay dưới nó; hiệu ứng rơi = y giảm dần theo dt, khi y <= restY thì đặt y = restY (đọng lại trên bề mặt); dùng settle: false nếu muốn hạt rơi liên tục (chạm restY thì nhảy về đỉnh topY — dùng cho mưa/lá).
+       - Quy ước: Y=0 là mặt sàn; mỗi hạt có sẵn restY = độ cao bề mặt (sàn/nóc đối tượng) ngay dưới nó; hiệu ứng rơi = y giảm dần theo dt, khi y <= restY thì đặt y = restY (đọng lại trên bề mặt); dùng settle: false nếu muốn hạt rơi liên tục (chạm restY thì nhảy về đỉnh topY — dùng cho mưa/lá).
      * Script viết dạng "function effect(fx) { ... }", KHÔNG dùng fetch/XHR/DOM/setInterval, chỉ dùng API trên + Math + pc.
      * Script kiểu PlayCanvas Editor (pc.createScript + prototype.initialize/update, có attributes.add) cũng được CHẤP NHẬN: runtime tự chuyển đổi sang effect(fx) và attributes thành fx.params. Nếu file đính kèm có lỗi cú pháp (vd "default:," thiếu giá trị), vẫn copy nguyên văn — runtime tự sửa.
 
@@ -10506,7 +10637,7 @@ ${targetPropInstruction}
        - \`{ "type": "pose", "duration": number, "keyframes": [ { "time": 0.0, "boneName": "...", "rot": {"x":0,"y":0,"z":0}, "pos": {"x":0,"y":0,"z":0} } ] }\`
      * Nếu là động tác tại chỗ thuần túy hoặc bắt chước video, trả về trực tiếp \`keyframes\`:
        { "targetPropId": "id_món_đồ_GLB", "duration": 2.4, "loop": true, "segments": [...], "keyframes": [...] }
-   - Chỉ sử dụng tên khớp trong \`rigBones\` và tên clip nhúng trong \`embeddedClips\` của đồ vật đó ở TRẠNG THÁI HIỆN TẠI bên dưới.
+   - Chỉ sử dụng tên khớp trong \`rigBones\` và tên clip nhúng trong \`embeddedClips\` của đối tượng đó ở TRẠNG THÁI HIỆN TẠI bên dưới.
    - Với vật thể cứng / xe cộ (\`isRigidModel: true\`): không xoay sub-mesh con; với xe 4 bánh (\`autoWheelCount >= 3\`), luôn đặt \`leanDeg: 0\` (bánh xe tự lăn & đánh lái theo quỹ đạo).
    - Quy ước Character Cardinal Space cho \`keyframes\`:
      * X (Pitch): Đùi x âm (-20..-100) nâng lên trước, x dương ra sau; Đầu gối x dương (+15..+100) gập về sau; Tay & Khuỷu x âm (-20..-100) đưa/gập lên trước; Thân/Đầu x dương (+10..+45) cúi trước.
@@ -10698,7 +10829,7 @@ ${JSON.stringify({
                 this.profileDataService.saveProps(this.roomProps).subscribe();
                 this.cdr.markForCheck();
                 updated = true;
-                message = parsed.explanation || `✨ AI Agent đã cập nhật đồ vật "${liveProp.name}"!`;
+                message = parsed.explanation || `✨ AI Agent đã cập nhật đối tượng "${liveProp.name}"!`;
               }
             }
 
@@ -10706,7 +10837,7 @@ ${JSON.stringify({
               const propObj = parsed.newProp;
               const newProp = {
                 id: 'prop_' + Date.now(),
-                name: propObj.name || 'Đồ vật mới AI',
+                name: propObj.name || 'Đối tượng mới AI',
                 category: propObj.category || 'custom',
                 shape: propObj.shape || 'box',
                 color: propObj.color || '#06b6d4',
@@ -10861,7 +10992,7 @@ ${JSON.stringify({
       }
     }
 
-    // 🎛️ 4. Xoay / Điều chỉnh Đồ vật hoặc Tạo nút bấm / Kịch bản sự kiện cho Đồ vật được chỉ định (@mention)
+    // 🎛️ 4. Xoay / Điều chỉnh Đối tượng hoặc Tạo nút bấm / Kịch bản sự kiện cho Đối tượng được chỉ định (@mention)
     const activeProps = targetProps && targetProps.length > 0 ? targetProps : this.attachedProps;
     if (!updated && (lower.includes('nút') || lower.includes('bấm') || lower.includes('sự kiện') || lower.includes('chuyển đổi') || lower.includes('màn hình cảm ứng') || lower.includes('tivi'))) {
       const liveProp = (activeProps && activeProps.length > 0)
@@ -10894,7 +11025,7 @@ ${JSON.stringify({
         message = `✨ AI Agent đã tạo 3D Sub-button & kịch bản "${btnName}" trên "${liveProp.name}"!`;
       } else if (lower.includes('tạo') || lower.includes('thêm')) {
         const scriptText = lower.includes('màn hình cảm ứng') ? 'Chuyển đổi Cửa sổ thành màn hình cảm ứng' : text;
-        const btnName = lower.includes('màn hình cảm ứng') ? 'Nút bấm Tivi cảm ứng' : 'Đồ vật/Nút bấm mới AI';
+        const btnName = lower.includes('màn hình cảm ứng') ? 'Nút bấm Tivi cảm ứng' : 'Đối tượng/Nút bấm mới AI';
         const newProp = {
           id: 'prop_' + Date.now(),
           name: btnName,
@@ -10922,7 +11053,7 @@ ${JSON.stringify({
         this.onSearchChange();
         this.cdr.markForCheck();
         updated = true;
-        message = `✨ AI Agent đã tự động tạo Đồ vật/Nút bấm mới "${btnName}" kèm kịch bản sự kiện "${scriptText}"!`;
+        message = `✨ AI Agent đã tự động tạo Đối tượng/Nút bấm mới "${btnName}" kèm kịch bản sự kiện "${scriptText}"!`;
       }
     }
 
@@ -10969,7 +11100,7 @@ ${JSON.stringify({
               this.sceneService.updateProp(liveProp);
               this.profileDataService.saveProps(this.roomProps).subscribe();
               updated = true;
-              message = `🎨 AI đã đổi màu đồ vật 3D "${liveProp.name}" sang màu ${colorInfo.colorName || colorInfo.color}!`;
+              message = `🎨 AI đã đổi màu đối tượng 3D "${liveProp.name}" sang màu ${colorInfo.colorName || colorInfo.color}!`;
             }
           }
 
@@ -10979,7 +11110,7 @@ ${JSON.stringify({
             liveProp._modifiedPosition = true;
             this.sceneService.updateProp(liveProp);
             updated = true;
-            message = `🔄 AI đã xoay 180° đồ vật chỉ định "${liveProp.name}"!`;
+            message = `🔄 AI đã xoay 180° đối tượng chỉ định "${liveProp.name}"!`;
           }
           if (lower.includes('phóng to') || lower.includes('lớn')) {
             if (!liveProp.scale) liveProp.scale = { x: 1, y: 1, z: 1 };
@@ -10989,12 +11120,12 @@ ${JSON.stringify({
             liveProp._modifiedPosition = true;
             this.sceneService.updateProp(liveProp);
             updated = true;
-            message = `🔍 AI đã phóng to đồ vật chỉ định "${liveProp.name}"!`;
+            message = `🔍 AI đã phóng to đối tượng chỉ định "${liveProp.name}"!`;
           }
         }
       }
     } else if (!updated) {
-      // 🔍 Kiểm tra xem tên đồ vật có xuất hiện trực tiếp trong prompt không (ví dụ @Ghế xoay phải)
+      // 🔍 Kiểm tra xem tên đối tượng có xuất hiện trực tiếp trong prompt không (ví dụ @Ghế xoay phải)
       for (const p of this.roomProps) {
         if (p.name && lower.includes(p.name.toLowerCase())) {
           if (lower.includes('xoay') || lower.includes('quay') || lower.includes('ngược') || lower.includes('đổi')) {
@@ -11003,7 +11134,7 @@ ${JSON.stringify({
             p._modifiedPosition = true;
             this.sceneService.updateProp(p);
             updated = true;
-            message = `🔄 AI đã xoay 180° đồ vật "${p.name}"!`;
+            message = `🔄 AI đã xoay 180° đối tượng "${p.name}"!`;
             break;
           }
         }
@@ -11011,7 +11142,7 @@ ${JSON.stringify({
     }
 
     if (!updated && (lower.includes('ghế') || lower.includes('chair'))) {
-      // Chỉ chạy khi KHÔNG chỉ định đồ vật cụ thể
+      // Chỉ chạy khi KHÔNG chỉ định đối tượng cụ thể
       if (lower.includes('quay') || lower.includes('xoay') || lower.includes('ngược') || lower.includes('đổi hướng')) {
         let chairs = this.roomProps.filter(p =>
           p.id.includes('chair') || (p.name && p.name.toLowerCase().includes('ghế'))
@@ -11695,7 +11826,7 @@ ${JSON.stringify({
   /** Nhân bản mẫu thiết kế */
   /**
    * Nhân bản mẫu thiết kế theo kiểu "cảnh nối tiếp": khung hình cuối cùng của cảnh gốc
-   * (tư thế cuối của từng nhân vật/đồ vật + góc camera cuối) trở thành khung hình đầu tiên của cảnh mới.
+   * (tư thế cuối của từng nhân vật/đối tượng + góc camera cuối) trở thành khung hình đầu tiên của cảnh mới.
    */
   async duplicateDesignPreset(preset: Design3DPreset): Promise<void> {
     if (!preset?.id || this.duplicatingDesign) return;
@@ -11726,7 +11857,7 @@ ${JSON.stringify({
       const snapshot = this._buildDesignSnapshot();
       const sceneDur = Math.max(1, Number(srcAiVideo.duration) || 5);
 
-      // 3. Khung hình cuối của mọi nhân vật / đồ vật có khung xương (kèm vị trí cuối của các đồ vật đang bị cầm trên tay)
+      // 3. Khung hình cuối của mọi nhân vật / đối tượng có khung xương (kèm vị trí cuối của các đối tượng đang bị cầm trên tay)
       const endPoses = await this.sceneService.captureRigsEndFramePoses(sceneDur);
       const grabEndTransforms = this.sceneService.captureHandGrabEndTransforms(sceneDur);
 
@@ -11846,7 +11977,7 @@ ${JSON.stringify({
 
       this.toastr.success(
         posedCount > 0
-          ? `Đã nhân bản "${preset.name}": khung hình cuối (${posedCount} nhân vật/đồ vật + góc camera) là khung hình đầu của cảnh mới.`
+          ? `Đã nhân bản "${preset.name}": khung hình cuối (${posedCount} nhân vật/đối tượng + góc camera) là khung hình đầu của cảnh mới.`
           : `Đã nhân bản "${preset.name}": góc camera cuối là khung hình đầu của cảnh mới.`,
         'Nhân bản cảnh nối tiếp',
         { timeOut: 5000 }

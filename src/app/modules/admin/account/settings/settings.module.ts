@@ -47,6 +47,7 @@ import { MomoQrDialog } from 'app/modules/admin/account/settings/active/active.c
 import { SettingsPluginsComponent } from 'app/modules/admin/account/settings/plugins/plugins.component';
 import { SettingsFontComponent } from 'app/modules/admin/account/settings/font/font.component';
 import { SettingsAffiliateComponent } from 'app/modules/admin/account/settings/affiliate/affiliate.component';
+import { SettingsRemoteComponent } from 'app/modules/admin/account/settings/remote/remote.component';
 import { AffiliateLivestreamDialogComponent } from 'app/modules/admin/account/settings/affiliate/dialogs/affiliate-livestream-dialog.component';
 import { TimeagoModule } from 'ngx-timeago';
 
@@ -63,6 +64,7 @@ import { TimeagoModule } from 'ngx-timeago';
         SettingsPluginsComponent,
         SettingsDomainComponent,
         SettingsFontComponent,
+        SettingsRemoteComponent,
         AddStyleDialog,
         SettingsTeamComponent,
         MomoQrDialog

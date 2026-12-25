@@ -8014,6 +8014,109 @@ Return valid JSON only with exactly these two keys (no extra commentary):
         }
     }
 
+    private _nodeCharactersCache = new WeakMap<
+        any,
+        { sig: string; chars: any[] }
+    >();
+
+    getNodeCharacters(node: any): any[] {
+        if (!node || node.type !== 'video') return [];
+        const allChars: any[] = Array.isArray(this.projectData?.characters)
+            ? this.projectData.characters
+            : [];
+        if (allChars.length === 0) return [];
+
+        const sd = node.data?.sceneData || {};
+        const cleanedNodePrompt = String(node.data?.prompt || '')
+            .replace(
+                /Characters:\n[\s\S]*?(?=\n\nDialogue:|\n\nAction\/Visuals:|$)/is,
+                '',
+            )
+            .replace(
+                /Master Prompt:\s*[\s\S]*?(?=\n\nCharacters:|\n\nDialogue:|\n\nAction\/Visuals:|$)/is,
+                '',
+            );
+        const searchParts = [
+            sd.prompt || '',
+            sd.script || '',
+            sd.setting || '',
+            cleanedNodePrompt,
+        ];
+        const fullText = searchParts.join(' ');
+        const explicitRefs: any[] = [
+            ...(Array.isArray(sd.characters) ? sd.characters : []),
+            ...(Array.isArray(node.data?.characters) ? node.data.characters : []),
+        ];
+        const charsSig = allChars
+            .map(
+                (c) =>
+                    `${c?.id || ''}:${c?.name || ''}:${c?.avatarUrl || c?.avatarUrls?.[0] || ''}`,
+            )
+            .join('|');
+        const sig = `${charsSig}#${explicitRefs.map((r) => (typeof r === 'string' ? r : r?.id || r?.name || '')).join(',')}#${fullText}`;
+        const cached = this._nodeCharactersCache.get(node);
+        if (cached && cached.sig === sig) {
+            return cached.chars;
+        }
+
+        const matched: any[] = [];
+        const seen = new Set<any>();
+        const pushChar = (c: any) => {
+            if (!c || seen.has(c)) return;
+            seen.add(c);
+            matched.push(c);
+        };
+
+        for (const ref of explicitRefs) {
+            if (!ref) continue;
+            if (typeof ref === 'object') {
+                const hit = allChars.find(
+                    (c) =>
+                        c === ref ||
+                        (ref.id && c.id === ref.id) ||
+                        (ref.name &&
+                            c.name &&
+                            c.name.toLowerCase() === String(ref.name).toLowerCase()),
+                );
+                if (hit) pushChar(hit);
+            } else if (typeof ref === 'string') {
+                const lower = ref.trim().toLowerCase();
+                const hit = allChars.find(
+                    (c) =>
+                        (c.id && String(c.id).toLowerCase() === lower) ||
+                        (c.name && c.name.toLowerCase() === lower),
+                );
+                if (hit) pushChar(hit);
+            }
+        }
+
+        if (fullText.trim()) {
+            let textCopy = fullText;
+            const sortedChars = [...allChars].sort(
+                (a, b) => (b?.name || '').length - (a?.name || '').length,
+            );
+            const escapeRegExp = (str: string) =>
+                str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+            for (const char of sortedChars) {
+                if (!char?.name) continue;
+                const nameRegex = new RegExp(
+                    `(?<=^|[^\\p{L}\\p{N}_])${escapeRegExp(char.name)}(?=[^\\p{L}\\p{N}_]|$)`,
+                    'giu',
+                );
+                if (nameRegex.test(textCopy)) {
+                    pushChar(char);
+                    textCopy = textCopy.replace(
+                        nameRegex,
+                        ' '.repeat(char.name.length),
+                    );
+                }
+            }
+        }
+
+        this._nodeCharactersCache.set(node, { sig, chars: matched });
+        return matched;
+    }
+
     getUnusedCharacters(): any[] {
         if (!this.projectData?.characters) return [];
 

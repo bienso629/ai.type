@@ -159,7 +159,7 @@ export class ProfileDataService {
         });
     }
 
-    /** Lưu danh sách đồ vật 3D trực tiếp xuống file props.json (loại bỏ cờ runtime tạm trước khi lưu) */
+    /** Lưu danh sách đối tượng 3D trực tiếp xuống file props.json (loại bỏ cờ runtime tạm trước khi lưu) */
     saveProps(props: any[]): Observable<UserProfile> {
         if (!this._username) this._username = 'admin';
         const cleanProps = Array.isArray(props)
@@ -188,7 +188,7 @@ export class ProfileDataService {
     }
 
     /**
-     * Thêm 1 entry đồ vật GLB vào props.json (không kèm transform).
+     * Thêm 1 entry đối tượng GLB vào props.json (không kèm transform).
      * Dùng cho chế độ "chỉ nằm trong danh sách" — chưa insert vào scene canvas.
      * Đồng thời phát _profile$ để component nhận entry mới qua stream.
      */

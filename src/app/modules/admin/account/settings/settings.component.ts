@@ -77,6 +77,12 @@ export class SettingsComponent implements OnInit, OnDestroy {
             title: 'Font chữ',
             description: 'Font chữ ứng dụng'
         },
+        {
+            id: 'remote',
+            icon: 'feather:radio',
+            title: 'Desktop Bridge',
+            description: 'Điều khiển từ xa qua Desktop'
+        },
         this._activePanel,
     ];
 

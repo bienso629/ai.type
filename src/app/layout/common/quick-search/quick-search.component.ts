@@ -4,12 +4,16 @@ import {
     Component,
     ElementRef,
     HostListener,
+    Input,
     OnDestroy,
     OnInit,
+    TemplateRef,
     ViewChild,
     ViewEncapsulation,
 } from '@angular/core';
 import { FormsModule } from '@angular/forms';
+import { MatButtonModule } from '@angular/material/button';
+import { MatDialog, MatDialogModule, MatDialogRef } from '@angular/material/dialog';
 import { MatIconModule } from '@angular/material/icon';
 import { NavigationStart, Router } from '@angular/router';
 import { TranslocoService } from '@jsverse/transloco';
@@ -81,7 +85,7 @@ function extractDocs(res: any): any[] {
 @Component({
     selector: 'quick-search',
     standalone: true,
-    imports: [FormsModule, MatIconModule],
+    imports: [FormsModule, MatButtonModule, MatDialogModule, MatIconModule],
     providers: [DomainService, CrawlService, TasksService],
     changeDetection: ChangeDetectionStrategy.Eager,
     encapsulation: ViewEncapsulation.None,
@@ -123,9 +127,135 @@ function extractDocs(res: any): any[] {
                 border-color: #475569 !important;
                 box-shadow: 0 8px 20px -4px rgba(0, 0, 0, 0.32) !important;
             }
+            .qs-mobile-dialog-panel .mat-mdc-dialog-container .mdc-dialog__surface {
+                padding: 0 !important;
+                border-radius: 16px !important;
+                border: 4px solid var(--fuse-primary, #0d9488) !important;
+                overflow: hidden !important;
+            }
         `,
     ],
     template: `
+        @if (mode === 'icon') {
+            <button
+                mat-icon-button
+                type="button"
+                aria-label="Tìm kiếm"
+                title="Tìm kiếm"
+                (click)="openMobileDialog()"
+            >
+                <mat-icon
+                    class="icon-size-5"
+                    [svgIcon]="'feather:search'"
+                ></mat-icon>
+            </button>
+
+            <ng-template #mobileSearchDialogTpl>
+                <div
+                    class="flex flex-col w-full h-full bg-white dark:bg-gray-900 overflow-hidden"
+                >
+                    <div
+                        class="flex items-center px-3 py-2.5 border-b border-gray-200 dark:border-gray-700 shrink-0"
+                    >
+                        <div
+                            class="qs-header-input-wrap flex items-center flex-1 min-w-0 h-10 px-3 rounded-full"
+                        >
+                            <mat-icon
+                                class="icon-size-5 text-gray-400 mr-2 shrink-0"
+                                [svgIcon]="'feather:search'"
+                            ></mat-icon>
+                            <input
+                                #mobileSearchInput
+                                type="text"
+                                autocomplete="off"
+                                spellcheck="false"
+                                class="w-full h-full bg-transparent outline-none border-0 text-[14px] leading-normal text-gray-800 dark:text-gray-100 placeholder-gray-400"
+                                placeholder="Tìm tên miền, bài viết, công cụ..."
+                                [(ngModel)]="query"
+                                (ngModelChange)="onQueryChange()"
+                                (keydown)="onKeydown($event)"
+                            />
+                            @if (query) {
+                                <button
+                                    type="button"
+                                    class="ml-1 p-1 rounded-full text-gray-400 hover:text-gray-600 hover:bg-gray-100 dark:hover:bg-gray-700 flex items-center justify-center shrink-0"
+                                    aria-label="Xóa từ khóa tìm kiếm"
+                                    (mousedown)="$event.preventDefault(); clearSearch()"
+                                >
+                                    <mat-icon
+                                        class="icon-size-4"
+                                        [svgIcon]="'feather:x'"
+                                    ></mat-icon>
+                                </button>
+                            }
+                        </div>
+                        <button
+                            mat-icon-button
+                            type="button"
+                            class="ml-1 shrink-0"
+                            aria-label="Đóng tìm kiếm"
+                            (click)="closeDropdown()"
+                        >
+                            <mat-icon
+                                class="icon-size-5 text-secondary"
+                                [svgIcon]="'feather:x'"
+                            ></mat-icon>
+                        </button>
+                    </div>
+
+                    <div
+                        #resultsBox
+                        class="flex-1 overflow-y-auto py-2 min-h-0"
+                    >
+                        @if (results.length === 0) {
+                            <div
+                                class="px-5 py-6 text-center text-[14px] text-secondary"
+                            >
+                                @if (isLoadingData) {
+                                    Đang tìm dữ liệu khớp với "{{ query }}"...
+                                } @else {
+                                    Không tìm thấy kết quả nào khớp với "{{
+                                        query
+                                    }}".
+                                }
+                            </div>
+                        }
+                        @for (item of results; track $index; let i = $index) {
+                            <div
+                                class="flex items-center px-3.5 py-2.5 mx-1.5 rounded-lg cursor-pointer transition-colors active:bg-gray-100 dark:active:bg-gray-800"
+                                [class.bg-gray-100]="i === activeIndex"
+                                [class.dark:bg-gray-800]="i === activeIndex"
+                                [attr.data-qs-index]="i"
+                                (click)="select(item)"
+                            >
+                                <mat-icon
+                                    class="icon-size-5 mr-3 text-secondary shrink-0"
+                                    [svgIcon]="item.icon || 'feather:file'"
+                                ></mat-icon>
+                                <div class="flex flex-col min-w-0 flex-auto">
+                                    <span
+                                        class="truncate text-[14px] font-medium leading-snug text-gray-800 dark:text-gray-100"
+                                        >{{ item.title }}</span
+                                    >
+                                    @if (item.subtitle) {
+                                        <span
+                                            class="truncate text-[13px] leading-snug text-secondary mt-0.5"
+                                            >{{ item.subtitle }}</span
+                                        >
+                                    }
+                                </div>
+                                @if (item.group) {
+                                    <span
+                                        class="ml-2 shrink-0 text-[12px] px-2 py-0.5 rounded-full bg-gray-100 dark:bg-gray-800 text-secondary"
+                                        >{{ item.group }}</span
+                                    >
+                                }
+                            </div>
+                        }
+                    </div>
+                </div>
+            </ng-template>
+        } @else {
         <div class="relative w-full">
             <!-- Ô input tìm kiếm hiển thị trực tiếp trên Header -->
             <div
@@ -161,7 +291,7 @@ function extractDocs(res: any): any[] {
                     </button>
                 } @else {
                     <span
-                        class="hidden md:inline-flex items-center ml-2 px-1 text-[12px] font-mono text-gray-400 dark:text-gray-400 bg-transparent border-0 shrink-0 select-none pointer-events-none"
+                        class="hidden sm:inline-flex items-center ml-2 px-1 text-[12px] font-mono text-gray-400 dark:text-gray-400 bg-transparent border-0 shrink-0 select-none pointer-events-none"
                         >Ctrl+K</span
                     >
                 }
@@ -241,12 +371,20 @@ function extractDocs(res: any): any[] {
                 </div>
             }
         </div>
+        }
     `,
 })
 export class QuickSearchComponent implements OnInit, OnDestroy {
+    @Input() mode: 'bar' | 'icon' = 'bar';
     @ViewChild('headerSearchInput')
     headerSearchInput: ElementRef<HTMLInputElement>;
+    @ViewChild('mobileSearchInput')
+    mobileSearchInput: ElementRef<HTMLInputElement>;
+    @ViewChild('mobileSearchDialogTpl')
+    mobileSearchDialogTpl: TemplateRef<any>;
     @ViewChild('resultsBox') resultsBox: ElementRef<HTMLElement>;
+
+    private _mobileDialogRef: MatDialogRef<any> | null = null;
 
     query: string = '';
     isOpen: boolean = false;
@@ -286,6 +424,7 @@ export class QuickSearchComponent implements OnInit, OnDestroy {
         private _transloco: TranslocoService,
         private _toastr: ToastrService,
         private _cd: ChangeDetectorRef,
+        private _dialog: MatDialog,
     ) {}
 
     ngOnInit(): void {
@@ -408,12 +547,17 @@ export class QuickSearchComponent implements OnInit, OnDestroy {
     }
 
     ngOnDestroy(): void {
+        if (this._mobileDialogRef) {
+            this._mobileDialogRef.close();
+            this._mobileDialogRef = null;
+        }
         this._unsubscribeAll.next(null);
         this._unsubscribeAll.complete();
     }
 
     @HostListener('window:keydown', ['$event'])
     onGlobalKeydown(event: KeyboardEvent): void {
+        if (this.mode !== 'bar') return;
         if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
             event.preventDefault();
             const input = this.headerSearchInput?.nativeElement;
@@ -427,7 +571,7 @@ export class QuickSearchComponent implements OnInit, OnDestroy {
 
     @HostListener('document:mousedown', ['$event'])
     onDocumentMouseDown(event: MouseEvent): void {
-        if (!this.isOpen) return;
+        if (this.mode !== 'bar' || !this.isOpen) return;
         const target = event.target as Node | null;
         if (target && !this._elRef.nativeElement.contains(target)) {
             this.closeDropdown();
@@ -451,7 +595,38 @@ export class QuickSearchComponent implements OnInit, OnDestroy {
         this.query = '';
         this._liveQuery$.next('');
         this.refreshResults(true);
-        this.headerSearchInput?.nativeElement?.focus();
+        (this.mode === 'icon'
+            ? this.mobileSearchInput
+            : this.headerSearchInput
+        )?.nativeElement?.focus();
+    }
+
+    openMobileDialog(): void {
+        if (!this.mobileSearchDialogTpl || this._mobileDialogRef) return;
+        this.openDropdown();
+        this._mobileDialogRef = this._dialog.open(this.mobileSearchDialogTpl, {
+            width: '90vw',
+            maxWidth: '90vw',
+            height: '90vh',
+            maxHeight: '90dvh',
+            panelClass: 'qs-mobile-dialog-panel',
+            autoFocus: false,
+            restoreFocus: false,
+        });
+        this._mobileDialogRef
+            .afterOpened()
+            .pipe(takeUntil(this._unsubscribeAll))
+            .subscribe(() => {
+                setTimeout(() => this.mobileSearchInput?.nativeElement?.focus(), 60);
+            });
+        this._mobileDialogRef
+            .afterClosed()
+            .pipe(takeUntil(this._unsubscribeAll))
+            .subscribe(() => {
+                this._mobileDialogRef = null;
+                this.isOpen = false;
+                this._cd.markForCheck();
+            });
     }
 
     openDropdown(): void {
@@ -461,6 +636,10 @@ export class QuickSearchComponent implements OnInit, OnDestroy {
     }
 
     closeDropdown(): void {
+        if (this._mobileDialogRef) {
+            this._mobileDialogRef.close();
+            this._mobileDialogRef = null;
+        }
         if (!this.isOpen) return;
         this.isOpen = false;
         this._cd.markForCheck();

@@ -247,6 +247,119 @@ export class AIWriterComponent implements OnInit, OnDestroy, AfterViewInit {
     customImagePrompt: string = '';
     referenceImageBase64: string | null = null;
     currentParagraphItem: any = null;
+    imageEngine: 'google_flow' | 'default' = (() => {
+        try {
+            return localStorage.getItem('ai_writer_image_engine') === 'default'
+                ? 'default'
+                : 'google_flow';
+        } catch (_) {
+            return 'google_flow';
+        }
+    })();
+
+    get isImageGoogleFlow(): boolean {
+        return this.isElectronEnv && this.imageEngine === 'google_flow';
+    }
+
+    setImageEngine(engine: 'google_flow' | 'default'): void {
+        if (this.isGeneratingImage) return;
+        this.imageEngine = engine === 'google_flow' ? 'google_flow' : 'default';
+        try {
+            localStorage.setItem('ai_writer_image_engine', this.imageEngine);
+        } catch (_) {}
+        this.cd.markForCheck();
+    }
+
+    private async _generateArticleImageBase64(imagePrompt: string): Promise<string> {
+        if (this.isImageGoogleFlow) {
+            const flowRefs: FlowReferenceImageInput[] = [];
+            if (this.referenceImageBase64) {
+                const mimeType =
+                    this.referenceImageBase64.substring(
+                        this.referenceImageBase64.indexOf(':') + 1,
+                        this.referenceImageBase64.indexOf(';'),
+                    ) || 'image/jpeg';
+                const rawBase64 =
+                    this.referenceImageBase64.split(',')[1] ||
+                    this.referenceImageBase64;
+                if (rawBase64) {
+                    flowRefs.push({
+                        base64: rawBase64,
+                        mimeType,
+                        fileName: 'ref_image.png',
+                    });
+                }
+            }
+
+            const rawProjectName =
+                (this.detectForm?.get('step1')?.get('title')?.value || '').trim() ||
+                (this.details?.title || '').trim() ||
+                'AI.Type Article';
+            const projectKey = `ai_writer:${this.details?.uuid || this.uuid || rawProjectName}`;
+            const savedProj = this._googleFlowService.getSavedProjectInfo(
+                projectKey,
+                rawProjectName,
+            );
+            const cachedProjectUrl =
+                this._bulkVideoFlowProjectKey === projectKey &&
+                this._bulkVideoFlowProjectUrl
+                    ? this._bulkVideoFlowProjectUrl
+                    : savedProj?.url || undefined;
+
+            const flowRes = await this._googleFlowService.generateImage({
+                prompt: imagePrompt,
+                aspectRatio: '16:9',
+                referenceImages: flowRefs.length > 0 ? flowRefs : undefined,
+                projectKey,
+                projectName: rawProjectName,
+                savedProjectUrl: cachedProjectUrl,
+                onStatus: (msg: string) => {
+                    console.log('[AI Writer][Google Flow Image]:', msg);
+                },
+            });
+
+            if (flowRes?.projectUrl) {
+                this._bulkVideoFlowProjectKey = projectKey;
+                this._bulkVideoFlowProjectUrl = flowRes.projectUrl;
+            }
+            if (!flowRes?.base64) {
+                throw new Error('Google Flow không trả về dữ liệu ảnh hợp lệ.');
+            }
+            return flowRes.base64;
+        }
+
+        const partsForImage: any[] = [{ text: imagePrompt }];
+        if (this.referenceImageBase64) {
+            const mimeType =
+                this.referenceImageBase64.substring(
+                    this.referenceImageBase64.indexOf(':') + 1,
+                    this.referenceImageBase64.indexOf(';'),
+                ) || 'image/jpeg';
+            const base64Data =
+                this.referenceImageBase64.split(',')[1] ||
+                this.referenceImageBase64;
+            partsForImage.push({
+                inlineData: {
+                    mimeType,
+                    data: base64Data,
+                },
+            });
+        }
+
+        const imageResponse = await this._genaiService.generateContent({
+            model: 'gemini-3.8-flash',
+            contents: [{ role: 'user', parts: partsForImage }],
+            config: { responseModalities: ['IMAGE'] },
+        } as any);
+
+        const parts = imageResponse.candidates?.[0]?.content?.parts || [];
+        for (const part of parts) {
+            if (part.inlineData && part.inlineData.data) {
+                return part.inlineData.data;
+            }
+        }
+        return '';
+    }
 
     @ViewChild('refreshOutlineDialog') refreshOutlineDialog: TemplateRef<any>;
     refreshOutlineDialogRef: MatDialogRef<any>;
@@ -3200,6 +3313,17 @@ ${content}`;
         this.cd.markForCheck();
     }
 
+    clearAllAttachedFiles() {
+        for (const item of this.attachedFiles) {
+            if (item?.isObjectUrl && item.previewUrl && !this.isBlobReferencedByVideoPreview(item.previewUrl)) {
+                try { URL.revokeObjectURL(item.previewUrl); } catch {}
+                this.mediaSafeUrlCache.delete(item.previewUrl);
+            }
+        }
+        this.attachedFiles = [];
+        this.cd.markForCheck();
+    }
+
     clearAttachedFiles(triggerDetect: boolean = true) {
         for (const item of this.attachedFiles) {
             if (item?.isObjectUrl && item.previewUrl && !this.isBlobReferencedByVideoPreview(item.previewUrl)) {
@@ -4599,7 +4723,12 @@ ${contentFromDone || '(Chưa có văn bản)'}
         }
 
         this.isGeneratingImage = true;
-        this.toastr.info('Đang tiến hành tạo ảnh qua API...', 'Tạo hình ảnh');
+        this.toastr.info(
+            this.isImageGoogleFlow
+                ? 'Đang gửi lệnh tạo ảnh sang Google Flow (Web Tools)...'
+                : 'Đang tiến hành tạo ảnh qua API...',
+            this.isImageGoogleFlow ? 'Google Flow' : 'Tạo hình ảnh',
+        );
         this.cd.markForCheck();
 
         try {
@@ -4611,37 +4740,7 @@ ${contentFromDone || '(Chưa có văn bản)'}
             }
             imagePrompt += ', if there is any text in the image, it MUST be written in Vietnamese language.';
 
-            const partsForImage: any[] = [{ text: imagePrompt }];
-
-            if (this.referenceImageBase64) {
-                const mimeType = this.referenceImageBase64.substring(
-                    this.referenceImageBase64.indexOf(':') + 1,
-                    this.referenceImageBase64.indexOf(';')
-                ) || 'image/jpeg';
-                const base64Data = this.referenceImageBase64.split(',')[1] || this.referenceImageBase64;
-                partsForImage.push({
-                    inlineData: {
-                        mimeType: mimeType,
-                        data: base64Data
-                    }
-                });
-            }
-
-            // Gửi trực tiếp tới endpoint /api/image
-            const imageResponse = await this._genaiService.generateContent({
-                model: 'gemini-3.8-flash',
-                contents: [{ role: 'user', parts: partsForImage }],
-                config: { responseModalities: ['IMAGE'] }
-            } as any);
-
-            let base64Str = '';
-            const parts = imageResponse.candidates?.[0]?.content?.parts || [];
-            for (const part of parts) {
-                if (part.inlineData && part.inlineData.data) {
-                    base64Str = part.inlineData.data;
-                    break;
-                }
-            }
+            const base64Str = await this._generateArticleImageBase64(imagePrompt);
 
             if (base64Str) {
                 const fileName = `outline_image_${Date.now()}.png`;
@@ -4709,7 +4808,12 @@ ${contentFromDone || '(Chưa có văn bản)'}
         }
 
         this.isGeneratingImage = true;
-        this.toastr.info('Đang tiến hành tạo ảnh qua API...', 'Tạo hình ảnh');
+        this.toastr.info(
+            this.isImageGoogleFlow
+                ? 'Đang gửi lệnh tạo ảnh sang Google Flow (Web Tools)...'
+                : 'Đang tiến hành tạo ảnh qua API...',
+            this.isImageGoogleFlow ? 'Google Flow' : 'Tạo hình ảnh',
+        );
         this.cd.markForCheck();
 
         try {
@@ -4721,37 +4825,7 @@ ${contentFromDone || '(Chưa có văn bản)'}
             }
             imagePrompt += ', if there is any text in the image, it MUST be written in Vietnamese language.';
 
-            const partsForImage: any[] = [{ text: imagePrompt }];
-
-            if (this.referenceImageBase64) {
-                const mimeType = this.referenceImageBase64.substring(
-                    this.referenceImageBase64.indexOf(':') + 1,
-                    this.referenceImageBase64.indexOf(';')
-                ) || 'image/jpeg';
-                const base64Data = this.referenceImageBase64.split(',')[1] || this.referenceImageBase64;
-                partsForImage.push({
-                    inlineData: {
-                        mimeType: mimeType,
-                        data: base64Data
-                    }
-                });
-            }
-
-            // Gửi trực tiếp tới endpoint /api/image
-            const imageResponse = await this._genaiService.generateContent({
-                model: 'gemini-3.8-flash',
-                contents: [{ role: 'user', parts: partsForImage }],
-                config: { responseModalities: ['IMAGE'] }
-            } as any);
-
-            let base64Str = '';
-            const parts = imageResponse.candidates?.[0]?.content?.parts || [];
-            for (const part of parts) {
-                if (part.inlineData && part.inlineData.data) {
-                    base64Str = part.inlineData.data;
-                    break;
-                }
-            }
+            const base64Str = await this._generateArticleImageBase64(imagePrompt);
 
             if (base64Str) {
                 const fileName = `paragraph_image_${Date.now()}.png`;
@@ -7034,8 +7108,9 @@ ${contentFromDone || '(Chưa có văn bản)'}
         let insertedOffset = 0;
 
         this.dialog.open(GoogleImageSearchDialog, {
-            maxWidth: '95vw',
-            maxHeight: '92vh',
+            width: '760px',
+            maxWidth: '92vw',
+            maxHeight: '86vh',
             panelClass: 'custom-dialog-bulk',
             disableClose: false,
             data: {
@@ -7043,12 +7118,13 @@ ${contentFromDone || '(Chưa có văn bản)'}
                 paragraphText,
                 paragraphIndex,
                 searchAPIKey: this.searchAPIKey,
-                onInsertImage: async ({ url, title, target }: { url: string; title: string; target: 'outline' | 'source' }) => {
+                onInsertImage: async ({ url, thumbnailUrl, title, target }: { url: string; thumbnailUrl?: string; title: string; target: 'outline' | 'source' }) => {
                     const ok = await this._insertGoogleImageForParagraph(
                         paragraphIndex + insertedOffset,
                         url,
                         title,
                         target,
+                        thumbnailUrl,
                     );
                     if (ok && target === 'outline') {
                         insertedOffset += 1;
@@ -7116,62 +7192,149 @@ ${contentFromDone || '(Chưa có văn bản)'}
         return true;
     }
 
+    private _detectImageFormatFromBase64(
+        base64: string,
+    ): { ext: string; mime: string } | null {
+        const clean = String(base64 || '').replace(/\s+/g, '');
+        if (clean.length < 24) return null;
+        try {
+            const bin = atob(clean.slice(0, 64));
+            const b0 = bin.charCodeAt(0);
+            const b1 = bin.charCodeAt(1);
+            const b2 = bin.charCodeAt(2);
+            const b3 = bin.charCodeAt(3);
+            if (b0 === 0xff && b1 === 0xd8 && b2 === 0xff) {
+                return { ext: 'jpg', mime: 'image/jpeg' };
+            }
+            if (b0 === 0x89 && b1 === 0x50 && b2 === 0x4e && b3 === 0x47) {
+                return { ext: 'png', mime: 'image/png' };
+            }
+            if (bin.startsWith('GIF87a') || bin.startsWith('GIF89a')) {
+                return { ext: 'gif', mime: 'image/gif' };
+            }
+            if (bin.startsWith('RIFF') && bin.slice(8, 12) === 'WEBP') {
+                return { ext: 'webp', mime: 'image/webp' };
+            }
+            if (b0 === 0x42 && b1 === 0x4d) {
+                return { ext: 'bmp', mime: 'image/bmp' };
+            }
+            if (
+                bin.length >= 12 &&
+                bin.slice(4, 8) === 'ftyp' &&
+                /^(avif|avis|heic|heix|mif1)$/i.test(bin.slice(8, 12))
+            ) {
+                return { ext: 'avif', mime: 'image/avif' };
+            }
+            const head = bin.trimStart().toLowerCase();
+            if (head.startsWith('<svg') || (head.startsWith('<?xml') && head.includes('<svg'))) {
+                return { ext: 'svg', mime: 'image/svg+xml' };
+            }
+            return null;
+        } catch (_) {
+            return null;
+        }
+    }
+
     private async _insertGoogleImageForParagraph(
         anchorIndex: number,
         rawUrl: string,
         altText: string,
         target: 'outline' | 'source',
+        fallbackThumbnailUrl?: string,
     ): Promise<boolean> {
         const cleanUrl = String(rawUrl || '').trim();
+        const cleanThumb = String(fallbackThumbnailUrl || '').trim();
         if (!cleanUrl || !/^https?:\/\//i.test(cleanUrl)) {
             this.toastr.warning('Đường dẫn hình ảnh không hợp lệ.');
             return false;
         }
 
-        let finalImgSrc = cleanUrl;
-        let uploadedToCdn = false;
+        const isBlockedSocialHost = (u: string) =>
+            /(^|\.)(facebook\.com|instagram\.com|fbsbx\.com|fbcdn\.net|cdninstagram\.com)(\/|$|:)/i.test(
+                (() => {
+                    try {
+                        return new URL(u).hostname;
+                    } catch {
+                        return u;
+                    }
+                })(),
+            );
 
-        // Ưu tiên tải ảnh về qua tiến trình chính Electron (không dính CORS) rồi đẩy lên CDN/local để không bị chết link hotlink
+        const candidates: string[] = [];
+        candidates.push(cleanUrl);
+        if (cleanThumb && /^https?:\/\//i.test(cleanThumb) && cleanThumb !== cleanUrl) {
+            candidates.push(cleanThumb);
+        }
+
+        let finalImgSrc = '';
+        let uploadedToCdn = false;
+        let usedFallbackThumb = false;
+
+        // Thử tải ảnh gốc qua Electron (không dính CORS) và kiểm tra magic bytes thật để loại trang HTML/403 giả dạng ảnh; nếu hỏng thì tự lùi về thumbnail Google
         const electron = (window as any).electron;
         if (electron?.invoke) {
-            try {
-                const dl = await electron.invoke('download-url-base64', {
-                    url: cleanUrl,
-                    timeoutMs: 12000,
-                });
-                if (dl?.success && dl?.base64) {
-                    const ct = String(dl.contentType || 'image/jpeg').toLowerCase();
-                    if (ct.includes('image/') || !ct.includes('text/html')) {
-                        const ext = ct.includes('png') ? 'png' : ct.includes('webp') ? 'webp' : ct.includes('gif') ? 'gif' : 'jpg';
-                        const fileName = `google_img_${Date.now()}.${ext}`;
-                        let cdnUrl: string | null = null;
-                        try {
-                            cdnUrl = await this._genaiService.uploadBase64ToCdn(dl.base64, fileName, 'thumbnails');
-                        } catch (_) {}
-
-                        let localPath = '';
-                        try {
-                            const saved = await electron.invoke('save-base64', {
-                                base64: dl.base64,
-                                fileName,
-                                folder: 'thumbnails',
-                                username: this.user?.name || 'admin',
-                            });
-                            if (saved?.success && saved?.path) {
-                                localPath = saved.path;
-                            }
-                        } catch (_) {}
-
-                        if (cdnUrl) {
-                            finalImgSrc = cdnUrl;
-                            uploadedToCdn = true;
-                        } else if (localPath) {
-                            finalImgSrc = this.toFileUrl(localPath);
-                        }
+            for (let i = 0; i < candidates.length; i++) {
+                const candidate = candidates[i];
+                try {
+                    const dl = await electron.invoke('download-url-base64', {
+                        url: candidate,
+                        timeoutMs: 12000,
+                    });
+                    if (!dl?.success || !dl?.base64) continue;
+                    const realFmt = this._detectImageFormatFromBase64(dl.base64);
+                    if (!realFmt) {
+                        console.warn(
+                            `[InsertGoogleImage] Bỏ qua dữ liệu không phải ảnh thật (content-type=${dl.contentType}):`,
+                            candidate,
+                        );
+                        continue;
                     }
+
+                    const fileName = `google_img_${Date.now()}.${realFmt.ext}`;
+                    let cdnUrl: string | null = null;
+                    try {
+                        cdnUrl = await this._genaiService.uploadBase64ToCdn(
+                            dl.base64,
+                            fileName,
+                            'thumbnails',
+                        );
+                    } catch (_) {}
+
+                    let localPath = '';
+                    try {
+                        const saved = await electron.invoke('save-base64', {
+                            base64: dl.base64,
+                            fileName,
+                            folder: 'thumbnails',
+                            username: this.user?.name || 'admin',
+                        });
+                        if (saved?.success && saved?.path) {
+                            localPath = saved.path;
+                        }
+                    } catch (_) {}
+
+                    if (cdnUrl) {
+                        finalImgSrc = cdnUrl;
+                        uploadedToCdn = true;
+                    } else if (localPath) {
+                        finalImgSrc = this.toFileUrl(localPath);
+                    } else {
+                        finalImgSrc = `data:${realFmt.mime};base64,${dl.base64}`;
+                    }
+                    usedFallbackThumb = i > 0;
+                    break;
+                } catch (_) {
+                    // Thử URL ứng viên kế tiếp (thumbnail Google)
                 }
-            } catch (_) {
-                // Giữ nguyên URL ảnh gốc nếu máy chủ nguồn chặn tải
+            }
+        }
+
+        if (!finalImgSrc) {
+            if (cleanThumb && /^https?:\/\//i.test(cleanThumb) && isBlockedSocialHost(cleanUrl)) {
+                finalImgSrc = cleanThumb;
+                usedFallbackThumb = true;
+            } else {
+                finalImgSrc = cleanUrl;
             }
         }
 
@@ -7183,19 +7346,31 @@ ${contentFromDone || '(Chưa có văn bản)'}
 
         await this.ensureImageInSource(null, finalImgSrc, safeAlt);
 
+        const statusNote = uploadedToCdn
+            ? usedFallbackThumb
+                ? 'Ảnh gốc bị chặn tải — đã dùng bản thumbnail Google và đẩy lên CDN!'
+                : 'Đã tải ảnh Google lên CDN và '
+            : usedFallbackThumb
+              ? 'Ảnh gốc bị chặn tải — đã chèn bằng bản thumbnail Google!'
+              : '';
+
         if (target === 'outline') {
             if (!Array.isArray(this.done)) {
                 this.done = [];
             }
-            const imgHtml = `<p id="outline-img-${uuid.v4()}"><img src="${finalImgSrc}" alt="${safeAlt}" /></p>`;
+            const imgHtml = `<p id="outline-img-${uuid.v4()}"><img src="${finalImgSrc}" alt="${safeAlt}" referrerpolicy="no-referrer" /></p>`;
             const insertAt = Math.max(0, Math.min(this.done.length, anchorIndex + 1));
             this.done.splice(insertAt, 0, imgHtml);
             this.update(false);
             this.cd.markForCheck();
             this.toastr.success(
                 uploadedToCdn
-                    ? 'Đã tải ảnh Google lên CDN và chèn ngay dưới đoạn văn!'
-                    : 'Đã chèn ảnh Google ngay dưới đoạn văn!',
+                    ? usedFallbackThumb
+                        ? statusNote
+                        : 'Đã tải ảnh Google lên CDN và chèn ngay dưới đoạn văn!'
+                    : usedFallbackThumb
+                      ? statusNote
+                      : 'Đã chèn ảnh Google ngay dưới đoạn văn!',
                 'Thành công',
             );
             return true;
@@ -7205,8 +7380,12 @@ ${contentFromDone || '(Chưa có văn bản)'}
         this.cd.markForCheck();
         this.toastr.success(
             uploadedToCdn
-                ? 'Đã tải ảnh Google lên CDN và lưu vào kho hình ảnh!'
-                : 'Đã lưu ảnh Google vào kho hình ảnh!',
+                ? usedFallbackThumb
+                    ? statusNote
+                    : 'Đã tải ảnh Google lên CDN và lưu vào kho hình ảnh!'
+                : usedFallbackThumb
+                  ? statusNote
+                  : 'Đã lưu ảnh Google vào kho hình ảnh!',
             'Thành công',
         );
         return true;

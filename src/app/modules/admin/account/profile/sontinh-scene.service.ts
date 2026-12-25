@@ -5,11 +5,49 @@ import { UserProfile } from './profile-data.service';
 /** Meta mot thuoc tinh dong cua effect script (parse tu attributes.add hoac fx.params) */
 export interface FxParamMeta { name: string; type: string; value: any; title: string; min?: number; max?: number; step?: number; }
 
+export interface Character3DAttributes {
+  heightCm: number;
+  weightKg: number;
+  shoulderWidth: number;
+  hipWidth: number;
+  skinTone: string;
+  faceStyle: 'none' | 'gentle' | 'sharp' | 'cute' | 'cool';
+  eyeColor: string;
+  faceScale: number;
+  faceWidth: number;
+  jawLength: number;
+  faceOffsetY: number;
+  faceOffsetZ: number;
+  hairStyle: 'none' | 'short' | 'bob' | 'long' | 'ponytail' | 'bun' | 'spiky';
+  hairColor: string;
+  hairScale: number;
+  hairOffsetY: number;
+}
+
+export const DEFAULT_CHARACTER_3D_ATTRIBUTES: Character3DAttributes = {
+  heightCm: 168,
+  weightKg: 58,
+  shoulderWidth: 1.0,
+  hipWidth: 1.0,
+  skinTone: '',
+  faceStyle: 'none',
+  eyeColor: '#2563eb',
+  faceScale: 1.0,
+  faceWidth: 1.0,
+  jawLength: 1.0,
+  faceOffsetY: 0,
+  faceOffsetZ: 0,
+  hairStyle: 'none',
+  hairColor: '#2b1e16',
+  hairScale: 1.0,
+  hairOffsetY: 0,
+};
+
 export interface CaptureScenePropInfo {
   id: string;
   name: string;
   hasRig: boolean;
-  /** true nếu nhân vật/đồ vật thực sự đang chạy hành động (clip/keyframe chuyển động); false nếu đang đứng yên ở 1 tư thế tĩnh */
+  /** true nếu nhân vật/đối tượng thực sự đang chạy hành động (clip/keyframe chuyển động); false nếu đang đứng yên ở 1 tư thế tĩnh */
   hasActiveMotion?: boolean;
   screenZone: 'left' | 'center' | 'right';
   depthLayer: 'front' | 'mid' | 'back';
@@ -55,19 +93,19 @@ export interface GlbBoneKeyframe {
 
 export interface GlbPropGrabConstraint {
   id: string;
-  /** ID của đồ vật bị nắm trong cảnh */
+  /** ID của đối tượng bị nắm trong cảnh */
   targetPropId: string;
   /** Tay nắm: 'right' | 'left' */
   hand: 'right' | 'left';
-  /** Thời điểm (giây) bàn tay bắt đầu nắm dính đồ vật */
+  /** Thời điểm (giây) bàn tay bắt đầu nắm dính đối tượng */
   grabTime: number;
-  /** Thời điểm (giây) thả đồ vật (null/undefined = giữ tới hết clip) */
+  /** Thời điểm (giây) thả đối tượng (null/undefined = giữ tới hết clip) */
   releaseTime?: number | null;
   /** Offset vị trí (đơn vị world) trong hệ xoay của xương bàn tay */
   localOffset: { x: number; y: number; z: number };
-  /** Độ lệch góc xoay (Quaternion xyzw) giữa xương bàn tay và đồ vật */
+  /** Độ lệch góc xoay (Quaternion xyzw) giữa xương bàn tay và đối tượng */
   localRotOffset: { x: number; y: number; z: number; w: number };
-  /** Vị trí & góc xoay world gốc của đồ vật trước khi bị nắm */
+  /** Vị trí & góc xoay world gốc của đối tượng trước khi bị nắm */
   restWorldPos: { x: number; y: number; z: number };
   restWorldRot: { x: number; y: number; z: number };
   /** Vị trí & góc xoay world tại thời điểm thả (nếu có releaseTime) */
@@ -86,7 +124,7 @@ export interface GlbSavedKeyframeClip {
   /** Câu lệnh gốc và kế hoạch biên đạo segments do AI tạo (để lần sau AI có thể chỉnh sửa chính xác từng chi tiết nhỏ) */
   aiPrompt?: string;
   aiSegments?: any[];
-  /** Các ràng buộc nắm/cầm đồ vật gắn kèm clip */
+  /** Các ràng buộc nắm/cầm đối tượng gắn kèm clip */
   handGrabs?: GlbPropGrabConstraint[];
   keyframes: GlbBoneKeyframe[];
 }
@@ -130,7 +168,7 @@ export interface GlbPropTimelineData {
   /** Ngữ cảnh kế hoạch AI gần nhất đang gắn với timeline hiện tại */
   lastAiPrompt?: string;
   lastAiSegments?: any[];
-  /** Ràng buộc tay nhân vật nắm/cầm đồ vật khác trong cảnh theo thời gian */
+  /** Ràng buộc tay nhân vật nắm/cầm đối tượng khác trong cảnh theo thời gian */
   handGrabs?: GlbPropGrabConstraint[];
 }
 
@@ -451,12 +489,12 @@ export class SontinhSceneService implements OnDestroy {
   /** Gọi khi user click vào khung ảnh mà chưa có ảnh — component override để mở file picker */
   onPictureFrameClick: (() => void) | null = null;
 
-  /** Gọi khi user kéo thả xong một đồ vật — component override để lưu vị trí mới */
+  /** Gọi khi user kéo thả xong một đối tượng — component override để lưu vị trí mới */
   onPropDragged: ((propId: string, pos: { x: number; y: number; z: number }) => void) | null = null;
-  /** Gọi khi user click chọn một đồ vật trong canvas 3D */
+  /** Gọi khi user click chọn một đối tượng trong canvas 3D */
   onPropClicked: ((propId: string) => void) | null = null;
 
-  /** Gọi khi selection đồ vật thay đổi: chọn mới, realtime khi kéo, bỏ chọn (propId/pos = null) */
+  /** Gọi khi selection đối tượng thay đổi: chọn mới, realtime khi kéo, bỏ chọn (propId/pos = null) */
   onPropSelected: ((propId: string | null, pos: { x: number; y: number; z: number } | null) => void) | null = null;
 
   /** Gọi realtime khi user kéo nút chỉnh transform — component cập nhật overlay theo kind */
@@ -464,10 +502,10 @@ export class SontinhSceneService implements OnDestroy {
   /** Gọi một lần khi thả nút chỉnh transform — component lưu giá trị cuối vào props */
   onPropTransformCommit: ((propId: string, kind: 'pos' | 'rot' | 'scl', values: { x: number; y: number; z: number }) => void) | null = null;
 
-  /** Gọi một lần khi toàn bộ đồ vật về mặc định (Reset) — component nạp lại panel ĐỒ VẬT */
+  /** Gọi một lần khi toàn bộ đối tượng về mặc định (Reset) — component nạp lại panel ĐỐI TƯỢNG */
   onPropsReset: (() => void) | null = null;
 
-  /** Gọi một lần khi xóa / nhân bản đồ vật ngay trên canvas — component đồng bộ roomProps + lưu đĩa */
+  /** Gọi một lần khi xóa / nhân bản đối tượng ngay trên canvas — component đồng bộ roomProps + lưu đĩa */
   onPropActionChange: ((action: 'delete' | 'duplicate', propId: string, newPropId: string | null) => void) | null = null;
 
   /** Phát khi điểm neo nút del/dup đổi (pixel màn hình). visible=false: ẩn nút */
@@ -475,7 +513,7 @@ export class SontinhSceneService implements OnDestroy {
 
   // Nội bộ: hàm scrub chỉnh transform từ UI (được gán bên trong _initPlayCanvasScene)
   private _scrubTransform: ((propId: string, kind: 'pos' | 'rot' | 'scl', axis: number, deltaPx: number, commit: boolean) => void) | null = null;
-  // Nội bộ: hàm chọn đồ vật từ menu danh sách (được gán bên trong _initPlayCanvasScene)
+  // Nội bộ: hàm chọn đối tượng từ menu danh sách (được gán bên trong _initPlayCanvasScene)
   private _selectPropById: ((propId: string) => void) | null = null;
   private _resetPropsToDefault: (() => void) | null = null;
   private _deletePropById: ((propId: string) => boolean) | null = null;
@@ -2173,12 +2211,12 @@ export class SontinhSceneService implements OnDestroy {
     this._loadCustomCharacterGlb(blobUrl, this._profile?.character?.animationState ?? 'Walk');
   }
 
-  // Cache pc.Asset theo glbPath để các đồ vật nhân bản (duplicate) dùng chung GPU mesh/texture
+  // Cache pc.Asset theo glbPath để các đối tượng nhân bản (duplicate) dùng chung GPU mesh/texture
   private _glbAssetCache = new Map<string, pc.Asset>();
   private _propIdToGlbKey = new Map<string, string>();
   private _propIdToSoloAsset = new Map<string, pc.Asset>();
 
-  /** Giải phóng pc.Asset, Rig và Texture tùy chỉnh của propId khi xóa đồ vật nếu không còn bản sao nào khác tham chiếu */
+  /** Giải phóng pc.Asset, Rig và Texture tùy chỉnh của propId khi xóa đối tượng nếu không còn bản sao nào khác tham chiếu */
   releasePropGlbAsset(propId: string): void {
     if (!propId) return;
 
@@ -2652,7 +2690,7 @@ export class SontinhSceneService implements OnDestroy {
         // Xác định node con có an toàn để AI xoay độc lập không:
         // - Nếu có skin bone thật -> luôn an toàn.
         // - Nếu mô hình có skeleton thật mà node này là mesh ngoài skin -> KHÔNG an toàn (dễ lệch mesh).
-        // - Nếu mô hình không có skin (đồ vật/xe/props): chỉ an toàn khi node đặt đúng tâm khớp (localPos != 0)
+        // - Nếu mô hình không có skin (đối tượng/xe/props): chỉ an toàn khi node đặt đúng tâm khớp (localPos != 0)
         //   và KHÔNG thuộc nhóm nhiều sub-mesh vật liệu dùng chung pivot gốc (0,0,0).
         let isRigidPartSafe = false;
         if (isSkinned) {
@@ -3610,6 +3648,389 @@ export class SontinhSceneService implements OnDestroy {
         this.evaluatePropKeyframesAtTime(propId, restoredTime);
       }
     }
+
+    // Tự động khôi phục thuộc tính ngoại hình nhân vật (chiều cao, cân nặng, khuôn mặt, kiểu tóc...)
+    if (prop?.characterAttributes) {
+      try {
+        this.applyCharacterAttributes(propId, prop.characterAttributes);
+      } catch (e) {
+        console.warn('[SontinhScene] Lỗi khôi phục characterAttributes:', e);
+      }
+    }
+  }
+
+  private _charBaseGlbScaleMap = new Map<string, pc.Vec3>();
+
+  isCharacterProp(propId: string | null | undefined, propName?: string): boolean {
+    if (!propId) return false;
+    const rig = this._propRigMap.get(propId);
+    if (rig) {
+      if (rig.hasSkinnedSkeleton) {
+        const anat = this._resolveRigAnatomy(rig);
+        if (anat?.head && anat?.hips) return true;
+      }
+    }
+    const label = `${propId} ${propName || ''}`;
+    return /human|female|male|girl|boy|woman|man|avatar|character|nguoi|người|nhan.?vat|nhân.?vật/i.test(label);
+  }
+
+  private _hexToRgbNorm(hex: string): { r: number; g: number; b: number } | null {
+    const clean = String(hex || '').trim().replace(/^#/, '');
+    if (!/^[0-9a-f]{3}([0-9a-f]{3})?$/i.test(clean)) return null;
+    const full = clean.length === 3
+      ? clean.split('').map((c) => c + c).join('')
+      : clean;
+    const n = parseInt(full, 16);
+    return {
+      r: ((n >> 16) & 255) / 255,
+      g: ((n >> 8) & 255) / 255,
+      b: (n & 255) / 255,
+    };
+  }
+
+  private _makeCharMat(hex: string, roughness = 0.62, metalness = 0.08, opacity = 1): pc.StandardMaterial {
+    const mat = new pc.StandardMaterial();
+    const rgb = this._hexToRgbNorm(hex) || { r: 0.16, g: 0.12, b: 0.1 };
+    mat.diffuse.set(rgb.r, rgb.g, rgb.b);
+    mat.useMetalness = true;
+    mat.metalness = metalness;
+    mat.gloss = Math.max(0.05, Math.min(0.95, 1 - roughness));
+    if (opacity < 1) {
+      mat.opacity = opacity;
+      mat.blendType = pc.BLEND_NORMAL;
+    }
+    mat.update();
+    return mat;
+  }
+
+  private _addCharPrimitive(
+    parent: pc.Entity,
+    type: 'sphere' | 'box' | 'cylinder' | 'cone' | 'capsule',
+    pos: [number, number, number],
+    scl: [number, number, number],
+    rot: [number, number, number],
+    mat: pc.StandardMaterial,
+    name: string,
+  ): pc.Entity {
+    const e = new pc.Entity(name);
+    e.addComponent('render', { type, material: mat, castShadows: true, receiveShadows: true });
+    e.setLocalPosition(pos[0], pos[1], pos[2]);
+    e.setLocalScale(scl[0], scl[1], scl[2]);
+    e.setLocalEulerAngles(rot[0], rot[1], rot[2]);
+    parent.addChild(e);
+    return e;
+  }
+
+  private _destroyCharOverlay(headNode: pc.GraphNode, name: string): void {
+    const existing = headNode.findByName(name);
+    if (existing) {
+      try { existing.destroy(); } catch {}
+    }
+  }
+
+  private _computeHeadLocalFrame(rig: any, headNode: pc.GraphNode): {
+    localRadius: number;
+    upLocal: pc.Vec3;
+    fwdLocal: pc.Vec3;
+    rightLocal: pc.Vec3;
+  } {
+    // Ước lượng chiều cao thực của nhân vật trong thế giới
+    const worldScaleY = Math.abs(rig.wrapper?.getLocalScale?.()?.y || 1) * Math.abs(rig.glbEntity?.getLocalScale?.()?.y || 1);
+    const totalHeightWorld = Math.max(0.2, (Number(rig.modelSize?.y) || 1.7) * worldScaleY);
+    const worldHeadRadius = totalHeightWorld * 0.068;
+
+    const headWorld = headNode.getWorldTransform();
+    const xAxis = new pc.Vec3();
+    const yAxis = new pc.Vec3();
+    const zAxis = new pc.Vec3();
+    headWorld.getX(xAxis);
+    headWorld.getY(yAxis);
+    headWorld.getZ(zAxis);
+    const headWorldScale = Math.max(1e-5, (xAxis.length() + yAxis.length() + zAxis.length()) / 3);
+    const localRadius = worldHeadRadius / headWorldScale;
+
+    const qHeadInv = headNode.getRotation().clone().invert();
+    const qWrap = rig.wrapper?.getRotation?.()?.clone?.() || new pc.Quat();
+    const worldUp = new pc.Vec3(0, 1, 0);
+    const wrapFwd = rig.forwardAxis === '+x' ? new pc.Vec3(1, 0, 0) : new pc.Vec3(0, 0, 1);
+    const worldFwd = qWrap.transformVector(wrapFwd).normalize();
+
+    const upLocal = qHeadInv.transformVector(worldUp).normalize();
+    const fwdRaw = qHeadInv.transformVector(worldFwd).normalize();
+    // Trực giao hóa fwdLocal so với upLocal
+    const dot = fwdRaw.dot(upLocal);
+    const fwdLocal = fwdRaw.clone().sub(upLocal.clone().scale(dot));
+    if (fwdLocal.lengthSq() < 1e-6) {
+      fwdLocal.set(0, 0, 1);
+    } else {
+      fwdLocal.normalize();
+    }
+    const rightLocal = new pc.Vec3().cross(upLocal, fwdLocal).normalize();
+    return { localRadius, upLocal, fwdLocal, rightLocal };
+  }
+
+  private _createAlignedHeadAnchor(
+    rig: any,
+    headNode: pc.GraphNode,
+    name: string,
+    offsetY: number,
+    offsetZ: number,
+    extraScale: number,
+  ): pc.Entity {
+    const frame = this._computeHeadLocalFrame(rig, headNode);
+    const mat4 = new pc.Mat4();
+    const m = mat4.data;
+    // Basis: +X = right, +Y = up, +Z = forward (đồng bộ cho mọi GLB dù bone head xoay trục nào)
+    m[0] = frame.rightLocal.x; m[1] = frame.rightLocal.y; m[2] = frame.rightLocal.z; m[3] = 0;
+    m[4] = frame.upLocal.x;    m[5] = frame.upLocal.y;    m[6] = frame.upLocal.z;    m[7] = 0;
+    m[8] = frame.fwdLocal.x;   m[9] = frame.fwdLocal.y;   m[10] = frame.fwdLocal.z;  m[11] = 0;
+    m[12] = 0; m[13] = 0; m[14] = 0; m[15] = 1;
+    const anchorQuat = new pc.Quat().setFromMat4(mat4);
+
+    const anchor = new pc.Entity(name);
+    const s = frame.localRadius * extraScale;
+    const pos = frame.upLocal.clone().scale(frame.localRadius * offsetY)
+      .add(frame.fwdLocal.clone().scale(frame.localRadius * offsetZ));
+    anchor.setLocalPosition(pos);
+    anchor.setLocalRotation(anchorQuat);
+    anchor.setLocalScale(s, s, s);
+    headNode.addChild(anchor);
+    return anchor;
+  }
+
+  private _buildProceduralHair(
+    rig: any,
+    headNode: pc.GraphNode,
+    style: Character3DAttributes['hairStyle'],
+    colorHex: string,
+    hairScale: number,
+    hairOffsetY: number,
+  ): void {
+    this._destroyCharOverlay(headNode, '__charHairAnchor');
+    if (!style || style === 'none') return;
+
+    const anchor = this._createAlignedHeadAnchor(
+      rig,
+      headNode,
+      '__charHairAnchor',
+      0.86 + hairOffsetY,
+      -0.06,
+      hairScale,
+    );
+    const mat = this._makeCharMat(colorHex || '#2b1e16', 0.65, 0.06);
+
+    // Chóp tóc ôm sát hộp sọ
+    this._addCharPrimitive(anchor, 'sphere', [0, 0.16, -0.05], [2.15, 2.02, 2.18], [0, 0, 0], mat, 'hair_crown');
+
+    if (style === 'short') {
+      this._addCharPrimitive(anchor, 'sphere', [0, 0.56, 0.48], [1.75, 0.62, 0.92], [-18, 0, 0], mat, 'hair_fringe');
+      this._addCharPrimitive(anchor, 'sphere', [-0.88, -0.02, -0.02], [0.46, 0.98, 1.48], [0, 0, 8], mat, 'hair_side_l');
+      this._addCharPrimitive(anchor, 'sphere', [0.88, -0.02, -0.02], [0.46, 0.98, 1.48], [0, 0, -8], mat, 'hair_side_r');
+      this._addCharPrimitive(anchor, 'sphere', [0, -0.22, -0.58], [1.78, 1.25, 0.92], [8, 0, 0], mat, 'hair_back');
+    } else if (style === 'bob') {
+      this._addCharPrimitive(anchor, 'sphere', [0, 0.48, 0.56], [1.85, 0.72, 0.86], [-12, 0, 0], mat, 'hair_bangs');
+      this._addCharPrimitive(anchor, 'capsule', [-0.94, -0.45, -0.04], [0.58, 1.15, 1.38], [0, 0, 6], mat, 'hair_bob_l');
+      this._addCharPrimitive(anchor, 'capsule', [0.94, -0.45, -0.04], [0.58, 1.15, 1.38], [0, 0, -6], mat, 'hair_bob_r');
+      this._addCharPrimitive(anchor, 'sphere', [0, -0.48, -0.56], [2.05, 1.85, 1.05], [6, 0, 0], mat, 'hair_bob_back');
+    } else if (style === 'long') {
+      this._addCharPrimitive(anchor, 'sphere', [-0.46, 0.44, 0.54], [1.08, 0.76, 0.78], [-10, 12, 18], mat, 'hair_bang_l');
+      this._addCharPrimitive(anchor, 'sphere', [0.46, 0.44, 0.54], [1.08, 0.76, 0.78], [-10, -12, -18], mat, 'hair_bang_r');
+      this._addCharPrimitive(anchor, 'capsule', [-0.96, -1.18, -0.18], [0.56, 2.05, 1.18], [6, 0, 4], mat, 'hair_long_l');
+      this._addCharPrimitive(anchor, 'capsule', [0.96, -1.18, -0.18], [0.56, 2.05, 1.18], [6, 0, -4], mat, 'hair_long_r');
+      this._addCharPrimitive(anchor, 'capsule', [0, -1.35, -0.78], [2.05, 2.15, 0.92], [8, 0, 0], mat, 'hair_long_back');
+    } else if (style === 'ponytail') {
+      this._addCharPrimitive(anchor, 'sphere', [0, 0.52, 0.44], [1.65, 0.52, 0.8], [-18, 0, 0], mat, 'hair_slick');
+      const bandMat = this._makeCharMat('#0d9488', 0.4, 0.25);
+      this._addCharPrimitive(anchor, 'cylinder', [0, 0.16, -1.04], [0.52, 0.14, 0.52], [82, 0, 0], bandMat, 'hair_band');
+      this._addCharPrimitive(anchor, 'capsule', [0, -0.58, -1.36], [0.68, 1.38, 0.68], [24, 0, 0], mat, 'hair_tail');
+      this._addCharPrimitive(anchor, 'cone', [0, -1.38, -1.62], [0.48, 0.75, 0.48], [160, 0, 0], mat, 'hair_tail_tip');
+    } else if (style === 'bun') {
+      this._addCharPrimitive(anchor, 'sphere', [0, 0.44, 0.48], [1.72, 0.56, 0.85], [-16, 0, 0], mat, 'hair_front');
+      const bandMat = this._makeCharMat('#d97706', 0.35, 0.3);
+      this._addCharPrimitive(anchor, 'cylinder', [0, 0.84, -0.76], [0.62, 0.14, 0.62], [35, 0, 0], bandMat, 'hair_bun_band');
+      this._addCharPrimitive(anchor, 'sphere', [0, 1.06, -0.92], [1.08, 1.02, 1.04], [0, 0, 0], mat, 'hair_bun');
+    } else if (style === 'spiky') {
+      const spikes: Array<{ pos: [number, number, number]; rot: [number, number, number]; scl: [number, number, number] }> = [
+        { pos: [0, 1.24, 0.15], rot: [-18, 0, 0], scl: [0.68, 1.15, 0.68] },
+        { pos: [-0.52, 1.06, 0.22], rot: [-16, 0, 28], scl: [0.58, 1.05, 0.58] },
+        { pos: [0.52, 1.06, 0.22], rot: [-16, 0, -28], scl: [0.58, 1.05, 0.58] },
+        { pos: [-0.76, 0.68, 0.05], rot: [0, 0, 52], scl: [0.54, 0.92, 0.54] },
+        { pos: [0.76, 0.68, 0.05], rot: [0, 0, -52], scl: [0.54, 0.92, 0.54] },
+        { pos: [0, 0.96, -0.45], rot: [36, 0, 0], scl: [0.62, 1.08, 0.62] },
+        { pos: [-0.46, 0.84, -0.48], rot: [34, 0, 22], scl: [0.52, 0.95, 0.52] },
+        { pos: [0.46, 0.84, -0.48], rot: [34, 0, -22], scl: [0.52, 0.95, 0.52] },
+      ];
+      spikes.forEach((sp, i) => {
+        this._addCharPrimitive(anchor, 'cone', sp.pos, sp.scl, sp.rot, mat, `hair_spike_${i}`);
+      });
+      this._addCharPrimitive(anchor, 'sphere', [0, 0.52, 0.52], [1.62, 0.5, 0.72], [-22, 0, 0], mat, 'hair_fringe');
+    }
+  }
+
+  private _buildProceduralFace(
+    rig: any,
+    headNode: pc.GraphNode,
+    style: Character3DAttributes['faceStyle'],
+    eyeColor: string,
+    hairColor: string,
+    offsetY: number,
+    offsetZ: number,
+  ): void {
+    this._destroyCharOverlay(headNode, '__charFaceAnchor');
+    if (!style || style === 'none') return;
+
+    const anchor = this._createAlignedHeadAnchor(
+      rig,
+      headNode,
+      '__charFaceAnchor',
+      0.55 + offsetY,
+      0.92 + offsetZ,
+      1.0,
+    );
+    const browMat = this._makeCharMat(hairColor || '#1e1b18', 0.7, 0.02);
+    const whiteMat = this._makeCharMat('#f8fafc', 0.2, 0.05);
+    const irisMat = this._makeCharMat(eyeColor || '#2563eb', 0.25, 0.1);
+    const pupilMat = this._makeCharMat('#0f172a', 0.1, 0.1);
+    const lipMat = this._makeCharMat(style === 'cute' ? '#f472b6' : '#c06c6c', 0.45, 0.05);
+
+    if (style === 'cool') {
+      const glassMat = this._makeCharMat('#0f172a', 0.08, 0.8, 0.92);
+      const frameMat = this._makeCharMat('#1f2937', 0.25, 0.7);
+      this._addCharPrimitive(anchor, 'box', [-0.34, 0.18, 0.12], [0.56, 0.28, 0.1], [0, 6, 0], glassMat, 'shade_l');
+      this._addCharPrimitive(anchor, 'box', [0.34, 0.18, 0.12], [0.56, 0.28, 0.1], [0, -6, 0], glassMat, 'shade_r');
+      this._addCharPrimitive(anchor, 'box', [0, 0.24, 0.13], [0.22, 0.05, 0.06], [0, 0, 0], frameMat, 'shade_bridge');
+      this._addCharPrimitive(anchor, 'box', [0.02, -0.34, 0.02], [0.46, 0.05, 0.05], [0, 0, 4], lipMat, 'mouth_smirk');
+      return;
+    }
+
+    const eyeScale = style === 'cute' ? 1.28 : style === 'sharp' ? 0.88 : 1.0;
+    const eyeSquashY = style === 'sharp' ? 0.62 : style === 'cute' ? 1.12 : 0.82;
+    const browAngle = style === 'sharp' ? 16 : style === 'cute' ? -6 : 4;
+
+    for (const side of [-1, 1] as const) {
+      const tag = side < 0 ? 'l' : 'r';
+      // Lòng trắng + tròng mắt + con ngươi
+      this._addCharPrimitive(anchor, 'sphere', [side * 0.34, 0.16, 0.02], [0.28 * eyeScale, 0.24 * eyeScale * eyeSquashY, 0.1], [0, side * -8, 0], whiteMat, `eye_w_${tag}`);
+      this._addCharPrimitive(anchor, 'sphere', [side * 0.34, 0.16, 0.075], [0.16 * eyeScale, 0.16 * eyeScale * eyeSquashY, 0.08], [0, side * -8, 0], irisMat, `eye_i_${tag}`);
+      this._addCharPrimitive(anchor, 'sphere', [side * 0.34, 0.16, 0.105], [0.09 * eyeScale, 0.09 * eyeScale * eyeSquashY, 0.06], [0, side * -8, 0], pupilMat, `eye_p_${tag}`);
+      if (style === 'cute') {
+        this._addCharPrimitive(anchor, 'sphere', [side * 0.34 + 0.04, 0.21, 0.128], [0.045, 0.045, 0.03], [0, 0, 0], whiteMat, `eye_hl_${tag}`);
+        const blushMat = this._makeCharMat('#fda4af', 0.85, 0, 0.45);
+        this._addCharPrimitive(anchor, 'sphere', [side * 0.56, -0.06, -0.02], [0.26, 0.12, 0.06], [0, side * -18, 0], blushMat, `blush_${tag}`);
+      }
+      // Chân mày
+      this._addCharPrimitive(anchor, 'box', [side * 0.35, 0.38, 0.05], [0.34, 0.045, 0.05], [0, side * -8, side * -browAngle], browMat, `brow_${tag}`);
+    }
+    // Môi
+    this._addCharPrimitive(anchor, 'sphere', [0, -0.34, 0.01], [style === 'cute' ? 0.32 : 0.4, 0.085, 0.08], [0, 0, 0], lipMat, 'mouth');
+  }
+
+  applyCharacterAttributes(propId: string, rawAttrs: Partial<Character3DAttributes> | null | undefined): void {
+    const rig = this._propRigMap.get(propId);
+    if (!rig) return;
+
+    const attrs: Character3DAttributes = {
+      ...DEFAULT_CHARACTER_3D_ATTRIBUTES,
+      ...(rawAttrs || {}),
+    };
+    const clamp = (v: number, lo: number, hi: number, fb: number) => {
+      const n = Number(v);
+      return Number.isFinite(n) ? Math.max(lo, Math.min(hi, n)) : fb;
+    };
+
+    const heightCm = clamp(attrs.heightCm, 135, 210, 168);
+    const weightKg = clamp(attrs.weightKg, 38, 120, 58);
+    const shoulderWidth = clamp(attrs.shoulderWidth, 0.82, 1.28, 1.0);
+    const hipWidth = clamp(attrs.hipWidth, 0.82, 1.28, 1.0);
+    const faceScale = clamp(attrs.faceScale, 0.8, 1.32, 1.0);
+    const faceWidth = clamp(attrs.faceWidth, 0.82, 1.24, 1.0);
+    const jawLength = clamp(attrs.jawLength, 0.82, 1.24, 1.0);
+    const hairScale = clamp(attrs.hairScale, 0.7, 1.4, 1.0);
+    const hairOffsetY = clamp(attrs.hairOffsetY, -0.5, 0.6, 0);
+    const faceOffsetY = clamp(attrs.faceOffsetY, -0.4, 0.4, 0);
+    const faceOffsetZ = clamp(attrs.faceOffsetZ, -0.3, 0.5, 0);
+
+    // 1. Chiều cao thực trên glbEntity (giữ nguyên mốc gốc để khôi phục 100% chính xác)
+    if (!this._charBaseGlbScaleMap.has(propId)) {
+      this._charBaseGlbScaleMap.set(propId, rig.glbEntity.getLocalScale().clone());
+    }
+    const baseGlb = this._charBaseGlbScaleMap.get(propId)!;
+    const hMul = heightCm / 168;
+    const bulk = clamp(Math.pow(weightKg / 58, 0.42), 0.76, 1.38, 1.0);
+
+    if (rig.hasSkinnedSkeleton) {
+      rig.glbEntity.setLocalScale(baseGlb.x, baseGlb.y * hMul, baseGlb.z);
+    } else {
+      rig.glbEntity.setLocalScale(baseGlb.x * bulk, baseGlb.y * hMul, baseGlb.z * bulk);
+    }
+
+    // 2. Biến dạng cân nặng / vai / hông / đầu trên hệ xương nhân vật
+    const anat = this._resolveRigAnatomy(rig);
+    const setBoneScaleMul = (boneName: string | undefined, sx: number, sy: number, sz: number) => {
+      if (!boneName) return;
+      const b = rig.bones.get(boneName);
+      if (!b || !b.node || !b.restScale) return;
+      b.node.setLocalScale(b.restScale.x * sx, b.restScale.y * sy, b.restScale.z * sz);
+    };
+
+    if (rig.hasSkinnedSkeleton) {
+      // Đưa các xương thân/đầu/tay về restScale trước khi nhân tỉ lệ mới (chống cộng dồn)
+      const affected = [anat.hips, anat.lowerSpine, anat.midSpine, anat.chest, anat.neck, anat.head, anat.lArm, anat.rArm];
+      for (const bn of affected) {
+        setBoneScaleMul(bn, 1, 1, 1);
+      }
+
+      const hScaleComp = Math.max(0.75, Math.min(1.25, 1 / Math.sqrt(Math.max(0.5, hMul))));
+      setBoneScaleMul(anat.hips, hipWidth * bulk, 1, hipWidth * bulk * 0.96);
+      setBoneScaleMul(anat.lowerSpine, 0.9 + 0.1 * bulk, 1, bulk);
+      if (anat.midSpine !== anat.lowerSpine) {
+        setBoneScaleMul(anat.midSpine, bulk * 0.98, 1, bulk * 0.96);
+      }
+      setBoneScaleMul(anat.chest, shoulderWidth * bulk, 1, bulk * 0.94);
+
+      const torsoAvgX = Math.max(0.72, shoulderWidth * bulk);
+      setBoneScaleMul(anat.lArm, 1 / Math.max(0.82, torsoAvgX * 0.45 + 0.55), 1, 0.92 + 0.08 * bulk);
+      setBoneScaleMul(anat.rArm, 1 / Math.max(0.82, torsoAvgX * 0.45 + 0.55), 1, 0.92 + 0.08 * bulk);
+
+      // Bù tỉ lệ đầu để không bị méo theo vai/chiều cao
+      const headCompX = (faceScale * faceWidth) / Math.max(0.75, shoulderWidth * bulk * 0.72 + 0.28);
+      const headCompY = (faceScale * jawLength) * hScaleComp;
+      const headCompZ = faceScale / Math.max(0.75, bulk * 0.65 + 0.35);
+      setBoneScaleMul(anat.head, headCompX, headCompY, headCompZ);
+    }
+
+    // 3. Tông da (giữ nguyên màu gốc để khôi phục)
+    const skinHex = String(attrs.skinTone || '').trim();
+    const skinRgb = skinHex ? this._hexToRgbNorm(skinHex) : null;
+    const renderComps = rig.glbEntity.findComponents('render') as pc.RenderComponent[];
+    for (const rc of renderComps) {
+      if (!rc?.entity || rc.entity.name.startsWith('hair_') || rc.entity.name.startsWith('eye_') || rc.entity.name.startsWith('brow_') || rc.entity.name.startsWith('shade_') || rc.entity.name.startsWith('blush_') || rc.entity.name === 'mouth' || rc.entity.name === 'mouth_smirk') {
+        continue;
+      }
+      for (const mi of rc.meshInstances || []) {
+        let mat = mi.material as pc.StandardMaterial;
+        if (!mat) continue;
+        if (!(mat as any).__charClonedForSkin) {
+          mat = mat.clone() as pc.StandardMaterial;
+          (mat as any).__charClonedForSkin = true;
+          (mat as any).__charOrigDiffuse = mat.diffuse.clone();
+          mi.material = mat;
+        }
+        const orig: pc.Color = (mat as any).__charOrigDiffuse;
+        if (skinRgb) {
+          mat.diffuse.set(skinRgb.r, skinRgb.g, skinRgb.b);
+        } else if (orig) {
+          mat.diffuse.copy(orig);
+        }
+        mat.update();
+      }
+    }
+
+    // 4. Kiểu tóc & khuôn mặt gắn trực tiếp lên xương đầu
+    const headEntry = anat.head ? rig.bones.get(anat.head) : null;
+    const headNode: pc.GraphNode = headEntry?.node || rig.glbEntity;
+    this._buildProceduralHair(rig, headNode, attrs.hairStyle, attrs.hairColor, hairScale, hairOffsetY);
+    this._buildProceduralFace(rig, headNode, attrs.faceStyle, attrs.eyeColor, attrs.hairColor, faceOffsetY, faceOffsetZ);
   }
 
   hasPropRig(propId: string | null | undefined): boolean {
@@ -4696,7 +5117,7 @@ export class SontinhSceneService implements OnDestroy {
       this._updateAutoWheelsFromRootTrack(rig, rootList, t, dur);
     }
 
-    // Đồng bộ thời gian thực các đồ vật đang được tay nhân vật nắm giữ
+    // Đồng bộ thời gian thực các đối tượng đang được tay nhân vật nắm giữ
     if (Array.isArray(rig.timeline.handGrabs) && rig.timeline.handGrabs.length > 0) {
       this._applyHandGrabsForRig(rig, t);
     }
@@ -5185,8 +5606,8 @@ export class SontinhSceneService implements OnDestroy {
         !!opts?.isSecondaryProp &&
         !(rig.timeline.mode === 'clip' && rig.timeline.playing);
 
-      // Không bao giờ reset tư thế xương của nhân vật/đồ vật đang giữ tư thế tĩnh (staticPose)
-      // hoặc của các đồ vật khác trong phòng không thực sự đang phát clip bị xóa
+      // Không bao giờ reset tư thế xương của nhân vật/đối tượng đang giữ tư thế tĩnh (staticPose)
+      // hoặc của các đối tượng khác trong phòng không thực sự đang phát clip bị xóa
       if (isInStaticPose || isSecondaryIdle) {
         rig.timeline.activeClipName = null;
         return true;
@@ -5888,7 +6309,7 @@ export class SontinhSceneService implements OnDestroy {
     return new Promise(async (resolve) => {
       const rig = this._propRigMap.get(propId);
       if (!rig || !this.app) {
-        resolve({ ok: false, error: 'Đồ vật GLB chưa sẵn sàng trên canvas.' });
+        resolve({ ok: false, error: 'Đối tượng GLB chưa sẵn sàng trên canvas.' });
         return;
       }
 
@@ -6342,7 +6763,7 @@ export class SontinhSceneService implements OnDestroy {
       const targetBone = rig.bones.get(resolved);
       if (!targetBone) continue;
       // Bảo vệ cấu trúc hình học: CHẶN xoay/dịch các sub-mesh vật liệu dùng chung pivot gốc (0,0,0)
-      // (như xe đạp/đồ vật không có skin bone) để không bao giờ bị tách rời hay lật ngược các bộ phận!
+      // (như xe đạp/đối tượng không có skin bone) để không bao giờ bị tách rời hay lật ngược các bộ phận!
       if (!spec.allowUnsafeParts && targetBone.isRigidPartSafe === false) {
         continue;
       }
@@ -6872,7 +7293,7 @@ export class SontinhSceneService implements OnDestroy {
       s.type === 'approach' || s.type === 'reach_and_grab' || s.type === 'reach_pose' || s.type === 'release' || s.type === 'walk_and_grab'
     );
     if (hasSceneInteractionSegs) {
-      // Trả đồ vật đang bị nắm trước đó (nếu có) về vị trí gốc trước khi lập kế hoạch tương tác mới
+      // Trả đối tượng đang bị nắm trước đó (nếu có) về vị trí gốc trước khi lập kế hoạch tương tác mới
       this.clearPropHandGrabs(propId, true);
     }
 
@@ -7014,7 +7435,7 @@ export class SontinhSceneService implements OnDestroy {
       return extractedClipCache.get(chosen.name) || null;
     };
 
-    // Ngữ cảnh không gian & 2-Bone Analytical IK dùng chung cho mọi đoạn tương tác đồ vật trong cảnh (approach / reach_and_grab / reach_pose / release)
+    // Ngữ cảnh không gian & 2-Bone Analytical IK dùng chung cho mọi đoạn tương tác đối tượng trong cảnh (approach / reach_and_grab / reach_pose / release)
     const anat = isHumanoid ? this._resolveRigAnatomy(rig) : null;
     const invWrapperMat = rig.wrapper.getWorldTransform().clone().invert();
     const wrapperScale = Math.max(0.01, Math.abs(rig.wrapper.getLocalScale().y || 1));
@@ -7143,7 +7564,7 @@ export class SontinhSceneService implements OnDestroy {
       const eW = foreB.node.getPosition().clone();
       const hW = handB.node.getPosition().clone();
 
-      // Khi mục tiêu là nắm đồ vật, lùi mục tiêu cổ tay về sau đúng khoảng cách cổ tay -> lòng bàn tay để LÒNG BÀN TAY chạm đúng tâm đồ vật
+      // Khi mục tiêu là nắm đối tượng, lùi mục tiêu cổ tay về sau đúng khoảng cách cổ tay -> lòng bàn tay để LÒNG BÀN TAY chạm đúng tâm đối tượng
       let effectiveWristAimW = worldAimPoint.clone();
       if (wristMode === 'grab' && palmDistW > 1e-4) {
         const approachW = new pc.Vec3().sub2(worldAimPoint, sW);
@@ -7634,7 +8055,7 @@ export class SontinhSceneService implements OnDestroy {
     let curYaw = 0;
     let curT = 0;
 
-    // Theo dõi các bàn tay đang cầm đồ vật trong chuỗi đoạn để giữ ổn định tay cầm & tạo ràng buộc handGrabs tự động
+    // Theo dõi các bàn tay đang cầm đối tượng trong chuỗi đoạn để giữ ổn định tay cầm & tạo ràng buộc handGrabs tự động
     const heldHands = new Map<'right' | 'left', {
       armName: string;
       foreArmName: string;
@@ -7797,7 +8218,7 @@ export class SontinhSceneService implements OnDestroy {
           const handAnat = handAnatomyBySide[handSide];
           const gripStyle = this._classifyPropGripStyle(propMetrics, handAnat?.handLengthW || actorHeightW * 0.105);
 
-          // Hiệu chỉnh vị trí đứng bằng FK thực tế để LÒNG BÀN TAY (palmWorldPos) chạm sát tâm đồ vật
+          // Hiệu chỉnh vị trí đứng bằng FK thực tế để LÒNG BÀN TAY (palmWorldPos) chạm sát tâm đối tượng
           const probe = solveTwoBoneArmIk(handSide, curX, curZ, curYaw, bodyPose, tgt.centerW, 'grab', tgt.heightRatio);
           let endX = curX;
           let endZ = curZ;
@@ -8272,7 +8693,7 @@ export class SontinhSceneService implements OnDestroy {
         });
       }
 
-      // Tự động bảo vệ cánh tay & ngón tay đang cầm đồ vật xuyên suốt các chặng đi/quay/chờ tiếp theo
+      // Tự động bảo vệ cánh tay & ngón tay đang cầm đối tượng xuyên suốt các chặng đi/quay/chờ tiếp theo
       if (isHumanoid && heldHands.size > 0) {
         heldHands.forEach((held, hSide) => {
           if (segHandledIkHands.has(hSide)) return;
@@ -8435,10 +8856,10 @@ export class SontinhSceneService implements OnDestroy {
   }
 
   // ============================================================================
-  // TƯƠNG TÁC NHÂN VẬT ĐI TỚI & NẮM ĐỒ VẬT KHÁC TRONG CẢNH (2-BONE IK + HAND GRAB)
+  // TƯƠNG TÁC NHÂN VẬT ĐI TỚI & NẮM ĐỐI TƯỢNG KHÁC TRONG CẢNH (2-BONE IK + HAND GRAB)
   // ============================================================================
 
-  /** Tìm entity wrapper của bất kỳ đồ vật 3D nào trong cảnh (kể cả vật cứng không có xương) */
+  /** Tìm entity wrapper của bất kỳ đối tượng 3D nào trong cảnh (kể cả vật cứng không có xương) */
   private _findPropWrapperEntity(propId: string): pc.Entity | null {
     if (!propId) return null;
     const rig = this._propRigMap.get(propId);
@@ -8510,7 +8931,7 @@ export class SontinhSceneService implements OnDestroy {
   }
 
   /**
-   * Đo kích thước thực (world-scale, chưa xoay) và vector từ pivot tới tâm hình học của đồ vật trong hệ trục cục bộ (X, Y, Z)
+   * Đo kích thước thực (world-scale, chưa xoay) và vector từ pivot tới tâm hình học của đối tượng trong hệ trục cục bộ (X, Y, Z)
    * mà không làm biến đổi transform của entity trong cảnh.
    */
   private _measurePropLocalBounds(ent: pc.Entity): {
@@ -8602,7 +9023,7 @@ export class SontinhSceneService implements OnDestroy {
     };
   }
 
-  /** Phân loại dáng cầm thích ứng theo tỷ lệ hình học thực tế của đồ vật so với kích thước bàn tay */
+  /** Phân loại dáng cầm thích ứng theo tỷ lệ hình học thực tế của đối tượng so với kích thước bàn tay */
   private _classifyPropGripStyle(
     metrics: { dThin: number; dMid: number; dLong: number },
     handLengthW: number
@@ -8899,7 +9320,7 @@ export class SontinhSceneService implements OnDestroy {
 
   /**
    * Giải góc xoay cổ tay (wrist) chuẩn giải phẫu ngay sau 2-Bone Arm IK:
-   * - 'inspect': xoay ngửa lòng bàn tay hướng trực diện về phía mắt nhân vật (để xem điện thoại/đồ vật)
+   * - 'inspect': xoay ngửa lòng bàn tay hướng trực diện về phía mắt nhân vật (để xem điện thoại/đối tượng)
    * - 'grab': xoay lòng bàn tay úp/hướng vào món đồ khi vươn tay nắm
    * - 'carry': hướng lòng bàn tay tự nhiên vào phía thân người khi mang đồ
    */
@@ -9036,8 +9457,8 @@ export class SontinhSceneService implements OnDestroy {
   }
 
   /**
-   * Tính toán điểm gắn & góc xoay áp sát đồ vật khít vào lòng bàn tay:
-   * - Mặt sau/cạnh mỏng của đồ vật tiếp xúc trực tiếp bề mặt da lòng bàn tay (0 khoảng hở, không trôi lơ lửng)
+   * Tính toán điểm gắn & góc xoay áp sát đối tượng khít vào lòng bàn tay:
+   * - Mặt sau/cạnh mỏng của đối tượng tiếp xúc trực tiếp bề mặt da lòng bàn tay (0 khoảng hở, không trôi lơ lửng)
    * - Chiều dài (đầu trên của điện thoại/chai/cốc) thẳng hàng hướng ngón cái; mặt màn hình/mặt trước hướng ra ngoài lòng bàn tay
    */
   private _computeSeatedHandGrabAttachment(
@@ -9114,7 +9535,7 @@ export class SontinhSceneService implements OnDestroy {
     const mRot = new pc.Mat4().mul2(mHand, mPropT);
     const locRotQ = new pc.Quat().setFromMat4(mRot).normalize();
 
-    // 2. Đặt tâm hình học đồ vật nằm khít bề mặt da lòng bàn tay (dịch nửa bề dày theo pháp tuyến lòng bàn tay)
+    // 2. Đặt tâm hình học đối tượng nằm khít bề mặt da lòng bàn tay (dịch nửa bề dày theo pháp tuyến lòng bàn tay)
     const halfSeatDepth = Math.min(metrics.dThin * 0.5, handAnat.handLengthW * 0.42);
     const fwdNudge = gripStyle === 'flat' ? Math.min(metrics.dMid * 0.08, handAnat.handLengthW * 0.14) : 0;
     const targetCenterInHand = handAnat.localPalmOffset.clone()
@@ -9126,7 +9547,7 @@ export class SontinhSceneService implements OnDestroy {
     return { locOff, locRotQ, gripStyle };
   }
 
-  /** Đồng bộ vị trí/góc xoay của các đồ vật đang gắn vào tay nhân vật tại mốc thời gian timeSec */
+  /** Đồng bộ vị trí/góc xoay của các đối tượng đang gắn vào tay nhân vật tại mốc thời gian timeSec */
   private _applyHandGrabsForRig(rig: any, timeSec: number): void {
     const grabs: GlbPropGrabConstraint[] = Array.isArray(rig?.timeline?.handGrabs) ? rig.timeline.handGrabs : [];
     if (grabs.length === 0) return;
@@ -9183,7 +9604,7 @@ export class SontinhSceneService implements OnDestroy {
       ).normalize();
       tmpFinalQuat.mul2(handQuat, tmpRotOff).normalize();
 
-      // Pha mượt đồ vật từ vị trí đứng yên vào khít lòng bàn tay trong 0.16s đầu tiên sau grabTime (tránh giật đột ngột)
+      // Pha mượt đối tượng từ vị trí đứng yên vào khít lòng bàn tay trong 0.16s đầu tiên sau grabTime (tránh giật đột ngột)
       const holdSpan = typeof g.releaseTime === 'number' && Number.isFinite(g.releaseTime)
         ? Math.max(0.05, g.releaseTime - g.grabTime)
         : 1.0;
@@ -9207,7 +9628,7 @@ export class SontinhSceneService implements OnDestroy {
     }
   }
 
-  /** Gỡ toàn bộ ràng buộc nắm đồ vật của 1 nhân vật và trả đồ vật về vị trí ban đầu */
+  /** Gỡ toàn bộ ràng buộc nắm đối tượng của 1 nhân vật và trả đối tượng về vị trí ban đầu */
   clearPropHandGrabs(propId: string, restoreTargets = true): boolean {
     const rig = this._propRigMap.get(propId);
     if (!rig || !rig.timeline) return false;
@@ -9231,7 +9652,7 @@ export class SontinhSceneService implements OnDestroy {
     return true;
   }
 
-  /** Liệt kê các đồ vật/nhân vật khác đang hiển thị trong cảnh kèm tọa độ 3D tương đối so với nhân vật đang chọn */
+  /** Liệt kê các đối tượng/nhân vật khác đang hiển thị trong cảnh kèm tọa độ 3D tương đối so với nhân vật đang chọn */
   getScenePropsForInteraction(actorPropId?: string | null): Array<{
     id: string;
     name: string;
@@ -9319,7 +9740,7 @@ export class SontinhSceneService implements OnDestroy {
 
   /**
    * Tạo chuỗi hành động chuẩn 3D: Nhân vật quay mặt, đi/chạy tới đúng tầm với của món đồ khác trong cảnh,
-   * giải 2-Bone Analytical IK để bàn tay chạm đúng món đồ, gập ngón tay nắm lấy và gắn ràng buộc đồ vật
+   * giải 2-Bone Analytical IK để bàn tay chạm đúng món đồ, gập ngón tay nắm lấy và gắn ràng buộc đối tượng
    * di chuyển dính chặt theo bàn tay (Cầm lên xem / Giữ tại chỗ / Mang quay lại).
    */
   generateWalkAndGrabTimeline(
@@ -9348,7 +9769,7 @@ export class SontinhSceneService implements OnDestroy {
       return null;
     }
 
-    // Nếu nhân vật đang giữ sẵn đồ vật cũ, trả đồ vật về vị trí gốc trước khi tính toán đường đi mới
+    // Nếu nhân vật đang giữ sẵn đối tượng cũ, trả đối tượng về vị trí gốc trước khi tính toán đường đi mới
     this.clearPropHandGrabs(actorPropId, true);
 
     const handSide: 'right' | 'left' = opts.hand === 'left' ? 'left' : 'right';
@@ -10540,7 +10961,7 @@ export class SontinhSceneService implements OnDestroy {
     const rig = this._propRigMap.get(propId);
     if (!rig) return 0;
 
-    // Với mô hình cứng / phương tiện không có xương khớp (xe đạp, ô tô, đồ vật), ưu tiên bộ tạo quỹ đạo chuẩn vật lý trên __root__
+    // Với mô hình cứng / phương tiện không có xương khớp (xe đạp, ô tô, đối tượng), ưu tiên bộ tạo quỹ đạo chuẩn vật lý trên __root__
     if (!rig.hasSkinnedSkeleton) {
       const rigidRes = this.tryGenerateRigidPathMotion(propId, promptText, duration);
       if (rigidRes) return rigidRes.count;
@@ -11177,7 +11598,7 @@ export class SontinhSceneService implements OnDestroy {
   }
 
   /**
-   * Khảo sát hình học và trạng thái UV gốc của đồ vật 3D (có TEXCOORD0 gốc hay không,
+   * Khảo sát hình học và trạng thái UV gốc của đối tượng 3D (có TEXCOORD0 gốc hay không,
    * kích thước bao AABB và tỷ lệ chu vi/chiều cao để dán logo không bị kéo giãn).
    */
   inspectPropMeshGeometry(propId: string): {
@@ -11303,11 +11724,11 @@ export class SontinhSceneService implements OnDestroy {
   }
 
   /**
-   * Đảm bảo mọi mesh của đồ vật đều có tọa độ UV (SEMANTIC_TEXCOORD0) chuẩn để PlayCanvas 2.5
+   * Đảm bảo mọi mesh của đối tượng đều có tọa độ UV (SEMANTIC_TEXCOORD0) chuẩn để PlayCanvas 2.5
    * bật lấy mẫu DiffuseMap trong shader. Hỗ trợ:
    * - 'auto': giữ nguyên UV gốc nếu GLB đã có, tự động tạo UV trụ (cylindrical) kèm tách đường seam nếu GLB chưa có UV.
    * - 'cylindrical': ép tạo bản đồ UV trụ sạch (có tách seam phía sau -Z để không bị vệt sọc kéo giãn), lý tưởng cho lon/chai/cốc/dán logo.
-   * - 'box': chiếu UV 6 mặt theo pháp tuyến đỉnh, phù hợp đồ vật dạng hộp/bàn/tường.
+   * - 'box': chiếu UV 6 mặt theo pháp tuyến đỉnh, phù hợp đối tượng dạng hộp/bàn/tường.
    * - 'original': khôi phục bộ đệm UV nguyên bản của GLB (nếu có).
    */
   ensurePropMeshUvs(
@@ -11705,7 +12126,7 @@ export class SontinhSceneService implements OnDestroy {
 
   /**
    * Trích xuất bản đồ Texture gốc (DiffuseMap) và Bản đồ lưới UV (UV Island Layout) 1024x1024
-   * của đồ vật 3D hiện tại để AI vẽ lại Texture khớp chính xác từng vùng UV (thân lon, nắp, đáy...).
+   * của đối tượng 3D hiện tại để AI vẽ lại Texture khớp chính xác từng vùng UV (thân lon, nắp, đáy...).
    * Nếu GLB chưa có UV gốc (ví dụ bản hình khối Meshy _generate_), tự động tạo UV trụ trước khi vẽ lưới.
    */
   extractPropTextureAtlas(
@@ -11736,7 +12157,7 @@ export class SontinhSceneService implements OnDestroy {
     const ent = this._findPropEntity(propId);
     if (!ent) return empty;
 
-    // Tự động đảm bảo đồ vật có tọa độ UV trước khi trích xuất lưới UV
+    // Tự động đảm bảo đối tượng có tọa độ UV trước khi trích xuất lưới UV
     const uvRes = this.ensurePropMeshUvs(propId, uvMode);
     const geomInfo = this.inspectPropMeshGeometry(propId);
 
@@ -12194,7 +12615,7 @@ export class SontinhSceneService implements OnDestroy {
     return true;
   }
 
-  /** Khôi phục toàn bộ màu sắc, Texture, UV và PBR của đồ vật 3D về nguyên bản ban đầu của file GLB */
+  /** Khôi phục toàn bộ màu sắc, Texture, UV và PBR của đối tượng 3D về nguyên bản ban đầu của file GLB */
   resetPropMaterialToOriginal(propId: string): boolean {
     const ent = this._findPropEntity(propId);
     if (!ent) return false;
@@ -12278,7 +12699,7 @@ export class SontinhSceneService implements OnDestroy {
   }
 
   /**
-   * Load GLB đồ vật do người dùng upload vào scene (blob URL hoặc từ cache glbPath).
+   * Load GLB đối tượng do người dùng upload vào scene (blob URL hoặc từ cache glbPath).
    * Wrapper đặt tên PropGLB_<id> để _applyProps tìm và cập nhật transform sau này.
    */
   loadPropGlb(propId: string, blobUrl: string, prop?: any, onLoaded?: (ok: boolean) => void): void {
@@ -12298,7 +12719,7 @@ export class SontinhSceneService implements OnDestroy {
       if (!glbEntity) { onLoaded?.(false); return; }
       this._sanitizeGlbEntity(glbEntity, this.app.graphicsDevice);
 
-      // Gỡ bản cũ nếu đồ vật được nạp lại
+      // Gỡ bản cũ nếu đối tượng được nạp lại
       const old = this.app.root.findByName(`PropGLB_${propId}`);
       if (old) old.destroy();
 
@@ -12540,7 +12961,7 @@ export class SontinhSceneService implements OnDestroy {
   }
 
   /**
-   * Kéo nút mũi tên trên UI: chỉnh vị trí / góc xoay / scale của đồ vật theo đúng một trục.
+   * Kéo nút mũi tên trên UI: chỉnh vị trí / góc xoay / scale của đối tượng theo đúng một trục.
    * commit = false: cập nhật realtime theo pixel kéo; commit = true: kết thúc, phát giá trị cuối.
    */
   scrubTransform(propId: string, kind: 'pos' | 'rot' | 'scl', axis: number, deltaPx: number, commit: boolean): void {
@@ -12548,7 +12969,7 @@ export class SontinhSceneService implements OnDestroy {
     this._scrubTransform?.(propId, kind, axis, deltaPx, commit);
   }
 
-  /** Chọn đồ vật từ menu danh sách (panel ĐỒ VẬT): highlight ring + phát callback như click trực tiếp trên canvas */
+  /** Chọn đối tượng từ menu danh sách (panel ĐỐI TƯỢNG): highlight ring + phát callback như click trực tiếp trên canvas */
   selectPropById(propId: string): void {
     if (!propId) return;
     this._selectPropById?.(propId);
@@ -12560,13 +12981,13 @@ export class SontinhSceneService implements OnDestroy {
     return this.app.root.findByTag('prop_glb').length;
   }
 
-  /** Kiểm tra entity của đồ vật có đang tồn tại trên canvas không (tra theo id trong danh sách) */
+  /** Kiểm tra entity của đối tượng có đang tồn tại trên canvas không (tra theo id trong danh sách) */
   hasPropEntity(propId: string): boolean {
     if (!propId || !this.app || !this.app.root) return false;
     return !!this.app.root.findByName(`PropGLB_${propId}`) || !!this.app.root.findByName(propId);
   }
 
-  /** Reset toàn bộ đồ vật về mặc định: xóa đồ thêm vào, giữ đồ mặc định của app */
+  /** Reset toàn bộ đối tượng về mặc định: xóa đồ thêm vào, giữ đồ mặc định của app */
   /**
    * Thực thi mã JavaScript do người dùng cung cấp ngay trên ứng dụng PlayCanvas.
    * Mã chạy bên trong hàm với tham số sẵn có:
@@ -12642,7 +13063,7 @@ export class SontinhSceneService implements OnDestroy {
     this._resetPropsToDefault?.();
   }
 
-  /** Xóa một đồ vật ngay trên canvas (nút Delete cạnh ring): trả về true nếu xóa được */
+  /** Xóa một đối tượng ngay trên canvas (nút Delete cạnh ring): trả về true nếu xóa được */
   deletePropById(propId: string): boolean {
     if (!propId) return false;
     const ok = this._deletePropById?.(propId) ?? false;
@@ -12650,7 +13071,7 @@ export class SontinhSceneService implements OnDestroy {
     return ok;
   }
 
-  /** Nhân bản đồ vật đang chọn ra bản sao đặt cạnh (nút Duplicate cạnh ring): trả về id mới */
+  /** Nhân bản đối tượng đang chọn ra bản sao đặt cạnh (nút Duplicate cạnh ring): trả về id mới */
   private _setSelectionRingTempHidden: ((hidden: boolean) => void) | null = null;
   private _getCameraSnapshotFn: (() => { pivot: { x: number; y: number; z: number }; yaw: number; pitch: number; distance: number }) | null = null;
   private _restoreCameraSnapshotFn: ((snap: { pivot: { x: number; y: number; z: number }; yaw: number; pitch: number; distance: number }) => void) | null = null;
@@ -12671,13 +13092,13 @@ export class SontinhSceneService implements OnDestroy {
   private _getPropFloorElevationFn: ((propId: string) => number | null) | null = null;
   private _snapPropToFloorFn: ((propId: string) => { x: number; y: number; z: number } | null) | null = null;
 
-  /** Đo khoảng cách từ điểm thấp nhất của đồ vật/nhân vật tới mặt sàn studio (y = 0): 0 = chạm sàn, >0 = cao hơn sàn, <0 = lún dưới sàn */
+  /** Đo khoảng cách từ điểm thấp nhất của đối tượng/nhân vật tới mặt sàn studio (y = 0): 0 = chạm sàn, >0 = cao hơn sàn, <0 = lún dưới sàn */
   getPropFloorElevation(propId: string): number | null {
     if (!propId || !this._getPropFloorElevationFn) return null;
     return this._getPropFloorElevationFn(propId);
   }
 
-  /** Đưa điểm thấp nhất của đồ vật/nhân vật về đúng mặt sàn studio (y = 0) và trả về tọa độ mới */
+  /** Đưa điểm thấp nhất của đối tượng/nhân vật về đúng mặt sàn studio (y = 0) và trả về tọa độ mới */
   snapPropToFloor(propId: string): { x: number; y: number; z: number } | null {
     if (!propId || !this._snapPropToFloorFn) return null;
     return this._snapPropToFloorFn(propId);
@@ -12898,7 +13319,7 @@ export class SontinhSceneService implements OnDestroy {
   }
 
   /**
-   * Tự động căn camera vừa khung cho 1 đối tượng ('selected') hoặc gom trọn tất cả đồ vật đang hiển thị ('all'),
+   * Tự động căn camera vừa khung cho 1 đối tượng ('selected') hoặc gom trọn tất cả đối tượng đang hiển thị ('all'),
    * tính đồng thời theo cả chiều dọc lẫn chiều ngang của tỷ lệ khung hình mục tiêu để không cắt hụt vật thể.
    */
   autoFrameSceneForCapture(
@@ -12912,12 +13333,12 @@ export class SontinhSceneService implements OnDestroy {
       : false;
   }
 
-  /** Wrapper tương thích ngược: căn cận 1 đồ vật */
+  /** Wrapper tương thích ngược: căn cận 1 đối tượng */
   autoFramePropForCapture(propId?: string | null, fillRatio = 0.68): boolean {
     return this.autoFrameSceneForCapture('selected', propId, fillRatio, '16:9');
   }
 
-  /** Đọc danh sách các đồ vật 3D đang hiển thị (kèm vị trí trái/giữa/phải trên màn hình) và hiệu ứng FX đang bật */
+  /** Đọc danh sách các đối tượng 3D đang hiển thị (kèm vị trí trái/giữa/phải trên màn hình) và hiệu ứng FX đang bật */
   getCaptureSceneSummary(): CaptureSceneSummary {
     if (this._getCaptureSceneSummaryFn) {
       return this._getCaptureSceneSummaryFn();
@@ -13600,7 +14021,7 @@ export class SontinhSceneService implements OnDestroy {
   }
 
   /**
-   * Kiểm tra nhân vật/đồ vật có thực sự đang được gắn & bật chạy một hành động chuyển động hay không.
+   * Kiểm tra nhân vật/đối tượng có thực sự đang được gắn & bật chạy một hành động chuyển động hay không.
    * Trả về false nếu nhân vật đang đứng yên ở một tư thế tĩnh (chưa gắn hành động, đang tạm dừng,
    * hoặc chỉ có keyframe tại 1 mốc thời gian duy nhất).
    */
@@ -13626,7 +14047,7 @@ export class SontinhSceneService implements OnDestroy {
   }
 
   /**
-   * Tua đồng bộ về t=0 CHỈ đối với các nhân vật/đồ vật đang thực sự chạy hành động.
+   * Tua đồng bộ về t=0 CHỈ đối với các nhân vật/đối tượng đang thực sự chạy hành động.
    * Nhân vật nào đang đứng yên ở 1 tư thế tĩnh (chưa gắn hành động hoặc đang dừng) sẽ được GIỮ NGUYÊN
    * tuyệt đối tư thế hiện tại, KHÔNG tự ý bật chạy clip hay keyframe cũ khi ghi video 3D.
    */
@@ -13687,7 +14108,7 @@ export class SontinhSceneService implements OnDestroy {
   }
 
   /**
-   * Lấy "khung hình cuối" của cảnh: tư thế của mọi nhân vật/đồ vật có khung xương tại giây kết thúc video cảnh
+   * Lấy "khung hình cuối" của cảnh: tư thế của mọi nhân vật/đối tượng có khung xương tại giây kết thúc video cảnh
    * (sceneDurationSec, tính theo đúng logic ghi video: các rig đang chạy hành động được đồng bộ từ t = 0 và lặp theo clip;
    * rig đang đứng yên giữ nguyên tư thế tĩnh). Sau khi đọc xong, toàn bộ rig được khôi phục lại trạng thái ban đầu.
    */
@@ -13695,7 +14116,7 @@ export class SontinhSceneService implements OnDestroy {
     const result = new Map<string, GlbBonePoseEntry[]>();
     const T = Math.max(0.5, Number(sceneDurationSec) || 5);
 
-    // Lưu trạng thái hiện tại của các đồ vật đang gắn ràng buộc handGrabs để khôi phục sạch sau khi chụp
+    // Lưu trạng thái hiện tại của các đối tượng đang gắn ràng buộc handGrabs để khôi phục sạch sau khi chụp
     const savedGrabTargets: Array<{ wrapper: pc.Entity; pos: pc.Vec3; rot: pc.Quat }> = [];
     const seenGrabTargetIds = new Set<string>();
     for (const [, rig] of this._propRigMap.entries()) {
@@ -13985,8 +14406,8 @@ export class SontinhSceneService implements OnDestroy {
   }
 
   /**
-   * Đọc vị trí & góc xoay world cuối cùng của các đồ vật đang bị nhân vật nắm giữ tại giây cuối cùng của cảnh
-   * (dùng khi bấm Nhân bản để đồ vật đó nằm sẵn trong tay nhân vật ở cảnh tiếp nối).
+   * Đọc vị trí & góc xoay world cuối cùng của các đối tượng đang bị nhân vật nắm giữ tại giây cuối cùng của cảnh
+   * (dùng khi bấm Nhân bản để đối tượng đó nằm sẵn trong tay nhân vật ở cảnh tiếp nối).
    */
   captureHandGrabEndTransforms(sceneDurationSec: number): Map<string, { pos: { x: number; y: number; z: number }; rot: { x: number; y: number; z: number } }> {
     const out = new Map<string, { pos: { x: number; y: number; z: number }; rot: { x: number; y: number; z: number } }>();
@@ -14109,7 +14530,7 @@ export class SontinhSceneService implements OnDestroy {
     const tScrubStartScale = new pc.Vec3();
     const normDeg = (v: number): number => { let r = (v + 180) % 360; if (r < 0) r += 360; return r - 180; };
     const round2 = (v: number): number => Math.round(v * 100) / 100;
-    // Kéo nhóm đồ vật: đồng bộ các entity phụ của đồ vật (hiện không có món mặc định nào dùng nhóm)
+    // Kéo nhóm đối tượng: đồng bộ các entity phụ của đối tượng (hiện không có món mặc định nào dùng nhóm)
     let propDragExtras: pc.Entity[] = [];
     let propExtrasBase: pc.Vec3[] = [];
     let propMainBase = new pc.Vec3();
@@ -14142,7 +14563,7 @@ export class SontinhSceneService implements OnDestroy {
       return bb;
     }
 
-    /** Tính tọa độ Y thế giới của điểm thấp nhất của đồ vật/nhân vật (sàn chuẩn là Y = 0) */
+    /** Tính tọa độ Y thế giới của điểm thấp nhất của đối tượng/nhân vật (sàn chuẩn là Y = 0) */
     function computeEntityBottomWorldY(ent: pc.Entity): number | null {
       if (!ent) return null;
       const p = ent.getPosition();
@@ -14170,7 +14591,7 @@ export class SontinhSceneService implements OnDestroy {
       if (typeof bottomLocalY === 'number' && Number.isFinite(bottomLocalY)) {
         return p.y + bottomLocalY * s.y;
       }
-      // Fallback tức thời cho đồ vật primitive / mesh không có _localAabbMin: biến đổi mesh.aabb bằng worldTransform hiện tại
+      // Fallback tức thời cho đối tượng primitive / mesh không có _localAabbMin: biến đổi mesh.aabb bằng worldTransform hiện tại
       let minMeshY = Infinity;
       const renders = ent.findComponents('render') as any[];
       const pt = new pc.Vec3();
@@ -14355,7 +14776,7 @@ export class SontinhSceneService implements OnDestroy {
     };
 
     // ── Chỉnh tọa độ theo trục X/Y/Z từ nút mũi tên trên UI ─────────────────────
-    // (gizmo 3D gắn vào đồ vật hay bị model che khuất, chuyển thành nút kéo trên UI)
+    // (gizmo 3D gắn vào đối tượng hay bị model che khuất, chuyển thành nút kéo trên UI)
     function findPropEntityById(propId: string): pc.Entity | null {
       const glb = app.root.findByName(`PropGLB_${propId}`) as pc.Entity | null;
       if (glb) return glb;
@@ -14414,7 +14835,7 @@ export class SontinhSceneService implements OnDestroy {
         const ny = tScrubAxis === 1 ? normDeg(tScrubStartEuler.y + tScrubAccum) : tScrubStartEuler.y;
         const nz = tScrubAxis === 2 ? normDeg(tScrubStartEuler.z + tScrubAccum) : tScrubStartEuler.z;
         ent.setEulerAngles(nx, ny, nz);
-        // Xoay đồng bộ các entity phụ của đồ vật (nếu có)
+        // Xoay đồng bộ các entity phụ của đối tượng (nếu có)
         for (let i = 0; i < propDragExtras.length; i++) propDragExtras[i].setEulerAngles(nx, ny, nz);
         moveSelRing(ent);
       } else {
@@ -14541,7 +14962,7 @@ export class SontinhSceneService implements OnDestroy {
       return pos;
     };
 
-    // Chọn đồ vật từ menu danh sách (panel ĐỒ VẬT): hiện ring + phát callback như click trực tiếp
+    // Chọn đối tượng từ menu danh sách (panel ĐỐI TƯỢNG): hiện ring + phát callback như click trực tiếp
     self._selectPropById = (propId: string) => {
       const ent = findPropEntityById(propId);
       if (!ent) return;
@@ -14551,17 +14972,17 @@ export class SontinhSceneService implements OnDestroy {
       if (_svc.onPropSelected) _svc.ngZone.run(() => _svc.onPropSelected!(propId, pos));
     };
 
-    // Reset đồ vật về mặc định: bỏ chọn, hủy scrub, xóa toàn bộ đồ vật người dùng (không còn món mặc định nào)
+    // Reset đối tượng về mặc định: bỏ chọn, hủy scrub, xóa toàn bộ đối tượng người dùng (không còn món mặc định nào)
     self._resetPropsToDefault = () => {
       // Dừng mọi phiên kéo transform đang chạy
       try { endTransformScrub(); } catch (_) {}
       tScrubPropId = '';
 
-      // Bỏ chọn đồ vật hiện tại (ẩn ring + overlay)
+      // Bỏ chọn đối tượng hiện tại (ẩn ring + overlay)
       hideSelRing();
       if (_svc.onPropSelected) _svc.ngZone.run(() => _svc.onPropSelected!(null, null));
 
-      // Xóa mọi entity đồ vật người dùng (GLB wrapper + primitive) và giải phóng GPU asset
+      // Xóa mọi entity đối tượng người dùng (GLB wrapper + primitive) và giải phóng GPU asset
       if (app?.root) {
         for (const ent of app.root.findByTag('user_prop') as pc.Entity[]) {
           try { ent.destroy(); } catch (_) {}
@@ -14573,7 +14994,7 @@ export class SontinhSceneService implements OnDestroy {
       if (_svc.onPropsReset) _svc.ngZone.run(() => _svc.onPropsReset!());
     };
 
-    // Xóa một đồ vật ngay trên canvas (nút Delete cạnh ring)
+    // Xóa một đối tượng ngay trên canvas (nút Delete cạnh ring)
     self._deletePropById = (propId: string): boolean => {
       if (!propId) return false;
       const ent = findPropEntityById(propId);
@@ -14595,7 +15016,7 @@ export class SontinhSceneService implements OnDestroy {
       return true;
     };
 
-    // Nhân bản đồ vật/nhân vật đang chọn: bản sao đặt cạnh phải, tự khởi tạo lại rig khớp xương +
+    // Nhân bản đối tượng/nhân vật đang chọn: bản sao đặt cạnh phải, tự khởi tạo lại rig khớp xương +
     // chuyển động + chất liệu/texture độc lập để hoạt động NGAY lập tức không cần F5.
     self._duplicatePropById = (propId: string): string | null => {
       if (!propId || !app) return null;
@@ -14660,7 +15081,7 @@ export class SontinhSceneService implements OnDestroy {
           interactive: srcProp?.interactive ?? true,
           clickAction: srcProp?.clickAction || 'focus',
           locked: !!srcProp?.locked,
-          // Bản sao chỉ tồn tại trên canvas 3D: không thêm mục mới trong menu ĐỒ VẬT
+          // Bản sao chỉ tồn tại trên canvas 3D: không thêm mục mới trong menu ĐỐI TƯỢNG
           hiddenFromList: true
         };
 
@@ -14832,7 +15253,7 @@ export class SontinhSceneService implements OnDestroy {
             console.warn('[SontinhScene] Duplicate rig registration warning:', rigErr);
           }
         } else {
-          // Fallback cho đồ vật primitive / hình khối không dùng GLB container
+          // Fallback cho đối tượng primitive / hình khối không dùng GLB container
           clone = src.clone() as pc.Entity;
           clone.name = src.name.startsWith('PropGLB_') ? `PropGLB_${newId}` : newId;
           if (!(clone as any).tags?.has('user_prop')) (clone as any).tags?.add('user_prop');
@@ -14929,7 +15350,7 @@ export class SontinhSceneService implements OnDestroy {
 
     function moveSelRing(ent: pc.Entity) {
       if (!selRing || !selRing.enabled) return;
-      // Ring co giãn theo scale hiện tại của đồ vật (kéo chỉnh scale là ring tự theo)
+      // Ring co giãn theo scale hiện tại của đối tượng (kéo chỉnh scale là ring tự theo)
       const s = ent.getLocalScale();
       const fXZ = Math.max(0.0001, (s.x + s.z) * 0.5) / selRingBaseScaleXZ;
       const fY = Math.max(0.0001, s.y / selRingBaseScaleY);
@@ -15157,7 +15578,7 @@ export class SontinhSceneService implements OnDestroy {
       }
     };
     // Scene mặc định trống: ẩn toàn bộ tòa nhà / phòng / phố dựng sẵn,
-    // người dùng tự thêm đồ vật vào scene PlayCanvas của họ.
+    // người dùng tự thêm đối tượng vào scene PlayCanvas của họ.
     const EMPTY_SCENE = true;
     const app = new pc.Application(canvas, {
       mouse: new pc.Mouse(canvas),
@@ -15739,7 +16160,7 @@ export class SontinhSceneService implements OnDestroy {
 
     self._applyCameraPreset = (presetName: string) => {
       let p = (presetName || '').toLowerCase();
-      // Nếu presetName là ID của một đồ vật GLB người dùng đang hiển thị trên canvas, hội tụ tâm camera vào đồ vật đó
+      // Nếu presetName là ID của một đối tượng GLB người dùng đang hiển thị trên canvas, hội tụ tâm camera vào đối tượng đó
       if (presetName && p !== 'default' && p !== 'default_view' && p !== 'overhead' && p !== 'overhead_view' && p !== 'character' && p !== 'character_view' && p !== 'custom') {
         const userEnt = findPropEntityById(presetName);
         if (userEnt && userEnt.enabled) {
@@ -17554,7 +17975,7 @@ export class SontinhSceneService implements OnDestroy {
               entity = null;
             }
           }
-          // Đồ vật thường (không phải GLB): tạo khối hộp hiển thị trong scene
+          // Đối tượng thường (không phải GLB): tạo khối hộp hiển thị trong scene
           if (!entity && !isModelProp) {
             const userEnt = new pc.Entity(propId);
             userEnt.addComponent('render', { type: 'box', material: matUserPropDefault });
@@ -17712,7 +18133,7 @@ export class SontinhSceneService implements OnDestroy {
         }
       }
 
-      // Đồng bộ đầy đủ: xoá các khối đồ vật người dùng không còn trong danh sách
+      // Đồng bộ đầy đủ: xoá các khối đối tượng người dùng không còn trong danh sách
       if (fullSync) {
         const keepIds = new Set(props.filter(p => p && p.id).map(p => p.id));
         for (const ent of app.root.findByTag('user_prop') as pc.Entity[]) {
@@ -19792,7 +20213,7 @@ export class SontinhSceneService implements OnDestroy {
           rimLight.light.intensity = Math.max(0, Math.min(4.0, Number(cfg.rimIntensity) ?? 0.65));
         }
 
-        // 7. Đồng bộ sàn hứng bóng tàng hình (Shadow Catcher) & cờ castShadows của mọi đồ vật trên canvas
+        // 7. Đồng bộ sàn hứng bóng tàng hình (Shadow Catcher) & cờ castShadows của mọi đối tượng trên canvas
         if (shadowFloor) {
           const floorActive =
             Boolean(cfg.shadowsEnabled) &&
@@ -19803,7 +20224,7 @@ export class SontinhSceneService implements OnDestroy {
           shadowFloor.enabled = floorActive;
         }
 
-        // Cập nhật castShadows / receiveShadows trên mọi đồ vật & nhân vật người dùng đang ở trên canvas
+        // Cập nhật castShadows / receiveShadows trên mọi đối tượng & nhân vật người dùng đang ở trên canvas
         try {
           const shouldCast = Boolean(cfg.shadowsEnabled);
           for (const ent of (app.root.findByTag('user_prop') as pc.Entity[])) {
@@ -20854,7 +21275,7 @@ export class SontinhSceneService implements OnDestroy {
         });
       }
 
-      // Đồng bộ vòng tròn chọn (selRing) bám theo tâm chân thực tế của nhân vật/đồ vật mỗi khung hình
+      // Đồng bộ vòng tròn chọn (selRing) bám theo tâm chân thực tế của nhân vật/đối tượng mỗi khung hình
       // (kể cả khi tắt Khóa tại chỗ để chạy root motion tự do, khi __root__ di chuyển theo quỹ đạo vòng tròn, hoặc hiệu ứng bounce/float)
       if (selRing && selRing.enabled && selRingPropId && !propDragActive && !tScrubActive) {
         const selEnt = findPropEntityById(selRingPropId);
@@ -20876,7 +21297,7 @@ export class SontinhSceneService implements OnDestroy {
         const visible = !!(selRing && selRing.enabled && selRingPropId);
         if (visible) {
           const rp = selRing.getPosition();
-          // Điểm neo: đỉnh trên của ring (nút lơ lửng phía trên đồ vật)
+          // Điểm neo: đỉnh trên của ring (nút lơ lửng phía trên đối tượng)
           const anchor = new pc.Vec3(rp.x, rp.y + 0.39, rp.z);
           if (camera && camera.camera) {
             const sp = camera.camera.worldToScreen(anchor, new pc.Vec3());
@@ -21336,7 +21757,7 @@ export class SontinhSceneService implements OnDestroy {
           //  1) Hạt được RẢI ĐỀU trong đĩa bán kính radius quanh center (mặc định:
           //     quanh món đồ nếu có target, ngược lại phủ toàn scene).
           //  2) Hạt TỰ RƠI theo physics mặc định (fallSpeed + gió + bồng bềnh sin)
-          //     và TỰ ĐỤNG LẠI khi chạm mặt sàn (y=0) hoặc NÓC đồ vật/nhân vật
+          //     và TỰ ĐỤNG LẠI khi chạm mặt sàn (y=0) hoặc NÓC đối tượng/nhân vật
           //     (restY tính sẵn từ AABB các mesh đang hiện trên canvas).
           //  3) Script hiệu ứng không cần viết gravity — kể cả script chỉ gọi
           //     spawnParticles rồi bỏ đó, tuyết vẫn rơi đúng và đọng xuống bề mặt.
@@ -21356,7 +21777,7 @@ export class SontinhSceneService implements OnDestroy {
           const autoFall = o.autoFall !== false; // false: script tự điều khiển hoàn toàn vị trí hạt
 
           // Độ cao đọng (restY) cho mỗi cột (x,z): quét AABB mọi mesh ĐANG HIỆN trên
-          // canvas (sàn, đồ vật, nhân vật) trong vùng hiệu ứng. Đồ vật đang ẨN
+          // canvas (sàn, đối tượng, nhân vật) trong vùng hiệu ứng. Đối tượng đang ẨN
           // (enabled=false) bị bỏ qua — hạt không đọng trên nóc đồ vô hình.
           const colliders: Array<{ minX: number; maxX: number; minZ: number; maxZ: number; topY: number }> = [];
           try {
@@ -21452,10 +21873,10 @@ export class SontinhSceneService implements OnDestroy {
           if (autoFall) {
             // Physics mặc định chạy mỗi khung hình. Đầy đủ vòng đời hạt:
             //   RÔI (gió + bồng bềnh) -> CHẠM BỀ MẶT (restY ĐỘNG: hạt bám theo nóc
-            //   đồ vật ngay cả khi hạt trôi ngang vào, và ĐỌNG CHỒNG LỚP lên hạt
+            //   đối tượng ngay cả khi hạt trôi ngang vào, và ĐỌNG CHỒNG LỚP lên hạt
             //   tuyết đã nằm dưới) -> NẰM MỘT THỜI GIAN RANDOM -> TAN CHẢY (co
             //   nhỏ dần rồi biến mất) -> TÁI SINH ở đỉnh -> rơi tiếp. Kết quả:
-            //   tuyết RƠI LIÊN TỤC, phủ dần và tích tụ trên đồ vật.
+            //   tuyết RƠI LIÊN TỤC, phủ dần và tích tụ trên đối tượng.
             const meltMin = Math.max(Number(o.meltMin) || 4, 0.5);   // giây nằm tối thiểu
             const meltMax = Math.max(Number(o.meltMax) || 12, meltMin + 0.5); // giây nằm tối đa
             const meltScale = Math.max(Number(o.meltScale) || 0.25, 0.01); // tốc độ co hạt khi tan
@@ -21463,7 +21884,7 @@ export class SontinhSceneService implements OnDestroy {
             const recycle = !settle; // mưa/lá: chạm bề mặt là quay về đỉnh ngay
 
             // restY ĐỘNG: tính lại độ cao bề mặt ngay dưới hạt MỖI KHUNG HÌNH từ
-            // AABB mesh (đồ vật có thể bị kéo đi) + CHỒNG LỚP trên hạt đã đọng.
+            // AABB mesh (đối tượng có thể bị kéo đi) + CHỒNG LỚP trên hạt đã đọng.
             const dynamicRestY = (x: number, z: number, self: any): number => {
               let rest = restYAnToan(x, z);
               for (const q of arr) {

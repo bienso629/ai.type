@@ -72,11 +72,11 @@
                             type="button"
                             class="props-reset-btn"
                             [disabled]="savingDesign"
-                            [matTooltip]="activeDesignPresetName ? 'Lưu nhanh scene ' + activeDesignPresetName + ' (Ctrl+S)' : 'Lưu cảnh hiện tại thành scene mới (Ctrl+S)'"
+                            aria-label="Lưu scene"
+                            [matTooltip]="savingDesign ? 'Đang lưu...' : (activeDesignPresetName ? 'Lưu nhanh scene ' + activeDesignPresetName + ' (Ctrl+S)' : 'Lưu cảnh hiện tại thành scene mới (Ctrl+S)')"
                             (click)="saveActiveDesignPresetOrOpenForm(); $event.preventDefault(); $event.stopPropagation()"
                         >
-                            <mat-icon>save</mat-icon>
-                            <span>{{ savingDesign ? 'Đang lưu...' : 'Lưu' }}</span>
+                            <mat-icon [class.animate-spin]="savingDesign">{{ savingDesign ? 'sync' : 'save' }}</mat-icon>
                         </button>
                         <mat-icon class="sidebar-panel-arrow"
                             >expand_more</mat-icon
@@ -268,20 +268,20 @@
                     </div>
                 </details>
 
-                <!-- ĐỒ VẬT -->
+                <!-- ĐỐI TƯỢNG -->
                 <details class="sidebar-panel" open>
                     <summary class="sidebar-panel-header">
                         <span class="sidebar-panel-label"
-                            >ĐỒ VẬT ({{ roomProps.length }})</span
+                            >ĐỐI TƯỢNG ({{ roomProps.length }})</span
                         >
                         <button
                             type="button"
                             class="props-reset-btn"
-                            matTooltip="Xóa hết đồ vật đã thêm, trả về mặc định"
+                            aria-label="Reset đối tượng"
+                            matTooltip="Xóa hết đối tượng đã thêm, trả về mặc định"
                             (click)="resetPropsToDefault($event)"
                         >
                             <mat-icon>restart_alt</mat-icon>
-                            <span>Reset</span>
                         </button>
                         <mat-icon class="sidebar-panel-arrow"
                             >expand_more</mat-icon
@@ -314,7 +314,7 @@
                                 [(ngModel)]="propSearchQuery"
                                 (ngModelChange)="onSearchChange()"
                                 (input)="onSearchChange()"
-                                placeholder="Tìm kiếm đồ vật..."
+                                placeholder="Tìm kiếm đối tượng..."
                                 class="text-base"
                             />
 
@@ -336,7 +336,7 @@
 
                     <div class="sidebar-sub-items">
                         @for (prop of filteredRoomProps; track prop) {
-                            <!-- LEVEL 1: ĐỒ VẬT MẸ (STANDARD ITEM) -->
+                            <!-- LEVEL 1: ĐỐI TƯỢNG MẸ (STANDARD ITEM) -->
                             <div
                                 class="sidebar-sub-item prop-card group cursor-pointer"
                                 [class.prop-card--unused]="prop.visible === false"
@@ -462,7 +462,7 @@
                             <div
                                 class="prop-empty-row p-3 text-xs text-gray-500 leading-relaxed"
                             >
-                                Không tìm thấy đồ vật nào
+                                Không tìm thấy đối tượng nào
                             </div>
                         }
                     </div>
@@ -556,7 +556,7 @@
                             <div
                                 class="prop-empty-row p-3 text-xs text-gray-500 leading-relaxed"
                             >
-                                Canvas chưa có đồ vật nào. Thêm từ menu ĐỒ VẬT, hoặc
+                                Canvas chưa có đối tượng nào. Thêm từ menu ĐỐI TƯỢNG, hoặc
                                 chọn một món rồi bấm nhân bản (Duplicate).
                             </div>
                         }
@@ -622,7 +622,7 @@
 
             </div>
 
-            <!-- Add Menu (Thêm mới đồ vật GLB) -->
+            <!-- Add Menu (Thêm mới đối tượng GLB) -->
             <mat-menu
                 #addMenu="matMenu"
                 class="rounded-xl py-1 w-56"
@@ -647,7 +647,7 @@
                     <mat-icon class="icon-size-5 text-teal-600 mr-2.5"
                         >add_circle_outline</mat-icon
                     >
-                    <span class="text-base font-semibold">Thêm đồ vật...</span>
+                    <span class="text-base font-semibold">Thêm đối tượng...</span>
                 </button>
             </mat-menu>
         </div>
@@ -792,7 +792,7 @@
                 <textarea
                     #promptInputArea
                     class="sidebar-prompt-input"
-                    placeholder="Tiếp tục chỉnh sửa... (gõ @ để chọn đồ vật, Ctrl+V dán ảnh)"
+                    placeholder="Tiếp tục chỉnh sửa... (gõ @ để chọn đối tượng, Ctrl+V dán ảnh)"
                     [(ngModel)]="promptText"
                     (input)="onPromptInput($event)"
                     (keydown)="onPromptKeydown($event)"
@@ -975,7 +975,7 @@
                 class="sontinh-canvas"
             ></canvas>
 
-            <!-- Nút Delete/Duplicate nổi cạnh đồ vật đang chọn (bám ring qua callback anchor) -->
+            <!-- Nút Delete/Duplicate nổi cạnh đối tượng đang chọn (bám ring qua callback anchor) -->
             @if (propActionAnchor.visible && propActionAnchor.propId) {
                 <div
                     class="sontinh-prop-actions"
@@ -991,6 +991,17 @@
                             (pointerdown)="openPropTimeline(propActionAnchor.propId, $event)"
                         >
                             <mat-icon>movie</mat-icon>
+                        </button>
+                    }
+                    @if (selectedPropIsCharacter) {
+                        <button
+                            type="button"
+                            class="sontinh-prop-actions__btn sontinh-prop-actions__btn--tex"
+                            [class.sontinh-prop-actions__btn--tex-active]="isCharacterStudioOpen && charStudioPropId === propActionAnchor.propId"
+                            title="Tùy chỉnh nhân vật: chiều cao, cân nặng, khuôn mặt, kiểu tóc"
+                            (pointerdown)="openPropCharacterStudio(propActionAnchor.propId, $event)"
+                        >
+                            <mat-icon>face</mat-icon>
                         </button>
                     }
                     <button
@@ -1014,7 +1025,7 @@
                     <button
                         type="button"
                         class="sontinh-prop-actions__btn sontinh-prop-actions__btn--dup"
-                        title="Nhân bản đồ vật này (bản sao đặt cạnh)"
+                        title="Nhân bản đối tượng này (bản sao đặt cạnh)"
                         (pointerdown)="onCanvasDuplicateProp($event)"
                     >
                         <mat-icon>content_copy</mat-icon>
@@ -1022,7 +1033,7 @@
                     <button
                         type="button"
                         class="sontinh-prop-actions__btn sontinh-prop-actions__btn--del"
-                        title="Gỡ đồ vật này khỏi canvas (giữ trong menu ĐỒ VẬT)"
+                        title="Gỡ đối tượng này khỏi canvas (giữ trong menu ĐỐI TƯỢNG)"
                         (pointerdown)="onCanvasDeleteProp($event)"
                     >
                         <mat-icon>delete</mat-icon>
@@ -1030,7 +1041,7 @@
                 </div>
             }
 
-            <!-- Selection XYZ overlay: trục + tọa độ đồ vật đang chọn (ẩn khi đang mở chế độ Timeline) -->
+            <!-- Selection XYZ overlay: trục + tọa độ đối tượng đang chọn (ẩn khi đang mở chế độ Timeline) -->
             @if (selectedPropId && selectedPropPos && !isGlbTimelineOpen) {
                 <div class="sontinh-axes-info">
                     <div class="sontinh-axes-info__name">{{ selectedPropName }}</div>
@@ -1170,6 +1181,17 @@
                                 <mat-icon>movie</mat-icon>
                             </button>
                         }
+                        @if (selectedPropIsCharacter) {
+                            <button
+                                type="button"
+                                class="sontinh-prop-actions__btn sontinh-prop-actions__btn--tex"
+                                [class.sontinh-prop-actions__btn--tex-active]="isCharacterStudioOpen && charStudioPropId === selectedPropId"
+                                title="Tùy chỉnh nhân vật: chiều cao, cân nặng, khuôn mặt, kiểu tóc"
+                                (pointerdown)="openPropCharacterStudio(selectedPropId, $event)"
+                            >
+                                <mat-icon>face</mat-icon>
+                            </button>
+                        }
                         <button
                             type="button"
                             class="sontinh-prop-actions__btn sontinh-prop-actions__btn--tex"
@@ -1191,7 +1213,7 @@
                         <button
                             type="button"
                             class="sontinh-prop-actions__btn sontinh-prop-actions__btn--dup"
-                            title="Nhân bản đồ vật này (bản sao đặt cạnh)"
+                            title="Nhân bản đối tượng này (bản sao đặt cạnh)"
                             (pointerdown)="onCanvasDuplicateProp($event, selectedPropId)"
                         >
                             <mat-icon>content_copy</mat-icon>
@@ -1199,7 +1221,7 @@
                         <button
                             type="button"
                             class="sontinh-prop-actions__btn sontinh-prop-actions__btn--del"
-                            title="Gỡ đồ vật này khỏi canvas (giữ trong menu ĐỒ VẬT)"
+                            title="Gỡ đối tượng này khỏi canvas (giữ trong menu ĐỐI TƯỢNG)"
                             (pointerdown)="onCanvasDeleteProp($event, selectedPropId)"
                         >
                             <mat-icon>delete</mat-icon>
@@ -1336,14 +1358,14 @@
                             }
                         </div>
 
-                        <!-- Tóm tắt thành phần 3D đang có trên cảnh (đồ vật + hiệu ứng FX) -->
+                        <!-- Tóm tắt thành phần 3D đang có trên cảnh (đối tượng + hiệu ứng FX) -->
                         <div class="ai-video-3d__scene-summary">
                             <div class="ai-video-3d__scene-summary-head">
-                                <span>Thành phần cảnh 3D ({{ aiVideo3dSceneProps.length }} đồ vật{{ aiVideo3dActiveFxNames.length ? ' &middot; ' + aiVideo3dActiveFxNames.length + ' FX' : '' }})</span>
+                                <span>Thành phần cảnh 3D ({{ aiVideo3dSceneProps.length }} đối tượng{{ aiVideo3dActiveFxNames.length ? ' &middot; ' + aiVideo3dActiveFxNames.length + ' FX' : '' }})</span>
                                 <button
                                     type="button"
                                     class="prop-texture-studio__link-btn"
-                                    title="Quét lại danh sách đồ vật và hiệu ứng đang hiển thị trên canvas"
+                                    title="Quét lại danh sách đối tượng và hiệu ứng đang hiển thị trên canvas"
                                     (click)="refreshAiVideo3dSceneSummary()"
                                 >
                                     Làm mới
@@ -1361,11 +1383,11 @@
                                     }
                                 </div>
                             } @else {
-                                <div class="ai-video-3d__hint">Chưa có đồ vật 3D nào hiển thị trên canvas.</div>
+                                <div class="ai-video-3d__hint">Chưa có đối tượng 3D nào hiển thị trên canvas.</div>
                             }
                         </div>
 
-                        <!-- 1. Ảnh mẫu đắp lên từng đồ vật / bối cảnh (tối đa 4 ảnh) -->
+                        <!-- 1. Ảnh mẫu đắp lên từng đối tượng / bối cảnh (tối đa 4 ảnh) -->
                         <div class="prop-texture-studio__sec">
                             <div class="prop-texture-studio__sec-head">
                                 <span>Ảnh mẫu đắp lên cảnh 3D ({{ aiVideo3dRefImages.length }}/4)</span>
@@ -1406,7 +1428,7 @@
                                                     class="ai-video-3d__ref-select"
                                                     [(ngModel)]="img.targetKey"
                                                     (ngModelChange)="onAiVideo3dRefTargetChanged()"
-                                                    title="Chọn đồ vật 3D hoặc bối cảnh mà ảnh này sẽ đắp lên"
+                                                    title="Chọn đối tượng 3D hoặc bối cảnh mà ảnh này sẽ đắp lên"
                                                 >
                                                     @for (p of aiVideo3dSceneProps; track p.id) {
                                                         <option [value]="p.id">
@@ -1662,7 +1684,7 @@
                                 <div class="ai-video-3d__hint">
                                     {{ aiVideo3dCaptureStyle === 'mocap_suit'
                                         ? 'Tự phủ mốc MoCap 3D phân màu Phải (đỏ/cam) — Trái (xanh dương/cyan), mắt mũi 3D & vạch ngực trước/lưng sau khi ghi để Kling / Seedance bám khớp chuẩn nhất.'
-                                        : 'Ghi đồng bộ tất cả đồ vật 3D, bóng đổ và hiệu ứng FX (tuyết rơi, hạt...) thành video dẫn hướng cho AI Proxy.' }}
+                                        : 'Ghi đồng bộ tất cả đối tượng 3D, bóng đổ và hiệu ứng FX (tuyết rơi, hạt...) thành video dẫn hướng cho AI Proxy.' }}
                                 </div>
                             }
 
@@ -1697,7 +1719,7 @@
                                     type="button"
                                     class="prop-texture-studio__uv-pill"
                                     [class.prop-texture-studio__uv-pill--active]="aiVideo3dCameraMode === 'all'"
-                                    title="Tự động căn camera gom gọn toàn bộ các đồ vật 3D đang hiển thị vào giữa khung hình"
+                                    title="Tự động căn camera gom gọn toàn bộ các đối tượng 3D đang hiển thị vào giữa khung hình"
                                     (click)="setAiVideo3dCameraMode('all')"
                                 >
                                     Cả cảnh
@@ -1706,7 +1728,7 @@
                                     type="button"
                                     class="prop-texture-studio__uv-pill"
                                     [class.prop-texture-studio__uv-pill--active]="aiVideo3dCameraMode === 'selected'"
-                                    title="Phóng cận vào duy nhất 1 nhân vật/đồ vật đang chọn"
+                                    title="Phóng cận vào duy nhất 1 nhân vật/đối tượng đang chọn"
                                     (click)="setAiVideo3dCameraMode('selected')"
                                 >
                                     1 vật
@@ -1872,7 +1894,7 @@
                                 </label>
                                 <label
                                     class="prop-texture-studio__check"
-                                    title="Ẩn lưới sàn & tự tăng tương phản nền (lộ rõ tuyết/đồ vật) khi ghi"
+                                    title="Ẩn lưới sàn & tự tăng tương phản nền (lộ rõ tuyết/đối tượng) khi ghi"
                                 >
                                     <input type="checkbox" [(ngModel)]="aiVideo3dHideGrid" (ngModelChange)="scheduleSaveAiVideo3dState()" />
                                     <span>Ẩn lưới sàn &amp; tăng tương phản khi ghi</span>
@@ -2401,6 +2423,280 @@
                 </div>
             }
 
+            <!-- STUDIO TÙY CHỈNH THUỘC TÍNH NHÂN VẬT 3D -->
+            @if (isCharacterStudioOpen && charStudioPropId) {
+                <div
+                    class="prop-texture-studio"
+                    (mousedown)="$event.stopPropagation()"
+                    (wheel)="$event.stopPropagation()"
+                >
+                    <div class="prop-texture-studio__head">
+                        <div class="prop-texture-studio__title-wrap">
+                            <mat-icon>face</mat-icon>
+                            <div class="min-w-0">
+                                <div class="prop-texture-studio__title">Thuộc tính nhân vật 3D</div>
+                                <div class="prop-texture-studio__sub" [title]="charStudioPropName">{{ charStudioPropName }}</div>
+                            </div>
+                        </div>
+                        <button
+                            type="button"
+                            class="prop-texture-studio__close"
+                            title="Đóng"
+                            (click)="closePropCharacterStudio()"
+                        >
+                            <mat-icon>close</mat-icon>
+                        </button>
+                    </div>
+
+                    <div class="prop-texture-studio__body">
+                        <!-- 1. Vóc dáng -->
+                        <div class="prop-texture-studio__sec">
+                            <div class="prop-texture-studio__sec-head">
+                                <span>Vóc dáng</span>
+                                <button
+                                    type="button"
+                                    class="prop-texture-studio__link-btn"
+                                    (click)="resetCharStudioAttrs()"
+                                    title="Khôi phục mọi thông số về mặc định"
+                                >
+                                    Khôi phục
+                                </button>
+                            </div>
+
+                            <label class="flex flex-col gap-1 text-[12px] text-slate-700 mt-1">
+                                <div class="flex justify-between">
+                                    <span>Chiều cao</span>
+                                    <span class="font-semibold text-teal-700">{{ charStudioAttrs.heightCm }} cm</span>
+                                </div>
+                                <input
+                                    type="range"
+                                    min="135"
+                                    max="210"
+                                    step="1"
+                                    [(ngModel)]="charStudioAttrs.heightCm"
+                                    (ngModelChange)="onCharAttrChange()"
+                                    (change)="saveCharStudioAttrs()"
+                                    class="w-full accent-teal-600"
+                                />
+                            </label>
+
+                            <label class="flex flex-col gap-1 text-[12px] text-slate-700 mt-2">
+                                <div class="flex justify-between">
+                                    <span>Cân nặng / vóc dáng</span>
+                                    <span class="font-semibold text-teal-700">{{ charStudioAttrs.weightKg }} kg</span>
+                                </div>
+                                <input
+                                    type="range"
+                                    min="38"
+                                    max="120"
+                                    step="1"
+                                    [(ngModel)]="charStudioAttrs.weightKg"
+                                    (ngModelChange)="onCharAttrChange()"
+                                    (change)="saveCharStudioAttrs()"
+                                    class="w-full accent-teal-600"
+                                />
+                            </label>
+
+                            <label class="flex flex-col gap-1 text-[12px] text-slate-700 mt-2">
+                                <div class="flex justify-between">
+                                    <span>Độ rộng vai</span>
+                                    <span class="font-semibold text-teal-700">{{ (charStudioAttrs.shoulderWidth * 100) | number:'1.0-0' }}%</span>
+                                </div>
+                                <input
+                                    type="range"
+                                    min="0.82"
+                                    max="1.28"
+                                    step="0.01"
+                                    [(ngModel)]="charStudioAttrs.shoulderWidth"
+                                    (ngModelChange)="onCharAttrChange()"
+                                    (change)="saveCharStudioAttrs()"
+                                    class="w-full accent-teal-600"
+                                />
+                            </label>
+
+                            <label class="flex flex-col gap-1 text-[12px] text-slate-700 mt-2">
+                                <div class="flex justify-between">
+                                    <span>Vòng hông</span>
+                                    <span class="font-semibold text-teal-700">{{ (charStudioAttrs.hipWidth * 100) | number:'1.0-0' }}%</span>
+                                </div>
+                                <input
+                                    type="range"
+                                    min="0.82"
+                                    max="1.28"
+                                    step="0.01"
+                                    [(ngModel)]="charStudioAttrs.hipWidth"
+                                    (ngModelChange)="onCharAttrChange()"
+                                    (change)="saveCharStudioAttrs()"
+                                    class="w-full accent-teal-600"
+                                />
+                            </label>
+                        </div>
+
+                        <!-- 2. Màu da & Khuôn mặt -->
+                        <div class="prop-texture-studio__sec">
+                            <div class="prop-texture-studio__sec-head">
+                                <span>Khuôn mặt &amp; Màu da</span>
+                            </div>
+
+                            <div class="text-[12px] text-slate-600 mb-1">Màu da</div>
+                            <div class="prop-texture-studio__swatches mb-2">
+                                @for (sk of charSkinPresets; track sk.name) {
+                                    <button
+                                        type="button"
+                                        class="prop-texture-studio__swatch"
+                                        [class.prop-texture-studio__swatch--active]="(charStudioAttrs.skinTone || '').toLowerCase() === sk.hex.toLowerCase()"
+                                        [style.background]="sk.hex || '#cbd5e1'"
+                                        [title]="sk.name"
+                                        (click)="onCharAttrChange({ skinTone: sk.hex }, true)"
+                                    ></button>
+                                }
+                                <input
+                                    type="color"
+                                    [ngModel]="charStudioAttrs.skinTone || '#e6bc98'"
+                                    (ngModelChange)="onCharAttrChange({ skinTone: $event })"
+                                    (change)="saveCharStudioAttrs()"
+                                    class="w-6 h-6 p-0 border border-slate-300 rounded cursor-pointer"
+                                    title="Tự chọn màu da"
+                                />
+                            </div>
+
+                            <div class="text-[12px] text-slate-600 mb-1">Kiểu khuôn mặt</div>
+                            <div class="flex flex-wrap gap-1.5 mb-2">
+                                @for (fs of charFaceStyleOptions; track fs.id) {
+                                    <button
+                                        type="button"
+                                        (click)="onCharAttrChange({ faceStyle: fs.id }, true)"
+                                        class="px-2.5 py-1 rounded text-[12px] font-medium border cursor-pointer transition-colors"
+                                        [ngClass]="
+                                            charStudioAttrs.faceStyle === fs.id
+                                                ? 'bg-teal-600 text-white border-teal-600'
+                                                : 'bg-slate-50 text-slate-700 border-slate-200 hover:border-teal-400'
+                                        "
+                                    >
+                                        {{ fs.label }}
+                                    </button>
+                                }
+                            </div>
+
+                            @if (charStudioAttrs.faceStyle !== 'none' && charStudioAttrs.faceStyle !== 'cool') {
+                                <div class="text-[12px] text-slate-600 mb-1">Màu mắt</div>
+                                <div class="prop-texture-studio__swatches mb-2">
+                                    @for (ec of charEyeColorPresets; track ec.hex) {
+                                        <button
+                                            type="button"
+                                            class="prop-texture-studio__swatch"
+                                            [class.prop-texture-studio__swatch--active]="charStudioAttrs.eyeColor.toLowerCase() === ec.hex.toLowerCase()"
+                                            [style.background]="ec.hex"
+                                            [title]="ec.name"
+                                            (click)="onCharAttrChange({ eyeColor: ec.hex }, true)"
+                                        ></button>
+                                    }
+                                </div>
+                            }
+
+                            <label class="flex flex-col gap-1 text-[12px] text-slate-700 mt-1">
+                                <div class="flex justify-between">
+                                    <span>Kích cỡ đầu / mặt</span>
+                                    <span class="font-semibold text-teal-700">{{ (charStudioAttrs.faceScale * 100) | number:'1.0-0' }}%</span>
+                                </div>
+                                <input type="range" min="0.8" max="1.32" step="0.01" [(ngModel)]="charStudioAttrs.faceScale" (ngModelChange)="onCharAttrChange()" (change)="saveCharStudioAttrs()" class="w-full accent-teal-600" />
+                            </label>
+                            <div class="grid grid-cols-2 gap-2 mt-2">
+                                <label class="flex flex-col gap-1 text-[11px] text-slate-600">
+                                    <span>Rộng mặt ({{ (charStudioAttrs.faceWidth * 100) | number:'1.0-0' }}%)</span>
+                                    <input type="range" min="0.82" max="1.24" step="0.01" [(ngModel)]="charStudioAttrs.faceWidth" (ngModelChange)="onCharAttrChange()" (change)="saveCharStudioAttrs()" class="w-full accent-teal-600" />
+                                </label>
+                                <label class="flex flex-col gap-1 text-[11px] text-slate-600">
+                                    <span>Dài mặt ({{ (charStudioAttrs.jawLength * 100) | number:'1.0-0' }}%)</span>
+                                    <input type="range" min="0.82" max="1.24" step="0.01" [(ngModel)]="charStudioAttrs.jawLength" (ngModelChange)="onCharAttrChange()" (change)="saveCharStudioAttrs()" class="w-full accent-teal-600" />
+                                </label>
+                            </div>
+                            @if (charStudioAttrs.faceStyle !== 'none') {
+                                <div class="grid grid-cols-2 gap-2 mt-2">
+                                    <label class="flex flex-col gap-1 text-[11px] text-slate-600">
+                                        <span>Cao mặt ({{ charStudioAttrs.faceOffsetY | number:'1.2-2' }})</span>
+                                        <input type="range" min="-0.4" max="0.4" step="0.02" [(ngModel)]="charStudioAttrs.faceOffsetY" (ngModelChange)="onCharAttrChange()" (change)="saveCharStudioAttrs()" class="w-full accent-teal-600" />
+                                    </label>
+                                    <label class="flex flex-col gap-1 text-[11px] text-slate-600">
+                                        <span>Đẩy trước ({{ charStudioAttrs.faceOffsetZ | number:'1.2-2' }})</span>
+                                        <input type="range" min="-0.3" max="0.5" step="0.02" [(ngModel)]="charStudioAttrs.faceOffsetZ" (ngModelChange)="onCharAttrChange()" (change)="saveCharStudioAttrs()" class="w-full accent-teal-600" />
+                                    </label>
+                                </div>
+                            }
+                        </div>
+
+                        <!-- 3. Kiểu tóc -->
+                        <div class="prop-texture-studio__sec">
+                            <div class="prop-texture-studio__sec-head">
+                                <span>Kiểu tóc</span>
+                            </div>
+                            <div class="flex flex-wrap gap-1.5 mb-2">
+                                @for (hs of charHairStyleOptions; track hs.id) {
+                                    <button
+                                        type="button"
+                                        (click)="onCharAttrChange({ hairStyle: hs.id }, true)"
+                                        class="px-2.5 py-1 rounded text-[12px] font-medium border cursor-pointer transition-colors"
+                                        [ngClass]="
+                                            charStudioAttrs.hairStyle === hs.id
+                                                ? 'bg-teal-600 text-white border-teal-600'
+                                                : 'bg-slate-50 text-slate-700 border-slate-200 hover:border-teal-400'
+                                        "
+                                    >
+                                        {{ hs.label }}
+                                    </button>
+                                }
+                            </div>
+                            @if (charStudioAttrs.hairStyle !== 'none') {
+                                <div class="text-[12px] text-slate-600 mb-1">Màu tóc</div>
+                                <div class="prop-texture-studio__swatches mb-2">
+                                    @for (hc of charHairColorPresets; track hc.hex) {
+                                        <button
+                                            type="button"
+                                            class="prop-texture-studio__swatch"
+                                            [class.prop-texture-studio__swatch--active]="charStudioAttrs.hairColor.toLowerCase() === hc.hex.toLowerCase()"
+                                            [style.background]="hc.hex"
+                                            [title]="hc.name"
+                                            (click)="onCharAttrChange({ hairColor: hc.hex }, true)"
+                                        ></button>
+                                    }
+                                    <input
+                                        type="color"
+                                        [ngModel]="charStudioAttrs.hairColor"
+                                        (ngModelChange)="onCharAttrChange({ hairColor: $event })"
+                                        (change)="saveCharStudioAttrs()"
+                                        class="w-6 h-6 p-0 border border-slate-300 rounded cursor-pointer"
+                                        title="Tự chọn màu tóc"
+                                    />
+                                </div>
+                                <div class="grid grid-cols-2 gap-2 mt-1">
+                                    <label class="flex flex-col gap-1 text-[11px] text-slate-600">
+                                        <span>Cỡ tóc ({{ (charStudioAttrs.hairScale * 100) | number:'1.0-0' }}%)</span>
+                                        <input type="range" min="0.7" max="1.4" step="0.01" [(ngModel)]="charStudioAttrs.hairScale" (ngModelChange)="onCharAttrChange()" (change)="saveCharStudioAttrs()" class="w-full accent-teal-600" />
+                                    </label>
+                                    <label class="flex flex-col gap-1 text-[11px] text-slate-600">
+                                        <span>Cao tóc ({{ charStudioAttrs.hairOffsetY | number:'1.2-2' }})</span>
+                                        <input type="range" min="-0.5" max="0.6" step="0.02" [(ngModel)]="charStudioAttrs.hairOffsetY" (ngModelChange)="onCharAttrChange()" (change)="saveCharStudioAttrs()" class="w-full accent-teal-600" />
+                                    </label>
+                                </div>
+                            }
+                        </div>
+
+                        <div class="flex items-center gap-2 px-1 pt-1 pb-2">
+                            <button
+                                type="button"
+                                mat-flat-button
+                                color="primary"
+                                class="flex-1"
+                                (click)="saveCharStudioAttrs()"
+                            >
+                                <mat-icon class="icon-size-4 !text-white">save</mat-icon>
+                                <mat-label class="ml-2">Lưu nhân vật</mat-label>
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            }
+
             <!-- STUDIO MÀU SẮC & AI TẠO TEXTURE 3D TỪ ẢNH MẪU -->
             @if (isTextureStudioOpen && texStudioPropId) {
                 <div
@@ -2449,7 +2745,7 @@
                                     (ngModelChange)="onTexStudioColorChange($event)"
                                     [style.backgroundColor]="texStudioColor"
                                     class="prop-texture-studio__color-picker"
-                                    title="Chọn màu phủ lên đồ vật"
+                                    title="Chọn màu phủ lên đối tượng"
                                 />
                                 <input
                                     type="text"
@@ -2592,7 +2888,7 @@
                                         type="button"
                                         class="prop-texture-studio__btn-logo"
                                         [disabled]="texStudioGenerating"
-                                        title="Tự ghép Logo chuẩn tỷ lệ lên thân đồ vật 3D ngay lập tức (không cần chờ AI)"
+                                        title="Tự ghép Logo chuẩn tỷ lệ lên thân đối tượng 3D ngay lập tức (không cần chờ AI)"
                                         (click)="applyReferenceDirectlyAsTexture()"
                                     >
                                         <mat-icon>layers</mat-icon>
@@ -2741,7 +3037,7 @@
                 </div>
             }
 
-            <!-- STUDIO DỰNG ĐỒ VẬT 3D GLB TỪ ẢNH HOẶC VIDEO THAM CHIẾU -->
+            <!-- STUDIO DỰNG ĐỐI TƯỢNG 3D GLB TỪ ẢNH HOẶC VIDEO THAM CHIẾU -->
             <input
                 #addPropMediaInput
                 type="file"
@@ -2762,7 +3058,7 @@
                         <div class="prop-texture-studio__title-wrap">
                             <mat-icon>view_in_ar</mat-icon>
                             <div class="min-w-0">
-                                <div class="prop-texture-studio__title">Thêm đồ vật 3D (AI &rarr; GLB)</div>
+                                <div class="prop-texture-studio__title">Thêm đối tượng 3D (AI &rarr; GLB)</div>
                                 <div class="prop-texture-studio__sub">Attach ảnh hoặc video tham chiếu</div>
                             </div>
                         </div>
@@ -2777,15 +3073,15 @@
                     </div>
 
                     <div class="prop-texture-studio__body">
-                        <!-- 1. Tên đồ vật -->
+                        <!-- 1. Tên đối tượng -->
                         <div class="prop-texture-studio__sec">
                             <div class="prop-texture-studio__sec-head">
-                                <span>Tên đồ vật</span>
+                                <span>Tên đối tượng</span>
                             </div>
                             <input
                                 type="text"
                                 [(ngModel)]="addPropName"
-                                class="prop-texture-studio__hex-input"
+                                class="prop-texture-studio__input"
                                 placeholder="VD: Ly cà phê, Ghế xoay, Tượng gấu..."
                             />
                         </div>
@@ -2881,7 +3177,7 @@
                                 <span>Mô tả &amp; Tùy chọn dựng 3D</span>
                             </div>
                             <textarea
-                                rows="2"
+                                rows="3"
                                 [(ngModel)]="addPropPrompt"
                                 class="prop-texture-studio__prompt"
                                 placeholder="Mô tả thêm hình dáng, chất liệu hoặc để trống nếu đã có ảnh/video..."
@@ -2995,7 +3291,7 @@
                                         <span>AI tự vẽ thêm góc thiếu</span>
                                     </label>
                                 }
-                                <label class="prop-texture-studio__check" title="Tự động đặt đồ vật vào phòng 3D ngay sau khi tạo xong">
+                                <label class="prop-texture-studio__check" title="Tự động đặt đối tượng vào phòng 3D ngay sau khi tạo xong">
                                     <input type="checkbox" [(ngModel)]="addPropAutoInsert" />
                                     <span>Tự động đặt vào phòng 3D</span>
                                 </label>
@@ -3050,7 +3346,7 @@
                 </div>
             }
 
-            <!-- Hidden input để nạp tệp .GLB hoặc .JSON chứa animation rời cho đồ vật -->
+            <!-- Hidden input để nạp tệp .GLB hoặc .JSON chứa animation rời cho đối tượng -->
             <input
                 #propAnimGlbInput
                 type="file"
@@ -3487,7 +3783,7 @@
                                 class="glb-tl-btn glb-tl-btn--ai"
                                 [class.glb-tl-btn--active]="isAiMotionBarOpen"
                                 (click)="toggleAiMotionBar()"
-                                title="Mở AI Agent thiết kế chuyển động, tương tác đồ vật trong cảnh & trích xuất từ Video mẫu"
+                                title="Mở AI Agent thiết kế chuyển động, tương tác đối tượng trong cảnh & trích xuất từ Video mẫu"
                             >
                                 <mat-icon class="icon-size-4">auto_awesome</mat-icon>
                                 <span>AI Thiết kế chuyển động</span>
@@ -3514,7 +3810,7 @@
                                 type="button"
                                 class="glb-tl-btn"
                                 (click)="saveTimelineToProp(false)"
-                                title="Đóng gói bộ Keyframe hiện tại thành Clip chuyển động mới trong tab Clip Chuyển động & lưu vào hồ sơ đồ vật"
+                                title="Đóng gói bộ Keyframe hiện tại thành Clip chuyển động mới trong tab Clip Chuyển động & lưu vào hồ sơ đối tượng"
                             >
                                 <mat-icon class="icon-size-4">save</mat-icon>
                                 <span>Lưu</span>
@@ -3613,7 +3909,7 @@
                                     @if (showAiMotionMentionMenu) {
                                         <div class="glb-ai-mention-menu">
                                             <div class="glb-ai-mention-menu__header">
-                                                <span>Chọn đồ vật / nhân vật trong cảnh (@mention)</span>
+                                                <span>Chọn đối tượng / nhân vật trong cảnh (@mention)</span>
                                                 <span class="glb-ai-mention-menu__hint">Enter / Tab để chọn</span>
                                             </div>
                                             @if (filteredAiMotionMentionProps.length > 0) {
@@ -3638,7 +3934,7 @@
                                                 </div>
                                             } @else {
                                                 <div class="glb-ai-mention-empty">
-                                                    Không tìm thấy đồ vật nào đang hiển thị khớp với "{{ '@' + aiMotionMentionQuery }}"
+                                                    Không tìm thấy đối tượng nào đang hiển thị khớp với "{{ '@' + aiMotionMentionQuery }}"
                                                 </div>
                                             }
                                         </div>
@@ -3652,7 +3948,7 @@
                                         (keydown)="onAiMotionPromptKeydown($event)"
                                         (blur)="onAiMotionPromptBlur()"
                                         [disabled]="isDesigningAiMotion"
-                                        placeholder="Mô tả chuyển động (gõ @ để chọn chính xác đồ vật trong cảnh) hoặc chọn Video mẫu"
+                                        placeholder="Mô tả chuyển động (gõ @ để chọn chính xác đối tượng trong cảnh) hoặc chọn Video mẫu"
                                         class="glb-ai-motion-input"
                                     />
 
@@ -3661,7 +3957,7 @@
                                         class="glb-ai-mention-trigger"
                                         [disabled]="isDesigningAiMotion"
                                         (mousedown)="$event.preventDefault(); triggerAiMotionMentionInsert()"
-                                        title="Chèn @mention để chọn chính xác đồ vật trong cảnh"
+                                        title="Chèn @mention để chọn chính xác đối tượng trong cảnh"
                                     >@</button>
                                 </div>
 
@@ -3756,7 +4052,7 @@
                                                 type="button"
                                                 class="glb-preset-chip glb-preset-chip--danger"
                                                 (click)="clearActivePropHandGrabs()"
-                                                title="Gỡ liên kết tay cầm đồ và trả đồ vật về vị trí gốc"
+                                                title="Gỡ liên kết tay cầm đồ và trả đối tượng về vị trí gốc"
                                             >
                                                 Thả đồ về chỗ cũ
                                             </button>
@@ -4046,7 +4342,7 @@
     </div>
 }
 
-<!-- MODAL CẤU HÌNH THUỘC TÍNH & PHƯƠNG THỨC HÀNH ĐỘNG ĐỒ VẬT 3D -->
+<!-- MODAL CẤU HÌNH THUỘC TÍNH & PHƯƠNG THỨC HÀNH ĐỘNG ĐỐI TƯỢNG 3D -->
 @if (fxInspecting) {
     <div
         class="fixed inset-0 z-[99999] flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm animate-fade-in"
@@ -4297,7 +4593,7 @@
                                     matInput
                                     type="text"
                                     [(ngModel)]="inspectingProp.category"
-                                    placeholder="Nhập phân loại đồ vật..."
+                                    placeholder="Nhập phân loại đối tượng..."
                                     class="text-base"
                                 />
                             </mat-form-field>
@@ -4318,12 +4614,12 @@
                             class="fuse-mat-dense fuse-mat-emphasized-affix w-full mt-3"
                             [subscriptSizing]="'dynamic'"
                         >
-                            <mat-label>Mô tả chi tiết đồ vật</mat-label>
+                            <mat-label>Mô tả chi tiết đối tượng</mat-label>
                             <input
                                 matInput
                                 type="text"
                                 [(ngModel)]="inspectingProp.description"
-                                placeholder="Nhập mô tả đồ vật..."
+                                placeholder="Nhập mô tả đối tượng..."
                                 class="text-base font-normal"
                             />
                         </mat-form-field>
@@ -4842,13 +5138,13 @@
                             <div
                                 class="p-3 text-center text-base text-slate-400 italic"
                             >
-                                Bấm "+" để thêm thành phần con cho đồ vật này.
+                                Bấm "+" để thêm thành phần con cho đối tượng này.
                             </div>
                         }
                     </div>
                 </div>
                 <mat-divider class="my-4"></mat-divider>
-                <!-- SỰ KIỆN CỦA ĐỒ VẬT -->
+                <!-- SỰ KIỆN CỦA ĐỐI TƯỢNG -->
                 <div class="space-y-4 text-base">
                     <div class="flex items-center justify-between">
                         <div class="flex items-center gap-2">
@@ -4990,7 +5286,7 @@
                             <div
                                 class="p-3 text-center text-base text-slate-400 italic"
                             >
-                                Bấm nút "+" để thêm sự kiện cho đồ vật này.
+                                Bấm nút "+" để thêm sự kiện cho đối tượng này.
                             </div>
                         }
                     </div>
@@ -5004,7 +5300,7 @@
                     mat-icon-button
                     color="warn"
                     (click)="deletePropFromInspector($event, inspectingProp.id)"
-                    title="Xóa đồ vật"
+                    title="Xóa đối tượng"
                 >
                     <mat-icon class="icon-size-5">delete_outline</mat-icon>
                 </button>
@@ -5100,7 +5396,7 @@
                         <div
                             class="text-xs font-bold uppercase tracking-wider text-amber-600 dark:text-amber-400"
                         >
-                            Đồ Vật Mẹ Có SubDevices
+                            Đối Tượng Mẹ Có SubDevices
                         </div>
                         <div
                             class="text-2xl font-black text-slate-800 dark:text-slate-100 mt-1"
@@ -5121,7 +5417,7 @@
                         matInput
                         type="text"
                         [(ngModel)]="subDeviceSearchQuery"
-                        placeholder="Tìm kiếm theo tên thành phần con, prompt lệnh hoặc đồ vật..."
+                        placeholder="Tìm kiếm theo tên thành phần con, prompt lệnh hoặc đối tượng..."
                         class="text-base"
                     />
                     @if (subDeviceSearchQuery) {
@@ -5141,7 +5437,7 @@
                     <div
                         class="p-4 border rounded-xl border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-800/30 hover:border-teal-500/50 transition-all space-y-3"
                     >
-                        <!-- Top Row: Tên & Đồ vật mẹ -->
+                        <!-- Top Row: Tên & Đối tượng mẹ -->
                         <div class="flex items-center justify-between gap-4">
                             <div class="flex items-center gap-3 flex-1 min-w-0">
                                 <mat-icon class="text-teal-500 icon-size-5"
@@ -5156,7 +5452,7 @@
                                         class="text-base font-bold text-slate-800 dark:text-slate-100 border-b border-slate-200 dark:border-slate-700 bg-transparent px-1 py-0.5 w-full"
                                     />
                                     <div class="text-xs text-slate-400 mt-0.5">
-                                        Đồ vật mẹ:
+                                        Đối tượng mẹ:
                                         <span
                                             class="font-semibold text-teal-600 dark:text-teal-400"
                                             >{{ item.prop.name }}</span
@@ -5313,7 +5609,7 @@
                         {{ inspectingSubDevice.sub.name }}
                     </h2>
                     <p class="text-xs text-slate-400">
-                        Thuộc đồ vật mẹ:
+                        Thuộc đối tượng mẹ:
                         <span
                             class="font-semibold text-teal-600 dark:text-teal-400"
                             >{{ inspectingSubDevice.prop.name }}</span

@@ -38,6 +38,7 @@ export interface GoogleImageSearchDialogData {
     searchAPIKey?: string[] | string;
     onInsertImage: (payload: {
         url: string;
+        thumbnailUrl?: string;
         title: string;
         target: 'outline' | 'source';
     }) => Promise<boolean>;
@@ -55,11 +56,11 @@ export interface GoogleImageSearchDialogData {
     changeDetection: ChangeDetectionStrategy.OnPush,
     template: `
         <div
-            class="flex flex-col bg-card text-default rounded-xl overflow-hidden w-full max-h-[90vh]"
-            style="width: min(1060px, 92vw); height: min(86vh, 780px);"
+            class="flex flex-col bg-card text-default rounded-xl overflow-hidden w-full max-h-[86vh]"
+            style="width: 100%; height: min(74vh, 620px);"
         >
             <!-- Header -->
-            <div class="flex items-center justify-between gap-3 px-6 py-4 border-b border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800/60 shrink-0">
+            <div class="flex items-center justify-between gap-3 px-5 py-3 border-b border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800/60 shrink-0">
                 <div class="flex items-center gap-3 min-w-0 flex-1">
                     <div class="w-9 h-9 rounded-lg bg-primary-100 dark:bg-primary-900/40 flex items-center justify-center shrink-0">
                         <mat-icon class="icon-size-5 text-primary-600 dark:text-primary-400" [svgIcon]="activeTab === 'image' ? 'feather:image' : 'feather:video'"></mat-icon>
@@ -97,7 +98,7 @@ export interface GoogleImageSearchDialogData {
             </div>
 
             <!-- Thanh tìm kiếm + gợi ý từ khóa -->
-            <div class="px-6 py-4 border-b border-gray-200 dark:border-gray-700 flex flex-col gap-3 bg-card shrink-0">
+            <div class="px-5 py-3 border-b border-gray-200 dark:border-gray-700 flex flex-col gap-2.5 bg-card shrink-0">
                 <div class="flex flex-wrap items-center gap-2">
                     <mat-form-field
                         class="flex-1 min-w-[240px] fuse-mat-dense fuse-mat-emphasized-affix"
@@ -136,7 +137,7 @@ export interface GoogleImageSearchDialogData {
                         (click)="runActiveSearch(true)"
                     >
                         <mat-icon class="icon-size-4 !text-white" [svgIcon]="'feather:search'"></mat-icon>
-                        <span class="ml-1.5">{{ activeTab === 'image' ? 'Tìm ảnh' : 'Tìm video' }}</span>
+                        <mat-label class="ml-2">{{ activeTab === 'image' ? 'Tìm ảnh' : 'Tìm video' }}</mat-label>
                     </button>
 
                     <button
@@ -152,7 +153,7 @@ export interface GoogleImageSearchDialogData {
                             [class.animate-spin]="isSuggestingKeywords"
                             [svgIcon]="isSuggestingKeywords ? 'feather:loader' : 'heroicons_outline:sparkles'"
                         ></mat-icon>
-                        <span class="ml-1.5">{{ isSuggestingKeywords ? 'Đang gợi ý...' : 'Gợi ý AI' }}</span>
+                        <mat-label class="ml-2">{{ isSuggestingKeywords ? 'Đang gợi ý...' : 'Gợi ý AI' }}</mat-label>
                     </button>
                 </div>
 
@@ -238,7 +239,7 @@ export interface GoogleImageSearchDialogData {
                             </div>
                         </div>
                     } @else {
-                        <div class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3">
+                        <div class="grid grid-cols-2 sm:grid-cols-3 gap-3">
                             @for (img of apiResults; track img.url) {
                                 <div class="rounded-lg border bg-card overflow-hidden flex flex-col shadow-sm hover:border-primary transition-colors">
                                     <div class="relative aspect-[4/3] bg-gray-100 dark:bg-gray-800 overflow-hidden">
@@ -261,14 +262,14 @@ export interface GoogleImageSearchDialogData {
                                             </span>
                                         }
                                     </div>
-                                    <div class="p-2.5 flex flex-col gap-1.5 flex-1">
+                                    <div class="p-2 flex flex-col gap-1 flex-1">
                                         <div
-                                            class="text-base font-medium line-clamp-2 leading-snug text-default"
+                                            class="text-[13px] font-medium line-clamp-2 leading-snug text-default"
                                             [title]="img.title"
                                         >
                                             {{ img.title || img.displayLink }}
                                         </div>
-                                        <div class="text-sm text-secondary truncate">
+                                        <div class="text-[12px] text-secondary truncate">
                                             {{ img.displayLink }}
                                         </div>
                                         <div class="mt-auto pt-1.5 flex items-center gap-1.5">
@@ -276,31 +277,31 @@ export interface GoogleImageSearchDialogData {
                                                 type="button"
                                                 mat-flat-button
                                                 [color]="'primary'"
-                                                class="flex-1 !px-2 !min-w-0"
+                                                class="flex-1 !px-2 !min-w-0 !h-8 !text-[12px]"
                                                 [disabled]="insertingUrl === img.url"
-                                                (click)="insertImage(img.url, img.title, 'outline')"
+                                                (click)="insertImage(img.url, img.title, 'outline', img.thumbnail)"
                                             >
                                                 <mat-icon
-                                                    class="icon-size-4 !text-white shrink-0"
+                                                    class="icon-size-3.5 !text-white shrink-0"
                                                     [class.animate-spin]="insertingUrl === img.url"
                                                     [svgIcon]="insertingUrl === img.url ? 'feather:loader' : 'feather:plus'"
                                                 ></mat-icon>
-                                                <span class="ml-1.5">{{ insertingUrl === img.url ? 'Đang chèn...' : 'Chèn dàn ý' }}</span>
+                                                <mat-label class="ml-2 truncate">{{ insertingUrl === img.url ? 'Đang chèn...' : 'Chèn dàn ý' }}</mat-label>
                                             </button>
                                             <button
                                                 type="button"
                                                 mat-flat-button
                                                 [color]="'accent'"
-                                                class="!px-2.5 !min-w-0"
+                                                class="!px-2 !min-w-0 !h-8 !text-[12px]"
                                                 [disabled]="insertingUrl === img.url"
-                                                (click)="insertImage(img.url, img.title, 'source')"
+                                                (click)="insertImage(img.url, img.title, 'source', img.thumbnail)"
                                                 matTooltip="Lưu vào kho hình ảnh"
                                             >
                                                 <mat-icon
-                                                    class="icon-size-4 !text-white shrink-0"
+                                                    class="icon-size-3.5 !text-white shrink-0"
                                                     [svgIcon]="'feather:folder-plus'"
                                                 ></mat-icon>
-                                                <span class="ml-1.5">Kho ảnh</span>
+                                                <mat-label class="ml-2 truncate">Kho ảnh</mat-label>
                                             </button>
                                         </div>
                                     </div>
@@ -333,7 +334,7 @@ export interface GoogleImageSearchDialogData {
                             </div>
                         </div>
                     } @else {
-                        <div class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3">
+                        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
                             @for (vid of videoResults; track vid.videoId) {
                                 <div class="rounded-lg border bg-card overflow-hidden flex flex-col shadow-sm hover:border-red-500 transition-colors">
                                     <div class="relative aspect-video bg-gray-900 overflow-hidden group">
@@ -409,7 +410,7 @@ export interface GoogleImageSearchDialogData {
             </div>
 
             <!-- Footer: Đóng -->
-            <div class="px-6 py-4 border-t border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800/60 flex items-center justify-end gap-2 shrink-0">
+            <div class="px-5 py-3 border-t border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800/60 flex items-center justify-end gap-2 shrink-0">
                 <button
                     type="button"
                     mat-button
@@ -839,7 +840,12 @@ Chỉ trả về 4 dòng, mỗi dòng 1 cụm từ khóa, không đánh số, kh
         }
     }
 
-    async insertImage(url: string, title: string, target: 'outline' | 'source'): Promise<void> {
+    async insertImage(
+        url: string,
+        title: string,
+        target: 'outline' | 'source',
+        thumbnailUrl?: string,
+    ): Promise<void> {
         const cleanUrl = String(url || '').trim();
         if (!cleanUrl || !/^https?:\/\//i.test(cleanUrl)) {
             this._toastr.warning('Đường dẫn hình ảnh không hợp lệ.');
@@ -850,8 +856,10 @@ Chỉ trả về 4 dòng, mỗi dòng 1 cụm từ khóa, không đánh số, kh
         this.insertingUrl = cleanUrl;
         this._cd.markForCheck();
         try {
+            const cleanThumb = String(thumbnailUrl || '').trim();
             const ok = await this.data.onInsertImage({
                 url: cleanUrl,
+                thumbnailUrl: /^https?:\/\//i.test(cleanThumb) ? cleanThumb : undefined,
                 title: String(title || this.searchQuery || 'Hình ảnh Google').trim(),
                 target,
             });

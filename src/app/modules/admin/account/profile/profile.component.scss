@@ -307,35 +307,46 @@
 .props-reset-btn {
   display: inline-flex;
   align-items: center;
-  gap: 3px;
-  padding: 2px 8px;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
   margin-right: 6px;
+  flex-shrink: 0;
   border: 1px solid var(--fuse-border, #e2e8f0);
   border-radius: 999px;
   background: transparent;
   color: var(--fuse-text-secondary, #64748b);
-  font-size: 11px;
-  font-weight: 600;
   line-height: 1;
   cursor: pointer;
   transition: all 0.15s ease;
   z-index: 5;
 
   mat-icon {
-    width: 13px;
-    height: 13px;
-    font-size: 13px;
+    width: 16px;
+    height: 16px;
+    font-size: 16px;
+    line-height: 16px;
   }
 
-  &:hover {
+  &:hover:not(:disabled) {
     border-color: var(--fuse-warn, #ef4444);
     color: var(--fuse-warn, #ef4444);
     background: rgba(239, 68, 68, 0.08);
+  }
+
+  &:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
   }
 }
 
 .sidebar-panel-label {
   flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
   font-size: 15px;
   font-weight: 700;
   letter-spacing: 0.05em;
@@ -433,7 +444,7 @@
   }
 }
 
-/* ===== GRID CARD ĐỒ VẬT (2 cột) ===== */
+/* ===== GRID CARD ĐỐI TƯỢNG (2 cột) ===== */
 .prop-card {
   display: flex;
   flex-direction: column;
@@ -1169,8 +1180,8 @@
   }
 }
 
-/* ===== Selection XYZ overlay: trục + tọa độ đồ vật đang chọn ===== */
-/* ── Cặp nút Delete/Duplicate nổi cạnh đồ vật đang chọn ── */
+/* ===== Selection XYZ overlay: trục + tọa độ đối tượng đang chọn ===== */
+/* ── Cặp nút Delete/Duplicate nổi cạnh đối tượng đang chọn ── */
 .sontinh-prop-actions {
   position: absolute;
   transform: translate(-50%, -100%);
@@ -2053,6 +2064,36 @@
     }
 }
 
+.prop-texture-studio__input {
+    width: 100%;
+    height: 38px;
+    padding: 0 12px;
+    border-radius: 8px;
+    border: 1px solid #d1d5db;
+    background: #ffffff;
+    color: #1f2937;
+    font-family: inherit;
+    font-size: 14px;
+    line-height: 1.5;
+    outline: none;
+    box-sizing: border-box;
+    transition: border-color 0.15s ease;
+
+    &::placeholder {
+        color: #9ca3af;
+    }
+
+    &:focus {
+        border-color: var(--fuse-primary, #0d9488);
+    }
+
+    &:disabled {
+        opacity: 0.6;
+        cursor: not-allowed;
+        background: #f9fafb;
+    }
+}
+
 .prop-texture-studio__hex-input {
     flex: 1;
     height: 32px;
@@ -2203,18 +2244,31 @@
 
 .prop-texture-studio__prompt {
     width: 100%;
-    padding: 8px 10px;
+    min-height: 92px;
+    padding: 10px 14px;
     border-radius: 8px;
-    border: 1px solid #cbd5e1;
+    border: 1px solid #d1d5db;
     background: #ffffff;
-    color: #0f172a;
-    font-size: 12px;
-    line-height: 1.4;
+    color: #1f2937;
+    font-family: inherit;
+    font-size: 14px;
+    line-height: 1.625;
     resize: vertical;
     outline: none;
+    transition: border-color 0.15s ease;
+
+    &::placeholder {
+        color: #9ca3af;
+    }
 
     &:focus {
-        border-color: #7c3aed;
+        border-color: var(--fuse-primary, #0d9488);
+    }
+
+    &:disabled {
+        opacity: 0.6;
+        cursor: not-allowed;
+        background: #f9fafb;
     }
 }
 
@@ -2948,11 +3002,12 @@
 }
 .av3t-ins { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
 .av3t-fld {
-    display: flex; align-items: center; gap: 4px; padding: 2px 4px 2px 6px; border-radius: 6px; background: #ffffff; border: 1px solid #cbd5e1;
-    span { font: 600 10px/1 inherit; color: #64748b; }
-    input { width: 100%; min-width: 0; background: transparent; border: 0; outline: 0; color: #0f172a; font: 600 11px/1 ui-monospace, monospace; text-align: right; }
+    display: flex; align-items: center; gap: 4px; height: 32px; padding: 0 4px 0 8px; border-radius: 8px; background: #ffffff; border: 1px solid #d1d5db; transition: border-color 0.15s ease;
+    &:focus-within { border-color: var(--fuse-primary, #0d9488); }
+    span { font: 500 12px/1 inherit; color: #6b7280; white-space: nowrap; }
+    input { width: 100%; min-width: 0; background: transparent; border: 0; outline: 0; color: #1f2937; font: 500 13px/1 ui-monospace, monospace; text-align: right; }
 }
-.av3t-pin { display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; padding: 0; border: 0; border-radius: 5px; background: #f1f5f9; color: #475569; cursor: pointer; flex-shrink: 0; &:hover:not(:disabled) { background: #ccfbf1; color: #0f766e; } }
+.av3t-pin { display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 6px; background: #f1f5f9; color: #475569; cursor: pointer; flex-shrink: 0; &:hover:not(:disabled) { background: #ccfbf1; color: #0f766e; } }
 .av3t-btn {
     flex: 1 1 0; display: inline-flex; align-items: center; justify-content: center; gap: 4px; height: 26px; padding: 0 8px; border-radius: 6px;
     border: 1px solid #cbd5e1; background: #ffffff; color: #334155; font: 600 11px/1 inherit; cursor: pointer;
@@ -3251,19 +3306,20 @@
 }
 
 .ai-video-3d__cam-time {
-    width: 42px;
-    height: 22px;
-    padding: 0 4px;
-    border-radius: 4px;
-    border: 1px solid #cbd5e1;
+    width: 48px;
+    height: 28px;
+    padding: 0 6px;
+    border-radius: 6px;
+    border: 1px solid #d1d5db;
     background: #ffffff;
-    color: #0f172a;
-    font-size: 11px;
+    color: #1f2937;
+    font-size: 13px;
     text-align: right;
     outline: none;
+    transition: border-color 0.15s ease;
 
     &:focus {
-        border-color: #0d9488;
+        border-color: var(--fuse-primary, #0d9488);
     }
 }
 
@@ -3341,17 +3397,29 @@
 .ai-video-3d__cam-ai-input {
     flex: 1;
     min-width: 0;
-    height: 28px;
-    padding: 0 8px;
-    border-radius: 6px;
-    border: 1px solid #cbd5e1;
+    height: 36px;
+    padding: 0 12px;
+    border-radius: 8px;
+    border: 1px solid #d1d5db;
     background: #ffffff;
-    color: #0f172a;
-    font-size: 11.5px;
+    color: #1f2937;
+    font-family: inherit;
+    font-size: 14px;
     outline: none;
+    transition: border-color 0.15s ease;
+
+    &::placeholder {
+        color: #9ca3af;
+    }
 
     &:focus {
-        border-color: #0d9488;
+        border-color: var(--fuse-primary, #0d9488);
+    }
+
+    &:disabled {
+        opacity: 0.6;
+        cursor: not-allowed;
+        background: #f9fafb;
     }
 }
 
@@ -3359,11 +3427,11 @@
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    width: 28px;
-    height: 28px;
+    width: 36px;
+    height: 36px;
     aspect-ratio: 1 / 1;
     padding: 0;
-    border-radius: 6px;
+    border-radius: 8px;
     border: 1px solid rgba(13, 148, 136, 0.4);
     background: #f0fdfa;
     color: #0f766e;

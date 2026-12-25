@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Trình dựng mô hình đồ vật 3D (.GLB) bằng AI Neural 3D thật sự (TripoSR / Tencent Hunyuan3D-2)
+Trình dựng mô hình đối tượng 3D (.GLB) bằng AI Neural 3D thật sự (TripoSR / Tencent Hunyuan3D-2)
 cho AI.Type, đặt tại electron/scripts/generate_prop_3d.py.
 
 Kiến trúc AI 3D đa tầng (không dùng cắt khối hình học thô nếu AI khả dụng):
@@ -2673,7 +2673,7 @@ def main() -> int:
     parser.add_argument("--view-tags", nargs="*", default=[], help="Nhãn góc nhìn tương ứng từng ảnh (auto/front/left/back/right)")
     parser.add_argument("--video", nargs="*", default=[], help="Đường dẫn một hoặc nhiều video tham chiếu")
     parser.add_argument("--out", required=True, help="Đường dẫn xuất file .glb")
-    parser.add_argument("--prompt", default="", help="Mô tả đồ vật (tùy chọn)")
+    parser.add_argument("--prompt", default="", help="Mô tả đối tượng (tùy chọn)")
     parser.add_argument("--mode", default="auto", choices=["auto", "multiview", "relief"], help="Chế độ đầu vào")
     parser.add_argument("--ai-model", default="auto", choices=["auto", "hunyuan", "hunyuan_mv", "hunyuan_mini", "triposr", "tsr"], help="Mô hình AI 3D")
     parser.add_argument("--ai3d-libs", default="", help="Đường dẫn thư mục ai3d_libs chứa tsr và hy3dgen")
