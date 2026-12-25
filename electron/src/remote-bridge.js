@@ -55,7 +55,7 @@ let serverInstance = null;
 let wssInstance = null;
 let activeConfig = null;
 let activeConfigPath = '';
-let activeMeta = { version: '0.0.0', dataDir: '', isDevInstance: false };
+let activeMeta = { version: '0.0.0', dataDir: '', isDevInstance: false, resolveMediaPath: null };
 let activePort = null;
 let allowedInvokeChannels = new Set();
 let allowedOnChannels = new Set();
@@ -457,12 +457,40 @@ async function startRemoteBridgeServer() {
         '.mp3', '.wav', '.m4a', '.aac', '.ogg', '.opus', '.flac',
         '.glb', '.gltf', '.bin', '.hdr', '.json', '.srt', '.vtt', '.pdf', '.txt',
     ]);
-    const aiTypeHomeRoot = path.resolve(path.join(os.homedir(), 'Documents', 'ai.type'));
+    const homeDir = os.homedir();
+    const aiTypeHomeRoot = path.resolve(path.join(homeDir, 'Documents', 'ai.type'));
     const allowedMediaRoots = [
         activeMeta.dataDir ? path.resolve(activeMeta.dataDir) : '',
         aiTypeHomeRoot,
+        path.resolve(path.join(homeDir, 'Documents')),
+        path.resolve(path.join(homeDir, 'Downloads')),
+        path.resolve(path.join(homeDir, 'Pictures')),
+        path.resolve(path.join(homeDir, 'Videos')),
+        path.resolve(path.join(homeDir, 'Music')),
         path.resolve(os.tmpdir()),
     ].filter(Boolean);
+    const sendSafeMediaFile = (rawPath, res) => {
+        if (!rawPath) {
+            return res.status(400).json({ ok: false, error: 'Missing file path' });
+        }
+        const safePath = isInsideAllowedRoot(rawPath);
+        if (!safePath) {
+            return res.status(403).json({ ok: false, error: 'Path outside allowed media directories' });
+        }
+        const relSegments = safePath.split(path.sep);
+        if (relSegments.some((seg) => seg && seg.startsWith('.'))) {
+            return res.status(403).json({ ok: false, error: 'Hidden files or directories are not allowed' });
+        }
+        const ext = path.extname(safePath).toLowerCase();
+        if (!SAFE_MEDIA_EXTS.has(ext)) {
+            return res.status(403).json({ ok: false, error: `Unsupported media extension: ${ext}` });
+        }
+        return res.sendFile(safePath, { dotfiles: 'deny' }, (err) => {
+            if (err && !res.headersSent) {
+                res.status(err.statusCode || 404).json({ ok: false, error: 'File not found' });
+            }
+        });
+    };
     const isInsideAllowedRoot = (candidate) => {
         const resolved = path.resolve(candidate);
         let real = resolved;
@@ -485,26 +513,24 @@ async function startRemoteBridgeServer() {
     };
     expressApp.get('/file', requireAuth, (req, res) => {
         const rawPath = String(req.query?.path || '').trim();
-        if (!rawPath) {
-            return res.status(400).json({ ok: false, error: 'Missing path parameter' });
+        return sendSafeMediaFile(rawPath, res);
+    });
+
+    // Hỗ trợ đầy đủ media://, media://SMART_FIND/..., media://AUTO_FIND/... và mediacors:// trên iPad vệ tinh
+    expressApp.get('/media', requireAuth, (req, res) => {
+        const rawMediaUrl = String(req.query?.u || '').trim().replace(/^(?:media|mediacors):\/+/i, '');
+        if (!rawMediaUrl) {
+            return res.status(400).json({ ok: false, error: 'Missing u parameter' });
         }
-        const safePath = isInsideAllowedRoot(rawPath);
-        if (!safePath) {
-            return res.status(403).json({ ok: false, error: 'Path outside allowed media directories' });
+        if (typeof activeMeta.resolveMediaPath !== 'function') {
+            return res.status(501).json({ ok: false, error: 'resolveMediaPath unavailable on Desktop' });
         }
-        const base = path.basename(safePath);
-        if (base.startsWith('.')) {
-            return res.status(403).json({ ok: false, error: 'Hidden files are not allowed' });
+        try {
+            const resolvedPath = activeMeta.resolveMediaPath(rawMediaUrl);
+            return sendSafeMediaFile(resolvedPath, res);
+        } catch (err) {
+            return res.status(404).json({ ok: false, error: err?.message || 'Media not found' });
         }
-        const ext = path.extname(safePath).toLowerCase();
-        if (!SAFE_MEDIA_EXTS.has(ext)) {
-            return res.status(403).json({ ok: false, error: `Unsupported media extension: ${ext}` });
-        }
-        return res.sendFile(safePath, { dotfiles: 'deny' }, (err) => {
-            if (err && !res.headersSent) {
-                res.status(err.statusCode || 404).json({ ok: false, error: 'File not found' });
-            }
-        });
     });
 
     const server = http.createServer(expressApp);
@@ -647,13 +673,19 @@ async function initRemoteBridge(options) {
         preloadPath,
         allowlistPath,
         dataDir,
+        resolveMediaPath,
         version = '0.0.0',
         isDevInstance = false,
         defaultPort = isDevInstance ? DEFAULT_DEV_PORT : DEFAULT_PROD_PORT,
         ipcMain,
     } = options;
 
-    activeMeta = { version, dataDir: dataDir || '', isDevInstance };
+    activeMeta = {
+        version,
+        dataDir: dataDir || '',
+        isDevInstance,
+        resolveMediaPath: typeof resolveMediaPath === 'function' ? resolveMediaPath : null,
+    };
     activeConfigPath = path.join(userDataDir, 'remote-bridge.json');
     activeConfig = readOrCreateConfig(activeConfigPath, defaultPort);
 

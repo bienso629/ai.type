@@ -363,10 +363,18 @@ export function resolveRemoteMediaUrl(url: string): string {
         return url;
     }
     if (s.startsWith(activeConfig.url + '/')) {
-        if (s.includes('/data/') || s.includes('/file?')) {
+        if (s.includes('/data/') || s.includes('/file?') || s.includes('/media?')) {
             return appendBridgeToken(s, activeConfig.token);
         }
         return url;
+    }
+    // 0. media://..., media://SMART_FIND/..., media://AUTO_FIND/..., mediacors://... -> Remote Bridge /media?u=...&token=...
+    if (/^(?:media|mediacors):\/+/i.test(s)) {
+        const rest = s.replace(/^(?:media|mediacors):\/+/i, '');
+        return appendBridgeToken(
+            `${activeConfig.url}/media?u=${encodeURIComponent(rest)}`,
+            activeConfig.token,
+        );
     }
     // 1. http://localhost:(5454|15454)/data/... -> Remote Bridge /data/...?token=...
     const localHttpMatch = s.match(/^https?:\/\/(?:localhost|127\.0\.0\.1):(?:5454|15454)(\/data\/.+)$/i);
@@ -402,7 +410,15 @@ export function resolveRemoteMediaUrl(url: string): string {
 }
 
 function rewriteCssMediaUrls(cssText: string): string {
-    if (!cssText || (!cssText.includes('5454') && !cssText.includes('file://'))) return cssText;
+    if (
+        !cssText ||
+        (!cssText.includes('5454') &&
+            !cssText.includes('file://') &&
+            !cssText.includes('media:/') &&
+            !cssText.includes('mediacors:/'))
+    ) {
+        return cssText;
+    }
     return cssText.replace(/url\(\s*(['"]?)([^'")]+)\1\s*\)/gi, (_m, quote, innerUrl) => {
         const rewritten = resolveRemoteMediaUrl(innerUrl.trim());
         return `url(${quote}${rewritten}${quote})`;
@@ -518,11 +534,20 @@ function installRemoteMediaInterceptors(): void {
             }
         }
         const curStyle = el.getAttribute('style');
-        if (curStyle && (curStyle.includes('5454') || curStyle.includes('file://'))) {
+        if (
+            curStyle &&
+            (curStyle.includes('5454') ||
+                curStyle.includes('file://') ||
+                curStyle.includes('media:/') ||
+                curStyle.includes('mediacors:/'))
+        ) {
             const nextStyle = rewriteCssMediaUrls(curStyle);
             if (nextStyle !== curStyle) el.setAttribute('style', nextStyle);
         }
     };
+
+    const MEDIA_SELECTOR =
+        'img[src],video[src],video[poster],audio[src],source[src],[style*="5454"],[style*="file://"],[style*="media:/"],[style*="mediacors:/"]';
 
     try {
         const observer = new MutationObserver((mutations) => {
@@ -533,7 +558,7 @@ function installRemoteMediaInterceptors(): void {
                     m.addedNodes.forEach((node) => {
                         if (!(node instanceof Element)) return;
                         rewriteElement(node);
-                        node.querySelectorAll?.('img[src],video[src],video[poster],audio[src],source[src],[style*="5454"],[style*="file://"]').forEach(rewriteElement);
+                        node.querySelectorAll?.(MEDIA_SELECTOR).forEach(rewriteElement);
                     });
                 }
             }
@@ -546,7 +571,7 @@ function installRemoteMediaInterceptors(): void {
                 attributes: true,
                 attributeFilter: ['src', 'poster', 'style'],
             });
-            document.querySelectorAll('img[src],video[src],video[poster],audio[src],source[src],[style*="5454"],[style*="file://"]').forEach(rewriteElement);
+            document.querySelectorAll(MEDIA_SELECTOR).forEach(rewriteElement);
         };
         if (document.documentElement) attach();
         else document.addEventListener('DOMContentLoaded', attach, { once: true });

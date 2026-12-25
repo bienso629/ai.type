@@ -12189,6 +12189,7 @@ app.whenReady().then(async () => {
         preloadPath: path.resolve(__dirname, "..", "preload.js"),
         allowlistPath: path.join(__dirname, "remote-allowlist.json"),
         dataDir: path.join(os.homedir(), "Documents", "ai.type", "data"),
+        resolveMediaPath,
         version,
         isDevInstance,
         ipcMain,
