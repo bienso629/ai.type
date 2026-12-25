@@ -347,12 +347,210 @@ export function clearRemoteBridgeConfig(): void {
     remoteBridgeStatus$.next({ mode: 'standalone', url: '' });
 }
 
+function appendBridgeToken(rawUrl: string, token: string): string {
+    const hashIdx = rawUrl.indexOf('#');
+    const hash = hashIdx >= 0 ? rawUrl.slice(hashIdx) : '';
+    const base = hashIdx >= 0 ? rawUrl.slice(0, hashIdx) : rawUrl;
+    if (/[?&]token=/i.test(base)) return rawUrl;
+    const sep = base.includes('?') ? '&' : '?';
+    return `${base}${sep}token=${encodeURIComponent(token)}${hash}`;
+}
+
 export function resolveRemoteMediaUrl(url: string): string {
     if (!url || !activeConfig || !activeConfig.enabled) return url;
-    const match = String(url).match(/^https?:\/\/(?:localhost|127\.0\.0\.1):(?:5454|15454)(\/data\/.+)$/i);
-    if (!match) return url;
-    const sep = match[1].includes('?') ? '&' : '?';
-    return `${activeConfig.url}${match[1]}${sep}token=${encodeURIComponent(activeConfig.token)}`;
+    const s = String(url);
+    if (!s || s.startsWith('data:') || s.startsWith('blob:') || s.startsWith('assets/') || s.startsWith('./assets/')) {
+        return url;
+    }
+    if (s.startsWith(activeConfig.url + '/')) {
+        if (s.includes('/data/') || s.includes('/file?')) {
+            return appendBridgeToken(s, activeConfig.token);
+        }
+        return url;
+    }
+    // 1. http://localhost:(5454|15454)/data/... -> Remote Bridge /data/...?token=...
+    const localHttpMatch = s.match(/^https?:\/\/(?:localhost|127\.0\.0\.1):(?:5454|15454)(\/data\/.+)$/i);
+    if (localHttpMatch) {
+        return appendBridgeToken(`${activeConfig.url}${localHttpMatch[1]}`, activeConfig.token);
+    }
+    // 2. file://... -> ưu tiên /data/<rel> nếu nằm trong Documents/ai.type/data, ngược lại /file?path=...
+    if (/^file:\/\//i.test(s)) {
+        const qIdx = s.search(/[?#]/);
+        const rawPathPart = qIdx >= 0 ? s.slice(0, qIdx) : s;
+        const suffixPart = qIdx >= 0 ? s.slice(qIdx) : '';
+        let fsPath = rawPathPart.replace(/^file:\/\//i, '');
+        try {
+            fsPath = decodeURIComponent(fsPath);
+        } catch (_) {}
+        if (/^\/[a-zA-Z]:[\\/]/.test(fsPath)) {
+            fsPath = fsPath.slice(1);
+        }
+        const normSlash = fsPath.replace(/\\/g, '/');
+        const marker = '/ai.type/data/';
+        const markerIdx = normSlash.toLowerCase().indexOf(marker);
+        if (markerIdx >= 0) {
+            const rel = normSlash.slice(markerIdx + marker.length);
+            const encodedRel = rel.split('/').map((seg) => encodeURIComponent(seg)).join('/');
+            return appendBridgeToken(`${activeConfig.url}/data/${encodedRel}${suffixPart}`, activeConfig.token);
+        }
+        return appendBridgeToken(
+            `${activeConfig.url}/file?path=${encodeURIComponent(fsPath)}`,
+            activeConfig.token,
+        );
+    }
+    return url;
+}
+
+function rewriteCssMediaUrls(cssText: string): string {
+    if (!cssText || (!cssText.includes('5454') && !cssText.includes('file://'))) return cssText;
+    return cssText.replace(/url\(\s*(['"]?)([^'")]+)\1\s*\)/gi, (_m, quote, innerUrl) => {
+        const rewritten = resolveRemoteMediaUrl(innerUrl.trim());
+        return `url(${quote}${rewritten}${quote})`;
+    });
+}
+
+let mediaInterceptorInstalled = false;
+function installRemoteMediaInterceptors(): void {
+    if (mediaInterceptorInstalled || typeof window === 'undefined') return;
+    mediaInterceptorInstalled = true;
+
+    const patchProp = (proto: any, prop: string) => {
+        if (!proto) return;
+        const desc = Object.getOwnPropertyDescriptor(proto, prop);
+        if (!desc || !desc.set || !desc.get || !desc.configurable) return;
+        Object.defineProperty(proto, prop, {
+            configurable: true,
+            enumerable: desc.enumerable,
+            get() {
+                return desc.get!.call(this);
+            },
+            set(value: any) {
+                const next = typeof value === 'string' ? resolveRemoteMediaUrl(value) : value;
+                return desc.set!.call(this, next);
+            },
+        });
+    };
+
+    try {
+        patchProp(HTMLImageElement.prototype, 'src');
+        patchProp(HTMLMediaElement.prototype, 'src');
+        patchProp(HTMLSourceElement.prototype, 'src');
+        patchProp(HTMLVideoElement.prototype, 'poster');
+    } catch (_) {}
+
+    try {
+        const origSetAttr = Element.prototype.setAttribute;
+        Element.prototype.setAttribute = function patchedSetAttribute(name: string, value: string): void {
+            const lower = String(name || '').toLowerCase();
+            if (typeof value === 'string') {
+                if (lower === 'src' || lower === 'poster') {
+                    const tag = this.tagName;
+                    if (tag === 'IMG' || tag === 'VIDEO' || tag === 'AUDIO' || tag === 'SOURCE') {
+                        return origSetAttr.call(this, name, resolveRemoteMediaUrl(value));
+                    }
+                } else if (lower === 'style') {
+                    return origSetAttr.call(this, name, rewriteCssMediaUrls(value));
+                }
+            }
+            return origSetAttr.call(this, name, value);
+        };
+    } catch (_) {}
+
+    try {
+        const OrigAudio = window.Audio;
+        if (typeof OrigAudio === 'function') {
+            const PatchedAudio: any = function (src?: string): HTMLAudioElement {
+                return new OrigAudio(typeof src === 'string' ? resolveRemoteMediaUrl(src) : src);
+            };
+            PatchedAudio.prototype = OrigAudio.prototype;
+            (window as any).Audio = PatchedAudio;
+        }
+    } catch (_) {}
+
+    try {
+        if (typeof window.fetch === 'function') {
+            const origFetch = window.fetch.bind(window);
+            window.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
+                if (typeof input === 'string') {
+                    const next = resolveRemoteMediaUrl(input);
+                    return origFetch(next, init);
+                }
+                if (input instanceof URL) {
+                    const next = resolveRemoteMediaUrl(input.toString());
+                    return origFetch(next, init);
+                }
+                return origFetch(input, init);
+            }) as typeof window.fetch;
+        }
+    } catch (_) {}
+
+    try {
+        const origXhrOpen = XMLHttpRequest.prototype.open;
+        XMLHttpRequest.prototype.open = function patchedXhrOpen(
+            this: XMLHttpRequest,
+            method: string,
+            url: string | URL,
+            async?: boolean,
+            username?: string | null,
+            password?: string | null,
+        ): void {
+            const rawUrl = typeof url === 'string' ? url : url.toString();
+            const nextUrl = resolveRemoteMediaUrl(rawUrl);
+            return origXhrOpen.call(this, method, nextUrl, async !== false, username ?? null, password ?? null);
+        };
+    } catch (_) {}
+
+    // Quét bù các node sinh từ innerHTML / template tĩnh
+    const rewriteElement = (el: Element): void => {
+        const tag = el.tagName;
+        if (tag === 'IMG' || tag === 'VIDEO' || tag === 'AUDIO' || tag === 'SOURCE') {
+            const curSrc = el.getAttribute('src');
+            if (curSrc) {
+                const nextSrc = resolveRemoteMediaUrl(curSrc);
+                if (nextSrc !== curSrc) el.setAttribute('src', nextSrc);
+            }
+            if (tag === 'VIDEO') {
+                const curPoster = el.getAttribute('poster');
+                if (curPoster) {
+                    const nextPoster = resolveRemoteMediaUrl(curPoster);
+                    if (nextPoster !== curPoster) el.setAttribute('poster', nextPoster);
+                }
+            }
+        }
+        const curStyle = el.getAttribute('style');
+        if (curStyle && (curStyle.includes('5454') || curStyle.includes('file://'))) {
+            const nextStyle = rewriteCssMediaUrls(curStyle);
+            if (nextStyle !== curStyle) el.setAttribute('style', nextStyle);
+        }
+    };
+
+    try {
+        const observer = new MutationObserver((mutations) => {
+            for (const m of mutations) {
+                if (m.type === 'attributes' && m.target instanceof Element) {
+                    rewriteElement(m.target);
+                } else if (m.type === 'childList') {
+                    m.addedNodes.forEach((node) => {
+                        if (!(node instanceof Element)) return;
+                        rewriteElement(node);
+                        node.querySelectorAll?.('img[src],video[src],video[poster],audio[src],source[src],[style*="5454"],[style*="file://"]').forEach(rewriteElement);
+                    });
+                }
+            }
+        });
+        const attach = () => {
+            if (!document.documentElement) return;
+            observer.observe(document.documentElement, {
+                childList: true,
+                subtree: true,
+                attributes: true,
+                attributeFilter: ['src', 'poster', 'style'],
+            });
+            document.querySelectorAll('img[src],video[src],video[poster],audio[src],source[src],[style*="5454"],[style*="file://"]').forEach(rewriteElement);
+        };
+        if (document.documentElement) attach();
+        else document.addEventListener('DOMContentLoaded', attach, { once: true });
+    } catch (_) {}
 }
 
 function serializeBinary(value: any): any {
@@ -598,6 +796,7 @@ function installShim(cfg: RemoteBridgeConfig): void {
     (window as any).electron = createBridgeProxy(baseElectron);
     (window as any).electronAPI = createBridgeProxy(baseElectronAPI);
 
+    installRemoteMediaInterceptors();
     ensureWebSocket();
 }
 

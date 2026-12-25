@@ -374,8 +374,9 @@ async function startRemoteBridgeServer() {
                 res.setHeader('Access-Control-Allow-Origin', 'https://localhost');
             }
             res.setHeader('Access-Control-Allow-Credentials', 'true');
-            res.setHeader('Access-Control-Allow-Methods', 'GET,POST,OPTIONS');
-            res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Bridge-Token');
+            res.setHeader('Access-Control-Allow-Methods', 'GET,HEAD,POST,OPTIONS');
+            res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Bridge-Token, Range, If-Range');
+            res.setHeader('Access-Control-Expose-Headers', 'Content-Range, Accept-Ranges, Content-Length');
         }
         if (req.method === 'OPTIONS') {
             return res.sendStatus(204);
@@ -448,6 +449,63 @@ async function startRemoteBridgeServer() {
             express.static(activeMeta.dataDir, { dotfiles: 'deny', fallthrough: false })
         );
     }
+
+    // Phục vụ tệp media cục bộ (file:///...) có hỗ trợ HTTP Range (206) cho <video>/<audio>/<img> trên iPad
+    const SAFE_MEDIA_EXTS = new Set([
+        '.png', '.jpg', '.jpeg', '.gif', '.webp', '.svg', '.bmp', '.ico', '.avif',
+        '.mp4', '.mov', '.webm', '.mkv', '.m4v', '.avi',
+        '.mp3', '.wav', '.m4a', '.aac', '.ogg', '.opus', '.flac',
+        '.glb', '.gltf', '.bin', '.hdr', '.json', '.srt', '.vtt', '.pdf', '.txt',
+    ]);
+    const aiTypeHomeRoot = path.resolve(path.join(os.homedir(), 'Documents', 'ai.type'));
+    const allowedMediaRoots = [
+        activeMeta.dataDir ? path.resolve(activeMeta.dataDir) : '',
+        aiTypeHomeRoot,
+        path.resolve(os.tmpdir()),
+    ].filter(Boolean);
+    const isInsideAllowedRoot = (candidate) => {
+        const resolved = path.resolve(candidate);
+        let real = resolved;
+        try {
+            real = fs.realpathSync(resolved);
+        } catch (_) {
+            return null;
+        }
+        for (const root of allowedMediaRoots) {
+            let realRoot = root;
+            try {
+                realRoot = fs.realpathSync(root);
+            } catch (_) {}
+            const prefix = realRoot.endsWith(path.sep) ? realRoot : realRoot + path.sep;
+            if (real === realRoot || real.startsWith(prefix)) {
+                return real;
+            }
+        }
+        return null;
+    };
+    expressApp.get('/file', requireAuth, (req, res) => {
+        const rawPath = String(req.query?.path || '').trim();
+        if (!rawPath) {
+            return res.status(400).json({ ok: false, error: 'Missing path parameter' });
+        }
+        const safePath = isInsideAllowedRoot(rawPath);
+        if (!safePath) {
+            return res.status(403).json({ ok: false, error: 'Path outside allowed media directories' });
+        }
+        const base = path.basename(safePath);
+        if (base.startsWith('.')) {
+            return res.status(403).json({ ok: false, error: 'Hidden files are not allowed' });
+        }
+        const ext = path.extname(safePath).toLowerCase();
+        if (!SAFE_MEDIA_EXTS.has(ext)) {
+            return res.status(403).json({ ok: false, error: `Unsupported media extension: ${ext}` });
+        }
+        return res.sendFile(safePath, { dotfiles: 'deny' }, (err) => {
+            if (err && !res.headersSent) {
+                res.status(err.statusCode || 404).json({ ok: false, error: 'File not found' });
+            }
+        });
+    });
 
     const server = http.createServer(expressApp);
     const wss = new WebSocket.Server({ noServer: true });
