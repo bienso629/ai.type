@@ -22,6 +22,7 @@ import { map, startWith, takeUntil } from 'rxjs/operators';
 import { MultiAccountService } from 'app/_services/multi-account.service';
 import { UserSettingsService, getSettings, saveSettingsPartial } from 'app/_services/user-settings.service';
 import { UserService } from 'app/core/user/user.service';
+import { isNativeElectronEnv } from 'app/core/services/remote-bridge.client';
 import { MatDialog, MatDialogRef } from '@angular/material/dialog';
 import { CdkDragDrop, moveItemInArray } from '@angular/cdk/drag-drop';
 
@@ -150,6 +151,7 @@ export class QuickChatComponent implements OnInit, AfterViewInit, OnDestroy {
     tools: ToolItem[] = [];
     selectedTool: ToolItem | null = null;
     opened: boolean = false;
+    isDesktopElectron: boolean = false;
     activeTab: 'tools' | 'tasks' = 'tools';
 
     visibleTasks: BackgroundTaskSnapshot[] = [];
@@ -211,6 +213,10 @@ export class QuickChatComponent implements OnInit, AfterViewInit, OnDestroy {
     }
 
     ngOnInit(): void {
+        this.isDesktopElectron = isNativeElectronEnv();
+        if (!this.isDesktopElectron) {
+            this.activeTab = 'tasks';
+        }
         this.loadTools();
 
         if (this.multiAccountService.isReady) {
@@ -1567,7 +1573,10 @@ export class QuickChatComponent implements OnInit, AfterViewInit, OnDestroy {
         if (this.opened) {
             this.close();
         } else {
-            this.activeTab = 'tools';
+            this.activeTab = this.isDesktopElectron ? 'tools' : 'tasks';
+            if (this.activeTab === 'tasks') {
+                this.refreshOpenWebviews(false);
+            }
             this.open();
         }
     }
@@ -1585,6 +1594,9 @@ export class QuickChatComponent implements OnInit, AfterViewInit, OnDestroy {
     }
 
     switchTab(tab: 'tools' | 'tasks'): void {
+        if (!this.isDesktopElectron && tab === 'tools') {
+            tab = 'tasks';
+        }
         this.activeTab = tab;
         if (tab === 'tasks') {
             this.refreshOpenWebviews(false);

@@ -1,6 +1,7 @@
-import { ChangeDetectionStrategy, ChangeDetectorRef, Component, OnDestroy, OnInit } from '@angular/core';
+import { ChangeDetectionStrategy, ChangeDetectorRef, Component, ElementRef, OnDestroy, OnInit, ViewChild } from '@angular/core';
 import { Subject, takeUntil } from 'rxjs';
 import { ToastrService } from 'ngx-toastr';
+import jsQR from 'jsqr';
 import {
     RemoteBridgeStatus,
     clearRemoteBridgeConfig,
@@ -36,6 +37,16 @@ export class SettingsRemoteComponent implements OnInit, OnDestroy {
     clientToken: string = '';
     showClientToken: boolean = false;
     showTailscaleInput: boolean = false;
+    isQrScannerOpen: boolean = false;
+    qrCameraError: string = '';
+
+    @ViewChild('qrVideo') qrVideoRef?: ElementRef<HTMLVideoElement>;
+    @ViewChild('qrCanvas') qrCanvasRef?: ElementRef<HTMLCanvasElement>;
+    @ViewChild('qrFileInput') qrFileInputRef?: ElementRef<HTMLInputElement>;
+
+    private _qrStream: MediaStream | null = null;
+    private _qrRafId: number | null = null;
+    private _lastQrScanAt: number = 0;
 
     private _unsubscribeAll: Subject<void> = new Subject<void>();
 
@@ -66,6 +77,7 @@ export class SettingsRemoteComponent implements OnInit, OnDestroy {
     }
 
     ngOnDestroy(): void {
+        this.stopQrScanner();
         this._unsubscribeAll.next();
         this._unsubscribeAll.complete();
     }
@@ -224,6 +236,150 @@ export class SettingsRemoteComponent implements OnInit, OnDestroy {
             this._toastr.error(err?.message || 'Không kết nối được tới Desktop qua Tailscale.');
         } finally {
             this.isBusy = false;
+            this._cd.markForCheck();
+        }
+    }
+
+    async openQrScanner(): Promise<void> {
+        if (this.isQrScannerOpen) {
+            this.stopQrScanner();
+            return;
+        }
+        this.qrCameraError = '';
+        this.isQrScannerOpen = true;
+        this._cd.markForCheck();
+
+        if (!navigator?.mediaDevices?.getUserMedia) {
+            this.qrCameraError = 'Trình duyệt/iPad không hỗ trợ mở camera trực tiếp. Hãy chọn hoặc chụp ảnh mã QR.';
+            this._cd.markForCheck();
+            return;
+        }
+
+        try {
+            const stream = await navigator.mediaDevices.getUserMedia({
+                video: { facingMode: { ideal: 'environment' } },
+                audio: false,
+            });
+            if (!this.isQrScannerOpen) {
+                stream.getTracks().forEach((t) => t.stop());
+                return;
+            }
+            this._qrStream = stream;
+            setTimeout(async () => {
+                const video = this.qrVideoRef?.nativeElement;
+                if (!video || !this._qrStream) return;
+                video.srcObject = this._qrStream;
+                try {
+                    await video.play();
+                } catch (_) {}
+                this._lastQrScanAt = 0;
+                this._scanQrLoop();
+            }, 0);
+        } catch (err: any) {
+            this.qrCameraError = err?.name === 'NotAllowedError'
+                ? 'Chưa được cấp quyền camera. Hãy cấp quyền hoặc bấm "Chọn ảnh QR".'
+                : 'Không mở được camera. Hãy thử bấm "Chọn ảnh QR".';
+            this._cd.markForCheck();
+        }
+    }
+
+    stopQrScanner(): void {
+        if (this._qrRafId !== null) {
+            cancelAnimationFrame(this._qrRafId);
+            this._qrRafId = null;
+        }
+        if (this._qrStream) {
+            this._qrStream.getTracks().forEach((t) => t.stop());
+            this._qrStream = null;
+        }
+        const video = this.qrVideoRef?.nativeElement;
+        if (video) {
+            video.srcObject = null;
+        }
+        this.isQrScannerOpen = false;
+        this.qrCameraError = '';
+        this._cd.markForCheck();
+    }
+
+    triggerQrImagePicker(): void {
+        this.qrFileInputRef?.nativeElement?.click();
+    }
+
+    onQrImageSelected(event: Event): void {
+        const input = event.target as HTMLInputElement;
+        const file = input?.files?.[0];
+        if (input) input.value = '';
+        if (!file) return;
+
+        const reader = new FileReader();
+        reader.onload = () => {
+            const img = new Image();
+            img.onload = () => {
+                const maxDim = 1280;
+                const scale = Math.min(1, maxDim / Math.max(img.width, img.height, 1));
+                const w = Math.max(1, Math.round(img.width * scale));
+                const h = Math.max(1, Math.round(img.height * scale));
+                const canvas = document.createElement('canvas');
+                canvas.width = w;
+                canvas.height = h;
+                const ctx = canvas.getContext('2d');
+                if (!ctx) return;
+                ctx.drawImage(img, 0, 0, w, h);
+                const imgData = ctx.getImageData(0, 0, w, h);
+                const code = jsQR(imgData.data, w, h, { inversionAttempts: 'attemptBoth' });
+                if (!code?.data) {
+                    this._toastr.error('Không tìm thấy mã QR hợp lệ trong ảnh.');
+                    return;
+                }
+                this._handleDecodedQr(code.data);
+            };
+            img.onerror = () => this._toastr.error('Không đọc được ảnh mã QR.');
+            img.src = String(reader.result || '');
+        };
+        reader.readAsDataURL(file);
+    }
+
+    private _scanQrLoop(): void {
+        if (!this.isQrScannerOpen) return;
+        const now = performance.now();
+        if (now - this._lastQrScanAt >= 120) {
+            this._lastQrScanAt = now;
+            const video = this.qrVideoRef?.nativeElement;
+            const canvas = this.qrCanvasRef?.nativeElement;
+            if (video && canvas && video.readyState >= 2 && video.videoWidth > 0 && video.videoHeight > 0) {
+                const maxDim = 640;
+                const scale = Math.min(1, maxDim / Math.max(video.videoWidth, video.videoHeight));
+                const w = Math.max(1, Math.round(video.videoWidth * scale));
+                const h = Math.max(1, Math.round(video.videoHeight * scale));
+                if (canvas.width !== w || canvas.height !== h) {
+                    canvas.width = w;
+                    canvas.height = h;
+                }
+                const ctx = canvas.getContext('2d', { willReadFrequently: true });
+                if (ctx) {
+                    ctx.drawImage(video, 0, 0, w, h);
+                    const imgData = ctx.getImageData(0, 0, w, h);
+                    const code = jsQR(imgData.data, w, h, { inversionAttempts: 'attemptBoth' });
+                    if (code?.data) {
+                        this._handleDecodedQr(code.data);
+                        return;
+                    }
+                }
+            }
+        }
+        this._qrRafId = requestAnimationFrame(() => this._scanQrLoop());
+    }
+
+    private _handleDecodedQr(rawData: string): void {
+        const parsedOk = this.tryParsePairingInput(rawData);
+        if (!parsedOk) {
+            this.clientToken = String(rawData || '').trim();
+        }
+        this.stopQrScanner();
+        if (this.clientUrl && this.clientToken) {
+            this.connectToDesktop();
+        } else {
+            this._toastr.info('Đã đọc mã QR. Hãy nhập thêm địa chỉ Tailscale nếu thiếu.');
             this._cd.markForCheck();
         }
     }

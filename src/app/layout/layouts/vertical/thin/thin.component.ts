@@ -403,7 +403,7 @@ export class ThinLayoutComponent
      * On init
      */
     ngOnInit(): void {
-        if ((window as any).electron) {
+        if ((window as any).electron && !(window as any).__aiTypeRemoteShim) {
             this.isElectronEnv = true;
             (window as any).electron.getAppVersion().then((v: string) => {
                 this.appVersion = v;

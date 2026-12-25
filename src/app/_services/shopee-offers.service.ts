@@ -4522,10 +4522,10 @@ export class ShopeeOffersService {
         const apiBase = this.getApiBase();
         const appToken = this.getActiveToken();
         const trimmedKeyword = String(keyword || '').trim();
-        // API Server chưa hỗ trợ lọc theo danh mục/shop và đôi khi không khớp dấu/hoa thường tiếng Việt (vd: "Đông a") ->
-        // khi có bộ lọc danh mục/shop hoặc tìm từ khóa trên Desktop có SQLite cục bộ, ưu tiên kiểm tra SQLite cục bộ trước/bổ sung
+        // Desktop có SQLite cục bộ: luôn đọc cục bộ trước để danh sách 100k+ sản phẩm lên tức thì,
+        // chỉ gọi API server khi chưa có dữ liệu cục bộ (hoặc đang chạy trên web/iPad không có SQLite)
         const hasLocalOnlyFilter = Boolean(categoryId || categoryName || uncategorized || shopName || shopId);
-        if (hasLocalOnlyFilter && electron?.listLocalShopeeOffers) {
+        if (electron?.listLocalShopeeOffers) {
             try {
                 const localRes = await electron.listLocalShopeeOffers({
                     username,
@@ -4544,11 +4544,13 @@ export class ShopeeOffersService {
                             ? localRes.data.docs.map((d: ShopeeOfferItem) => this.applyRemovedImagesFilterToOffer(d, username))
                             : [],
                     );
-                    return {
-                        docs: localDocs,
-                        totalDocs: localRes.data.totalDocs || localDocs.length,
-                        source: 'local',
-                    };
+                    if (hasLocalOnlyFilter || localDocs.length > 0 || Number(localRes.data.totalDocs || 0) > 0) {
+                        return {
+                            docs: localDocs,
+                            totalDocs: localRes.data.totalDocs || localDocs.length,
+                            source: 'local',
+                        };
+                    }
                 }
             } catch (_) {}
         }

@@ -614,6 +614,16 @@ function getArticlesDatabase(username) {
         dbInstance.run(`ALTER TABLE local_shopee_offers ADD COLUMN missed_runs INTEGER DEFAULT 0`, () => {});
         dbInstance.run(`ALTER TABLE local_shopee_offers ADD COLUMN is_active INTEGER DEFAULT 1`, () => {});
         dbInstance.run(`CREATE INDEX IF NOT EXISTS idx_local_shopee_offers_active ON local_shopee_offers(username, is_active)`, () => {});
+        // Đảm bảo is_active không bao giờ NULL và tạo composite index khớp mọi kiểu sắp xếp + lọc shop (tránh temp B-tree trên 100k+ SP)
+        dbInstance.run(`UPDATE local_shopee_offers SET is_active = 1 WHERE is_active IS NULL`, () => {});
+        dbInstance.run(`CREATE INDEX IF NOT EXISTS idx_local_shopee_offers_u_act_upd ON local_shopee_offers(username, is_active, updated_at DESC)`, () => {});
+        dbInstance.run(`CREATE INDEX IF NOT EXISTS idx_local_shopee_offers_u_act_comm ON local_shopee_offers(username, is_active, commission_rate DESC, sales DESC)`, () => {});
+        dbInstance.run(`CREATE INDEX IF NOT EXISTS idx_local_shopee_offers_u_act_camt ON local_shopee_offers(username, is_active, commission_amount DESC, sales DESC)`, () => {});
+        dbInstance.run(`CREATE INDEX IF NOT EXISTS idx_local_shopee_offers_u_act_sales ON local_shopee_offers(username, is_active, sales DESC, commission_rate DESC)`, () => {});
+        dbInstance.run(`CREATE INDEX IF NOT EXISTS idx_local_shopee_offers_u_act_pasc ON local_shopee_offers(username, is_active, price ASC)`, () => {});
+        dbInstance.run(`CREATE INDEX IF NOT EXISTS idx_local_shopee_offers_u_act_pdesc ON local_shopee_offers(username, is_active, price DESC)`, () => {});
+        dbInstance.run(`CREATE INDEX IF NOT EXISTS idx_local_shopee_offers_u_act_shop ON local_shopee_offers(username, is_active, shop_name, shop_id)`, () => {});
+        dbInstance.run(`CREATE TABLE IF NOT EXISTS local_migrations (key TEXT PRIMARY KEY, applied_at TEXT)`, () => {});
 
         dbInstance.run(`
             CREATE TABLE IF NOT EXISTS local_shopee_brand_shops (
@@ -7217,52 +7227,77 @@ function registerLocalArticlesHandlers() {
     };
 
     const mergeAndDeduplicateLocalShopeeOffers = async (db, username) => {
-        const allRows = await new Promise((resolve) => {
-            db.all('SELECT * FROM local_shopee_offers WHERE username = ?', [username], (err, rows) => {
-                resolve(!err && Array.isArray(rows) ? rows : []);
-            });
+        // 1. Chỉ tìm item_id thực sự bị trùng bằng SQL (tuyệt đối không SELECT * toàn bộ 100k+ dòng vào RAM)
+        const dupItemIds = await new Promise((resolve) => {
+            db.all(
+                "SELECT item_id FROM local_shopee_offers WHERE username = ? AND COALESCE(item_id, '') != '' GROUP BY item_id HAVING COUNT(*) > 1",
+                [username],
+                (err, rows) => resolve(!err && Array.isArray(rows) ? rows.map((r) => String(r.item_id || '').trim()).filter(Boolean) : []),
+            );
         });
-
-        const groups = new Map();
-        for (const r of allRows) {
-            const itemId = String(r.item_id || '').trim();
-            const key = itemId ? `item:${itemId}` : `id:${String(r.id || '').trim()}`;
-            const list = groups.get(key);
-            if (list) list.push(r);
-            else groups.set(key, [r]);
-        }
 
         const upserts = [];
         const deleteIds = [];
-        const shopUpdates = [];
         let mergedGroups = 0;
 
-        for (const list of groups.values()) {
-            if (list.length === 1) {
-                const single = list[0];
-                const rawShop = String(single.shop_name || '');
-                const normShop = normalizeShopeeShopName(rawShop);
-                if (normShop !== rawShop) {
-                    shopUpdates.push({ id: single.id, shopName: normShop });
-                }
-                continue;
-            }
-            mergedGroups += 1;
-            const sorted = [...list].sort((a, b) => rankShopeeOfferRecord(b) - rankShopeeOfferRecord(a));
-            let merged = sorted[0];
-            for (let i = 1; i < sorted.length; i++) {
-                merged = mergeTwoShopeeOfferDbRows(merged, sorted[i]);
-            }
-            const canonicalId = (merged.shop_id && merged.item_id)
-                ? `offer_${merged.shop_id}_${merged.item_id}`
-                : merged.id;
-            merged.id = canonicalId;
-            for (const row of list) {
-                if (row.id !== canonicalId) {
-                    deleteIds.push(row.id);
+        if (dupItemIds.length > 0) {
+            const CHUNK = 200;
+            const groups = new Map();
+            for (let i = 0; i < dupItemIds.length; i += CHUNK) {
+                const slice = dupItemIds.slice(i, i + CHUNK);
+                const placeholders = slice.map(() => '?').join(',');
+                const dupRows = await new Promise((resolve) => {
+                    db.all(
+                        `SELECT * FROM local_shopee_offers WHERE username = ? AND item_id IN (${placeholders})`,
+                        [username, ...slice],
+                        (err, rows) => resolve(!err && Array.isArray(rows) ? rows : []),
+                    );
+                });
+                for (const r of dupRows) {
+                    const itemId = String(r.item_id || '').trim();
+                    const key = itemId ? `item:${itemId}` : `id:${String(r.id || '').trim()}`;
+                    const list = groups.get(key);
+                    if (list) list.push(r);
+                    else groups.set(key, [r]);
                 }
             }
-            upserts.push(merged);
+
+            for (const list of groups.values()) {
+                if (list.length <= 1) continue;
+                mergedGroups += 1;
+                const sorted = [...list].sort((a, b) => rankShopeeOfferRecord(b) - rankShopeeOfferRecord(a));
+                let merged = sorted[0];
+                for (let i = 1; i < sorted.length; i++) {
+                    merged = mergeTwoShopeeOfferDbRows(merged, sorted[i]);
+                }
+                const canonicalId = (merged.shop_id && merged.item_id)
+                    ? `offer_${merged.shop_id}_${merged.item_id}`
+                    : merged.id;
+                merged.id = canonicalId;
+                for (const row of list) {
+                    if (row.id !== canonicalId) {
+                        deleteIds.push(row.id);
+                    }
+                }
+                upserts.push(merged);
+            }
+        }
+
+        // 2. Chỉ quét DISTINCT shop_name (~2k chuỗi thay vì 170k+ bản ghi đầy đủ) để chuẩn hóa tên shop
+        const distinctShops = await new Promise((resolve) => {
+            db.all(
+                "SELECT DISTINCT shop_name FROM local_shopee_offers WHERE username = ? AND TRIM(COALESCE(shop_name, '')) != ''",
+                [username],
+                (err, rows) => resolve(!err && Array.isArray(rows) ? rows : []),
+            );
+        });
+        const shopUpdates = [];
+        for (const r of distinctShops) {
+            const rawShop = String(r.shop_name || '');
+            const normShop = normalizeShopeeShopName(rawShop);
+            if (normShop !== rawShop) {
+                shopUpdates.push({ from: rawShop, to: normShop });
+            }
         }
 
         if (upserts.length > 0 || deleteIds.length > 0 || shopUpdates.length > 0) {
@@ -7283,8 +7318,8 @@ function registerLocalArticlesHandlers() {
                         delStmt.finalize();
                     }
                     if (shopUpdates.length > 0) {
-                        const shopStmt = db.prepare('UPDATE local_shopee_offers SET shop_name = ? WHERE id = ? AND username = ?');
-                        for (const su of shopUpdates) shopStmt.run(su.shopName, su.id, username);
+                        const shopStmt = db.prepare('UPDATE local_shopee_offers SET shop_name = ? WHERE username = ? AND shop_name = ?');
+                        for (const su of shopUpdates) shopStmt.run(su.to, username, su.from);
                         shopStmt.finalize();
                     }
                     if (upserts.length > 0) {
@@ -7306,6 +7341,21 @@ function registerLocalArticlesHandlers() {
 
         // Sửa lại các bản ghi bị cộng đúp default_commission_rate (tổng) + seller_commission_rate từ phiên bản cũ
         const rateRepair = await repairShopeeCommissionRates(db, username);
+
+        // Ghi dấu migration đã dedupe để các lần mở app sau không quét lại toàn bảng
+        const dedupeMigrationKey = `shopee_offers_dedupe_v1::${String(username || '').trim().toLowerCase()}`;
+        await new Promise((resolve) => {
+            db.run(
+                'CREATE TABLE IF NOT EXISTS local_migrations (key TEXT PRIMARY KEY, applied_at TEXT)',
+                () => {
+                    db.run(
+                        'INSERT OR REPLACE INTO local_migrations (key, applied_at) VALUES (?, ?)',
+                        [dedupeMigrationKey, new Date().toISOString()],
+                        () => resolve(),
+                    );
+                },
+            );
+        });
 
         return {
             mergedGroups,
@@ -7409,6 +7459,19 @@ function registerLocalArticlesHandlers() {
         }
         const task = (async () => {
             try {
+                // Kiểm tra cờ local_migrations đã chạy dedupe trước đó (tránh quét lại khi khởi động lại app)
+                const dedupeMigrationKey = `shopee_offers_dedupe_v1::${String(username || '').trim().toLowerCase()}`;
+                const alreadyMigrated = await new Promise((resolve) => {
+                    db.get(
+                        'SELECT key FROM local_migrations WHERE key = ? LIMIT 1',
+                        [dedupeMigrationKey],
+                        (err, row) => resolve(!err && !!row),
+                    );
+                });
+                if (alreadyMigrated) {
+                    deduplicatedShopeeUsers.add(key);
+                    return;
+                }
                 const res = await mergeAndDeduplicateLocalShopeeOffers(db, username);
                 deduplicatedShopeeUsers.add(key);
                 if (res.deletedDuplicates > 0 || res.normalizedShops > 0 || res.repairedRates > 0) {
@@ -8285,7 +8348,7 @@ function registerLocalArticlesHandlers() {
             const [rows, brandRows] = await Promise.all([
                 new Promise((resolve) => {
                     db.all(
-                        "SELECT id, item_id, shop_id, shop_name FROM local_shopee_offers WHERE username = ? AND COALESCE(is_active, 1) = 1 AND TRIM(COALESCE(shop_name, '')) != ''",
+                        "SELECT shop_id, shop_name, COUNT(*) as cnt FROM local_shopee_offers WHERE username = ? AND is_active = 1 AND TRIM(COALESCE(shop_name, '')) != '' GROUP BY shop_id, shop_name",
                         [username],
                         (err, resultRows) => resolve(!err && Array.isArray(resultRows) ? resultRows : []),
                     );
@@ -8306,7 +8369,7 @@ function registerLocalArticlesHandlers() {
                     g = {
                         nameCounts: new Map(),
                         shopIdCounts: new Map(),
-                        itemKeys: new Set(),
+                        totalCount: 0,
                     };
                     shopGroups.set(key, g);
                 }
@@ -8319,18 +8382,16 @@ function registerLocalArticlesHandlers() {
                 if (!nameKey && !sid) continue;
                 const existingKey = (sid && shopIdToKey.get(sid)) || nameKey;
                 const key = existingKey || `sid:${sid}`;
-                const itemKey = String(r.item_id || '').trim() || String(r.id || '').trim();
+                const cnt = Number(r.cnt) || 0;
                 const g = ensureGroup(key);
                 if (displayName) {
-                    g.nameCounts.set(displayName, (g.nameCounts.get(displayName) || 0) + 1);
+                    g.nameCounts.set(displayName, (g.nameCounts.get(displayName) || 0) + cnt);
                 }
                 if (sid) {
-                    g.shopIdCounts.set(sid, (g.shopIdCounts.get(sid) || 0) + 1);
+                    g.shopIdCounts.set(sid, (g.shopIdCounts.get(sid) || 0) + cnt);
                     if (!shopIdToKey.has(sid)) shopIdToKey.set(sid, key);
                 }
-                if (itemKey) {
-                    g.itemKeys.add(itemKey);
-                }
+                g.totalCount += cnt;
             }
             for (const b of brandRows) {
                 const displayName = normalizeShopeeShopName(b.name);
@@ -8377,7 +8438,7 @@ function registerLocalArticlesHandlers() {
                     return {
                         id: bestShopId,
                         name: bestName || `Shop ${bestShopId}`,
-                        count: g.itemKeys.size,
+                        count: g.totalCount,
                     };
                 })
                 .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name, 'vi'));
@@ -8459,7 +8520,7 @@ ipcMain.handle('count-local-shopee-offer-uncategorized', async (event, payload) 
             const whereParts = ['username = ?'];
             const params = [username];
             if (!includeInactive) {
-                whereParts.push('COALESCE(is_active, 1) = 1');
+                whereParts.push('is_active = 1');
             }
             if (hideExpired) {
                 whereParts.push('(COALESCE(period_end_time, 0) <= 0 OR (CASE WHEN period_end_time > 1000000000000 THEN period_end_time ELSE period_end_time * 1000 END) >= ?)');
@@ -8490,34 +8551,87 @@ ipcMain.handle('count-local-shopee-offer-uncategorized', async (event, payload) 
             let totalDocs = 0;
             let rows = [];
 
-            if (kwTokens.length > 0 || normShopName) {
-                // SQLite LOWER()/LIKE chỉ xử lý ASCII (không phân biệt Đ/đ, Ô/ô...) -> lọc không dấu tiếng Việt chuẩn xác trên JS
-                const allRows = await new Promise((resolve, reject) => {
+            if (kwTokens.length === 0 && normShopName) {
+                // Chỉ lọc theo shop: tìm nhanh shop_name thực tế trong SQL rồi phân trang LIMIT/OFFSET (không kéo toàn bộ SELECT * về JS)
+                const distinctShopRows = await new Promise((resolve) => {
                     db.all(
-                        `SELECT * FROM local_shopee_offers WHERE ${whereSql} ORDER BY ${orderClause}`,
+                        `SELECT DISTINCT shop_name FROM local_shopee_offers WHERE ${whereSql} AND shop_name != ''`,
+                        params,
+                        (err, resultRows) => resolve(!err && Array.isArray(resultRows) ? resultRows : []),
+                    );
+                });
+                const matchedNames = distinctShopRows
+                    .map((r) => String(r.shop_name || ''))
+                    .filter((sn) => sn && normalizeOfferSearchText(sn) === normShopName);
+                const shopOrParts = [];
+                const shopParams = [...params];
+                if (matchedNames.length > 0) {
+                    shopOrParts.push(`shop_name IN (${matchedNames.map(() => '?').join(',')})`);
+                    shopParams.push(...matchedNames);
+                }
+                if (trimmedShopId) {
+                    shopOrParts.push('shop_id = ?');
+                    shopParams.push(trimmedShopId);
+                }
+                if (shopOrParts.length === 0) {
+                    totalDocs = 0;
+                    rows = [];
+                } else {
+                    const shopWhereSql = `${whereSql} AND (${shopOrParts.join(' OR ')})`;
+                    totalDocs = await new Promise((resolve) => {
+                        db.get(`SELECT COUNT(*) as cnt FROM local_shopee_offers WHERE ${shopWhereSql}`, shopParams, (err, row) => {
+                            resolve(!err && row ? row.cnt : 0);
+                        });
+                    });
+                    rows = await new Promise((resolve, reject) => {
+                        db.all(
+                            `SELECT * FROM local_shopee_offers WHERE ${shopWhereSql} ORDER BY ${orderClause} LIMIT ? OFFSET ?`,
+                            [...shopParams, size, pageNumber * size],
+                            (err, resultRows) => (err ? reject(err) : resolve(resultRows || [])),
+                        );
+                    });
+                }
+            } else if (kwTokens.length > 0) {
+                // Tìm từ khóa tiếng Việt không dấu theo 2 pha: chỉ quét cột nhẹ để lọc, sau đó mới SELECT * đúng 50 dòng của trang hiện tại
+                const lightRows = await new Promise((resolve, reject) => {
+                    db.all(
+                        `SELECT id, product_name, shop_name, category_name, item_id, shop_id, product_link FROM local_shopee_offers WHERE ${whereSql} ORDER BY ${orderClause}`,
                         params,
                         (err, resultRows) => (err ? reject(err) : resolve(resultRows || []))
                     );
                 });
-                const filtered = allRows.filter((r) => {
+                const filteredIds = [];
+                for (const r of lightRows) {
                     if (normShopName || trimmedShopId) {
                         const rowShopNorm = normalizeOfferSearchText(r.shop_name || '');
                         const rowShopId = String(r.shop_id || '').trim();
                         const matchShop =
                             (normShopName && rowShopNorm === normShopName) ||
                             (trimmedShopId && rowShopId === trimmedShopId);
-                        if (!matchShop) return false;
+                        if (!matchShop) continue;
                     }
-                    if (kwTokens.length > 0) {
-                        const haystack = normalizeOfferSearchText(
-                            `${r.product_name || ''} ${r.shop_name || ''} ${r.category_name || ''} ${r.item_id || ''} ${r.shop_id || ''} ${r.product_link || ''}`
+                    const haystack = normalizeOfferSearchText(
+                        `${r.product_name || ''} ${r.shop_name || ''} ${r.category_name || ''} ${r.item_id || ''} ${r.shop_id || ''} ${r.product_link || ''}`
+                    );
+                    if (!kwTokens.every((t) => haystack.includes(t))) continue;
+                    filteredIds.push(r.id);
+                }
+                totalDocs = filteredIds.length;
+                const pageIds = filteredIds.slice(pageNumber * size, pageNumber * size + size);
+                if (pageIds.length > 0) {
+                    const placeholders = pageIds.map(() => '?').join(',');
+                    const fullRows = await new Promise((resolve, reject) => {
+                        db.all(
+                            `SELECT * FROM local_shopee_offers WHERE id IN (${placeholders})`,
+                            pageIds,
+                            (err, resultRows) => (err ? reject(err) : resolve(resultRows || [])),
                         );
-                        if (!kwTokens.every((t) => haystack.includes(t))) return false;
-                    }
-                    return true;
-                });
-                totalDocs = filtered.length;
-                rows = filtered.slice(pageNumber * size, pageNumber * size + size);
+                    });
+                    const byId = new Map(fullRows.map((r) => [r.id, r]));
+                    rows = pageIds.map((id) => byId.get(id)).filter(Boolean);
+                } else {
+                    rows = [];
+                }
             } else {
                 totalDocs = await new Promise((resolve) => {
                     db.get(`SELECT COUNT(*) as cnt FROM local_shopee_offers WHERE ${whereSql}`, params, (err, row) => {
