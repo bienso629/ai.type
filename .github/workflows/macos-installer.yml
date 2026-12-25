@@ -2,11 +2,19 @@ name: Build macOS Installer
 
 on:
   workflow_dispatch:
-  push:
+  # Chạy nối tiếp sau khi Build & Upload to TestFlight hoàn tất để hai workflow macOS không tranh runner cùng lúc.
+  workflow_run:
+    workflows: ["Build & Upload to TestFlight"]
+    types: [completed]
     branches: [ main ]
+
+concurrency:
+  group: macos-installer-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   build-macos:
+    if: ${{ github.event_name == 'workflow_dispatch' || github.event.workflow_run.event == 'push' }}
     runs-on: macos-latest
     timeout-minutes: 45
     env:
@@ -16,6 +24,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
