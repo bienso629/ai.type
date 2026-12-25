@@ -81,9 +81,28 @@ function installIpcRegistry(ipcMain) {
 /**
  * Doc danh sach allowlist goc tu electron/preload.js (single source of truth).
  */
-function loadAllowlistsFromPreload(preloadPath) {
+function loadAllowlistsFromPreload(preloadPath, allowlistPath) {
     const invokeSet = new Set();
     const onSet = new Set();
+    // 1) Ưu tiên file JSON sạch sinh lúc build (tránh lỗi regex trượt trên dist/preload.js đã obfuscate)
+    const jsonCandidates = [
+        allowlistPath,
+        path.join(__dirname, 'remote-allowlist.json'),
+    ].filter(Boolean);
+    for (const jp of jsonCandidates) {
+        try {
+            if (!fs.existsSync(jp)) continue;
+            const parsed = JSON.parse(fs.readFileSync(jp, 'utf-8'));
+            if (Array.isArray(parsed?.invoke)) parsed.invoke.forEach((c) => invokeSet.add(String(c)));
+            if (Array.isArray(parsed?.on)) parsed.on.forEach((c) => onSet.add(String(c)));
+            if (invokeSet.size > 0) {
+                return { invokeSet, onSet };
+            }
+        } catch (err) {
+            console.warn('[RemoteBridge] Khong doc duoc remote-allowlist.json:', err.message);
+        }
+    }
+    // 2) Chế độ dev: đọc trực tiếp từ electron/preload.js chưa obfuscate
     try {
         const src = fs.readFileSync(preloadPath, 'utf-8');
         const parseSet = (varName, target) => {
@@ -568,6 +587,7 @@ async function initRemoteBridge(options) {
     const {
         userDataDir,
         preloadPath,
+        allowlistPath,
         dataDir,
         version = '0.0.0',
         isDevInstance = false,
@@ -579,7 +599,7 @@ async function initRemoteBridge(options) {
     activeConfigPath = path.join(userDataDir, 'remote-bridge.json');
     activeConfig = readOrCreateConfig(activeConfigPath, defaultPort);
 
-    const lists = loadAllowlistsFromPreload(preloadPath);
+    const lists = loadAllowlistsFromPreload(preloadPath, allowlistPath);
     allowedInvokeChannels = lists.invokeSet;
     allowedOnChannels = lists.onSet;
 

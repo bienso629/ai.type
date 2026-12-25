@@ -26,10 +26,11 @@
 
                 <div class="flex flex-col sm:flex-row gap-6 items-center sm:items-start">
                     @if (pairingJson) {
-                        <div class="p-2.5 bg-white rounded-xl border border-slate-200 shrink-0">
+                        <div class="p-3 bg-white rounded-xl border border-slate-200 shrink-0">
                             <qrcode
                                 [qrdata]="pairingJson"
-                                [width]="168"
+                                [width]="220"
+                                [margin]="2"
                                 [errorCorrectionLevel]="'M'"
                             ></qrcode>
                         </div>
@@ -207,11 +208,19 @@
                         <div class="pointer-events-none absolute inset-8 rounded-2xl border-2 border-teal-400"></div>
                     </div>
 
+                    @if (qrStatusText) {
+                        <div class="text-center text-[13px] text-slate-600 dark:text-slate-300">
+                            {{ qrStatusText }}
+                        </div>
+                    }
                     @if (qrCameraError) {
                         <div class="px-3 py-2 rounded-lg bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 text-[13px] text-amber-800 dark:text-amber-200">
                             {{ qrCameraError }}
                         </div>
                     }
+                    <div class="text-center text-[12px] text-slate-500 dark:text-slate-400">
+                        Cần bật Tailscale cùng tài khoản với Desktop trên iPad.
+                    </div>
 
                     <div class="flex flex-wrap items-center justify-center gap-2.5">
                         <button

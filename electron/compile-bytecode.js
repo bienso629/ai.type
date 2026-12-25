@@ -633,6 +633,28 @@ async function run() {
     // 2) Obfuscate preload.js -> dist/preload.js (giữ dạng JS obfuscate cho Renderer preload)
     const preloadSrc = path.join(ROOT_DIR, 'preload.js');
     const preloadDist = path.join(DIST_DIR, 'preload.js');
+    // Xuất danh sách allowlist IPC dạng JSON sạch trước khi obfuscate để Remote Bridge hoạt động trên bản đóng gói
+    const preloadPlain = fs.readFileSync(preloadSrc, 'utf-8');
+    const parseAllowSet = (varName) => {
+        const re = new RegExp(`const\\s+${varName}\\s*=\\s*new\\s+Set\\(\\[([\\s\\S]*?)\\]\\)`, 'm');
+        const m = preloadPlain.match(re);
+        if (!m) return [];
+        const out = [];
+        const itemRe = /['"]([^'"]+)['"]/g;
+        let im;
+        while ((im = itemRe.exec(m[1])) !== null) out.push(im[1]);
+        return Array.from(new Set(out)).sort();
+    };
+    const allowlistDist = path.join(DIST_DIR, 'remote-allowlist.json');
+    fs.writeFileSync(
+        allowlistDist,
+        JSON.stringify({
+            invoke: parseAllowSet('ALLOWED_INVOKE_CHANNELS'),
+            on: parseAllowSet('ALLOWED_ON_CHANNELS'),
+        }),
+        'utf-8'
+    );
+    console.log('[compile-bytecode] Wrote dist/remote-allowlist.json');
     obfuscateFile(preloadSrc, preloadDist, preloadObfConfig);
     console.log('[compile-bytecode] Obfuscated dist/preload.js');
 

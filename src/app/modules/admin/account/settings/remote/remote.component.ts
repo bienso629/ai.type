@@ -2,6 +2,8 @@ import { ChangeDetectionStrategy, ChangeDetectorRef, Component, ElementRef, OnDe
 import { Subject, takeUntil } from 'rxjs';
 import { ToastrService } from 'ngx-toastr';
 import jsQR from 'jsqr';
+
+const decodeQr = (typeof jsQR === 'function' ? jsQR : (jsQR as any)?.default) as typeof jsQR;
 import {
     RemoteBridgeStatus,
     clearRemoteBridgeConfig,
@@ -39,6 +41,7 @@ export class SettingsRemoteComponent implements OnInit, OnDestroy {
     showTailscaleInput: boolean = false;
     isQrScannerOpen: boolean = false;
     qrCameraError: string = '';
+    qrStatusText: string = '';
 
     @ViewChild('qrVideo') qrVideoRef?: ElementRef<HTMLVideoElement>;
     @ViewChild('qrCanvas') qrCanvasRef?: ElementRef<HTMLCanvasElement>;
@@ -47,6 +50,7 @@ export class SettingsRemoteComponent implements OnInit, OnDestroy {
     private _qrStream: MediaStream | null = null;
     private _qrRafId: number | null = null;
     private _lastQrScanAt: number = 0;
+    private _qrScanTick: number = 0;
 
     private _unsubscribeAll: Subject<void> = new Subject<void>();
 
@@ -175,7 +179,6 @@ export class SettingsRemoteComponent implements OnInit, OnDestroy {
             ? JSON.stringify({
                   url: this.tailscaleUrl,
                   token: this.serverInfo.token,
-                  hostname: this.serverInfo.hostname,
               })
             : '';
     }
@@ -246,18 +249,25 @@ export class SettingsRemoteComponent implements OnInit, OnDestroy {
             return;
         }
         this.qrCameraError = '';
+        this.qrStatusText = 'Đang mở camera...';
         this.isQrScannerOpen = true;
-        this._cd.markForCheck();
+        // Bắt Angular render ngay thẻ <video> vì component dùng OnPush
+        this._cd.detectChanges();
 
         if (!navigator?.mediaDevices?.getUserMedia) {
-            this.qrCameraError = 'Trình duyệt/iPad không hỗ trợ mở camera trực tiếp. Hãy chọn hoặc chụp ảnh mã QR.';
+            this.qrCameraError = 'iPad/trình duyệt không hỗ trợ mở camera trực tiếp. Hãy bấm "Chọn ảnh QR".';
+            this.qrStatusText = '';
             this._cd.markForCheck();
             return;
         }
 
         try {
             const stream = await navigator.mediaDevices.getUserMedia({
-                video: { facingMode: { ideal: 'environment' } },
+                video: {
+                    facingMode: { ideal: 'environment' },
+                    width: { ideal: 1280 },
+                    height: { ideal: 720 },
+                },
                 audio: false,
             });
             if (!this.isQrScannerOpen) {
@@ -265,20 +275,47 @@ export class SettingsRemoteComponent implements OnInit, OnDestroy {
                 return;
             }
             this._qrStream = stream;
-            setTimeout(async () => {
-                const video = this.qrVideoRef?.nativeElement;
-                if (!video || !this._qrStream) return;
-                video.srcObject = this._qrStream;
-                try {
-                    await video.play();
-                } catch (_) {}
-                this._lastQrScanAt = 0;
-                this._scanQrLoop();
-            }, 0);
+            await this._attachQrVideoStream(0);
         } catch (err: any) {
+            this.qrStatusText = '';
             this.qrCameraError = err?.name === 'NotAllowedError'
                 ? 'Chưa được cấp quyền camera. Hãy cấp quyền hoặc bấm "Chọn ảnh QR".'
-                : 'Không mở được camera. Hãy thử bấm "Chọn ảnh QR".';
+                : `Không mở được camera (${err?.message || err?.name || 'lỗi'}). Hãy thử "Chọn ảnh QR".`;
+            this._cd.markForCheck();
+        }
+    }
+
+    private async _attachQrVideoStream(attempt: number): Promise<void> {
+        if (!this.isQrScannerOpen || !this._qrStream) return;
+        this._cd.detectChanges();
+        const video = this.qrVideoRef?.nativeElement;
+        if (!video) {
+            if (attempt < 15) {
+                requestAnimationFrame(() => void this._attachQrVideoStream(attempt + 1));
+            } else {
+                this.qrStatusText = '';
+                this.qrCameraError = 'Không khởi tạo được khung camera. Hãy thử bấm "Chọn ảnh QR".';
+                this._cd.markForCheck();
+            }
+            return;
+        }
+        try {
+            video.muted = true;
+            video.defaultMuted = true;
+            video.playsInline = true;
+            video.autoplay = true;
+            video.setAttribute('playsinline', 'true');
+            video.setAttribute('webkit-playsinline', 'true');
+            video.srcObject = this._qrStream;
+            await video.play();
+            this.qrStatusText = 'Đưa mã QR trên Desktop vào giữa khung xanh...';
+            this._lastQrScanAt = 0;
+            this._qrScanTick = 0;
+            this._cd.markForCheck();
+            this._scanQrLoop();
+        } catch (err: any) {
+            this.qrStatusText = '';
+            this.qrCameraError = `Không phát được hình ảnh camera (${err?.message || err?.name || 'WKWebView'}). Hãy dùng nút "Chọn ảnh QR".`;
             this._cd.markForCheck();
         }
     }
@@ -298,11 +335,39 @@ export class SettingsRemoteComponent implements OnInit, OnDestroy {
         }
         this.isQrScannerOpen = false;
         this.qrCameraError = '';
+        this.qrStatusText = '';
         this._cd.markForCheck();
     }
 
     triggerQrImagePicker(): void {
         this.qrFileInputRef?.nativeElement?.click();
+    }
+
+    private _decodeQrFromRegion(
+        source: HTMLVideoElement | HTMLImageElement,
+        sx: number,
+        sy: number,
+        sw: number,
+        sh: number,
+        maxDim: number,
+        canvas: HTMLCanvasElement,
+    ): string | null {
+        if (typeof decodeQr !== 'function') {
+            throw new Error('Thư viện đọc QR chưa khởi tạo đúng.');
+        }
+        const scale = Math.min(1, maxDim / Math.max(sw, sh, 1));
+        const dw = Math.max(1, Math.round(sw * scale));
+        const dh = Math.max(1, Math.round(sh * scale));
+        if (canvas.width !== dw || canvas.height !== dh) {
+            canvas.width = dw;
+            canvas.height = dh;
+        }
+        const ctx = canvas.getContext('2d', { willReadFrequently: true });
+        if (!ctx) return null;
+        ctx.drawImage(source, sx, sy, sw, sh, 0, 0, dw, dh);
+        const imgData = ctx.getImageData(0, 0, dw, dh);
+        const code = decodeQr(imgData.data, dw, dh, { inversionAttempts: 'attemptBoth' });
+        return code?.data || null;
     }
 
     onQrImageSelected(event: Event): void {
@@ -315,23 +380,24 @@ export class SettingsRemoteComponent implements OnInit, OnDestroy {
         reader.onload = () => {
             const img = new Image();
             img.onload = () => {
-                const maxDim = 1280;
-                const scale = Math.min(1, maxDim / Math.max(img.width, img.height, 1));
-                const w = Math.max(1, Math.round(img.width * scale));
-                const h = Math.max(1, Math.round(img.height * scale));
-                const canvas = document.createElement('canvas');
-                canvas.width = w;
-                canvas.height = h;
-                const ctx = canvas.getContext('2d');
-                if (!ctx) return;
-                ctx.drawImage(img, 0, 0, w, h);
-                const imgData = ctx.getImageData(0, 0, w, h);
-                const code = jsQR(imgData.data, w, h, { inversionAttempts: 'attemptBoth' });
-                if (!code?.data) {
-                    this._toastr.error('Không tìm thấy mã QR hợp lệ trong ảnh.');
-                    return;
+                try {
+                    const canvas = document.createElement('canvas');
+                    // Thử quét toàn ảnh độ nét cao trước, sau đó cắt giữa vuông để tăng khả năng bắt QR dày
+                    let decoded = this._decodeQrFromRegion(img, 0, 0, img.width, img.height, 1400, canvas);
+                    if (!decoded) {
+                        const side = Math.min(img.width, img.height);
+                        const sx = Math.round((img.width - side) / 2);
+                        const sy = Math.round((img.height - side) / 2);
+                        decoded = this._decodeQrFromRegion(img, sx, sy, side, side, 1024, canvas);
+                    }
+                    if (!decoded) {
+                        this._toastr.error('Không tìm thấy mã QR hợp lệ trong ảnh. Hãy chụp gần và thẳng hơn.');
+                        return;
+                    }
+                    this._handleDecodedQr(decoded);
+                } catch (err: any) {
+                    this._toastr.error(err?.message || 'Lỗi khi giải mã ảnh QR.');
                 }
-                this._handleDecodedQr(code.data);
             };
             img.onerror = () => this._toastr.error('Không đọc được ảnh mã QR.');
             img.src = String(reader.result || '');
@@ -347,23 +413,32 @@ export class SettingsRemoteComponent implements OnInit, OnDestroy {
             const video = this.qrVideoRef?.nativeElement;
             const canvas = this.qrCanvasRef?.nativeElement;
             if (video && canvas && video.readyState >= 2 && video.videoWidth > 0 && video.videoHeight > 0) {
-                const maxDim = 640;
-                const scale = Math.min(1, maxDim / Math.max(video.videoWidth, video.videoHeight));
-                const w = Math.max(1, Math.round(video.videoWidth * scale));
-                const h = Math.max(1, Math.round(video.videoHeight * scale));
-                if (canvas.width !== w || canvas.height !== h) {
-                    canvas.width = w;
-                    canvas.height = h;
-                }
-                const ctx = canvas.getContext('2d', { willReadFrequently: true });
-                if (ctx) {
-                    ctx.drawImage(video, 0, 0, w, h);
-                    const imgData = ctx.getImageData(0, 0, w, h);
-                    const code = jsQR(imgData.data, w, h, { inversionAttempts: 'attemptBoth' });
-                    if (code?.data) {
-                        this._handleDecodedQr(code.data);
+                try {
+                    const vw = video.videoWidth;
+                    const vh = video.videoHeight;
+                    const side = Math.min(vw, vh);
+                    const useCenterCrop = this._qrScanTick % 2 === 0;
+                    this._qrScanTick += 1;
+                    const decoded = useCenterCrop
+                        ? this._decodeQrFromRegion(
+                              video,
+                              Math.round((vw - side) / 2),
+                              Math.round((vh - side) / 2),
+                              side,
+                              side,
+                              960,
+                              canvas,
+                          )
+                        : this._decodeQrFromRegion(video, 0, 0, vw, vh, 1280, canvas);
+                    if (decoded) {
+                        this._handleDecodedQr(decoded);
                         return;
                     }
+                } catch (err: any) {
+                    this.qrCameraError = err?.message || 'Lỗi khi đọc mã QR từ camera.';
+                    this.qrStatusText = '';
+                    this._cd.markForCheck();
+                    return;
                 }
             }
         }

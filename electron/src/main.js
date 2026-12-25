@@ -12187,6 +12187,7 @@ app.whenReady().then(async () => {
     initRemoteBridge({
         userDataDir: app.getPath("userData"),
         preloadPath: path.resolve(__dirname, "..", "preload.js"),
+        allowlistPath: path.join(__dirname, "remote-allowlist.json"),
         dataDir: path.join(os.homedir(), "Documents", "ai.type", "data"),
         version,
         isDevInstance,
