@@ -356,6 +356,10 @@ function appendBridgeToken(rawUrl: string, token: string): string {
     return `${base}${sep}token=${encodeURIComponent(token)}${hash}`;
 }
 
+export function isRemoteBridgeEnabled(): boolean {
+    return !!(activeConfig && activeConfig.enabled);
+}
+
 export function resolveRemoteMediaUrl(url: string): string {
     if (!url || !activeConfig || !activeConfig.enabled) return url;
     const s = String(url);
@@ -367,6 +371,55 @@ export function resolveRemoteMediaUrl(url: string): string {
             return appendBridgeToken(s, activeConfig.token);
         }
         return url;
+    }
+    // -1. capacitor://localhost/_capacitor_file_/... hoặc https?://localhost/_capacitor_file_/...
+    // (Bắt trường hợp component gọi Capacitor.convertFileSrc() trên đường dẫn file của Desktop khi iPad đang ghép nối Bridge)
+    const capFileMatch = s.match(/^(?:capacitor|https?):\/\/localhost(?::\d+)?\/_capacitor_file_(\/.*)$/i);
+    if (capFileMatch) {
+        const rawRest = capFileMatch[1];
+        const qIdx = rawRest.search(/[?#]/);
+        const pathOnly = qIdx >= 0 ? rawRest.slice(0, qIdx) : rawRest;
+        const suffixPart = qIdx >= 0 ? rawRest.slice(qIdx) : '';
+        let decodedPath = pathOnly;
+        try {
+            decodedPath = decodeURIComponent(pathOnly);
+        } catch (_) {}
+        const lowerDecoded = decodedPath.toLowerCase();
+        // Không chạm vào tệp thật nằm trong sandbox cục bộ của iOS/iPad
+        const isLocalIosSandbox =
+            lowerDecoded.startsWith('/var/mobile/containers/') ||
+            lowerDecoded.startsWith('/private/var/mobile/containers/') ||
+            lowerDecoded.includes('/library/developer/coresimulator/');
+        if (!isLocalIosSandbox) {
+            if (/^\/(?:smart_find|auto_find)\//i.test(decodedPath)) {
+                return appendBridgeToken(
+                    `${activeConfig.url}/media?u=${encodeURIComponent(rawRest.replace(/^\/+/, ''))}`,
+                    activeConfig.token,
+                );
+            }
+            const looksLikeDesktopPath =
+                lowerDecoded.includes('/ai.type/data/') ||
+                /^\/(?:home|users|mnt|media|opt|tmp)\//i.test(decodedPath) ||
+                /^\/[a-z]:[\\/]/i.test(decodedPath);
+            if (looksLikeDesktopPath) {
+                let fsPath = decodedPath;
+                if (/^\/[a-zA-Z]:[\\/]/.test(fsPath)) {
+                    fsPath = fsPath.slice(1);
+                }
+                const normSlash = fsPath.replace(/\\/g, '/');
+                const marker = '/ai.type/data/';
+                const markerIdx = normSlash.toLowerCase().indexOf(marker);
+                if (markerIdx >= 0) {
+                    const rel = normSlash.slice(markerIdx + marker.length);
+                    const encodedRel = rel.split('/').map((seg) => encodeURIComponent(seg)).join('/');
+                    return appendBridgeToken(`${activeConfig.url}/data/${encodedRel}${suffixPart}`, activeConfig.token);
+                }
+                return appendBridgeToken(
+                    `${activeConfig.url}/file?path=${encodeURIComponent(fsPath)}`,
+                    activeConfig.token,
+                );
+            }
+        }
     }
     // 0. media://..., media://SMART_FIND/..., media://AUTO_FIND/..., mediacors://... -> Remote Bridge /media?u=...&token=...
     if (/^(?:media|mediacors):\/+/i.test(s)) {
@@ -415,7 +468,8 @@ function rewriteCssMediaUrls(cssText: string): string {
         (!cssText.includes('5454') &&
             !cssText.includes('file://') &&
             !cssText.includes('media:/') &&
-            !cssText.includes('mediacors:/'))
+            !cssText.includes('mediacors:/') &&
+            !cssText.includes('_capacitor_file_'))
     ) {
         return cssText;
     }
@@ -539,7 +593,8 @@ function installRemoteMediaInterceptors(): void {
             (curStyle.includes('5454') ||
                 curStyle.includes('file://') ||
                 curStyle.includes('media:/') ||
-                curStyle.includes('mediacors:/'))
+                curStyle.includes('mediacors:/') ||
+                curStyle.includes('_capacitor_file_'))
         ) {
             const nextStyle = rewriteCssMediaUrls(curStyle);
             if (nextStyle !== curStyle) el.setAttribute('style', nextStyle);
@@ -547,7 +602,7 @@ function installRemoteMediaInterceptors(): void {
     };
 
     const MEDIA_SELECTOR =
-        'img[src],video[src],video[poster],audio[src],source[src],[style*="5454"],[style*="file://"],[style*="media:/"],[style*="mediacors:/"]';
+        'img[src],video[src],video[poster],audio[src],source[src],[style*="5454"],[style*="file://"],[style*="media:/"],[style*="mediacors:/"],[style*="_capacitor_file_"]';
 
     try {
         const observer = new MutationObserver((mutations) => {

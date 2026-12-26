@@ -68,6 +68,7 @@ interface NodeConnection {
 }
 
 import { getSettings, UserSettingsService } from 'app/_services/user-settings.service';
+import { isRemoteBridgeEnabled, resolveRemoteMediaUrl } from 'app/core/services/remote-bridge.client';
 
 @Component({
     selector: 'app-node-editor',
@@ -6622,7 +6623,7 @@ Return valid JSON only with exactly these two keys (no extra commentary):
 
         let cleanUrl = raw.replace(/^unsafe:/, '');
 
-        if (Capacitor.isNativePlatform()) {
+        if (Capacitor.isNativePlatform() && !isRemoteBridgeEnabled()) {
             if (cleanUrl.startsWith('file://')) {
                 cleanUrl = Capacitor.convertFileSrc(cleanUrl);
             } else if (cleanUrl.startsWith('/')) {
@@ -6646,6 +6647,10 @@ Return valid JSON only with exactly these two keys (no extra commentary):
             cleanUrl = `mediacors://SMART_FIND/?path=${encodeURIComponent(cleanUrl.replace(/\\/g, '/'))}`;
         }
 
+        if (isRemoteBridgeEnabled()) {
+            return resolveRemoteMediaUrl(cleanUrl);
+        }
+
         if (this.safeUrlCache[cleanUrl]) return this.safeUrlCache[cleanUrl];
 
         this.safeUrlCache[cleanUrl] = cleanUrl;
@@ -6666,8 +6671,8 @@ Return valid JSON only with exactly these two keys (no extra commentary):
 
         let cleanUrl = raw.replace(/^unsafe:/, '');
 
-        // Trên iOS / iPad Capacitor: dùng Capacitor.convertFileSrc() chuyển sang capacitor://localhost/_capacitor_file_/
-        if (Capacitor.isNativePlatform()) {
+        // Trên iOS / iPad Capacitor chạy độc lập (không ghép nối Desktop Bridge): dùng Capacitor.convertFileSrc()
+        if (Capacitor.isNativePlatform() && !isRemoteBridgeEnabled()) {
             let capPath = cleanUrl;
             if (capPath.startsWith('media://')) {
                 capPath = capPath.replace(/^media:\/+/i, '/');
@@ -6735,6 +6740,9 @@ Return valid JSON only with exactly these two keys (no extra commentary):
 
         // Dùng media:/// protocol để Electron stream byte-range (HTTP 206) cho thẻ <video>
         const mediaUrl = `media:///${encodedPath}${suffix}`;
+        if (isRemoteBridgeEnabled()) {
+            return resolveRemoteMediaUrl(mediaUrl);
+        }
         if (this.safeVideoUrlCache[mediaUrl]) return this.safeVideoUrlCache[mediaUrl];
 
         this.safeVideoUrlCache[mediaUrl] = mediaUrl;
@@ -7348,7 +7356,7 @@ Return valid JSON only with exactly these two keys (no extra commentary):
 
         let cleanUrl = url.replace(/^unsafe:/, '');
 
-        if (Capacitor.isNativePlatform()) {
+        if (Capacitor.isNativePlatform() && !isRemoteBridgeEnabled()) {
             let capPath = cleanUrl;
             if (capPath.startsWith('media://')) {
                 capPath = capPath.replace(/^media:\/+/i, '/');
@@ -7392,6 +7400,9 @@ Return valid JSON only with exactly these two keys (no extra commentary):
 
         // Native media:// protocol trong Electron hỗ trợ byte-range streaming hoàn hảo cho audio
         const mediaUrl = `media:///${targetPath.replace(/^[\/\\]+/, '')}`;
+        if (isRemoteBridgeEnabled()) {
+            return this.sanitizer.bypassSecurityTrustUrl(resolveRemoteMediaUrl(mediaUrl));
+        }
         if (this.safeAudioUrlCache[mediaUrl]) return this.safeAudioUrlCache[mediaUrl];
 
         const safe = this.sanitizer.bypassSecurityTrustUrl(mediaUrl);
@@ -7456,10 +7467,10 @@ Return valid JSON only with exactly these two keys (no extra commentary):
         let resolvedAudioSrc = '';
         if (rawUrl.startsWith('http://') || rawUrl.startsWith('https://') || rawUrl.startsWith('blob:') || rawUrl.startsWith('data:')) {
             resolvedAudioSrc = rawUrl;
-        } else if (Capacitor.isNativePlatform()) {
+        } else if (Capacitor.isNativePlatform() && !isRemoteBridgeEnabled()) {
             resolvedAudioSrc = Capacitor.convertFileSrc('file://' + cleanPath);
         } else {
-            resolvedAudioSrc = `media:///${cleanPath.replace(/^[\/\\]+/, '')}`;
+            resolvedAudioSrc = resolveRemoteMediaUrl(`media:///${cleanPath.replace(/^[\/\\]+/, '')}`);
         }
 
         // 3. Thử phát qua thẻ DOM audioEl trước
@@ -7467,7 +7478,12 @@ Return valid JSON only with exactly these two keys (no extra commentary):
         if (audioEl) {
             try {
                 // Đảm bảo audioEl có source hợp lệ
-                if (!audioEl.src || !audioEl.src.includes(encodeURIComponent(cleanPath).slice(0, 20))) {
+                const needReload =
+                    !audioEl.src ||
+                    (isRemoteBridgeEnabled()
+                        ? audioEl.src !== resolvedAudioSrc
+                        : !audioEl.src.includes(encodeURIComponent(cleanPath).slice(0, 20)));
+                if (needReload) {
                     audioEl.src = resolvedAudioSrc;
                     audioEl.load();
                 }

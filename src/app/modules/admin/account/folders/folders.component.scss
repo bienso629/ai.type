@@ -152,6 +152,7 @@
     font-size: 14px;
     font-weight: 600;
     line-height: 1;
+    white-space: nowrap;
     cursor: pointer;
     border: 1px solid transparent;
     transition: all 0.15s ease;
@@ -270,7 +271,7 @@
 /* ── Main 2-Column Body ── */
 .ws-body {
     display: grid;
-    grid-template-columns: 400px 1fr;
+    grid-template-columns: clamp(230px, 23vw, 310px) minmax(0, 1fr);
     flex: 1 1 auto;
     min-height: 0;
     overflow: hidden;
@@ -282,6 +283,7 @@
     background: #ffffff;
     border-right: 1px solid var(--fuse-border, #e2e8f0);
     height: 100%;
+    min-width: 0;
     min-height: 0;
     overflow: hidden;
 }
@@ -1098,6 +1100,8 @@
     position: relative;
     flex: 1 1 auto;
     overflow-y: auto;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
     padding: 14px 18px;
     user-select: none;
 
@@ -1127,6 +1131,7 @@
 
 .ws-table {
     width: 100%;
+    min-width: 640px;
     table-layout: fixed;
     border-collapse: separate;
     border-spacing: 0;
@@ -1137,8 +1142,8 @@
 
     th {
         text-align: left;
-        padding: 12px 14px;
-        font-size: 13px;
+        padding: 11px 10px;
+        font-size: 12.5px;
         font-weight: 700;
         text-transform: uppercase;
         letter-spacing: 0.04em;
@@ -1149,18 +1154,19 @@
     }
 
     td {
-        padding: 11px 14px;
-        font-size: 14px;
+        padding: 10px;
+        font-size: 13.5px;
         color: #1e293b;
         border-bottom: 1px solid #f1f5f9;
         vertical-align: middle;
+        overflow: hidden;
     }
 
     &__check-col,
     &__check-cell {
-        width: 44px;
+        width: 40px;
         text-align: center !important;
-        padding-left: 12px !important;
+        padding-left: 10px !important;
         padding-right: 4px !important;
         cursor: pointer;
     }
@@ -1171,25 +1177,25 @@
 
     &__cat-col,
     &__cat-cell {
-        width: 148px;
+        width: 112px;
         white-space: nowrap;
     }
 
     &__size-col,
     &__size-cell {
-        width: 108px;
+        width: 84px;
         white-space: nowrap;
     }
 
     &__time-col,
     &__time-cell {
-        width: 144px;
+        width: 116px;
         white-space: nowrap;
     }
 
     &__actions-col,
     &__actions-cell {
-        width: 148px;
+        width: 128px;
         white-space: nowrap;
     }
 
@@ -1222,13 +1228,15 @@
     &__name-cell {
         display: flex;
         align-items: center;
-        gap: 10px;
+        flex-wrap: nowrap;
+        gap: 8px;
         min-width: 0;
         max-width: 100%;
+        overflow: hidden;
     }
 
     &__name {
-        font-size: 14px;
+        font-size: 13.5px;
         font-weight: 500;
         min-width: 0;
         flex: 0 1 auto;
@@ -1249,17 +1257,20 @@
     display: inline-flex;
     align-items: center;
     gap: 4px;
-    height: 24px;
-    padding: 0 9px;
+    height: 22px;
+    padding: 0 8px;
     border-radius: 999px;
     background: #d1fae5;
     border: 1px solid #6ee7b7;
     color: #047857;
-    font-size: 12px;
+    font-size: 11.5px;
     font-weight: 700;
     line-height: 1;
     white-space: nowrap;
     flex-shrink: 0;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
 
     mat-icon {
         width: 14px !important;
@@ -1710,5 +1721,66 @@
         height: 6px;
         border-radius: 999px;
         background: #0d9488;
+    }
+}
+
+/* ── Tablet / iPad Landscape Refinements ── */
+@media (max-width: 1280px) {
+    .ws-pane-header {
+        padding: 10px 12px;
+        font-size: 11.5px;
+    }
+
+    .ws-tree-name {
+        font-size: 13px;
+    }
+
+    .ws-tree-badge {
+        font-size: 11px;
+        padding: 1px 6px;
+    }
+
+    .ws-filter-strip {
+        padding: 8px 14px;
+        gap: 6px;
+    }
+
+    .ws-filter-chip {
+        height: 28px;
+        padding: 0 10px;
+        font-size: 13px;
+    }
+
+    .ws-inspector-bar {
+        padding: 10px 14px;
+        gap: 8px;
+    }
+
+    .ws-btn--sm {
+        height: 32px;
+        padding: 0 9px;
+        font-size: 12.5px;
+        gap: 4px;
+
+        mat-icon {
+            width: 15px !important;
+            height: 15px !important;
+            font-size: 15px !important;
+            line-height: 15px !important;
+        }
+    }
+
+    .ws-table-wrap {
+        padding: 10px 12px;
+    }
+
+    .ws-table__name-cell {
+        flex-wrap: wrap;
+        row-gap: 4px;
+    }
+
+    .ws-tree-mini-btn {
+        width: 26px;
+        height: 26px;
     }
 }
