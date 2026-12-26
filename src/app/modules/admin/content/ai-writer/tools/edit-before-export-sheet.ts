@@ -1165,16 +1165,41 @@ export class EditBeforeExportSheet implements OnInit, OnDestroy {
         return true;
     }
 
+    private isPlausibleImageSource(raw: string): boolean {
+        const s = String(raw || '').trim();
+        if (!s) return false;
+        if (/^(?:https?:|data:image\/|file:|media:)/i.test(s)) {
+            return true;
+        }
+        if (/^(?:\/|~\/|[a-zA-Z]:[\\/])/.test(s)) {
+            return true;
+        }
+        if (/\.(?:png|jpe?g|webp|gif|bmp|svg|avif)(?:[?#].*)?$/i.test(s)) {
+            return true;
+        }
+        return false;
+    }
+
     async processThumbnailBeforeSave(): Promise<boolean> {
-        let thumbnailVal = this.editorForm.get('thumbnail').value;
+        let thumbnailVal = this.editorForm.get('thumbnail')?.value;
         if (!thumbnailVal) return true;
 
-        // Lấy đường dẫn đầu tiên
-        let thumb = thumbnailVal
+        // Lấy đường dẫn ảnh hợp lệ đầu tiên (bỏ qua nếu trường thumbnail đang chứa prompt mô tả dạng văn bản)
+        const rawLines = String(thumbnailVal)
             .split('\n')
             .map((t: string) => t.trim())
-            .find((t: string) => t);
-        if (!thumb) return true;
+            .filter((t: string) => t);
+        if (rawLines.length === 0) return true;
+
+        const thumb = rawLines.find((line) => this.isPlausibleImageSource(line));
+        if (!thumb) {
+            // Không gửi chuỗi prompt văn bản làm URL ảnh đại diện lên website
+            this.editorForm.get('thumbnail').setValue('');
+            this.toastr.warning(
+                'Trường thumbnail đang chứa văn bản mô tả (chưa phải tệp ảnh), đã bỏ qua để tiếp tục xuất bản.',
+            );
+            return true;
+        }
 
         let base64DataUrl = '';
 

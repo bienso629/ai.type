@@ -371,28 +371,24 @@ export class Voice2videoComponent implements OnInit, OnDestroy, AfterViewInit {
     }
 
     async generateAll() {
-        const pendingClips = this.audioList;
+        const pendingClips = [...this.audioList];
+        if (pendingClips.length === 0) {
+            this.toastr.warning('Danh sách phát đang trống.');
+            return;
+        }
 
         this.isGlobalProcessing = true;
         this.isCancelled = false;
         this.cd.markForCheck();
 
-        // Kiểm tra xem có clip nào dùng giọng khác Nam Minh và Hoài My không
-        const fastVoices = ['vi-VN-NamMinhNeural', 'vi-VN-HoaiMyNeural'];
-        const hasSlowVoice = pendingClips.some(
-            (clip) => !fastVoices.includes(clip.voice),
-        );
-
-        // Đặt giới hạn luồng = 3 cho Nam Minh/Hoài My, các giọng khác (như OmniVoice) = 1
-        const concurrencyLimit = hasSlowVoice ? 1 : 3;
+        // Không giới hạn số luồng chuyển đổi: có bao nhiêu đoạn thì chạy đồng thời bấy nhiêu đoạn
+        const totalClips = pendingClips.length;
         this.toastr.info(
-            `Bắt đầu xử lý ${pendingClips.length} mục (Chạy song song ${concurrencyLimit} mục cùng lúc)...`,
+            `Bắt đầu chuyển đổi đồng thời ${totalClips} đoạn thoại...`,
             'System',
         );
 
         try {
-            const totalClips = pendingClips.length;
-            let currentIndex = 0;
             let doneCount = 0;
 
             await this._taskRegistry.runTask(
@@ -401,7 +397,7 @@ export class Voice2videoComponent implements OnInit, OnDestroy, AfterViewInit {
                     order: 62,
                     title: 'Tạo giọng đọc hàng loạt',
                     subtitle: this.projectTitle ? `Dự án: ${this.projectTitle}` : undefined,
-                    initialMessage: `Đang xử lý ${totalClips} đoạn thoại (${concurrencyLimit} luồng)...`,
+                    initialMessage: `Đang chuyển đổi đồng thời ${totalClips} đoạn thoại...`,
                     progressTone: 'blue',
                     onCancel: () => {
                         this.isCancelled = true;
@@ -409,38 +405,30 @@ export class Voice2videoComponent implements OnInit, OnDestroy, AfterViewInit {
                     },
                 },
                 async (ctx) => {
-                    const worker = async () => {
-                        while (currentIndex < pendingClips.length) {
-                            if (this.isCancelled) {
-                                console.log(
-                                    'Tiến trình worker đã dừng do người dùng hủy.',
-                                );
-                                break;
-                            }
+                    const tasks = pendingClips.map(async (clip) => {
+                        if (this.isCancelled) return;
+                        const globalIndex = this.audioList.indexOf(clip);
 
-                            const taskIndex = currentIndex++;
-                            const clip = pendingClips[taskIndex];
-                            const globalIndex = this.audioList.indexOf(clip);
+                        await this.generateAudio(clip, globalIndex);
+                        doneCount += 1;
 
-                            await this.generateAudio(clip, globalIndex);
-                            doneCount += 1;
-                            ctx.setProgress(
-                                Math.round((doneCount / Math.max(1, totalClips)) * 100),
-                                `Đang tạo giọng đọc ${doneCount}/${totalClips}...`,
-                                [{ label: 'Đã xử lý', value: `${doneCount}/${totalClips}` }],
-                            );
+                        const ok = !!(clip.localFilePath || clip.rawUrl || clip.url);
+                        ctx.setProgress(
+                            Math.round((doneCount / Math.max(1, totalClips)) * 100),
+                            ok
+                                ? `Đã xong đoạn ${globalIndex >= 0 ? globalIndex + 1 : doneCount} (${doneCount}/${totalClips})...`
+                                : `Đang tạo giọng đọc ${doneCount}/${totalClips}...`,
+                            [{ label: 'Đã xử lý', value: `${doneCount}/${totalClips}` }],
+                        );
 
-                            // Lưu dữ liệu ngay sau khi xong 1 clip
-                            this.saveToLocal();
-                        }
-                    };
+                        // Lưu dữ liệu và cập nhật UI ngay khi xong từng đoạn để có thể nghe luôn
+                        this.saveToLocal();
+                        try {
+                            this.cd.detectChanges();
+                        } catch (_) {}
+                    });
 
-                    const workers = [];
-                    for (let i = 0; i < concurrencyLimit; i++) {
-                        workers.push(worker());
-                    }
-
-                    await Promise.all(workers);
+                    await Promise.all(tasks);
 
                     if (this.isCancelled) {
                         ctx.setMessage(`Đã hủy ở đoạn ${doneCount}/${totalClips}.`, [
@@ -457,10 +445,14 @@ export class Voice2videoComponent implements OnInit, OnDestroy, AfterViewInit {
             );
         } catch (err) {
             console.error('Concurrency processing error:', err);
-            this.toastr.error('Có lỗi xảy ra trong quá trình xử lý liên tục.');
+            this.toastr.error('Có lỗi xảy ra trong quá trình xử lý đồng thời.');
         } finally {
             this.isGlobalProcessing = false;
-            this.cd.markForCheck();
+            try {
+                this.cd.detectChanges();
+            } catch (_) {
+                this.cd.markForCheck();
+            }
         }
     }
 
@@ -831,6 +823,11 @@ export class Voice2videoComponent implements OnInit, OnDestroy, AfterViewInit {
                             this.update(); // Tự động lưu lên server
                         }
                         this.saveToLocal();
+                        try {
+                            this.cd.detectChanges();
+                        } catch (_) {
+                            this.cd.markForCheck();
+                        }
                     }
                 } else {
                     const errorMsg = res?.error || 'Lỗi không xác định từ API';
@@ -1607,6 +1604,12 @@ export class Voice2videoComponent implements OnInit, OnDestroy, AfterViewInit {
 
                 clip.rawUrl = fileUrl;
                 clip.url = this.sanitizer.bypassSecurityTrustUrl(fileUrl);
+                // Cập nhật UI ngay để nút nghe và trạng thái hoàn tất hiển thị tức thì trước khi đo duration
+                try {
+                    this.cd.detectChanges();
+                } catch (_) {
+                    this.cd.markForCheck();
+                }
 
                 // ==========================================
                 // [MỚI] ĐO VÀ CẬP NHẬT DURATION NGAY LẬP TỨC
@@ -1614,7 +1617,11 @@ export class Voice2videoComponent implements OnInit, OnDestroy, AfterViewInit {
                 // Luôn cập nhật lại duration với file mới nhất từ ổ cứng
                 clip.duration = await this.getAudioDuration(fileUrl);
                 this.calculateTotalDuration(); // Cập nhật ngay tổng thời gian của toàn project
-                this.cd.markForCheck();
+                try {
+                    this.cd.detectChanges();
+                } catch (_) {
+                    this.cd.markForCheck();
+                }
                 // ==========================================
 
                 return true;
