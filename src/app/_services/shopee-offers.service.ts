@@ -4774,33 +4774,89 @@ async listLocalOfferCategories(username?: string): Promise<Array<{ id: string; n
     }
 
     /**
-     * Tải trọn bộ toàn bộ các trang sản phẩm Shopee Offer của tài khoản (dùng khi đồng bộ hàng loạt lên s.type.vn hoặc chọn gắn vào Scene 3D).
+     * Duyệt tuần tự toàn bộ các trang sản phẩm Shopee Offer theo khóa chính (không giới hạn 30.000 dòng, tối ưu RAM khi đẩy lên Storefront).
      */
-    async listAllOffers(
-        username?: string,
-        onProgress?: (loaded: number, total: number) => void,
-    ): Promise<ShopeeOfferItem[]> {
+    async forEachOfferPage(
+        username: string | undefined,
+        onPage: (docs: ShopeeOfferItem[], loaded: number, total: number) => Promise<void> | void,
+        options?: {
+            pageSize?: number;
+            sortBy?: string;
+            maxItems?: number;
+            shouldCancel?: () => boolean;
+        },
+    ): Promise<{ loaded: number; total: number }> {
         const targetUser = username || this.getUsername();
-        const pageSize = 100;
-        const maxPages = 300;
-        const collected: ShopeeOfferItem[] = [];
+        const pageSize = Math.min(500, Math.max(1, options?.pageSize || 500));
+        const maxItems = options?.maxItems && options.maxItems > 0 ? options.maxItems : Infinity;
+        const electron = (window as any).electron;
         const seen = new Set<string>();
-        let pageNumber = 0;
+        let loaded = 0;
         let totalDocs = 0;
 
-        while (pageNumber < maxPages) {
+        const useLocalCursor = Boolean(electron?.listLocalShopeeOffers) && (!options?.sortBy || options.sortBy === 'id_asc');
+        if (useLocalCursor) {
+            let afterId = '';
+            let usedLocal = false;
+            while (loaded < maxItems && !options?.shouldCancel?.()) {
+                const localRes = await electron.listLocalShopeeOffers({
+                    username: targetUser,
+                    sortBy: 'id_asc',
+                    afterId,
+                    page: { pageNumber: 0, size: pageSize },
+                }).catch(() => null);
+                if (!localRes?.success || !localRes.data) break;
+                const rawDocs: ShopeeOfferItem[] = Array.isArray(localRes.data.docs) ? localRes.data.docs : [];
+                if (!afterId && typeof localRes.data.totalDocs === 'number' && localRes.data.totalDocs > totalDocs) {
+                    totalDocs = localRes.data.totalDocs;
+                }
+                if (rawDocs.length === 0) {
+                    if (usedLocal || totalDocs > 0) break;
+                    // Kho cục bộ trống -> fallback xuống listOffers (có thể đọc server)
+                    break;
+                }
+                usedLocal = true;
+                const lastRaw = rawDocs[rawDocs.length - 1];
+                const nextAfterId = String(lastRaw?.id || lastRaw?._id || '').trim();
+                const pageItems: ShopeeOfferItem[] = [];
+                for (const raw of rawDocs) {
+                    if (loaded + pageItems.length >= maxItems) break;
+                    const k = String(
+                        raw?._id ||
+                        raw?.id ||
+                        (raw?.shop_id && raw?.item_id ? `${raw.shop_id}_${raw.item_id}` : raw?.item_id || '')
+                    ).trim();
+                    if (!k || seen.has(k)) continue;
+                    seen.add(k);
+                    pageItems.push(this.applyRemovedImagesFilterToOffer(raw, targetUser));
+                }
+                if (pageItems.length > 0) {
+                    loaded += pageItems.length;
+                    await onPage(pageItems, loaded, Math.max(totalDocs, loaded));
+                }
+                if (!nextAfterId || nextAfterId === afterId || rawDocs.length < pageSize) break;
+                afterId = nextAfterId;
+            }
+            if (usedLocal) {
+                return { loaded, total: Math.max(totalDocs, loaded) };
+            }
+        }
+
+        let pageNumber = 0;
+        while (loaded < maxItems && !options?.shouldCancel?.()) {
             const res = await this.listOffers({
                 username: targetUser,
                 pageNumber,
                 size: pageSize,
-                sortBy: 'updatedAt',
+                sortBy: options?.sortBy || 'updatedAt',
             });
             const docs = Array.isArray(res?.docs) ? res.docs : [];
             if (typeof res?.totalDocs === 'number' && res.totalDocs > totalDocs) {
                 totalDocs = res.totalDocs;
             }
-            let addedThisPage = 0;
+            const pageItems: ShopeeOfferItem[] = [];
             for (const d of docs) {
+                if (loaded + pageItems.length >= maxItems) break;
                 const k = String(
                     d?._id ||
                     d?.id ||
@@ -4808,18 +4864,49 @@ async listLocalOfferCategories(username?: string): Promise<Array<{ id: string; n
                 ).trim();
                 if (!k || seen.has(k)) continue;
                 seen.add(k);
-                collected.push(d);
-                addedThisPage++;
+                pageItems.push(d);
             }
-            if (onProgress) {
-                onProgress(collected.length, Math.max(totalDocs, collected.length));
+            if (pageItems.length > 0) {
+                loaded += pageItems.length;
+                await onPage(pageItems, loaded, Math.max(totalDocs, loaded));
             }
-            if (docs.length === 0 || addedThisPage === 0) break;
+            if (docs.length === 0 || pageItems.length === 0) break;
             if (totalDocs > 0 && (pageNumber + 1) * pageSize >= totalDocs) break;
             if (totalDocs === 0 && docs.length < pageSize) break;
             pageNumber++;
         }
 
+        return { loaded, total: Math.max(totalDocs, loaded) };
+    }
+
+    /**
+     * Tải trọn bộ toàn bộ các trang sản phẩm Shopee Offer của tài khoản (không còn giới hạn 30.000 dòng).
+     */
+    async listAllOffers(
+        username?: string,
+        onProgress?: (loaded: number, total: number) => void,
+        options?: {
+            maxItems?: number;
+            sortBy?: string;
+            shouldCancel?: () => boolean;
+        },
+    ): Promise<ShopeeOfferItem[]> {
+        const collected: ShopeeOfferItem[] = [];
+        await this.forEachOfferPage(
+            username,
+            (docs, loaded, total) => {
+                collected.push(...docs);
+                if (onProgress) {
+                    onProgress(loaded, total);
+                }
+            },
+            {
+                pageSize: 500,
+                maxItems: options?.maxItems,
+                sortBy: options?.sortBy,
+                shouldCancel: options?.shouldCancel,
+            },
+        );
         return collected;
     }
 

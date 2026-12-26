@@ -647,12 +647,54 @@ export class StorefrontSyncService {
         }
     }
 
+    private async _postProductsBatchWithRetry(
+        baseUrl: string,
+        ownerUsername: string,
+        batch: any[],
+        maxAttempts = 3,
+    ): Promise<{ syncedCount: number; items: Array<{ id: string; slug: string; url: string }> }> {
+        let lastErr: any = null;
+        for (let attempt = 0; attempt < maxAttempts; attempt++) {
+            try {
+                const resp = await fetch(`${baseUrl}/api/sync/products`, {
+                    method: 'POST',
+                    headers: this._authHeaders({ 'Content-Type': 'application/json' }),
+                    body: JSON.stringify({
+                        owner_username: ownerUsername,
+                        products: batch,
+                    }),
+                });
+                const data = await resp.json().catch(() => ({}));
+                if (resp.ok && data?.success) {
+                    return {
+                        syncedCount: Number(data.syncedCount) || batch.length,
+                        items: Array.isArray(data.items) ? data.items : [],
+                    };
+                }
+                const err: any = new Error(data?.error || `Đồng bộ thất bại (HTTP ${resp.status})`);
+                const retryable = resp.status === 429 || resp.status >= 500;
+                if (!retryable || attempt === maxAttempts - 1) {
+                    throw err;
+                }
+                lastErr = err;
+            } catch (err: any) {
+                lastErr = err;
+                if (attempt === maxAttempts - 1) {
+                    throw err;
+                }
+            }
+            const delayMs = attempt === 0 ? 800 : 2000;
+            await new Promise((resolve) => setTimeout(resolve, delayMs));
+        }
+        throw lastErr || new Error('Đồng bộ thất bại.');
+    }
+
     async syncProducts(
         items: ShopeeOfferItem[],
         platformHint: StorefrontPlatform,
         ownerUsername = 'admin',
         onProgress?: (done: number, total: number) => void,
-        options?: { skipTaskRegistry?: boolean; shouldCancel?: () => boolean }
+        options?: { skipTaskRegistry?: boolean; shouldCancel?: () => boolean; skipRefreshStatus?: boolean }
     ): Promise<{ syncedCount: number; items: Array<{ id: string; slug: string; url: string }> }> {
         if (!Array.isArray(items) || items.length === 0) {
             return { syncedCount: 0, items: [] };
@@ -662,7 +704,7 @@ export class StorefrontSyncService {
             .filter((it) => it && String(it.product_name || '').trim())
             .map((it) => this.normalizeOfferForSync(it, platformHint, ownerUsername));
 
-        const batchSize = 50;
+        const batchSize = 250;
         let syncedCount = 0;
         const allReturned: Array<{ id: string; slug: string; url: string }> = [];
 
@@ -673,20 +715,9 @@ export class StorefrontSyncService {
                 if (options?.shouldCancel?.()) break;
                 const batch = normalized.slice(i, i + batchSize);
                 const done = Math.min(normalized.length, i + batch.length);
-                const resp = await fetch(`${baseUrl}/api/sync/products`, {
-                    method: 'POST',
-                    headers: this._authHeaders({ 'Content-Type': 'application/json' }),
-                    body: JSON.stringify({
-                        owner_username: ownerUsername,
-                        products: batch,
-                    }),
-                });
-                const data = await resp.json().catch(() => ({}));
-                if (!resp.ok || !data?.success) {
-                    throw new Error(data?.error || `Đồng bộ thất bại (HTTP ${resp.status})`);
-                }
-                syncedCount += Number(data.syncedCount) || batch.length;
-                if (Array.isArray(data.items)) {
+                const data = await this._postProductsBatchWithRetry(baseUrl, ownerUsername, batch);
+                syncedCount += data.syncedCount;
+                if (data.items.length > 0 && normalized.length <= 2000) {
                     allReturned.push(...data.items);
                 }
                 if (onBatchProgress) {
@@ -697,7 +728,7 @@ export class StorefrontSyncService {
                 }
             }
 
-            if (!options?.shouldCancel?.()) {
+            if (!options?.shouldCancel?.() && !options?.skipRefreshStatus) {
                 await this.refreshStatus();
             }
             return { syncedCount, items: allReturned };
@@ -727,6 +758,106 @@ export class StorefrontSyncService {
                             : `Đang đồng bộ ${done}/${total} sản phẩm...`,
                         [
                             { label: 'Đã gửi', value: `${done}/${total}` },
+                            { label: 'Thành công', value: synced },
+                        ],
+                    );
+                }),
+        );
+    }
+
+    async syncProductsStream(
+        forEachPage: (
+            onPage: (items: ShopeeOfferItem[], loaded: number, total: number) => Promise<void>
+        ) => Promise<any>,
+        platformHint: StorefrontPlatform,
+        ownerUsername = 'admin',
+        onProgress?: (done: number, total: number, synced: number) => void,
+        options?: {
+            skipTaskRegistry?: boolean;
+            shouldCancel?: () => boolean;
+            skipRefreshStatus?: boolean;
+            initialTotal?: number;
+        }
+    ): Promise<{ syncedCount: number; readCount: number }> {
+        const { baseUrl } = this.getConfig();
+        const batchSize = 250;
+        let syncedCount = 0;
+        let readCount = 0;
+        let sentCount = 0;
+        let knownTotal = Math.max(0, Number(options?.initialTotal) || 0);
+        let pending: any[] = [];
+
+        const runLoop = async (
+            onBatchProgress?: (done: number, total: number, synced: number) => void,
+        ) => {
+            const flushBatch = async (forceAll: boolean) => {
+                while (pending.length > 0 && (forceAll || pending.length >= batchSize)) {
+                    if (options?.shouldCancel?.()) break;
+                    const batch = pending.slice(0, batchSize);
+                    pending = pending.slice(batch.length);
+                    const data = await this._postProductsBatchWithRetry(baseUrl, ownerUsername, batch);
+                    syncedCount += data.syncedCount;
+                    sentCount += batch.length;
+                    const total = Math.max(knownTotal, sentCount, readCount);
+                    if (onBatchProgress) {
+                        onBatchProgress(sentCount, total, syncedCount);
+                    }
+                    if (onProgress) {
+                        onProgress(sentCount, total, syncedCount);
+                    }
+                }
+            };
+
+            await forEachPage(async (items, loaded, total) => {
+                if (options?.shouldCancel?.()) return;
+                if (total > knownTotal) knownTotal = total;
+                if (loaded > readCount) readCount = loaded;
+                if (Array.isArray(items) && items.length > 0) {
+                    for (const it of items) {
+                        if (it && String(it.product_name || '').trim()) {
+                            pending.push(this.normalizeOfferForSync(it, platformHint, ownerUsername));
+                        }
+                    }
+                }
+                await flushBatch(false);
+            });
+
+            if (!options?.shouldCancel?.()) {
+                await flushBatch(true);
+            }
+
+            if (!options?.shouldCancel?.() && !options?.skipRefreshStatus) {
+                await this.refreshStatus();
+            }
+            return { syncedCount, readCount };
+        };
+
+        if (options?.skipTaskRegistry) {
+            return runLoop();
+        }
+
+        return this._taskRegistry.runTask(
+            {
+                id: 'storefront-sync',
+                order: 60,
+                title: 'Đồng bộ Storefront',
+                subtitle: `Đích: ${this.extractDomainHost(baseUrl)}`,
+                initialMessage: knownTotal > 0
+                    ? `Đang chuẩn bị đồng bộ ${knownTotal} sản phẩm...`
+                    : 'Đang chuẩn bị đồng bộ toàn bộ sản phẩm...',
+                progressTone: 'sky',
+                resourceKeys: [`storefront:${this.extractDomainHost(baseUrl)}`],
+            },
+            async (ctx) =>
+                runLoop((done, total, synced) => {
+                    const pct = total > 0 ? Math.min(100, Math.round((done / total) * 100)) : null;
+                    ctx.setProgress(
+                        pct,
+                        total > 0 && done >= total
+                            ? `Đã đồng bộ xong ${synced}/${total} sản phẩm.`
+                            : `Đang đồng bộ ${done}/${total || '?'} sản phẩm...`,
+                        [
+                            { label: 'Đã gửi', value: `${done}/${total || '?'}` },
                             { label: 'Thành công', value: synced },
                         ],
                     );

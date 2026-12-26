@@ -4045,35 +4045,55 @@ export class SettingsAffiliateComponent implements OnInit, OnDestroy {
                         list = Array.isArray(r?.items) ? r.items : (Array.isArray(r?.data) ? r.data : []);
                     }
                 }
-            } else if (platform === 'lazada') {
-                this.syncingStorefrontProgressText = `Đang tải danh sách Lazada (0/${this.lazadaOfferTotalDocs || '?'})...`;
-                this._cdr.markForCheck();
-                list = await this._lazadaOffersService.listAllOffers(username, (loaded, total) => {
-                    this.syncingStorefrontProgressText = `Đang đọc kho Lazada (${loaded}/${total})...`;
-                    this._cdr.markForCheck();
-                });
-                if (list.length === 0 && this.lazadaOffers.length > 0) {
-                    list = [...this.lazadaOffers];
-                }
-            } else {
-                this.syncingStorefrontProgressText = `Đang tải danh sách (0/${this.offerTotalDocs || '?'})...`;
-                this._cdr.markForCheck();
-                list = await this._shopeeOffersService.listAllOffers(username, (loaded, total) => {
-                    this.syncingStorefrontProgressText = `Đang đọc kho (${loaded}/${total})...`;
-                    this._cdr.markForCheck();
-                });
-                if (list.length === 0 && this.shopeeOffers.length > 0) {
-                    list = [...this.shopeeOffers];
-                }
-            }
-
-            if (!list.length) {
-                const label = platform === 'tiktok' ? 'TikTok Shop' : platform === 'lazada' ? 'Lazada' : 'Shopee';
-                this._toastr.warning(`Chưa có sản phẩm ${label} nào để đồng bộ lên ${this.storefrontDomainLabel}.`);
-                return;
             }
 
             const platformLabel = platform === 'tiktok' ? 'TikTok Shop' : platform === 'lazada' ? 'Lazada' : 'Shopee';
+
+            if (platform === 'shopee' || platform === 'lazada') {
+                const initialTotal = platform === 'lazada' ? (this.lazadaOfferTotalDocs || 0) : (this.offerTotalDocs || 0);
+                this.syncingStorefrontProgressText = initialTotal > 0
+                    ? `Đang đẩy 0/${initialTotal} SP...`
+                    : 'Đang đọc kho...';
+                this._cdr.markForCheck();
+                this._toastr.info(`Đang đồng bộ toàn bộ sản phẩm ${platformLabel} lên ${this.storefrontDomainLabel}...`);
+
+                const streamRes = await this._storefrontSyncService.syncProductsStream(
+                    (onPage) =>
+                        platform === 'lazada'
+                            ? this._lazadaOffersService.forEachOfferPage(username, onPage, { pageSize: 500 })
+                            : this._shopeeOffersService.forEachOfferPage(username, onPage, { pageSize: 500 }),
+                    platform,
+                    username,
+                    (done, total) => {
+                        this.syncingStorefrontProgressText = `Đang đẩy ${done}/${total || '?'} SP...`;
+                        this._cdr.markForCheck();
+                    },
+                    { initialTotal },
+                );
+
+                if (streamRes.readCount === 0) {
+                    const cached = platform === 'lazada' ? this.lazadaOffers : this.shopeeOffers;
+                    if (cached.length === 0) {
+                        this._toastr.warning(`Chưa có sản phẩm ${platformLabel} nào để đồng bộ lên ${this.storefrontDomainLabel}.`);
+                        return;
+                    }
+                    const fallbackRes = await this._storefrontSyncService.syncProducts([...cached], platform, username, (done, total) => {
+                        this.syncingStorefrontProgressText = `Đang đẩy ${done}/${total} SP...`;
+                        this._cdr.markForCheck();
+                    });
+                    this._toastr.success(`Đã đồng bộ thành công toàn bộ ${fallbackRes.syncedCount} sản phẩm lên ${this.storefrontDomainLabel}!`);
+                    return;
+                }
+
+                this._toastr.success(`Đã đồng bộ thành công toàn bộ ${streamRes.syncedCount} sản phẩm lên ${this.storefrontDomainLabel}!`);
+                return;
+            }
+
+            if (!list.length) {
+                this._toastr.warning(`Chưa có sản phẩm ${platformLabel} nào để đồng bộ lên ${this.storefrontDomainLabel}.`);
+                return;
+            }
+
             this.syncingStorefrontProgressText = `Đang đẩy 0/${list.length} SP...`;
             this._cdr.markForCheck();
             this._toastr.info(`Đang đồng bộ toàn bộ ${list.length} sản phẩm ${platformLabel} lên ${this.storefrontDomainLabel}...`);

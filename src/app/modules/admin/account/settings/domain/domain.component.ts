@@ -219,28 +219,26 @@ export class SettingsDomainComponent implements OnInit, OnDestroy {
 
             // 1. Shopee
             if (syncSources.shopee && !this._cancelAffiliateToWeb) {
-                reportRunning('Đang đọc kho Shopee...', null);
-                const shopeeList: ShopeeOfferItem[] = await this._shopeeOffersService
-                    .listAllOffers(username, (loaded, total) => {
-                        if (this._cancelAffiliateToWeb) return;
-                        const pct = total > 0 ? Math.round((loaded / total) * 100) : null;
-                        reportRunning(`Đọc kho Shopee (${loaded}/${total})...`, pct);
-                    })
-                    .catch(() => []);
-                if (shopeeList.length > 0 && !this._cancelAffiliateToWeb) {
-                    const res = await this._storefrontSyncService.syncProducts(
-                        shopeeList,
-                        'shopee',
-                        username,
-                        (done, total) => {
-                            const pct = total > 0 ? Math.round((done / total) * 100) : null;
-                            reportRunning(`Đẩy Shopee ${done}/${total}...`, pct);
-                        },
-                        {
-                            skipTaskRegistry: true,
+                reportRunning('Đang đọc và đẩy kho Shopee...', null);
+                const res = await this._storefrontSyncService.syncProductsStream(
+                    (onPage) =>
+                        this._shopeeOffersService.forEachOfferPage(username, onPage, {
+                            pageSize: 500,
                             shouldCancel: () => this._cancelAffiliateToWeb,
-                        },
-                    );
+                        }),
+                    'shopee',
+                    username,
+                    (done, total) => {
+                        const pct = total > 0 ? Math.min(100, Math.round((done / total) * 100)) : null;
+                        reportRunning(`Đẩy Shopee ${done}/${total || '?'}...`, pct);
+                    },
+                    {
+                        skipTaskRegistry: true,
+                        skipRefreshStatus: true,
+                        shouldCancel: () => this._cancelAffiliateToWeb,
+                    },
+                );
+                if (res.syncedCount > 0) {
                     perSourceSynced.shopee = res.syncedCount;
                     totalSynced += res.syncedCount;
                     summaryParts.push(`Shopee: ${res.syncedCount}`);
@@ -249,28 +247,26 @@ export class SettingsDomainComponent implements OnInit, OnDestroy {
 
             // 2. Lazada
             if (syncSources.lazada && !this._cancelAffiliateToWeb) {
-                reportRunning('Đang đọc kho Lazada...', null);
-                const lazadaList: ShopeeOfferItem[] = await this._lazadaOffersService
-                    .listAllOffers(username, (loaded, total) => {
-                        if (this._cancelAffiliateToWeb) return;
-                        const pct = total > 0 ? Math.round((loaded / total) * 100) : null;
-                        reportRunning(`Đọc kho Lazada (${loaded}/${total})...`, pct);
-                    })
-                    .catch(() => []);
-                if (lazadaList.length > 0 && !this._cancelAffiliateToWeb) {
-                    const res = await this._storefrontSyncService.syncProducts(
-                        lazadaList,
-                        'lazada',
-                        username,
-                        (done, total) => {
-                            const pct = total > 0 ? Math.round((done / total) * 100) : null;
-                            reportRunning(`Đẩy Lazada ${done}/${total}...`, pct);
-                        },
-                        {
-                            skipTaskRegistry: true,
+                reportRunning('Đang đọc và đẩy kho Lazada...', null);
+                const res = await this._storefrontSyncService.syncProductsStream(
+                    (onPage) =>
+                        this._lazadaOffersService.forEachOfferPage(username, onPage, {
+                            pageSize: 500,
                             shouldCancel: () => this._cancelAffiliateToWeb,
-                        },
-                    );
+                        }),
+                    'lazada',
+                    username,
+                    (done, total) => {
+                        const pct = total > 0 ? Math.min(100, Math.round((done / total) * 100)) : null;
+                        reportRunning(`Đẩy Lazada ${done}/${total || '?'}...`, pct);
+                    },
+                    {
+                        skipTaskRegistry: true,
+                        skipRefreshStatus: true,
+                        shouldCancel: () => this._cancelAffiliateToWeb,
+                    },
+                );
+                if (res.syncedCount > 0) {
                     perSourceSynced.lazada = res.syncedCount;
                     totalSynced += res.syncedCount;
                     summaryParts.push(`Lazada: ${res.syncedCount}`);

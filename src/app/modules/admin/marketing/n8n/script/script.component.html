@@ -513,24 +513,18 @@
                 </div>
             </div>
             <div class="flex items-center gap-3">
-                <span
-                    class="flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold whitespace-nowrap"
-                    [class.bg-red-50]="storefrontBlockedCount > 0"
-                    [class.text-red-700]="storefrontBlockedCount > 0"
-                    [class.bg-gray-100]="storefrontBlockedCount === 0"
-                    [class.text-gray-500]="storefrontBlockedCount === 0"
-                    matTooltip="Số livestream đang bị cấm phát trên s.type.vn"
-                >
-                    <mat-icon
-                        class="icon-size-3.5"
-                        [svgIcon]="
-                            storefrontBlockedCount > 0
-                                ? 'feather:check-square'
-                                : 'feather:square'
-                        "
-                    ></mat-icon>
-                    Cấm s.type.vn: {{ storefrontBlockedCount }}
-                </span>
+                @if (storefrontBlockedCount > 0) {
+                    <span
+                        class="flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold whitespace-nowrap bg-red-50 text-red-700"
+                        matTooltip="Số livestream đang bị cấm phát trên s.type.vn"
+                    >
+                        <mat-icon
+                            class="icon-size-3.5"
+                            [svgIcon]="'feather:check-square'"
+                        ></mat-icon>
+                        Cấm s.type.vn: {{ storefrontBlockedCount }}
+                    </span>
+                }
                 <div
                     class="flex items-center gap-1 bg-gray-100/90 p-1 rounded-full border border-gray-200/40"
                 >

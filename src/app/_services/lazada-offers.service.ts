@@ -834,29 +834,131 @@ export class LazadaOffersService {
         return 0;
     }
 
-    async listAllOffers(
-        username?: string,
-        onProgress?: (loaded: number, total: number) => void,
-    ): Promise<ShopeeOfferItem[]> {
+    async forEachOfferPage(
+        username: string | undefined,
+        onPage: (docs: ShopeeOfferItem[], loaded: number, total: number) => Promise<void> | void,
+        options?: {
+            pageSize?: number;
+            sortBy?: string;
+            maxItems?: number;
+            shouldCancel?: () => boolean;
+        },
+    ): Promise<{ loaded: number; total: number }> {
         const targetUser = username || this.getUsername();
-        const all: ShopeeOfferItem[] = [];
-        const pageSize = 200;
+        const pageSize = Math.min(500, Math.max(1, options?.pageSize || 500));
+        const maxItems = options?.maxItems && options.maxItems > 0 ? options.maxItems : Infinity;
+        const electron: any = (window as any).electron;
+        const seen = new Set<string>();
+        let loaded = 0;
+        let totalDocs = 0;
+
+        const useLocalCursor = Boolean(electron?.listLocalLazadaOffers || electron?.invoke) && (!options?.sortBy || options.sortBy === 'id_asc');
+        if (useLocalCursor) {
+            let afterId = '';
+            let usedLocal = false;
+            while (loaded < maxItems && !options?.shouldCancel?.()) {
+                const payload = {
+                    username: targetUser,
+                    sortBy: 'id_asc',
+                    afterId,
+                    pageNumber: 0,
+                    size: pageSize,
+                };
+                const res = electron.listLocalLazadaOffers
+                    ? await electron.listLocalLazadaOffers(payload).catch(() => null)
+                    : await electron.invoke('list-local-lazada-offers', payload).catch(() => null);
+                if (!res?.success || !res.data) break;
+                const rawDocs: ShopeeOfferItem[] = Array.isArray(res.data.docs) ? res.data.docs : [];
+                if (!afterId && typeof res.data.totalDocs === 'number' && res.data.totalDocs > totalDocs) {
+                    totalDocs = res.data.totalDocs;
+                }
+                if (rawDocs.length === 0) break;
+                usedLocal = true;
+                const lastRaw = rawDocs[rawDocs.length - 1];
+                const nextAfterId = String(lastRaw?.id || lastRaw?._id || '').trim();
+                const pageItems: ShopeeOfferItem[] = [];
+                for (const raw of rawDocs) {
+                    if (loaded + pageItems.length >= maxItems) break;
+                    const k = String(
+                        raw?._id ||
+                        raw?.id ||
+                        (raw?.shop_id && raw?.item_id ? `${raw.shop_id}_${raw.item_id}` : raw?.item_id || '')
+                    ).trim();
+                    if (!k || seen.has(k)) continue;
+                    seen.add(k);
+                    pageItems.push(raw);
+                }
+                if (pageItems.length > 0) {
+                    loaded += pageItems.length;
+                    await onPage(pageItems, loaded, Math.max(totalDocs, loaded));
+                }
+                if (!nextAfterId || nextAfterId === afterId || rawDocs.length < pageSize) break;
+                afterId = nextAfterId;
+            }
+            if (usedLocal) {
+                return { loaded, total: Math.max(totalDocs, loaded) };
+            }
+        }
+
         let pageNumber = 0;
-        let total = 0;
-        for (let guard = 0; guard < 100; guard++) {
+        while (loaded < maxItems && !options?.shouldCancel?.()) {
             const res = await this.listOffers({
                 username: targetUser,
-                sortBy: 'updatedAt',
+                sortBy: options?.sortBy || 'updatedAt',
                 pageNumber,
                 size: pageSize,
             });
-            total = res.totalDocs || all.length;
-            if (!res.docs.length) break;
-            all.push(...res.docs);
-            if (onProgress) onProgress(all.length, Math.max(total, all.length));
-            if (all.length >= total || res.docs.length < pageSize) break;
+            const docs = Array.isArray(res?.docs) ? res.docs : [];
+            if (typeof res?.totalDocs === 'number' && res.totalDocs > totalDocs) {
+                totalDocs = res.totalDocs;
+            }
+            const pageItems: ShopeeOfferItem[] = [];
+            for (const d of docs) {
+                if (loaded + pageItems.length >= maxItems) break;
+                const k = String(
+                    d?._id ||
+                    d?.id ||
+                    (d?.shop_id && d?.item_id ? `${d.shop_id}_${d.item_id}` : d?.item_id || '')
+                ).trim();
+                if (!k || seen.has(k)) continue;
+                seen.add(k);
+                pageItems.push(d);
+            }
+            if (pageItems.length > 0) {
+                loaded += pageItems.length;
+                await onPage(pageItems, loaded, Math.max(totalDocs, loaded));
+            }
+            if (docs.length === 0 || pageItems.length === 0) break;
+            if (totalDocs > 0 && (pageNumber + 1) * pageSize >= totalDocs) break;
+            if (totalDocs === 0 && docs.length < pageSize) break;
             pageNumber++;
         }
+        return { loaded, total: Math.max(totalDocs, loaded) };
+    }
+
+    async listAllOffers(
+        username?: string,
+        onProgress?: (loaded: number, total: number) => void,
+        options?: {
+            maxItems?: number;
+            sortBy?: string;
+            shouldCancel?: () => boolean;
+        },
+    ): Promise<ShopeeOfferItem[]> {
+        const all: ShopeeOfferItem[] = [];
+        await this.forEachOfferPage(
+            username,
+            (docs, loaded, total) => {
+                all.push(...docs);
+                if (onProgress) onProgress(loaded, total);
+            },
+            {
+                pageSize: 500,
+                maxItems: options?.maxItems,
+                sortBy: options?.sortBy,
+                shouldCancel: options?.shouldCancel,
+            },
+        );
         return all;
     }
 

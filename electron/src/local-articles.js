@@ -8482,10 +8482,12 @@ ipcMain.handle('count-local-shopee-offer-uncategorized', async (event, payload) 
                 includeInactive = false,
                 hideExpired = false,
                 sortBy = 'updatedAt',
+                afterId = '',
                 page = {}
             } = payload || {};
             const pageNumber = Math.max(0, parseInt(page.pageNumber, 10) || 0);
             const size = Math.min(500, Math.max(1, parseInt(page.size, 10) || 50));
+            const trimmedAfterId = String(afterId || '').trim();
             const db = getArticlesDatabase(username);
             await ensureShopeeOffersDeduplicated(db, username);
 
@@ -8495,7 +8497,8 @@ ipcMain.handle('count-local-shopee-offer-uncategorized', async (event, payload) 
                 sales: 'sales DESC, commission_rate DESC',
                 price_asc: 'price ASC',
                 price_desc: 'price DESC',
-                updatedAt: 'updated_at DESC'
+                updatedAt: 'updated_at DESC',
+                id_asc: 'id ASC'
             };
             const orderClause = orderMap[sortBy] || 'updated_at DESC';
 
@@ -8633,18 +8636,42 @@ ipcMain.handle('count-local-shopee-offer-uncategorized', async (event, payload) 
                     rows = [];
                 }
             } else {
-                totalDocs = await new Promise((resolve) => {
-                    db.get(`SELECT COUNT(*) as cnt FROM local_shopee_offers WHERE ${whereSql}`, params, (err, row) => {
-                        resolve(!err && row ? row.cnt : 0);
+                const isIdAsc = sortBy === 'id_asc';
+                const useCursor = isIdAsc && Boolean(trimmedAfterId);
+                if (!useCursor) {
+                    totalDocs = await new Promise((resolve) => {
+                        db.get(`SELECT COUNT(*) as cnt FROM local_shopee_offers WHERE ${whereSql}`, params, (err, row) => {
+                            resolve(!err && row ? row.cnt : 0);
+                        });
                     });
-                });
+                }
 
                 rows = await new Promise((resolve, reject) => {
-                    db.all(
-                        `SELECT * FROM local_shopee_offers WHERE ${whereSql} ORDER BY ${orderClause} LIMIT ? OFFSET ?`,
-                        [...params, size, pageNumber * size],
-                        (err, resultRows) => (err ? reject(err) : resolve(resultRows || []))
-                    );
+                    if (isIdAsc) {
+                        // Dung toan tu + de SQLite duyet truc tiep chi muc khoa chinh id thay vi quet temp B-tree 170k+ dong
+                        const idWhereParts = whereParts.map((part) => {
+                            if (part === 'username = ?') return '+username = ?';
+                            if (part === 'is_active = 1') return '+is_active = 1';
+                            return part;
+                        });
+                        const idParams = [...params];
+                        if (useCursor) {
+                            idWhereParts.push('id > ?');
+                            idParams.push(trimmedAfterId);
+                        }
+                        const idOffset = useCursor ? 0 : pageNumber * size;
+                        db.all(
+                            `SELECT * FROM local_shopee_offers WHERE ${idWhereParts.join(' AND ')} ORDER BY id ASC LIMIT ? OFFSET ?`,
+                            [...idParams, size, idOffset],
+                            (err, resultRows) => (err ? reject(err) : resolve(resultRows || []))
+                        );
+                    } else {
+                        db.all(
+                            `SELECT * FROM local_shopee_offers WHERE ${whereSql} ORDER BY ${orderClause} LIMIT ? OFFSET ?`,
+                            [...params, size, pageNumber * size],
+                            (err, resultRows) => (err ? reject(err) : resolve(resultRows || []))
+                        );
+                    }
                 });
             }
 
@@ -10823,9 +10850,11 @@ ipcMain.handle('count-local-shopee-offer-uncategorized', async (event, payload) 
                 categoryName = '',
                 uncategorized = false,
                 sortBy = 'updatedAt',
+                afterId = '',
                 pageNumber = 0,
                 size = 50,
             } = payload || {};
+            const trimmedAfterId = String(afterId || '').trim();
             const db = getArticlesDatabase(username);
 
             const orderMap = {
@@ -10835,6 +10864,7 @@ ipcMain.handle('count-local-shopee-offer-uncategorized', async (event, payload) 
                 price_asc: 'price ASC, updated_at DESC',
                 price_desc: 'price DESC, updated_at DESC',
                 updatedAt: 'updated_at DESC',
+                id_asc: 'id ASC',
             };
             const orderClause = orderMap[sortBy] || 'updated_at DESC';
 
@@ -10866,24 +10896,43 @@ ipcMain.handle('count-local-shopee-offer-uncategorized', async (event, payload) 
             }
             const whereSql = whereParts.join(' AND ');
 
-            const totalDocs = await new Promise((resolve) => {
-                db.get(
-                    `SELECT COUNT(*) as cnt FROM local_lazada_offers WHERE ${whereSql}`,
-                    params,
-                    (err, r) => resolve(!err && r ? Number(r.cnt) || 0 : 0),
-                );
-            });
+            const isIdAsc = sortBy === 'id_asc';
+            const useCursor = isIdAsc && Boolean(trimmedAfterId);
+            const totalDocs = useCursor
+                ? 0
+                : await new Promise((resolve) => {
+                    db.get(
+                        `SELECT COUNT(*) as cnt FROM local_lazada_offers WHERE ${whereSql}`,
+                        params,
+                        (err, r) => resolve(!err && r ? Number(r.cnt) || 0 : 0),
+                    );
+                });
 
             const safeSize = Math.min(500, Math.max(1, parseInt(size, 10) || 50));
             const safePage = Math.max(0, parseInt(pageNumber, 10) || 0);
             const offset = safePage * safeSize;
 
             const rows = await new Promise((resolve, reject) => {
-                db.all(
-                    `SELECT * FROM local_lazada_offers WHERE ${whereSql} ORDER BY ${orderClause} LIMIT ? OFFSET ?`,
-                    [...params, safeSize, offset],
-                    (err, resultRows) => (err ? reject(err) : resolve(resultRows || [])),
-                );
+                if (isIdAsc) {
+                    const idWhereParts = whereParts.map((part) => (part === 'username = ?' ? '+username = ?' : part));
+                    const idParams = [...params];
+                    if (useCursor) {
+                        idWhereParts.push('id > ?');
+                        idParams.push(trimmedAfterId);
+                    }
+                    const idOffset = useCursor ? 0 : offset;
+                    db.all(
+                        `SELECT * FROM local_lazada_offers WHERE ${idWhereParts.join(' AND ')} ORDER BY id ASC LIMIT ? OFFSET ?`,
+                        [...idParams, safeSize, idOffset],
+                        (err, resultRows) => (err ? reject(err) : resolve(resultRows || [])),
+                    );
+                } else {
+                    db.all(
+                        `SELECT * FROM local_lazada_offers WHERE ${whereSql} ORDER BY ${orderClause} LIMIT ? OFFSET ?`,
+                        [...params, safeSize, offset],
+                        (err, resultRows) => (err ? reject(err) : resolve(resultRows || [])),
+                    );
+                }
             });
 
             return {
