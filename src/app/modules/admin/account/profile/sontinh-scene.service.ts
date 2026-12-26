@@ -17959,6 +17959,7 @@ export class SontinhSceneService implements OnDestroy {
           }
           // GLB prop: chỉ dùng wrapper đã nạp, không bao giờ tạo khối hộp dự phòng
           const isModelProp = prop.shape === 'model' || !!prop.glbPath;
+          const isScriptProp = prop.type === 'script' || prop.shape === 'script' || !!prop.effectScript;
           if (isModelProp) {
             const wrapper = this.app.root.findByName(`PropGLB_${propId}`);
             if (wrapper) {
@@ -17974,9 +17975,24 @@ export class SontinhSceneService implements OnDestroy {
               }
               entity = null;
             }
+          } else if (isScriptProp) {
+            // Đối tượng 3D sinh từ script AI (bàn cờ, nhà, cây...): gắn thẳng với entity FX_<propId>, không tạo hộp dự phòng
+            const fxKey = String(propId).replace(/[^a-zA-Z0-9_-]/g, '_') || 'custom';
+            let fxEnt = this.app.root.findByName(`FX_${fxKey}`);
+            if (!fxEnt && prop.effectScript && isVisible && this._runPropEffect) {
+              try {
+                this._runPropEffect({
+                  name: propId,
+                  script: prop.effectScript,
+                  params: prop.effectParams || {},
+                });
+                fxEnt = this.app.root.findByName(`FX_${fxKey}`);
+              } catch (_) {}
+            }
+            entity = fxEnt || null;
           }
-          // Đối tượng thường (không phải GLB): tạo khối hộp hiển thị trong scene
-          if (!entity && !isModelProp) {
+          // Đối tượng thường (không phải GLB / script): tạo khối hộp hiển thị trong scene
+          if (!entity && !isModelProp && !isScriptProp) {
             const userEnt = new pc.Entity(propId);
             userEnt.addComponent('render', { type: 'box', material: matUserPropDefault });
             userEnt.tags.add('user_prop');

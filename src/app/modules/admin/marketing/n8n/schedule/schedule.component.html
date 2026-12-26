@@ -282,7 +282,7 @@
                         <button
                             type="button"
                             (click)="goToCurrentMonth()"
-                            class="px-2.5 h-8 rounded-md text-xs sm:text-sm font-semibold text-gray-800 hover:bg-indigo-50 hover:text-indigo-700 transition-colors flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+                            class="px-2.5 h-8 rounded-full text-xs sm:text-sm font-semibold text-gray-800 bg-white dark:bg-gray-800 dark:text-gray-100 border border-gray-300 dark:border-gray-600 hover:bg-indigo-50 hover:border-indigo-400 hover:text-indigo-700 transition-colors flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
                             matTooltip="Bấm để quay về tháng hiện tại"
                         >
                             @if (isLoadingMonth || isLoadingSchedule) {

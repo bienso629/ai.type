@@ -2320,17 +2320,17 @@ export class QuickChatComponent implements OnInit, AfterViewInit, OnDestroy {
     actionVariantClass(variant?: BackgroundTaskActionVariant): string {
         switch (variant) {
             case 'primary':
-                return 'px-3 py-1.5 rounded-lg text-[15px] font-semibold bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white';
+                return 'qc-action-btn qc-action-btn--primary';
             case 'danger':
-                return 'px-3 py-1.5 rounded-lg text-[15px] font-semibold bg-red-600 hover:bg-red-700 disabled:opacity-60 text-white';
+                return 'qc-action-btn qc-action-btn--danger';
             case 'warn':
-                return 'px-3 py-1.5 rounded-lg text-[15px] font-semibold bg-amber-600 hover:bg-amber-700 disabled:opacity-60 text-white';
+                return 'qc-action-btn qc-action-btn--warn';
             case 'sky':
-                return 'px-3 py-1.5 rounded-lg text-[15px] font-medium bg-sky-600 hover:bg-sky-700 disabled:opacity-60 text-white';
+                return 'qc-action-btn qc-action-btn--sky';
             case 'ghost':
-                return 'px-3 py-1.5 rounded-lg text-[15px] font-medium text-gray-500 hover:text-gray-800 dark:hover:text-gray-200 disabled:opacity-60';
+                return 'qc-action-btn qc-action-btn--ghost';
             default:
-                return 'px-3 py-1.5 rounded-lg text-[15px] font-medium bg-gray-100 hover:bg-gray-200 dark:bg-white/10 dark:hover:bg-white/15 disabled:opacity-60 text-gray-800 dark:text-gray-100';
+                return 'qc-action-btn qc-action-btn--secondary';
         }
     }
 

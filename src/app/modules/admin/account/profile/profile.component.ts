@@ -230,6 +230,7 @@ export class ProfileComponent implements AfterViewInit, OnDestroy {
   newDesignName = '';
   newDesignDesc = '';
   pendingDesignId: string | null = null; // design đang chờ lưu (đã có id từ nút "Lưu lại")
+  isRenamingDesignOnly = false;
 
   attachedImages: Array<{ dataUrl: string; base64: string; mimeType: string }> = [];
   attachedScripts: Array<{ name: string; code: string; size: number }> = [];
@@ -754,7 +755,10 @@ export class ProfileComponent implements AfterViewInit, OnDestroy {
 
     dialogRef.afterClosed().subscribe(async (result) => {
       if (result === 'confirmed') {
-        this.roomProps = this.roomProps.filter(p => p.id !== propId);
+        if (targetProp && (targetProp.type === 'script' || targetProp.shape === 'script' || targetProp.effectScript)) {
+          this.sceneService.stopEffect(propId);
+        }
+        this.roomProps = this.roomProps.filter(p => p && p.id !== propId);
         (this.profile as any).props = this.roomProps;
 
         try {
@@ -10833,7 +10837,95 @@ ${JSON.stringify({
               }
             }
 
-            if (parsed.newProp) {
+            // 🌟 HIỆU ỨNG / ĐỐI TƯỢNG SCRIPT PLAYCANVAS (chạy trước newProp để tránh tạo trùng 1 hộp box + 1 đối tượng script cùng lúc)
+            let createdScriptPropCount = 0;
+            if (parsed.applyEffect) {
+              const fxCmds = Array.isArray(parsed.applyEffect) ? parsed.applyEffect : [parsed.applyEffect];
+              const createdPropNames: string[] = [];
+              const fxSpecs: any[] = [];
+              for (let fi = 0; fi < fxCmds.length; fi++) {
+                const f = fxCmds[fi];
+                if (!f || !f.script) continue;
+                const fxNameRaw = String(f.name || 'custom').trim() || 'custom';
+                const fxText = `${fxNameRaw} ${text}`.toLowerCase();
+                const isParticleFx =
+                  String(f.script).includes('spawnParticles') ||
+                  /(tuyết|mưa|lá rơi|đom đóm|khói|tim bay|pháo hoa|tia lửa|bong bóng|sương mù|snow|rain|leaves|firefl|smoke|heart|spark|bubble|fog|mist|confetti)/i.test(fxText);
+
+                if (!isParticleFx) {
+                  const propId = `prop_fx_${Date.now()}_${fi}`;
+                  const ok = this.sceneService.runEffect({
+                    name: propId,
+                    targetPropId: f.targetPropId || null,
+                    targetPropName: f.targetPropName || null,
+                    params: f.params || {},
+                    script: f.script,
+                  });
+                  if (ok) {
+                    const cleanedPromptName = String(text || '')
+                      .replace(/\s*\(Đối tượng chỉ định:[\s\S]*$/i, '')
+                      .replace(/^(hãy\s+)?(tạo|dựng|thêm|vẽ|làm)\s+(một\s+|1\s+)?/i, '')
+                      .trim();
+                    const looksSlug = /^[a-z0-9_-]+$/i.test(fxNameRaw);
+                    const preferredName = fxCmds.length === 1 && parsed.newProp?.name
+                      ? String(parsed.newProp.name).trim()
+                      : '';
+                    const rawDisplay = (preferredName || (!looksSlug ? fxNameRaw : (cleanedPromptName || fxNameRaw))).slice(0, 60);
+                    const displayName = rawDisplay
+                      ? rawDisplay.charAt(0).toUpperCase() + rawDisplay.slice(1)
+                      : 'Đối tượng 3D AI';
+                    const newScriptProp: any = {
+                      id: propId,
+                      name: displayName,
+                      category: 'custom',
+                      type: 'script',
+                      shape: 'script',
+                      effectScript: f.script,
+                      effectParams: f.params || {},
+                      position: { x: 0, y: 0, z: 0 },
+                      rotation: { x: 0, y: 0, z: 0 },
+                      scale: { x: 1, y: 1, z: 1 },
+                      visible: true,
+                      addedAt: new Date().toISOString(),
+                    };
+                    this.roomProps.push(newScriptProp);
+                    createdPropNames.push(displayName);
+                    createdScriptPropCount++;
+                  }
+                } else {
+                  const ok = this.sceneService.runEffect({
+                    name: fxNameRaw,
+                    targetPropId: f.targetPropId || null,
+                    targetPropName: f.targetPropName || null,
+                    params: f.params || {},
+                    script: f.script,
+                  });
+                  if (ok) {
+                    this.sceneService.registerFxEffect(fxNameRaw, `${fxNameRaw}.js`, f.script, f.params || {});
+                    fxSpecs.push(f);
+                  }
+                }
+              }
+              if (createdPropNames.length > 0) {
+                if (this.profile) {
+                  (this.profile as any).props = this.roomProps;
+                }
+                this.profileDataService.saveProps(this.roomProps).subscribe();
+                this.onSearchChange();
+                this.cdr.markForCheck();
+                updated = true;
+                message = `AI đã tạo "${createdPropNames.join(', ')}" và đưa vào danh sách ĐỐI TƯỢNG!`;
+              }
+              if (fxSpecs.length > 0) {
+                this.cdr.markForCheck();
+                updated = true;
+                if (createdPropNames.length === 0) {
+                  message = 'AI đã kích hoạt hiệu ứng "' + (fxSpecs[0].name || 'custom') + '" trong scene 3D PlayCanvas!';
+                }
+              }
+            }
+
+            if (parsed.newProp && createdScriptPropCount === 0) {
               const propObj = parsed.newProp;
               const newProp = {
                 id: 'prop_' + Date.now(),
@@ -10907,28 +10999,6 @@ ${JSON.stringify({
                     break;
                   }
                 }
-              }
-            }
-            // 🌟 HIỆU ỨNG SCRIPT PLAYCANVAS (tuyết rơi, lá rơi, đom đóm...) — thực thi code JS thật
-            if (parsed.applyEffect) {
-              const fxCmds = Array.isArray(parsed.applyEffect) ? parsed.applyEffect : [parsed.applyEffect];
-              const fxSpecs: any[] = [];
-              for (const f of fxCmds) {
-                if (!f || !f.script) continue;
-                const ok = this.sceneService.runEffect({
-                  name: f.name || 'custom',
-                  targetPropId: f.targetPropId || null,
-                  targetPropName: f.targetPropName || null,
-                  params: f.params || {},
-                  script: f.script
-                });
-                if (ok) fxSpecs.push(f);
-              }
-              if (fxSpecs.length > 0) {
-                // Hieu ung chi choi trong phien hien tai: KHONG ghi vao profile
-                // de tranh tu dong chay lai moi lan mo app / F5
-                updated = true;
-                message = 'AI đã kích hoạt hiệu ứng "' + (fxSpecs[0].name || 'custom') + '" trong scene 3D PlayCanvas!';
               }
             }
             if (parsed.designBoneAnimation) {
@@ -11569,6 +11639,7 @@ ${JSON.stringify({
     this.savingDesign = true;
     this.showDesignSaveForm = false;
     this.pendingDesignId = null;
+    this.isRenamingDesignOnly = false;
     this.cdr.markForCheck();
 
     this._design3dService.save({
@@ -11615,8 +11686,20 @@ ${JSON.stringify({
   /** Mở form lưu mẫu thiết kế mới */
   openDesignSaveForm(): void {
     this.pendingDesignId = null;
+    this.isRenamingDesignOnly = false;
     this.newDesignName = 'Thiết kế ' + new Date().toLocaleString('vi-VN');
     this.newDesignDesc = '';
+    this.showDesignSaveForm = true;
+    this.cdr.markForCheck();
+  }
+
+  /** Mở form đổi tên / mô tả scene (chỉ cập nhật metadata, không đụng dữ liệu 3D) */
+  openDesignRenameForm(preset: Design3DPreset): void {
+    if (!preset?.id) return;
+    this.pendingDesignId = preset.id;
+    this.isRenamingDesignOnly = true;
+    this.newDesignName = preset.name || '';
+    this.newDesignDesc = preset.description || '';
     this.showDesignSaveForm = true;
     this.cdr.markForCheck();
   }
@@ -11625,16 +11708,46 @@ ${JSON.stringify({
   cancelDesignSave(): void {
     this.showDesignSaveForm = false;
     this.pendingDesignId = null;
+    this.isRenamingDesignOnly = false;
     this.cdr.markForCheck();
   }
 
-  /** Xác nhận lưu: tạo mới hoặc cập nhật (khi pendingDesignId có giá trị) */
+  /** Xác nhận lưu: đổi tên, tạo mới hoặc cập nhật (khi pendingDesignId có giá trị) */
   confirmSaveDesign(): void {
     const name = (this.newDesignName || '').trim();
     if (!name) {
       this.toastr.warning('Vui lòng nhập tên mẫu thiết kế.', 'Thiếu thông tin');
       return;
     }
+
+    if (this.isRenamingDesignOnly && this.pendingDesignId) {
+      const targetId = this.pendingDesignId;
+      this.savingDesign = true;
+      this._design3dService.rename(targetId, name, (this.newDesignDesc || '').trim()).subscribe({
+        next: (res: any) => {
+          this.savingDesign = false;
+          const ok = !!res && (res.success === true || (res.success !== false && !res.error));
+          if (ok) {
+            this.showDesignSaveForm = false;
+            this.pendingDesignId = null;
+            this.isRenamingDesignOnly = false;
+            this.loadDesignPresets();
+            this.toastr.success(`Đã đổi tên scene thành "${name}".`, 'Thành công');
+          } else {
+            const reason = typeof res?.error === 'string' && res.error.trim() ? ` (${res.error.trim()})` : '';
+            this.toastr.error(`Không thể đổi tên scene${reason}.`, 'Lỗi');
+          }
+          this.cdr.markForCheck();
+        },
+        error: () => {
+          this.savingDesign = false;
+          this.toastr.error('Không thể đổi tên scene. Vui lòng thử lại.', 'Lỗi');
+          this.cdr.markForCheck();
+        }
+      });
+      return;
+    }
+
     const snapshot = this._buildDesignSnapshot();
     this.savingDesign = true;
 

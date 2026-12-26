@@ -7428,6 +7428,12 @@ ${contentFromDone || '(Chưa có văn bản)'}
             return;
         }
 
+        const rawProjectName =
+            (this.detectForm?.get('step1')?.get('title')?.value || '').trim() ||
+            (this.details?.title || '').trim() ||
+            'AI.Type Article';
+        const projectKey = `ai_writer:${this.details?.uuid || this.uuid || rawProjectName}`;
+
         this.dialog.open(AiEditImageDialog, {
             maxWidth: '95vw',
             maxHeight: '92vh',
@@ -7437,6 +7443,8 @@ ${contentFromDone || '(Chưa có văn bản)'}
                 imageSrc: src,
                 imageAlt: alt,
                 imageIndex,
+                projectKey,
+                projectName: rawProjectName,
                 onApplyEditedImage: async ({
                     base64,
                     mimeType,

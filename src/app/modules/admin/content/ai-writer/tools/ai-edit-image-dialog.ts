@@ -8,13 +8,26 @@ import {
 } from '@angular/core';
 import { MAT_DIALOG_DATA, MatDialogRef } from '@angular/material/dialog';
 import { DomSanitizer, SafeUrl } from '@angular/platform-browser';
+import {
+    FlowReferenceImageInput,
+    GoogleFlowWebToolsService,
+} from 'app/_services/google-flow-webtools.service';
+import {
+    isNativeElectronEnv,
+    isRemoteBridgeEnabled,
+} from 'app/core/services/remote-bridge.client';
 import { GenaiService } from 'app/genai.service';
 import { ToastrService } from 'ngx-toastr';
+
+export type AiEditImageEngine = 'google_flow' | 'default';
+export type AiEditAspectRatio = '1:1' | '4:3' | '3:4' | '16:9' | '9:16';
 
 export interface AiEditImageDialogData {
     imageSrc: string;
     imageAlt?: string;
     imageIndex: number;
+    projectKey?: string;
+    projectName?: string;
     onApplyEditedImage: (payload: {
         base64: string;
         mimeType: string;
@@ -40,11 +53,9 @@ export interface AiEditImageDialogData {
                     </div>
                     <div class="min-w-0">
                         <h2 class="text-[18px] font-bold text-gray-900 dark:text-gray-100 m-0 leading-tight truncate">Sửa hình ảnh bằng AI</h2>
-                        @if (usedProviderLabel || activeProviderLabel) {
-                            <p class="text-[13px] text-secondary m-0 mt-0.5 truncate">
-                                {{ usedProviderLabel || activeProviderLabel }}
-                            </p>
-                        }
+                        <p class="text-[13px] text-secondary m-0 mt-0.5 truncate">
+                            {{ headerProviderSubtitle }}
+                        </p>
                     </div>
                 </div>
                 <button
@@ -60,6 +71,64 @@ export interface AiEditImageDialogData {
 
             <!-- Body -->
             <div class="flex-1 min-h-0 overflow-y-auto p-6 flex flex-col gap-4">
+                <!-- Chọn công cụ chỉnh sửa & tỉ lệ khung hình -->
+                <div class="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-gray-200 dark:border-gray-700">
+                    <div class="flex items-center gap-2 flex-wrap">
+                        <span class="text-sm font-medium text-secondary shrink-0">Nguồn xử lý:</span>
+                        @if (canUseGoogleFlow) {
+                            <button
+                                type="button"
+                                class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-sm font-medium border cursor-pointer transition-colors"
+                                [ngClass]="
+                                    selectedEngine === 'google_flow'
+                                        ? 'bg-primary text-white border-teal-300'
+                                        : 'bg-white dark:bg-gray-800 text-secondary border-gray-300 dark:border-gray-600 hover:border-primary hover:text-default'
+                                "
+                                [disabled]="isEditing || isApplying"
+                                (click)="setEngine('google_flow')"
+                            >
+                                <mat-icon class="icon-size-4 text-current" [svgIcon]="'heroicons_outline:sparkles'"></mat-icon>
+                                <span>{{ isRemoteFlow ? 'Google Flow (Desktop)' : 'Google Flow' }}</span>
+                            </button>
+                        }
+                        <button
+                            type="button"
+                            class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-sm font-medium border cursor-pointer transition-colors"
+                            [ngClass]="
+                                selectedEngine === 'default'
+                                    ? 'bg-primary text-white border-teal-300'
+                                    : 'bg-white dark:bg-gray-800 text-secondary border-gray-300 dark:border-gray-600 hover:border-primary hover:text-default'
+                            "
+                            [disabled]="isEditing || isApplying"
+                            (click)="setEngine('default')"
+                        >
+                            <mat-icon class="icon-size-4 text-current" [svgIcon]="'feather:cpu'"></mat-icon>
+                            <span>AI hệ thống</span>
+                        </button>
+                    </div>
+
+                    @if (selectedEngine === 'google_flow' && canUseGoogleFlow) {
+                        <div class="flex items-center gap-1.5 flex-wrap">
+                            <span class="text-sm text-secondary shrink-0">Tỉ lệ:</span>
+                            @for (ratio of aspectRatios; track ratio) {
+                                <button
+                                    type="button"
+                                    class="px-2 py-0.5 rounded-full text-xs font-semibold border cursor-pointer transition-colors"
+                                    [ngClass]="
+                                        selectedAspectRatio === ratio
+                                            ? 'bg-teal-600 text-white border-teal-300'
+                                            : 'bg-white dark:bg-gray-800 text-secondary border-gray-300 dark:border-gray-600 hover:border-primary hover:text-default'
+                                    "
+                                    [disabled]="isEditing || isApplying"
+                                    (click)="selectAspectRatio(ratio)"
+                                >
+                                    {{ ratio }}
+                                </button>
+                            }
+                        </div>
+                    }
+                </div>
+
                 <!-- So sánh Ảnh gốc & Ảnh sau khi sửa -->
                 <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div class="flex flex-col gap-1">
@@ -68,7 +137,7 @@ export interface AiEditImageDialogData {
                             @if (resultDataUrl && !isEditing) {
                                 <button
                                     type="button"
-                                    class="text-sm font-medium text-primary bg-transparent border-0 cursor-pointer hover:underline p-0"
+                                    class="text-sm font-medium text-primary px-2 py-0.5 rounded-full border border-teal-300 bg-white dark:bg-gray-800 cursor-pointer hover:bg-teal-50 dark:hover:bg-teal-950/40"
                                     (click)="useResultAsSource()"
                                     matTooltip="Dùng ảnh vừa sửa làm ảnh gốc để chỉnh tiếp vòng mới"
                                 >
@@ -82,6 +151,7 @@ export interface AiEditImageDialogData {
                                 [alt]="data.imageAlt || 'Ảnh gốc'"
                                 referrerpolicy="no-referrer"
                                 class="w-full h-full object-contain rounded"
+                                (load)="onSourceImageLoaded($event)"
                             />
                         </div>
                     </div>
@@ -99,7 +169,18 @@ export interface AiEditImageDialogData {
                             @if (isEditing) {
                                 <div class="flex flex-col items-center justify-center gap-2 text-secondary px-4 text-center">
                                     <mat-icon class="icon-size-7 animate-spin text-primary" [svgIcon]="'feather:loader'"></mat-icon>
-                                    <div class="text-sm font-medium">AI đang chỉnh sửa hình ảnh...</div>
+                                    <div class="text-sm font-medium">
+                                        {{ flowStatusText || 'AI đang chỉnh sửa hình ảnh...' }}
+                                    </div>
+                                    @if (selectedEngine === 'google_flow') {
+                                        <button
+                                            type="button"
+                                            class="mt-1 px-2.5 py-1 rounded-full text-xs font-semibold border border-red-300 bg-white dark:bg-gray-800 text-red-600 dark:text-red-400 cursor-pointer hover:bg-red-50 dark:hover:bg-red-950/40"
+                                            (click)="cancelFlowEdit()"
+                                        >
+                                            Hủy tiến trình
+                                        </button>
+                                    }
                                 </div>
                             } @else if (resultDataUrl) {
                                 <img
@@ -123,7 +204,7 @@ export interface AiEditImageDialogData {
                     @for (preset of quickPrompts; track preset.label) {
                         <button
                             type="button"
-                            class="px-2.5 py-0.5 rounded-full text-sm border cursor-pointer transition-colors bg-card text-default border-gray-200 dark:border-gray-700 hover:border-primary"
+                            class="px-2.5 py-0.5 rounded-full text-sm border cursor-pointer transition-colors bg-card text-default border-gray-300 dark:border-gray-600 hover:border-primary"
                             [disabled]="isEditing || isApplying"
                             [matTooltip]="preset.prompt"
                             (click)="applyQuickPrompt(preset.prompt)"
@@ -285,10 +366,20 @@ export interface AiEditImageDialogData {
     `,
 })
 export class AiEditImageDialog implements OnInit, OnDestroy {
+    private static readonly ENGINE_STORAGE_KEY = 'ai_edit_image_engine';
+
     workingSourceSrc = '';
     workingSourceSafeUrl: SafeUrl = '';
     editPrompt = '';
     referenceImageDataUrl: string | null = null;
+
+    canUseGoogleFlow = false;
+    isRemoteFlow = false;
+    selectedEngine: AiEditImageEngine = 'default';
+    selectedAspectRatio: AiEditAspectRatio = '16:9';
+    aspectRatioManuallyPicked = false;
+    readonly aspectRatios: AiEditAspectRatio[] = ['1:1', '4:3', '3:4', '16:9', '9:16'];
+    flowStatusText = '';
 
     isEditing = false;
     isApplying = false;
@@ -318,18 +409,41 @@ export class AiEditImageDialog implements OnInit, OnDestroy {
     ];
 
     private _destroyed = false;
+    private _flowCancelRequested = false;
 
     constructor(
         @Inject(MAT_DIALOG_DATA) public data: AiEditImageDialogData,
         private _dialogRef: MatDialogRef<AiEditImageDialog>,
         private _genaiService: GenaiService,
+        private _googleFlowService: GoogleFlowWebToolsService,
         private _toastr: ToastrService,
         private _cd: ChangeDetectorRef,
         private _sanitizer: DomSanitizer,
     ) {}
 
+    get headerProviderSubtitle(): string {
+        if (this.usedProviderLabel) return this.usedProviderLabel;
+        if (this.selectedEngine === 'google_flow' && this.canUseGoogleFlow) {
+            return this.isRemoteFlow
+                ? 'Google Flow (chạy qua máy tính Desktop)'
+                : 'Google Flow (Web Tools)';
+        }
+        return this.activeProviderLabel || 'AI hệ thống';
+    }
+
     ngOnInit(): void {
         this._setWorkingSource(String(this.data?.imageSrc || '').trim());
+        this.isRemoteFlow = isRemoteBridgeEnabled();
+        this.canUseGoogleFlow = isNativeElectronEnv() || this.isRemoteFlow;
+        if (this.canUseGoogleFlow) {
+            let saved: string | null = null;
+            try {
+                saved = localStorage.getItem(AiEditImageDialog.ENGINE_STORAGE_KEY);
+            } catch (_) {}
+            this.selectedEngine = saved === 'default' ? 'default' : 'google_flow';
+        } else {
+            this.selectedEngine = 'default';
+        }
         this._genaiService
             .getActiveAiProviderLabel(false)
             .then((label) => {
@@ -338,6 +452,63 @@ export class AiEditImageDialog implements OnInit, OnDestroy {
                 this._cd.markForCheck();
             })
             .catch(() => {});
+    }
+
+    setEngine(engine: AiEditImageEngine): void {
+        if (this.isEditing || this.isApplying) return;
+        const next: AiEditImageEngine =
+            engine === 'google_flow' && this.canUseGoogleFlow ? 'google_flow' : 'default';
+        this.selectedEngine = next;
+        this.usedProviderLabel = '';
+        try {
+            localStorage.setItem(AiEditImageDialog.ENGINE_STORAGE_KEY, next);
+        } catch (_) {}
+        this._cd.markForCheck();
+    }
+
+    selectAspectRatio(ratio: AiEditAspectRatio): void {
+        if (this.isEditing || this.isApplying) return;
+        this.selectedAspectRatio = ratio;
+        this.aspectRatioManuallyPicked = true;
+        this._cd.markForCheck();
+    }
+
+    onSourceImageLoaded(event: Event): void {
+        if (this.aspectRatioManuallyPicked) return;
+        const img = event?.target as HTMLImageElement | null;
+        const w = Number(img?.naturalWidth || 0);
+        const h = Number(img?.naturalHeight || 0);
+        if (w <= 0 || h <= 0) return;
+        const ratio = w / h;
+        const candidates: Array<{ label: AiEditAspectRatio; val: number }> = [
+            { label: '1:1', val: 1 },
+            { label: '4:3', val: 4 / 3 },
+            { label: '3:4', val: 3 / 4 },
+            { label: '16:9', val: 16 / 9 },
+            { label: '9:16', val: 9 / 16 },
+        ];
+        let best = candidates[0];
+        let minDiff = Math.abs(Math.log(ratio / best.val));
+        for (const c of candidates.slice(1)) {
+            const diff = Math.abs(Math.log(ratio / c.val));
+            if (diff < minDiff) {
+                minDiff = diff;
+                best = c;
+            }
+        }
+        if (this.selectedAspectRatio !== best.label) {
+            this.selectedAspectRatio = best.label;
+            this._cd.markForCheck();
+        }
+    }
+
+    cancelFlowEdit(): void {
+        this._flowCancelRequested = true;
+        this.flowStatusText = 'Đang hủy tiến trình Google Flow...';
+        try {
+            this._googleFlowService.cancelActiveTask();
+        } catch (_) {}
+        this._cd.markForCheck();
     }
 
     private _setWorkingSource(src: string): void {
@@ -362,6 +533,7 @@ export class AiEditImageDialog implements OnInit, OnDestroy {
 
     useResultAsSource(): void {
         if (!this.resultDataUrl) return;
+        this.aspectRatioManuallyPicked = false;
         this._setWorkingSource(this.resultDataUrl);
         this.resultBase64 = '';
         this.resultDataUrl = '';
@@ -393,12 +565,89 @@ export class AiEditImageDialog implements OnInit, OnDestroy {
         if (this.isEditing || this.isApplying) return;
 
         this.isEditing = true;
+        this.flowStatusText = '';
+        this._flowCancelRequested = false;
         this._cd.markForCheck();
 
         try {
             const sourceInline = await this._loadImageAsInlineData(this.workingSourceSrc);
             if (!sourceInline) {
                 this._toastr.error('Không đọc được dữ liệu ảnh gốc để gửi lên AI.');
+                return;
+            }
+
+            if (this.selectedEngine === 'google_flow' && this.canUseGoogleFlow) {
+                const extFromMime = (mime: string) =>
+                    mime.includes('png') ? 'png' : mime.includes('webp') ? 'webp' : 'jpg';
+                const flowRefs: FlowReferenceImageInput[] = [
+                    {
+                        base64: sourceInline.data,
+                        mimeType: sourceInline.mimeType,
+                        fileName: `edit_source.${extFromMime(sourceInline.mimeType)}`,
+                        role: 'reference',
+                        label: 'Source image to edit',
+                    },
+                ];
+                if (this.referenceImageDataUrl) {
+                    const refInline = this._parseDataUrl(this.referenceImageDataUrl);
+                    if (refInline) {
+                        flowRefs.push({
+                            base64: refInline.data,
+                            mimeType: refInline.mimeType,
+                            fileName: `edit_style_ref.${extFromMime(refInline.mimeType)}`,
+                            role: 'style',
+                            label: 'Style and background reference',
+                        });
+                    }
+                }
+
+                let flowPrompt = `Edit attached image #1 precisely according to this request: "${promptText}". Preserve the main subject identity, framing, and natural lighting of image #1 unless explicitly asked to change them. Output ONE clean, sharp, high-resolution edited image.`;
+                if (flowRefs.length > 1) {
+                    flowPrompt += ' Use attached image #2 as the style/background reference while keeping the main subject from image #1.';
+                }
+                flowPrompt += ' If any text appears in the edited image, keep or render it strictly in Vietnamese language.';
+
+                const projectName = String(
+                    this.data?.projectName || this.data?.imageAlt || 'Chỉnh sửa ảnh AI',
+                ).trim();
+                const projectKey = String(
+                    this.data?.projectKey || `ai_edit_image:${projectName}`,
+                ).trim();
+
+                this.flowStatusText = this.isRemoteFlow
+                    ? 'Đang gửi yêu cầu sang Google Flow trên máy tính Desktop...'
+                    : 'Đang gửi ảnh và yêu cầu sang Google Flow...';
+                this._cd.markForCheck();
+
+                const flowRes = await this._googleFlowService.generateImage({
+                    prompt: flowPrompt,
+                    aspectRatio: this.selectedAspectRatio,
+                    referenceImages: flowRefs,
+                    projectKey,
+                    projectName,
+                    onStatus: (msg: string) => {
+                        if (this._destroyed) return;
+                        this.flowStatusText = msg;
+                        this._cd.markForCheck();
+                    },
+                    isCancelled: () => this._flowCancelRequested || this._destroyed,
+                });
+
+                if (this._destroyed) return;
+                if (!flowRes?.base64) {
+                    this._toastr.error('Google Flow chưa trả về hình ảnh sau chỉnh sửa.');
+                    return;
+                }
+
+                const cleanB64 = String(flowRes.base64).replace(/^data:[^;]+;base64,/, '');
+                const outMime = flowRes.mimeType || 'image/png';
+                this.usedProviderLabel = this.isRemoteFlow
+                    ? 'Google Flow (qua Desktop)'
+                    : 'Google Flow (Web Tools)';
+                this.resultBase64 = cleanB64;
+                this.resultMimeType = outMime;
+                this.resultDataUrl = flowRes.dataUrl || `data:${outMime};base64,${cleanB64}`;
+                this._toastr.success('Google Flow đã chỉnh sửa hình ảnh xong!', 'Hoàn tất');
                 return;
             }
 
@@ -458,12 +707,18 @@ export class AiEditImageDialog implements OnInit, OnDestroy {
             this._toastr.success('AI đã chỉnh sửa hình ảnh xong!', 'Hoàn tất');
         } catch (err: any) {
             if (!this._destroyed) {
-                console.error('[AiEditImageDialog] Lỗi sửa ảnh bằng AI:', err);
-                this._toastr.error(err?.message || 'Có lỗi xảy ra khi sửa hình ảnh bằng AI.');
+                if (this._flowCancelRequested) {
+                    this._toastr.info('Đã hủy chỉnh sửa ảnh bằng Google Flow.');
+                } else {
+                    console.error('[AiEditImageDialog] Lỗi sửa ảnh bằng AI:', err);
+                    this._toastr.error(err?.message || 'Có lỗi xảy ra khi sửa hình ảnh bằng AI.');
+                }
             }
         } finally {
             if (!this._destroyed) {
                 this.isEditing = false;
+                this.flowStatusText = '';
+                this._flowCancelRequested = false;
                 this._cd.markForCheck();
             }
         }

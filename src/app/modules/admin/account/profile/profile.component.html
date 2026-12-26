@@ -120,7 +120,7 @@
                                     (click)="confirmSaveDesign()"
                                 >
                                     <mat-icon>check</mat-icon>
-                                    <span class="ml-2">{{ pendingDesignId ? 'Cập nhật' : 'Lưu mẫu' }}</span>
+                                    <span class="ml-2">{{ isRenamingDesignOnly ? 'Lưu tên' : (pendingDesignId ? 'Cập nhật' : 'Lưu mẫu') }}</span>
                                 </button>
                                 <button
                                     type="button"
@@ -225,6 +225,14 @@
                                     <mat-icon>more_vert</mat-icon>
                                 </button>
                                 <mat-menu #presetMenu="matMenu" xPosition="before">
+                                    <button
+                                        type="button"
+                                        mat-menu-item
+                                        (click)="openDesignRenameForm(preset)"
+                                    >
+                                        <mat-icon>edit</mat-icon>
+                                        <span>Đổi tên</span>
+                                    </button>
                                     <button
                                         type="button"
                                         mat-menu-item
@@ -472,7 +480,7 @@
                 <details class="sidebar-panel" [open]="canvasProps.length > 0 || fxEffects.length > 0">
                     <summary class="sidebar-panel-header">
                         <span class="sidebar-panel-label"
-                            >CANVAS ({{ canvasProps.length }})</span
+                            >CANVAS ({{ canvasProps.length + fxEffects.length }})</span
                         >
                         <button
                             type="button"

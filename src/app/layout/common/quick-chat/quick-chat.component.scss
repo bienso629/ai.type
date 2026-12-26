@@ -85,8 +85,209 @@ quick-chat {
         right: -2px;
         bottom: -2px;
         border: 1.2px solid rgba(0, 104, 255, 0.15);
-        border-radius: 8px;
+        border-radius: 9999px;
         pointer-events: none;
         animation: zalo-border-blink 2.2s infinite ease-in-out;
+    }
+}
+
+/* Nút chuyển tab Công cụ / Tiến trình và nút hành động tiến trình chạy ngầm (viền halo kiểu node-editor) */
+.qc-tab-btn {
+    border: 1px solid #cbd5e1;
+    background-color: #f8fafc;
+    color: #334155;
+    cursor: pointer;
+    transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease, box-shadow 0.15s ease;
+
+    &:hover:not(.qc-tab-btn--active) {
+        background-color: #f1f5f9;
+        border-color: #94a3b8;
+        color: #0f172a;
+    }
+
+    &--active {
+        background-color: var(--fuse-primary, #0d9488);
+        border-color: #5eead4;
+        color: #ffffff;
+    }
+}
+
+.qc-action-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 5px 11px;
+    border-radius: 9999px;
+    font-size: 13px;
+    line-height: 1.25;
+    font-weight: 500;
+    border: 1px solid #cbd5e1;
+    background-color: #f8fafc;
+    color: #1e293b;
+    cursor: pointer;
+    transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease, box-shadow 0.15s ease;
+
+    &:hover:not(:disabled) {
+        background-color: #e2e8f0;
+        border-color: #94a3b8;
+        color: #0f172a;
+    }
+
+    &:disabled {
+        opacity: 0.6;
+        cursor: not-allowed;
+        box-shadow: none;
+    }
+
+    &--primary {
+        font-weight: 600;
+        background-color: #059669;
+        border-color: #34d399;
+        color: #ffffff;
+
+        &:hover:not(:disabled) {
+            background-color: #047857;
+            border-color: #10b981;
+            color: #ffffff;
+        }
+    }
+
+    &--danger {
+        font-weight: 600;
+        background-color: #dc2626;
+        border-color: #f87171;
+        color: #ffffff;
+
+        &:hover:not(:disabled) {
+            background-color: #b91c1c;
+            border-color: #ef4444;
+            color: #ffffff;
+        }
+    }
+
+    &--warn {
+        font-weight: 600;
+        background-color: #d97706;
+        border-color: #fbbf24;
+        color: #ffffff;
+
+        &:hover:not(:disabled) {
+            background-color: #b45309;
+            border-color: #f59e0b;
+            color: #ffffff;
+        }
+    }
+
+    &--sky {
+        background-color: #0284c7;
+        border-color: #38bdf8;
+        color: #ffffff;
+
+        &:hover:not(:disabled) {
+            background-color: #0369a1;
+            border-color: #0ea5e9;
+            color: #ffffff;
+        }
+    }
+
+    &--ghost {
+        background-color: #ffffff;
+        border-color: #cbd5e1;
+        color: #475569;
+
+        &:hover:not(:disabled) {
+            background-color: #f1f5f9;
+            border-color: #94a3b8;
+            color: #0f172a;
+        }
+    }
+}
+
+.dark,
+body.dark {
+    .qc-tab-btn {
+        background-color: rgba(255, 255, 255, 0.06);
+        border-color: rgba(255, 255, 255, 0.24);
+        color: #e2e8f0;
+
+        &:hover:not(.qc-tab-btn--active) {
+            background-color: rgba(255, 255, 255, 0.12);
+            border-color: rgba(255, 255, 255, 0.35);
+            color: #ffffff;
+        }
+
+        &--active {
+            background-color: var(--fuse-primary, #0d9488);
+            border-color: #5eead4;
+            color: #ffffff;
+        }
+    }
+
+    .qc-action-btn {
+        background-color: rgba(255, 255, 255, 0.08);
+        border-color: rgba(255, 255, 255, 0.24);
+        color: #f1f5f9;
+
+        &:hover:not(:disabled) {
+            background-color: rgba(255, 255, 255, 0.15);
+            border-color: rgba(255, 255, 255, 0.38);
+            color: #ffffff;
+        }
+
+        &--primary {
+            background-color: #059669;
+            border-color: #34d399;
+            color: #ffffff;
+
+            &:hover:not(:disabled) {
+                background-color: #047857;
+                border-color: #6ee7b7;
+            }
+        }
+
+        &--danger {
+            background-color: #dc2626;
+            border-color: #f87171;
+            color: #ffffff;
+
+            &:hover:not(:disabled) {
+                background-color: #b91c1c;
+                border-color: #fca5a5;
+            }
+        }
+
+        &--warn {
+            background-color: #d97706;
+            border-color: #fbbf24;
+            color: #ffffff;
+
+            &:hover:not(:disabled) {
+                background-color: #b45309;
+                border-color: #fcd34d;
+            }
+        }
+
+        &--sky {
+            background-color: #0284c7;
+            border-color: #38bdf8;
+            color: #ffffff;
+
+            &:hover:not(:disabled) {
+                background-color: #0369a1;
+                border-color: #7dd3fc;
+            }
+        }
+
+        &--ghost {
+            background-color: rgba(255, 255, 255, 0.04);
+            border-color: rgba(255, 255, 255, 0.22);
+            color: #cbd5e1;
+
+            &:hover:not(:disabled) {
+                background-color: rgba(255, 255, 255, 0.12);
+                border-color: rgba(255, 255, 255, 0.36);
+                color: #ffffff;
+            }
+        }
     }
 }

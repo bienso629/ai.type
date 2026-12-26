@@ -2932,7 +2932,7 @@ export class Voice2videoComponent implements OnInit, OnDestroy, AfterViewInit {
             // để khung nhập liệu trong form Sửa Nhân Vật được gọn gàng.
             // Component hiển thị (CharacterDialogComponent) sẽ tự động dính masterPrompt vào khi copy hoặc render ảnh.
 
-            const finalScenes = aiResponseScenes.map((scene: any) => {
+            const finalScenes = aiResponseScenes.flatMap((scene: any) => {
                 let exactSceneDuration = 0;
                 let explicitSceneScriptDuration = 0;
                 let hasAnyAudio = false;
@@ -3264,15 +3264,30 @@ export class Voice2videoComponent implements OnInit, OnDestroy, AfterViewInit {
                     }
                 }
 
-                return {
-                    prompt: finalScenePrompt,
-                    visualPrompt: finalImagePrompt,
-                    sketchPrompt: scene.sketchPrompt || '',
-                    imageUrl: null,
-                    subtitles: mappedSubtitles,
-                    videos: videos,
-                    forcedDuration: roundedDuration,
-                };
+                if (isVideo && maxVideoLength > 0 && videos.length > 1) {
+                    // node-editor chỉ hiển thị videos[0] và forcedDuration cho mỗi scene -> tách từng shot trong [Min, Max] thành 1 scene riêng
+                    return videos.map((vid: any, vIdx: number) => ({
+                        prompt: vid.prompt || finalScenePrompt,
+                        visualPrompt: vid.imagePrompt || finalImagePrompt,
+                        sketchPrompt: scene.sketchPrompt || '',
+                        imageUrl: null,
+                        subtitles: vIdx === 0 ? mappedSubtitles : [],
+                        videos: [{ ...vid, id: 1 }],
+                        forcedDuration: vid.duration,
+                    }));
+                }
+
+                return [
+                    {
+                        prompt: finalScenePrompt,
+                        visualPrompt: finalImagePrompt,
+                        sketchPrompt: scene.sketchPrompt || '',
+                        imageUrl: null,
+                        subtitles: mappedSubtitles,
+                        videos: videos,
+                        forcedDuration: roundedDuration,
+                    },
+                ];
             });
 
             this.videoProject = {

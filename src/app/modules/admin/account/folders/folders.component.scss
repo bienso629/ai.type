@@ -148,13 +148,13 @@
     gap: 6px;
     height: 36px;
     padding: 0 14px;
-    border-radius: 8px;
-    font-size: 14px;
+    border-radius: 9999px;
+    font-size: 13px;
     font-weight: 600;
     line-height: 1;
     white-space: nowrap;
     cursor: pointer;
-    border: 1px solid transparent;
+    border: 1px solid #cbd5e1;
     transition: all 0.15s ease;
     box-sizing: border-box;
 
@@ -168,13 +168,13 @@
     &--sm {
         height: 34px;
         padding: 0 12px;
-        font-size: 14px;
-        border-radius: 7px;
+        font-size: 12.5px;
+        border-radius: 9999px;
     }
 
     &--ghost {
         background: #ffffff;
-        border-color: var(--fuse-border, #e2e8f0);
+        border-color: #cbd5e1;
         color: #334155;
 
         &:hover {
@@ -197,7 +197,7 @@
 
     &--primary {
         background: #0d9488;
-        border-color: #0d9488;
+        border-color: #0f766e;
         color: #ffffff;
 
         mat-icon {
@@ -206,11 +206,13 @@
 
         &:hover:not([disabled]) {
             background: #0f766e;
+            border-color: #115e59;
         }
 
         &[disabled] {
             opacity: 0.45;
             cursor: default;
+            box-shadow: none;
         }
     }
 
@@ -249,11 +251,11 @@
     height: 30px;
     padding: 0 13px;
     border-radius: 999px;
-    font-size: 14px;
+    font-size: 12.5px;
     font-weight: 600;
     color: #475569;
     background: #f1f5f9;
-    border: 1px solid transparent;
+    border: 1px solid #cbd5e1;
     cursor: pointer;
     transition: all 0.14s ease;
 
@@ -447,10 +449,10 @@
     font-size: 13px;
     font-weight: 600;
     padding: 2px 8px;
-    border-radius: 5px;
+    border-radius: 9999px;
     background: rgba(13, 148, 136, 0.12);
     color: #0d9488;
-    border: 1px solid rgba(13, 148, 136, 0.3);
+    border: 1px solid rgba(13, 148, 136, 0.4);
 }
 
 .ws-tree-hover-actions {
@@ -1535,7 +1537,7 @@
     font-weight: 500;
     color: #0f766e;
     background: rgba(13, 148, 136, 0.1);
-    border: 1px solid rgba(13, 148, 136, 0.25);
+    border: 1px solid rgba(13, 148, 136, 0.35);
     cursor: pointer;
     transition: all 0.12s ease;
 
@@ -1664,17 +1666,20 @@
     }
 
     &__clear-btn {
-        border: 0;
-        background: transparent;
-        color: #64748b;
+        border: 1px solid #cbd5e1;
+        border-radius: 9999px;
+        background: #ffffff;
+        color: #475569;
         font-size: 12px;
         font-weight: 500;
         cursor: pointer;
-        padding: 2px 4px;
+        padding: 2px 8px;
+        transition: all 0.14s ease;
 
         &:hover {
             color: #dc2626;
-            text-decoration: underline;
+            border-color: #fca5a5;
+            background: #fef2f2;
         }
     }
 

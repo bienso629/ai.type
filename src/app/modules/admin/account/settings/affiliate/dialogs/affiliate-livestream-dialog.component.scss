@@ -226,21 +226,21 @@
         line-height: 1.25;
         font-weight: 500;
         padding: 4px 10px;
-        border-radius: 6px;
-        border: 1px solid rgba(185, 28, 28, 0.35);
-        background: rgba(255, 255, 255, 0.85);
+        border-radius: 9999px;
+        border: 1px solid rgba(185, 28, 28, 0.4);
+        background: rgba(255, 255, 255, 0.92);
         color: #991b1b;
         cursor: pointer;
-        transition: background-color 150ms ease, border-color 150ms ease;
+        transition: background-color 150ms ease, border-color 150ms ease, box-shadow 150ms ease;
 
         &:hover:not(:disabled) {
             background: #ffffff;
-            border-color: rgba(185, 28, 28, 0.65);
+            border-color: rgba(185, 28, 28, 0.7);
         }
 
         &.primary {
             background: var(--fuse-primary, #0d9488);
-            border-color: var(--fuse-primary, #0d9488);
+            border-color: #0f766e;
             color: #ffffff;
 
             &:hover:not(:disabled) {

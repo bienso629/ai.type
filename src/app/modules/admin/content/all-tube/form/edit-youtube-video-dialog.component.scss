@@ -191,8 +191,8 @@
 
 .yt-edit-mini-btn {
     padding: 5px 12px;
-    border-radius: 6px;
-    font-size: 13px;
+    border-radius: 9999px;
+    font-size: 12px;
     font-weight: 600;
     border: 1px solid #cbd5e1;
     background: #ffffff;
@@ -208,13 +208,13 @@
 
 .yt-edit-mini-btn-primary {
     background: var(--fuse-primary, #0d9488);
-    border-color: var(--fuse-primary, #0d9488);
+    border-color: #0f766e;
     color: #ffffff;
 
     &:hover {
         opacity: 0.92;
         background: var(--fuse-primary, #0d9488);
-        border-color: var(--fuse-primary, #0d9488);
+        border-color: #0f766e;
     }
 }
 
@@ -360,7 +360,7 @@
 .yt-edit-preset-btn {
     padding: 6px 14px;
     border-radius: 9999px;
-    font-size: 13.5px;
+    font-size: 12px;
     font-weight: 500;
     border: 1px solid #cbd5e1;
     background: #ffffff;
