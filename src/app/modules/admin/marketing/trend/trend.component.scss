@@ -248,14 +248,14 @@ trend {
         gap: 6px;
         padding: 4px 11px;
         border-radius: 9999px;
-        border: 1px solid #cbd5e1;
-        background: #ffffff;
+        border: none;
+        background: #e5e7eb;
         color: #334155;
         font-size: 12px !important;
         font-weight: 600;
         line-height: 1.3;
         cursor: pointer;
-        transition: all 0.15s ease;
+        transition: background-color 0.15s ease, color 0.15s ease;
 
         .mat-icon {
             color: #475569 !important;
@@ -938,13 +938,13 @@ trend {
     .trend-ai-ratio-pill {
         padding: 6px 14px;
         border-radius: 9999px;
-        border: 1px solid #cbd5e1;
-        background: #ffffff;
+        border: none;
+        background: #e5e7eb;
         color: #334155;
         font-size: 12px !important;
         font-weight: 600;
         cursor: pointer;
-        transition: all 0.15s ease;
+        transition: background-color 0.15s ease, color 0.15s ease;
 
         &:hover:not(:disabled) {
             border-color: #10b981;

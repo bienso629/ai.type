@@ -127,51 +127,53 @@
                 class="flex flex-col flex-auto overflow-hidden bg-gray-50 dark:bg-transparent"
                 [class.border-l]="opened"
             >
-                <!-- Tab Switcher: Công cụ | Tiến trình -->
-                <div class="flex items-center gap-2 px-4 pt-3 pb-2 border-b bg-card shrink-0">
-                    @if (isDesktopElectron) {
+                <!-- Tab Switcher kiểu iOS Segmented Control: Công cụ | Tiến trình -->
+                <div class="px-4 pt-3 pb-2.5 border-b bg-card shrink-0">
+                    <div class="qc-tab-switcher" [class.qc-tab-switcher--solo]="!isDesktopElectron">
+                        @if (isDesktopElectron) {
+                            <span
+                                class="qc-tab-switcher__thumb"
+                                [class.qc-tab-switcher__thumb--right]="activeTab === 'tasks'"
+                                aria-hidden="true"
+                            ></span>
+                            <button
+                                type="button"
+                                (click)="switchTab('tools')"
+                                class="qc-tab-btn flex-1 flex items-center justify-center gap-1.5 px-3 rounded-full text-[13px]"
+                                [class.qc-tab-btn--active]="activeTab === 'tools'"
+                            >
+                                <mat-icon class="icon-size-4 text-current" [svgIcon]="'feather:grid'"></mat-icon>
+                                <span>Công cụ</span>
+                            </button>
+                        }
                         <button
                             type="button"
-                            (click)="switchTab('tools')"
-                            class="qc-tab-btn flex-1 flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-full text-[13px] font-medium"
-                            [class.qc-tab-btn--active]="activeTab === 'tools'"
+                            (click)="switchTab('tasks')"
+                            class="qc-tab-btn flex-1 flex items-center justify-center gap-1.5 px-3 rounded-full text-[13px]"
+                            [class.qc-tab-btn--active]="activeTab === 'tasks'"
                         >
-                            <mat-icon class="icon-size-4 text-current" [svgIcon]="'feather:grid'"></mat-icon>
-                            <span>Công cụ</span>
+                            <img
+                                src="./assets/images/icons/activity-tasks.png"
+                                alt=""
+                                class="w-[18px] h-[18px] object-contain shrink-0"
+                                [class.animate-pulse]="runningTasksCount > 0 && activeTab !== 'tasks'"
+                            />
+                            <span>Tiến trình</span>
+                            @if (runningTasksCount > 0) {
+                                <span
+                                    class="min-w-[18px] h-[18px] px-1 rounded-full text-[11px] font-bold leading-[18px] text-center bg-amber-500 text-white"
+                                >
+                                    {{ runningTasksCount }}
+                                </span>
+                            } @else if (needsAttentionCount > 0) {
+                                <span
+                                    class="min-w-[18px] h-[18px] px-1 rounded-full text-[11px] font-bold leading-[18px] text-center bg-red-500 text-white"
+                                >
+                                    {{ needsAttentionCount }}
+                                </span>
+                            }
                         </button>
-                    }
-                    <button
-                        type="button"
-                        (click)="switchTab('tasks')"
-                        class="qc-tab-btn flex-1 flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-full text-[13px] font-medium"
-                        [class.qc-tab-btn--active]="activeTab === 'tasks'"
-                    >
-                        <img
-                            src="./assets/images/icons/activity-tasks.png"
-                            alt=""
-                            class="w-5 h-5 object-contain shrink-0"
-                            [class.animate-pulse]="runningTasksCount > 0 && activeTab !== 'tasks'"
-                        />
-                        <span>Tiến trình</span>
-                        @if (runningTasksCount > 0) {
-                            <span
-                                class="min-w-[20px] h-[20px] px-1.5 rounded-full text-[12px] font-bold leading-[20px] text-center"
-                                [ngClass]="
-                                    activeTab === 'tasks'
-                                        ? 'bg-white/25 text-white'
-                                        : 'bg-amber-500 text-white'
-                                "
-                            >
-                                {{ runningTasksCount }}
-                            </span>
-                        } @else if (needsAttentionCount > 0) {
-                            <span
-                                class="min-w-[20px] h-[20px] px-1.5 rounded-full text-[12px] font-bold leading-[20px] text-center bg-red-500 text-white"
-                            >
-                                {{ needsAttentionCount }}
-                            </span>
-                        }
-                    </button>
+                    </div>
                 </div>
 
                 @if (isDesktopElectron && activeTab === 'tools') {

@@ -154,8 +154,8 @@
     line-height: 1;
     white-space: nowrap;
     cursor: pointer;
-    border: 1px solid #cbd5e1;
-    transition: all 0.15s ease;
+    border: none;
+    transition: background-color 0.15s ease, color 0.15s ease;
     box-sizing: border-box;
 
     mat-icon {
@@ -173,31 +173,26 @@
     }
 
     &--ghost {
-        background: #ffffff;
-        border-color: #cbd5e1;
+        background: #e5e7eb;
         color: #334155;
 
         &:hover {
-            border-color: #0d9488;
-            color: #0d9488;
-            background: #f0fdfa;
+            color: #0f172a;
+            background: #d1d5db;
         }
     }
 
     &--amber {
-        background: rgba(245, 158, 11, 0.1);
-        border-color: rgba(245, 158, 11, 0.35);
+        background: rgba(245, 158, 11, 0.16);
         color: #b45309;
 
         &:hover {
-            background: rgba(245, 158, 11, 0.18);
-            border-color: #f59e0b;
+            background: rgba(245, 158, 11, 0.25);
         }
     }
 
     &--primary {
         background: #0d9488;
-        border-color: #0f766e;
         color: #ffffff;
 
         mat-icon {
@@ -206,24 +201,20 @@
 
         &:hover:not([disabled]) {
             background: #0f766e;
-            border-color: #115e59;
         }
 
         &[disabled] {
             opacity: 0.45;
             cursor: default;
-            box-shadow: none;
         }
     }
 
     &--danger {
-        background: rgba(239, 68, 68, 0.08);
-        border-color: rgba(239, 68, 68, 0.3);
+        background: rgba(239, 68, 68, 0.14);
         color: #dc2626;
 
         &:hover {
-            background: rgba(239, 68, 68, 0.16);
-            border-color: #ef4444;
+            background: rgba(239, 68, 68, 0.22);
         }
     }
 }
@@ -250,22 +241,21 @@
 .ws-filter-chip {
     height: 30px;
     padding: 0 13px;
-    border-radius: 999px;
+    border-radius: 9999px;
     font-size: 12.5px;
     font-weight: 600;
     color: #475569;
-    background: #f1f5f9;
-    border: 1px solid #cbd5e1;
+    background: #e5e7eb;
+    border: none;
     cursor: pointer;
-    transition: all 0.14s ease;
+    transition: background-color 0.14s ease, color 0.14s ease;
 
     &:hover {
-        background: #e2e8f0;
+        background: #d1d5db;
     }
 
     &--active {
-        background: rgba(13, 148, 136, 0.12);
-        border-color: rgba(13, 148, 136, 0.4);
+        background: rgba(13, 148, 136, 0.16);
         color: #0f766e;
     }
 }
@@ -450,9 +440,9 @@
     font-weight: 600;
     padding: 2px 8px;
     border-radius: 9999px;
-    background: rgba(13, 148, 136, 0.12);
-    color: #0d9488;
-    border: 1px solid rgba(13, 148, 136, 0.4);
+    background: rgba(13, 148, 136, 0.14);
+    color: #0f766e;
+    border: none;
 }
 
 .ws-tree-hover-actions {
@@ -1532,14 +1522,14 @@
 .ws-hashtag-chip {
     height: 26px;
     padding: 0 10px;
-    border-radius: 999px;
+    border-radius: 9999px;
     font-size: 13px;
     font-weight: 500;
     color: #0f766e;
-    background: rgba(13, 148, 136, 0.1);
-    border: 1px solid rgba(13, 148, 136, 0.35);
+    background: rgba(13, 148, 136, 0.14);
+    border: none;
     cursor: pointer;
-    transition: all 0.12s ease;
+    transition: background-color 0.12s ease;
 
     &:hover {
         background: rgba(13, 148, 136, 0.18);
@@ -1666,20 +1656,19 @@
     }
 
     &__clear-btn {
-        border: 1px solid #cbd5e1;
+        border: none;
         border-radius: 9999px;
-        background: #ffffff;
+        background: #e5e7eb;
         color: #475569;
         font-size: 12px;
         font-weight: 500;
         cursor: pointer;
         padding: 2px 8px;
-        transition: all 0.14s ease;
+        transition: background-color 0.14s ease, color 0.14s ease;
 
         &:hover {
             color: #dc2626;
-            border-color: #fca5a5;
-            background: #fef2f2;
+            background: #fee2e2;
         }
     }
 

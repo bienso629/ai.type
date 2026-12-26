@@ -7435,7 +7435,8 @@ ${contentFromDone || '(Chưa có văn bản)'}
         const projectKey = `ai_writer:${this.details?.uuid || this.uuid || rawProjectName}`;
 
         this.dialog.open(AiEditImageDialog, {
-            maxWidth: '95vw',
+            width: '820px',
+            maxWidth: '94vw',
             maxHeight: '92vh',
             panelClass: 'custom-dialog-bulk',
             disableClose: false,

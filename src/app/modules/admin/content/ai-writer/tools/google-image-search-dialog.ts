@@ -161,8 +161,8 @@ export interface GoogleImageSearchDialogData {
                 <div class="flex items-center gap-2 border-b pb-2">
                     <button
                         type="button"
-                        class="flex items-center gap-2 px-3 py-1.5 rounded-full text-[12px] font-medium border transition-colors cursor-pointer"
-                        [ngClass]="activeTab === 'image' ? 'bg-primary text-white border-teal-700 dark:border-teal-500' : 'bg-gray-50 dark:bg-gray-800 text-secondary border-gray-300 dark:border-gray-600 hover:border-gray-400 hover:text-default'"
+                        class="flex items-center gap-2 px-3 py-1.5 rounded-full text-[12px] font-medium transition-colors cursor-pointer"
+                        [ngClass]="activeTab === 'image' ? 'bg-primary text-white' : 'bg-gray-200 dark:bg-gray-700 text-secondary hover:bg-gray-300 dark:hover:bg-gray-600 hover:text-default'"
                         (click)="switchTab('image')"
                     >
                         <mat-icon class="icon-size-4" [class.!text-white]="activeTab === 'image'" [svgIcon]="'feather:image'"></mat-icon>
@@ -176,8 +176,8 @@ export interface GoogleImageSearchDialogData {
 
                     <button
                         type="button"
-                        class="flex items-center gap-2 px-3 py-1.5 rounded-full text-[12px] font-medium border transition-colors cursor-pointer"
-                        [ngClass]="activeTab === 'video' ? 'bg-red-600 text-white border-red-700 dark:border-red-500' : 'bg-gray-50 dark:bg-gray-800 text-secondary border-gray-300 dark:border-gray-600 hover:border-gray-400 hover:text-default'"
+                        class="flex items-center gap-2 px-3 py-1.5 rounded-full text-[12px] font-medium transition-colors cursor-pointer"
+                        [ngClass]="activeTab === 'video' ? 'bg-red-600 text-white' : 'bg-gray-200 dark:bg-gray-700 text-secondary hover:bg-gray-300 dark:hover:bg-gray-600 hover:text-default'"
                         (click)="switchTab('video')"
                     >
                         <mat-icon class="icon-size-4" [class.!text-white]="activeTab === 'video'" [svgIcon]="'feather:video'"></mat-icon>
@@ -196,11 +196,11 @@ export interface GoogleImageSearchDialogData {
                     @for (kw of suggestedKeywords; track kw) {
                         <button
                             type="button"
-                            class="px-2.5 py-0.5 rounded-full text-[12px] border cursor-pointer transition-colors"
+                            class="px-2.5 py-0.5 rounded-full text-[12px] cursor-pointer transition-colors"
                             [ngClass]="
                                 searchQuery.trim().toLowerCase() === kw.toLowerCase()
-                                    ? 'bg-primary text-white border-teal-700 font-semibold'
-                                    : 'bg-gray-50 dark:bg-gray-800 text-default border-gray-300 dark:border-gray-600 hover:border-primary'
+                                    ? 'bg-primary text-white font-semibold'
+                                    : 'bg-gray-200 dark:bg-gray-700 text-default hover:bg-gray-300 dark:hover:bg-gray-600'
                             "
                             (click)="selectKeyword(kw)"
                         >

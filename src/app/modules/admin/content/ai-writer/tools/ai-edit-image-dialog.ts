@@ -42,8 +42,8 @@ export interface AiEditImageDialogData {
     changeDetection: ChangeDetectionStrategy.OnPush,
     template: `
         <div
-            class="flex flex-col bg-card text-default rounded-xl overflow-hidden w-full max-h-[90vh]"
-            style="width: min(820px, 94vw);"
+            class="flex flex-col bg-card text-default rounded-xl overflow-hidden max-h-[90vh]"
+            style="width: 820px; max-width: 94vw; box-sizing: border-box;"
         >
             <!-- Header -->
             <div class="flex items-center justify-between gap-3 px-6 py-4 border-b border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800/60 shrink-0">
@@ -58,86 +58,45 @@ export interface AiEditImageDialogData {
                         </p>
                     </div>
                 </div>
-                <button
-                    type="button"
-                    mat-icon-button
-                    [disabled]="isEditing || isApplying"
-                    (click)="close()"
-                    matTooltip="Đóng"
-                >
-                    <mat-icon [svgIcon]="'feather:x'"></mat-icon>
-                </button>
+                <div class="flex items-center gap-3 shrink-0">
+                    @if (canUseGoogleFlow) {
+                        <mat-slide-toggle
+                            [color]="'primary'"
+                            [checked]="selectedEngine === 'google_flow'"
+                            [disabled]="isEditing || isApplying"
+                            (change)="setEngine($event.checked ? 'google_flow' : 'default')"
+                            [matTooltip]="
+                                selectedEngine === 'google_flow'
+                                    ? 'Đang bật Google Flow trên Web Tools để sửa hình ảnh. Tắt để dùng API / AI Proxy.'
+                                    : 'Bật để dùng Google Flow trên Web Tools sửa hình ảnh (tắt = API / AI Proxy).'
+                            "
+                        >
+                            <span class="text-[13px] font-semibold whitespace-nowrap">{{ isRemoteFlow ? 'Google Flow (Desktop)' : 'Google Flow' }}</span>
+                        </mat-slide-toggle>
+                    }
+                    <button
+                        type="button"
+                        mat-icon-button
+                        [disabled]="isEditing || isApplying"
+                        (click)="close()"
+                        matTooltip="Đóng"
+                    >
+                        <mat-icon [svgIcon]="'feather:x'"></mat-icon>
+                    </button>
+                </div>
             </div>
 
             <!-- Body -->
-            <div class="flex-1 min-h-0 overflow-y-auto p-6 flex flex-col gap-4">
-                <!-- Chọn công cụ chỉnh sửa & tỉ lệ khung hình -->
-                <div class="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-gray-200 dark:border-gray-700">
-                    <div class="flex items-center gap-2 flex-wrap">
-                        <span class="text-sm font-medium text-secondary shrink-0">Nguồn xử lý:</span>
-                        @if (canUseGoogleFlow) {
-                            <button
-                                type="button"
-                                class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-sm font-medium border cursor-pointer transition-colors"
-                                [ngClass]="
-                                    selectedEngine === 'google_flow'
-                                        ? 'bg-primary text-white border-teal-300'
-                                        : 'bg-white dark:bg-gray-800 text-secondary border-gray-300 dark:border-gray-600 hover:border-primary hover:text-default'
-                                "
-                                [disabled]="isEditing || isApplying"
-                                (click)="setEngine('google_flow')"
-                            >
-                                <mat-icon class="icon-size-4 text-current" [svgIcon]="'heroicons_outline:sparkles'"></mat-icon>
-                                <span>{{ isRemoteFlow ? 'Google Flow (Desktop)' : 'Google Flow' }}</span>
-                            </button>
-                        }
-                        <button
-                            type="button"
-                            class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-sm font-medium border cursor-pointer transition-colors"
-                            [ngClass]="
-                                selectedEngine === 'default'
-                                    ? 'bg-primary text-white border-teal-300'
-                                    : 'bg-white dark:bg-gray-800 text-secondary border-gray-300 dark:border-gray-600 hover:border-primary hover:text-default'
-                            "
-                            [disabled]="isEditing || isApplying"
-                            (click)="setEngine('default')"
-                        >
-                            <mat-icon class="icon-size-4 text-current" [svgIcon]="'feather:cpu'"></mat-icon>
-                            <span>AI hệ thống</span>
-                        </button>
-                    </div>
-
-                    @if (selectedEngine === 'google_flow' && canUseGoogleFlow) {
-                        <div class="flex items-center gap-1.5 flex-wrap">
-                            <span class="text-sm text-secondary shrink-0">Tỉ lệ:</span>
-                            @for (ratio of aspectRatios; track ratio) {
-                                <button
-                                    type="button"
-                                    class="px-2 py-0.5 rounded-full text-xs font-semibold border cursor-pointer transition-colors"
-                                    [ngClass]="
-                                        selectedAspectRatio === ratio
-                                            ? 'bg-teal-600 text-white border-teal-300'
-                                            : 'bg-white dark:bg-gray-800 text-secondary border-gray-300 dark:border-gray-600 hover:border-primary hover:text-default'
-                                    "
-                                    [disabled]="isEditing || isApplying"
-                                    (click)="selectAspectRatio(ratio)"
-                                >
-                                    {{ ratio }}
-                                </button>
-                            }
-                        </div>
-                    }
-                </div>
-
+            <div class="flex-1 min-h-0 overflow-y-auto overflow-x-hidden p-6 flex flex-col gap-4 min-w-0">
                 <!-- So sánh Ảnh gốc & Ảnh sau khi sửa -->
-                <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <div class="flex flex-col gap-1">
-                        <div class="flex items-center justify-between">
+                <div class="grid grid-cols-1 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] gap-3 w-full min-w-0">
+                    <div class="flex flex-col gap-1 min-w-0">
+                        <div class="flex items-center justify-between gap-2 min-w-0">
                             <span class="text-sm font-semibold text-secondary">Ảnh gốc</span>
                             @if (resultDataUrl && !isEditing) {
                                 <button
                                     type="button"
-                                    class="text-sm font-medium text-primary px-2 py-0.5 rounded-full border border-teal-300 bg-white dark:bg-gray-800 cursor-pointer hover:bg-teal-50 dark:hover:bg-teal-950/40"
+                                    class="text-sm font-medium text-primary px-2 py-0.5 rounded-full bg-teal-50 dark:bg-teal-950/50 cursor-pointer hover:bg-teal-100 dark:hover:bg-teal-900/60 whitespace-nowrap"
                                     (click)="useResultAsSource()"
                                     matTooltip="Dùng ảnh vừa sửa làm ảnh gốc để chỉnh tiếp vòng mới"
                                 >
@@ -145,7 +104,7 @@ export interface AiEditImageDialogData {
                                 </button>
                             }
                         </div>
-                        <div class="relative rounded-lg border bg-card p-1.5 overflow-hidden h-56 flex items-center justify-center">
+                        <div class="relative rounded-lg border bg-card p-1.5 overflow-hidden h-56 w-full flex items-center justify-center">
                             <img
                                 [src]="workingSourceSafeUrl"
                                 [alt]="data.imageAlt || 'Ảnh gốc'"
@@ -156,26 +115,28 @@ export interface AiEditImageDialogData {
                         </div>
                     </div>
 
-                    <div class="flex flex-col gap-1">
-                        <div class="flex items-center justify-between">
+                    <div class="flex flex-col gap-1 min-w-0">
+                        <div class="flex items-center justify-between gap-2 min-w-0">
                             <span class="text-sm font-semibold text-secondary">Kết quả AI</span>
                             @if (resultDataUrl && !isEditing) {
-                                <span class="px-2 py-0.5 text-xs font-semibold rounded-full bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300">
+                                <span class="px-2 py-0.5 text-xs font-semibold rounded-full bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300 whitespace-nowrap">
                                     Hoàn tất
                                 </span>
                             }
                         </div>
-                        <div class="relative rounded-lg border bg-card p-1.5 overflow-hidden h-56 flex items-center justify-center">
+                        <div class="relative rounded-lg border bg-card p-1.5 overflow-hidden h-56 w-full flex items-center justify-center">
                             @if (isEditing) {
-                                <div class="flex flex-col items-center justify-center gap-2 text-secondary px-4 text-center">
-                                    <mat-icon class="icon-size-7 animate-spin text-primary" [svgIcon]="'feather:loader'"></mat-icon>
-                                    <div class="text-sm font-medium">
-                                        {{ flowStatusText || 'AI đang chỉnh sửa hình ảnh...' }}
+                                <div class="w-full max-w-full min-w-0 flex flex-col items-center justify-center gap-2 text-secondary px-4 text-center overflow-hidden">
+                                    <mat-icon class="icon-size-7 animate-spin text-primary shrink-0" [svgIcon]="'feather:loader'"></mat-icon>
+                                    <div class="w-full max-w-full min-h-[2.75em] flex items-center justify-center overflow-hidden">
+                                        <span class="block w-full text-sm font-medium leading-snug break-words overflow-hidden line-clamp-3">
+                                            {{ flowStatusText || 'AI đang chỉnh sửa hình ảnh...' }}
+                                        </span>
                                     </div>
                                     @if (selectedEngine === 'google_flow') {
                                         <button
                                             type="button"
-                                            class="mt-1 px-2.5 py-1 rounded-full text-xs font-semibold border border-red-300 bg-white dark:bg-gray-800 text-red-600 dark:text-red-400 cursor-pointer hover:bg-red-50 dark:hover:bg-red-950/40"
+                                            class="mt-1 px-2.5 py-1 rounded-full text-xs font-semibold bg-red-100 dark:bg-red-950/60 text-red-600 dark:text-red-400 cursor-pointer hover:bg-red-200 dark:hover:bg-red-900/70 shrink-0"
                                             (click)="cancelFlowEdit()"
                                         >
                                             Hủy tiến trình
@@ -198,20 +159,42 @@ export interface AiEditImageDialogData {
                     </div>
                 </div>
 
-                <!-- Gợi ý nhanh gọn 1 dòng -->
-                <div class="flex flex-wrap items-center gap-1.5">
-                    <span class="text-sm text-secondary shrink-0">Gợi ý:</span>
-                    @for (preset of quickPrompts; track preset.label) {
-                        <button
-                            type="button"
-                            class="px-2.5 py-0.5 rounded-full text-sm border cursor-pointer transition-colors bg-card text-default border-gray-300 dark:border-gray-600 hover:border-primary"
-                            [disabled]="isEditing || isApplying"
-                            [matTooltip]="preset.prompt"
-                            (click)="applyQuickPrompt(preset.prompt)"
-                        >
-                            {{ preset.label }}
-                        </button>
+                <!-- Tỉ lệ & Gợi ý gom chung 1 block -->
+                <div class="flex flex-col gap-2 rounded-lg border border-gray-200 dark:border-gray-700 bg-gray-50/70 dark:bg-gray-800/40 px-3 py-2.5 min-w-0">
+                    @if (selectedEngine === 'google_flow' && canUseGoogleFlow) {
+                        <div class="flex flex-wrap items-center gap-1.5">
+                            <span class="text-sm text-secondary shrink-0 w-12">Tỉ lệ:</span>
+                            @for (ratio of aspectRatios; track ratio) {
+                                <button
+                                    type="button"
+                                    class="px-2.5 py-0.5 rounded-full text-xs font-semibold cursor-pointer transition-colors"
+                                    [ngClass]="
+                                        selectedAspectRatio === ratio
+                                            ? 'bg-teal-600 text-white'
+                                            : 'bg-gray-200 dark:bg-gray-700 text-secondary hover:bg-gray-300 dark:hover:bg-gray-600 hover:text-default'
+                                    "
+                                    [disabled]="isEditing || isApplying"
+                                    (click)="selectAspectRatio(ratio)"
+                                >
+                                    {{ ratio }}
+                                </button>
+                            }
+                        </div>
                     }
+                    <div class="flex flex-wrap items-center gap-1.5">
+                        <span class="text-sm text-secondary shrink-0 w-12">Gợi ý:</span>
+                        @for (preset of quickPrompts; track preset.label) {
+                            <button
+                                type="button"
+                                class="px-2.5 py-0.5 rounded-full text-sm cursor-pointer transition-colors bg-gray-200 dark:bg-gray-700 text-default hover:bg-gray-300 dark:hover:bg-gray-600"
+                                [disabled]="isEditing || isApplying"
+                                [matTooltip]="preset.prompt"
+                                (click)="applyQuickPrompt(preset.prompt)"
+                            >
+                                {{ preset.label }}
+                            </button>
+                        }
+                    </div>
                 </div>
 
                 <!-- Ô nhập mô tả yêu cầu chỉnh sửa chuẩn custom-textarea của app -->

@@ -133,9 +133,9 @@
     }
 
     &--muted {
-        background: #f1f5f9;
+        background: #e5e7eb;
         color: #475569;
-        border: 1px solid #cbd5e1;
+        border: none;
     }
 }
 
@@ -148,9 +148,9 @@
     font-size: 12px;
     font-weight: 500;
     line-height: 1.4;
-    background: #f1f5f9;
+    background: #e5e7eb;
     color: #475569;
-    border: 1px solid #cbd5e1;
+    border: none;
     cursor: pointer;
     transition: all 0.15s ease;
 
