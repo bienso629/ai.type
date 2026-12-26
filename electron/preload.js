@@ -60,7 +60,8 @@ const ALLOWED_INVOKE_CHANNELS = new Set([
     'project-store:list-created-videos', 'project-store:load', 'project-store:migrate',
     'project-store:save', 'props:cancel-3d', 'props:delete', 'props:generate-3d', 'props:list', 'props:read-texture', 'props:save',
     'props:save-texture', 'props:upload', 'read-file-base64', 'read-file-buffer', 'read-local-article',
-    'read-text-file', 'register-license', 'remote-bridge:get-info', 'remote-bridge:rotate-token', 'remote-bridge:set-token', 'remote-bridge:set-enabled', 'remove-colab-account',
+    'read-text-file', 'register-license', 'remote-bridge:get-info', 'remote-bridge:rotate-token', 'remote-bridge:set-token', 'remote-bridge:set-enabled',
+    'remote-flow:cancel', 'remote-flow:enqueue', 'remote-flow:get-job', 'remote-flow:report-progress', 'remote-flow:report-result', 'remove-colab-account',
     'remove-from-local-collection', 'render-custom-video', 'render-final-composition', 'resolve-lazada-affiliate-link', 'resolve-shopee-affiliate-link', 'resolve-tiktok-affiliate-link',
     'render-video-with-frame', 'render-video-with-subtitles', 'room:get', 'room:save',
     'run-pdf-analysis', 'run-pdf-analysis-mcp', 'run-pdf-analysis-openai', 'save-base64',
@@ -98,7 +99,7 @@ const ALLOWED_ON_CHANNELS = new Set([
     'ai-agent:cli-stream', 'app:update-status', 'download-single-video-progress', 'download-video-progress',
     'dreamina:start', 'dreamina:stop', 'faiss-sync-progress', 'force-renewal', 'google-auth-synced',
     'livestream:closed', 'livestream:command', 'livestream:state',
-    'mocap:progress', 'pdf-analysis-progress', 'props:3d-progress', 'secondary-data', 'send-email-progress',
+    'mocap:progress', 'pdf-analysis-progress', 'props:3d-progress', 'remote-flow:cancel-request', 'remote-flow:progress', 'remote-flow:request', 'secondary-data', 'send-email-progress',
     'stt-caption', 'stt-message', 'tools-log', 'tools-response', 'video-download-progress', 'wan-animate:progress', 'webview-audio-chunk',
     'webview-download-complete', 'webtools:session-imported', 'zalo-plugin:notify'
 ]);

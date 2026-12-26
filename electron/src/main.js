@@ -12190,6 +12190,7 @@ app.whenReady().then(async () => {
         allowlistPath: path.join(__dirname, "remote-allowlist.json"),
         dataDir: path.join(os.homedir(), "Documents", "ai.type", "data"),
         resolveMediaPath,
+        getMainWindow: () => mainWindow,
         version,
         isDevInstance,
         ipcMain,

@@ -214,7 +214,9 @@ export class QuickChatComponent implements OnInit, AfterViewInit, OnDestroy {
 
     ngOnInit(): void {
         this.isDesktopElectron = isNativeElectronEnv();
-        if (!this.isDesktopElectron) {
+        if (this.isDesktopElectron) {
+            this._googleFlowService.initDesktopRemoteFlowBridge();
+        } else {
             this.activeTab = 'tasks';
         }
         this.loadTools();

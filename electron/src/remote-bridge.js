@@ -18,6 +18,8 @@ const DENY_REMOTE_CHANNELS = new Set([
     'remote-bridge:rotate-token',
     'remote-bridge:set-token',
     'remote-bridge:set-enabled',
+    'remote-flow:report-progress',
+    'remote-flow:report-result',
     'app:install-update',
     'app:start-update',
     'app:cancel-update',
@@ -55,11 +57,88 @@ let serverInstance = null;
 let wssInstance = null;
 let activeConfig = null;
 let activeConfigPath = '';
-let activeMeta = { version: '0.0.0', dataDir: '', isDevInstance: false, resolveMediaPath: null };
+let activeMeta = { version: '0.0.0', dataDir: '', isDevInstance: false, resolveMediaPath: null, getMainWindow: null };
 let activePort = null;
 let allowedInvokeChannels = new Set();
 let allowedOnChannels = new Set();
 const wsClients = new Set();
+
+const MAX_FLOW_JOBS = 50;
+const flowJobs = new Map();
+
+function generateFlowJobId() {
+    if (typeof crypto.randomUUID === 'function') {
+        return crypto.randomUUID();
+    }
+    return `flow_${Date.now()}_${crypto.randomBytes(6).toString('hex')}`;
+}
+
+function getPublicFlowJob(job) {
+    if (!job) return null;
+    return {
+        jobId: job.jobId,
+        mode: job.mode,
+        status: job.status,
+        statusText: job.statusText || '',
+        projectName: job.projectName || '',
+        cancelRequested: !!job.cancelRequested,
+        result: job.result || null,
+        error: job.error || null,
+        createdAt: job.createdAt,
+        updatedAt: job.updatedAt,
+    };
+}
+
+function pruneFlowJobs() {
+    if (flowJobs.size <= MAX_FLOW_JOBS) return;
+    const entries = Array.from(flowJobs.values()).sort((a, b) => a.createdAt - b.createdAt);
+    for (const entry of entries) {
+        if (flowJobs.size <= MAX_FLOW_JOBS) break;
+        if (entry.status === 'done' || entry.status === 'error' || entry.status === 'cancelled') {
+            flowJobs.delete(entry.jobId);
+        }
+    }
+}
+
+function sendToDesktopMainWindow(channel, payload) {
+    const win = typeof activeMeta.getMainWindow === 'function' ? activeMeta.getMainWindow() : null;
+    if (!win || win.isDestroyed() || !win.webContents || win.webContents.isDestroyed()) {
+        return false;
+    }
+    win.webContents.send(channel, payload);
+    return true;
+}
+
+function persistFlowImageIfNeeded(jobId, mode, result) {
+    if (!result || typeof result !== 'object') return result;
+    const out = { ...result };
+    if (mode === 'image') {
+        const mime = String(out.mimeType || 'image/png').toLowerCase();
+        let rawBase64 = String(out.base64 || '').trim();
+        if (!rawBase64 && typeof out.dataUrl === 'string' && out.dataUrl.includes(';base64,')) {
+            rawBase64 = out.dataUrl.split(';base64,')[1] || '';
+        }
+        if (rawBase64 && activeMeta.dataDir) {
+            const ext = mime.includes('jpeg') || mime.includes('jpg')
+                ? '.jpg'
+                : mime.includes('webp')
+                    ? '.webp'
+                    : '.png';
+            const outDir = path.join(activeMeta.dataDir, 'uploads', 'remote-flow');
+            fs.mkdirSync(outDir, { recursive: true });
+            const safeId = String(jobId).replace(/[^a-zA-Z0-9_-]/g, '');
+            const filePath = path.join(outDir, `${safeId}${ext}`);
+            fs.writeFileSync(filePath, Buffer.from(rawBase64, 'base64'));
+            const normalizedSlash = filePath.replace(/\\/g, '/');
+            out.localPath = filePath;
+            out.mediaUrl = normalizedSlash.startsWith('/') ? `file://${normalizedSlash}` : `file:///${normalizedSlash}`;
+            // Bo chuoi base64/dataUrl nang khoi JSON/WebSocket; iPad tu tai byte qua /data/... khi can
+            delete out.base64;
+            delete out.dataUrl;
+        }
+    }
+    return out;
+}
 
 /**
  * Boc ipcMain.handle de ghi nhan tat ca handler da dang ky ma khong can sua tung module.
@@ -665,6 +744,105 @@ function registerRemoteBridgeIpcHandlers(ipcMain) {
         }
         return getBridgeInfo();
     });
+
+    // Dieu phoi tac vu Google Flow tu iPad -> cua so Desktop (su dung <webview> that tren Desktop) -> WebSocket + polling
+    ipcMain.handle('remote-flow:enqueue', async (_event, payload) => {
+        const mode = payload?.mode === 'video' ? 'video' : payload?.mode === 'image' ? 'image' : '';
+        if (!mode) {
+            throw new Error('Chế độ Google Flow không hợp lệ (chỉ nhận image hoặc video).');
+        }
+        const params = payload?.params && typeof payload.params === 'object' ? payload.params : {};
+        const jobId = generateFlowJobId();
+        const now = Date.now();
+        const job = {
+            jobId,
+            mode,
+            status: 'queued',
+            statusText: 'Đang chuyển tác vụ Google Flow sang Desktop...',
+            projectName: String(params.projectName || ''),
+            cancelRequested: false,
+            result: null,
+            error: null,
+            createdAt: now,
+            updatedAt: now,
+        };
+        const sent = sendToDesktopMainWindow('remote-flow:request', { jobId, mode, params });
+        if (!sent) {
+            throw new Error('Cửa sổ Desktop AI.Type chưa sẵn sàng để chạy Google Flow.');
+        }
+        flowJobs.set(jobId, job);
+        pruneFlowJobs();
+        const pub = getPublicFlowJob(job);
+        broadcastEvent('remote-flow:progress', pub);
+        return pub;
+    });
+
+    ipcMain.handle('remote-flow:get-job', async (_event, jobIdOrPayload) => {
+        const jobId = typeof jobIdOrPayload === 'string'
+            ? jobIdOrPayload.trim()
+            : String(jobIdOrPayload?.jobId || '').trim();
+        if (!jobId) return null;
+        return getPublicFlowJob(flowJobs.get(jobId));
+    });
+
+    ipcMain.handle('remote-flow:cancel', async (_event, jobIdOrPayload) => {
+        const jobId = typeof jobIdOrPayload === 'string'
+            ? jobIdOrPayload.trim()
+            : String(jobIdOrPayload?.jobId || '').trim();
+        if (!jobId || !flowJobs.has(jobId)) {
+            return { ok: false, error: 'Không tìm thấy tác vụ Google Flow.' };
+        }
+        const job = flowJobs.get(jobId);
+        if (job.status === 'done' || job.status === 'error' || job.status === 'cancelled') {
+            return { ok: true, job: getPublicFlowJob(job) };
+        }
+        job.cancelRequested = true;
+        job.statusText = 'Đang hủy tiến trình Google Flow trên Desktop...';
+        job.updatedAt = Date.now();
+        sendToDesktopMainWindow('remote-flow:cancel-request', { jobId });
+        const pub = getPublicFlowJob(job);
+        broadcastEvent('remote-flow:progress', pub);
+        return { ok: true, job: pub };
+    });
+
+    ipcMain.handle('remote-flow:report-progress', async (_event, payload) => {
+        const jobId = String(payload?.jobId || '').trim();
+        if (!jobId || !flowJobs.has(jobId)) return { ok: false };
+        const job = flowJobs.get(jobId);
+        if (job.status === 'done' || job.status === 'error' || job.status === 'cancelled') {
+            return { ok: false };
+        }
+        if (payload?.status === 'running' || payload?.status === 'queued') {
+            job.status = payload.status;
+        }
+        if (typeof payload?.statusText === 'string') {
+            job.statusText = payload.statusText;
+        }
+        job.updatedAt = Date.now();
+        broadcastEvent('remote-flow:progress', getPublicFlowJob(job));
+        return { ok: true };
+    });
+
+    ipcMain.handle('remote-flow:report-result', async (_event, payload) => {
+        const jobId = String(payload?.jobId || '').trim();
+        if (!jobId || !flowJobs.has(jobId)) return { ok: false };
+        const job = flowJobs.get(jobId);
+        job.updatedAt = Date.now();
+        if (payload?.ok) {
+            job.status = 'done';
+            job.statusText = job.mode === 'video' ? 'Đã dựng video xong trên Desktop.' : 'Đã tạo ảnh xong trên Desktop.';
+            job.result = persistFlowImageIfNeeded(jobId, job.mode, payload.result);
+            job.error = null;
+        } else {
+            const errMsg = String(payload?.error || 'Lỗi chạy Google Flow trên Desktop.');
+            job.status = payload?.cancelled || job.cancelRequested ? 'cancelled' : 'error';
+            job.statusText = errMsg;
+            job.error = errMsg;
+            job.result = null;
+        }
+        broadcastEvent('remote-flow:progress', getPublicFlowJob(job));
+        return { ok: true };
+    });
 }
 
 async function initRemoteBridge(options) {
@@ -674,6 +852,7 @@ async function initRemoteBridge(options) {
         allowlistPath,
         dataDir,
         resolveMediaPath,
+        getMainWindow,
         version = '0.0.0',
         isDevInstance = false,
         defaultPort = isDevInstance ? DEFAULT_DEV_PORT : DEFAULT_PROD_PORT,
@@ -685,6 +864,7 @@ async function initRemoteBridge(options) {
         dataDir: dataDir || '',
         isDevInstance,
         resolveMediaPath: typeof resolveMediaPath === 'function' ? resolveMediaPath : null,
+        getMainWindow: typeof getMainWindow === 'function' ? getMainWindow : null,
     };
     activeConfigPath = path.join(userDataDir, 'remote-bridge.json');
     activeConfig = readOrCreateConfig(activeConfigPath, defaultPort);

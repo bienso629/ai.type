@@ -1,5 +1,10 @@
 import { Injectable } from '@angular/core';
 import { BehaviorSubject } from 'rxjs';
+import {
+    isNativeElectronEnv,
+    isRemoteBridgeEnabled,
+    resolveRemoteMediaUrl,
+} from 'app/core/services/remote-bridge.client';
 
 export interface FlowBackgroundTaskState {
     isBusy: boolean;
@@ -86,6 +91,10 @@ export class GoogleFlowWebToolsService {
     private static readonly CHARACTER_MAP_STORAGE_KEY = 'aitype_google_flow_characters_v1';
     private _isBusy = false;
     private _manualCancelRequested = false;
+    private _activeRemoteJobId = '';
+    private _desktopRemoteBridgeInit = false;
+    private _remoteCancelledJobs = new Set<string>();
+    private _remoteQueueTail: Promise<void> = Promise.resolve();
     private _restoreStagedViewport: ((keepVisible?: boolean) => void) | null = null;
     private _taskState$ = new BehaviorSubject<FlowBackgroundTaskState>({
         isBusy: false,
@@ -117,9 +126,292 @@ export class GoogleFlowWebToolsService {
     cancelActiveTask(): void {
         if (!this._isBusy) return;
         this._manualCancelRequested = true;
+        if (this._activeRemoteJobId && isRemoteBridgeEnabled()) {
+            const jobId = this._activeRemoteJobId;
+            (window as any).electron?.invoke?.('remote-flow:cancel', { jobId })?.catch?.(() => {});
+        }
         this.updateTaskState({
             statusText: 'Đang hủy tiến trình Google Flow...',
         });
+    }
+
+    /**
+     * Chỉ chạy trên Desktop Electron thật: lắng nghe yêu cầu Google Flow từ iPad vệ tinh qua Remote Bridge
+     * và điều phối sang thẻ <webview> Google Flow cục bộ của Desktop.
+     */
+    initDesktopRemoteFlowBridge(): void {
+        if (this._desktopRemoteBridgeInit || !isNativeElectronEnv()) return;
+        const elec = (window as any).electron;
+        if (!elec || typeof elec.on !== 'function' || typeof elec.invoke !== 'function') return;
+        this._desktopRemoteBridgeInit = true;
+
+        elec.on('remote-flow:cancel-request', (payload: any) => {
+            const jobId = String(payload?.jobId || '').trim();
+            if (!jobId) return;
+            this._remoteCancelledJobs.add(jobId);
+            if (this._activeRemoteJobId === jobId) {
+                this._manualCancelRequested = true;
+            }
+        });
+
+        elec.on('remote-flow:request', (payload: any) => {
+            const jobId = String(payload?.jobId || '').trim();
+            const mode: 'image' | 'video' | '' =
+                payload?.mode === 'video' ? 'video' : payload?.mode === 'image' ? 'image' : '';
+            const params = payload?.params && typeof payload.params === 'object' ? payload.params : {};
+            if (!jobId || !mode) return;
+
+            this._remoteQueueTail = this._remoteQueueTail
+                .then(() => this.executeDesktopRemoteJob(jobId, mode, params))
+                .catch(() => {});
+        });
+    }
+
+    private async executeDesktopRemoteJob(
+        jobId: string,
+        mode: 'image' | 'video',
+        rawParams: any,
+    ): Promise<void> {
+        const elec = (window as any).electron;
+        const reportProgress = (statusText: string, status: 'queued' | 'running' = 'running') => {
+            elec.invoke('remote-flow:report-progress', { jobId, status, statusText }).catch(() => {});
+        };
+        const isCancelled = () => this._remoteCancelledJobs.has(jobId);
+
+        try {
+            // Nếu Desktop đang bận một tác vụ Google Flow khác -> xếp hàng chờ tới khi rảnh (tối đa 10 phút)
+            const waitStart = Date.now();
+            if (this._isBusy) {
+                reportProgress('Desktop đang xử lý tác vụ Google Flow khác, đang chờ lượt...', 'queued');
+            }
+            while (this._isBusy) {
+                if (isCancelled()) {
+                    throw new Error('Đã hủy tiến trình Google Flow.');
+                }
+                if (Date.now() - waitStart > 600000) {
+                    throw new Error('Hết thời gian chờ lượt Google Flow trên Desktop (10 phút).');
+                }
+                await new Promise((r) => setTimeout(r, 1500));
+            }
+            if (isCancelled()) {
+                throw new Error('Đã hủy tiến trình Google Flow.');
+            }
+
+            this._activeRemoteJobId = jobId;
+            reportProgress(
+                mode === 'video'
+                    ? 'Desktop đã nhận lệnh, đang dựng video trên Google Flow...'
+                    : 'Desktop đã nhận lệnh, đang tạo ảnh trên Google Flow...',
+                'running',
+            );
+
+            const sharedParams = {
+                ...rawParams,
+                onStatus: (msg: string) => reportProgress(msg, 'running'),
+                isCancelled,
+            };
+
+            const result = mode === 'video'
+                ? await this.generateVideo(sharedParams)
+                : await this.generateImage(sharedParams);
+
+            await elec.invoke('remote-flow:report-result', {
+                jobId,
+                ok: true,
+                result,
+            });
+        } catch (err: any) {
+            const msg = String(err?.message || err || 'Lỗi chạy Google Flow trên Desktop.');
+            await elec.invoke('remote-flow:report-result', {
+                jobId,
+                ok: false,
+                cancelled: isCancelled() || /hủy/i.test(msg),
+                error: msg,
+            }).catch(() => {});
+        } finally {
+            this._remoteCancelledJobs.delete(jobId);
+            if (this._activeRemoteJobId === jobId) {
+                this._activeRemoteJobId = '';
+            }
+        }
+    }
+
+    private async blobUrlToBase64Pair(url: string, fallbackMime: string): Promise<{ base64: string; dataUrl: string; mimeType: string }> {
+        const resp = await fetch(url);
+        if (!resp.ok) {
+            throw new Error(`Không tải được ảnh kết quả từ Desktop (HTTP ${resp.status}).`);
+        }
+        const blob = await resp.blob();
+        const mimeType = blob.type || fallbackMime || 'image/png';
+        const dataUrl = await new Promise<string>((resolve, reject) => {
+            const reader = new FileReader();
+            reader.onload = () => resolve(String(reader.result || ''));
+            reader.onerror = () => reject(new Error('Không đọc được dữ liệu ảnh từ Desktop.'));
+            reader.readAsDataURL(blob);
+        });
+        const base64 = dataUrl.includes(';base64,') ? dataUrl.split(';base64,')[1] || '' : '';
+        return { base64, dataUrl, mimeType };
+    }
+
+    private async runRemoteFlowJob<T extends FlowGenerateImageResult | FlowGenerateVideoResult>(
+        mode: 'image' | 'video',
+        params: FlowGenerateImageParams | FlowGenerateVideoParams,
+    ): Promise<T> {
+        if (this._isBusy) {
+            throw new Error('Google Flow đang bận xử lý một tác vụ khác. Vui lòng đợi hoàn tất.');
+        }
+        const elec = (window as any).electron;
+        if (!elec || typeof elec.invoke !== 'function') {
+            throw new Error('Chưa kết nối Desktop Remote Bridge để chạy Google Flow.');
+        }
+        this._isBusy = true;
+        this._manualCancelRequested = false;
+        const projLabel = this.normalizeProjectTitle(
+            params.projectName || (mode === 'video' ? 'Dựng video Google Flow' : 'Tạo ảnh Google Flow'),
+        );
+        const emitStatus = (msg: string) => {
+            this.updateTaskState({ statusText: msg });
+            params.onStatus?.(msg);
+        };
+        this.updateTaskState({
+            isBusy: true,
+            mode,
+            projectName: projLabel,
+            statusText: 'Đang gửi tác vụ Google Flow sang Desktop...',
+            lastFinishedMessage: '',
+            error: '',
+        });
+
+        let unsub: (() => void) | null = null;
+        let pollTimer: any = null;
+        let cancelTimer: any = null;
+        let jobId = '';
+        let sentCancel = false;
+        try {
+            const { onStatus: _ignoredOnStatus, isCancelled: _ignoredIsCancelled, ...serializableParams } = params as any;
+            const initial = await elec.invoke('remote-flow:enqueue', {
+                mode,
+                params: serializableParams,
+            });
+            jobId = String(initial?.jobId || '').trim();
+            if (!jobId) {
+                throw new Error('Desktop không trả về mã tác vụ Google Flow.');
+            }
+            this._activeRemoteJobId = jobId;
+            if (initial?.statusText) emitStatus(initial.statusText);
+
+            const finalJob = await new Promise<any>((resolve, reject) => {
+                let settled = false;
+                const finish = (job: any) => {
+                    if (settled || !job) return;
+                    if (job.statusText) emitStatus(job.statusText);
+                    if (job.status === 'done') {
+                        settled = true;
+                        resolve(job);
+                    } else if (job.status === 'error' || job.status === 'cancelled') {
+                        settled = true;
+                        reject(new Error(job.error || job.statusText || 'Tác vụ Google Flow trên Desktop đã dừng.'));
+                    }
+                };
+
+                if (typeof elec.on === 'function') {
+                    unsub = elec.on('remote-flow:progress', (evt: any) => {
+                        if (evt?.jobId === jobId) finish(evt);
+                    });
+                }
+
+                // Poll định kỳ làm lưới an toàn khi iPad ngủ/khóa màn hình hoặc WebSocket tự kết nối lại
+                const startedAt = Date.now();
+                const maxWaitMs = mode === 'video' ? 12 * 60 * 1000 : 8 * 60 * 1000;
+                pollTimer = setInterval(async () => {
+                    if (settled) return;
+                    if (Date.now() - startedAt > maxWaitMs) {
+                        settled = true;
+                        reject(new Error('Hết thời gian chờ kết quả Google Flow từ Desktop.'));
+                        return;
+                    }
+                    try {
+                        const state = await elec.invoke('remote-flow:get-job', { jobId });
+                        if (state) finish(state);
+                    } catch (_) {}
+                }, 3000);
+
+                cancelTimer = setInterval(() => {
+                    if (settled || sentCancel) return;
+                    if (this._manualCancelRequested || Boolean(params.isCancelled?.())) {
+                        sentCancel = true;
+                        elec.invoke('remote-flow:cancel', { jobId }).catch(() => {});
+                    }
+                }, 500);
+            });
+
+            const rawResult = finalJob?.result || {};
+            if (mode === 'image') {
+                const rawMediaUrl = String(
+                    rawResult.mediaUrl || (rawResult.localPath ? `file://${rawResult.localPath}` : ''),
+                );
+                const remoteMediaUrl = rawMediaUrl ? resolveRemoteMediaUrl(rawMediaUrl) : '';
+                let base64 = String(rawResult.base64 || '');
+                let dataUrl = String(rawResult.dataUrl || '');
+                let mimeType = String(rawResult.mimeType || 'image/png');
+                if ((!base64 || !dataUrl) && remoteMediaUrl) {
+                    const pair = await this.blobUrlToBase64Pair(remoteMediaUrl, mimeType);
+                    base64 = pair.base64;
+                    dataUrl = pair.dataUrl;
+                    mimeType = pair.mimeType;
+                }
+                const imgRes: FlowGenerateImageResult = {
+                    base64,
+                    dataUrl,
+                    mimeType,
+                    mediaUrl: rawMediaUrl || remoteMediaUrl,
+                    projectUrl: rawResult.projectUrl,
+                    projectName: rawResult.projectName,
+                };
+                this.updateTaskState({
+                    isBusy: false,
+                    statusText: '',
+                    lastFinishedMessage: `Đã tạo ảnh xong trên Desktop cho dự án "${imgRes.projectName || projLabel}".`,
+                    error: '',
+                });
+                return imgRes as T;
+            } else {
+                const localPath = String(rawResult.localPath || '');
+                const rawVideoUrl = localPath ? `file://${localPath}` : String(rawResult.videoUrl || '');
+                const vidRes: FlowGenerateVideoResult = {
+                    localPath,
+                    videoUrl: rawVideoUrl ? resolveRemoteMediaUrl(rawVideoUrl) : String(rawResult.videoUrl || ''),
+                    mimeType: String(rawResult.mimeType || 'video/mp4'),
+                    durationSec: Number(rawResult.durationSec || 10),
+                    projectUrl: rawResult.projectUrl,
+                    projectName: rawResult.projectName,
+                };
+                this.updateTaskState({
+                    isBusy: false,
+                    statusText: '',
+                    lastFinishedMessage: `Đã dựng video xong trên Desktop cho dự án "${vidRes.projectName || projLabel}".`,
+                    error: '',
+                });
+                return vidRes as T;
+            }
+        } catch (err: any) {
+            this.updateTaskState({
+                isBusy: false,
+                statusText: '',
+                error: String(err?.message || err || 'Lỗi chạy Google Flow từ xa.'),
+            });
+            throw err;
+        } finally {
+            if (unsub) {
+                try { unsub(); } catch (_) {}
+            }
+            if (pollTimer) clearInterval(pollTimer);
+            if (cancelTimer) clearInterval(cancelTimer);
+            if (this._activeRemoteJobId === jobId) {
+                this._activeRemoteJobId = '';
+            }
+            this._isBusy = false;
+        }
     }
 
     releaseStagedViewport(keepVisible = true): void {
@@ -2738,6 +3030,9 @@ export class GoogleFlowWebToolsService {
     }
 
     async generateImage(params: FlowGenerateImageParams): Promise<FlowGenerateImageResult> {
+        if (isRemoteBridgeEnabled()) {
+            return this.runRemoteFlowJob<FlowGenerateImageResult>('image', params);
+        }
         if (this._isBusy) {
             throw new Error('Google Flow đang bận xử lý một tác vụ khác. Vui lòng đợi hoàn tất.');
         }
@@ -2851,6 +3146,9 @@ export class GoogleFlowWebToolsService {
     }
 
     async generateVideo(params: FlowGenerateVideoParams): Promise<FlowGenerateVideoResult> {
+        if (isRemoteBridgeEnabled()) {
+            return this.runRemoteFlowJob<FlowGenerateVideoResult>('video', params);
+        }
         if (this._isBusy) {
             throw new Error('Google Flow đang bận xử lý một tác vụ khác. Vui lòng đợi hoàn tất.');
         }
