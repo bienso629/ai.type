@@ -3749,7 +3749,8 @@ export class NodeEditorComponent
                                             nodeDuration
                                     ) {
                                         this.toastr.warning(
-                                            `Google Flow trả về ${this.formatSceneDurationValue(flowVid.durationSec)}s thay vì ${this.formatSceneDurationValue(nodeDuration)}s (có thể vượt giới hạn của model hiện tại trên Flow).`,
+                                            flowVid.durationMessage ||
+                                                `Google Flow trả về ${this.formatSceneDurationValue(flowVid.durationSec)}s thay vì ${this.formatSceneDurationValue(nodeDuration)}s (có thể vượt giới hạn của tài khoản/model hiện tại trên Flow).`,
                                         );
                                     }
                                     const vidB64 = await this.readFlowVideoBase64(

@@ -74,6 +74,8 @@ export interface FlowGenerateVideoResult {
     videoUrl: string;
     mimeType: string;
     durationSec: number;
+    appliedDurationSec?: number;
+    durationMessage?: string;
     projectUrl?: string;
     projectName?: string;
 }
@@ -1728,6 +1730,251 @@ export class GoogleFlowWebToolsService {
         } catch (_) {}
     }
 
+    private async applyFlowVideoDuration(
+        webview: any,
+        targetDurationSec: number,
+        onStatus?: (msg: string) => void,
+    ): Promise<{ appliedDurationSec?: number; durationMessage?: string }> {
+        const res = await this.execJs<{
+            mode?: string;
+            picked?: number;
+            exact?: boolean;
+            min?: number;
+            max?: number;
+            step?: number;
+            available?: number[];
+            overlaySummary?: string;
+        }>(webview, `((target) => {
+            const parseDur = (txt) => {
+                const m = String(txt || '').replace(/\\s+/g, ' ').trim().match(/^(\\d+(?:\\.\\d+)?)\\s*(?:giây|s|sec|seconds?)$/i);
+                return m ? Number(m[1]) : NaN;
+            };
+            const parseAnyDur = (txt) => {
+                const m = String(txt || '').replace(/\\s+/g, ' ').trim().match(/\\b(\\d+(?:\\.\\d+)?)\\s*(?:giây|s|sec|seconds?)\\b/i);
+                return m ? Number(m[1]) : NaN;
+            };
+            const chooseBest = (items) => {
+                const sorted = [...items].sort((a, b) => a.sec - b.sec);
+                const exact = sorted.find(x => Math.abs(x.sec - target) < 0.01);
+                if (exact) return { item: exact, exact: true, sorted };
+                const ge = sorted.find(x => x.sec >= target);
+                if (ge) return { item: ge, exact: false, sorted };
+                return { item: sorted[sorted.length - 1], exact: false, sorted };
+            };
+            const panes = Array.from(document.querySelectorAll('.cdk-overlay-pane'))
+                .filter(p => {
+                    const style = window.getComputedStyle(p);
+                    if (style.display === 'none' || style.visibility === 'hidden') return false;
+                    return !!p.querySelector('input[type="range"], [role="slider"], select, button[role="radio"], [role="combobox"], mat-select, button');
+                });
+            const root = panes[panes.length - 1] || document;
+            const labelHint = (el) => {
+                let cur = el;
+                for (let d = 0; d < 4 && cur; d++) {
+                    const t = (cur.textContent || '') + ' ' + (cur.getAttribute?.('aria-label') || '');
+                    if (/độ dài|thời lượng|duration|length|giây|sec/i.test(t)) return true;
+                    cur = cur.parentElement;
+                }
+                return false;
+            };
+
+            // 1) Native range slider (Angular Material <mat-slider> / Omni Flash 1.2)
+            const rangeInputs = Array.from(root.querySelectorAll('input[type="range"]'));
+            const rangeEl = rangeInputs.find(labelHint) || (rangeInputs.length === 1 ? rangeInputs[0] : null);
+            if (rangeEl) {
+                const min = Number(rangeEl.min || rangeEl.getAttribute('aria-valuemin') || 1);
+                const max = Number(rangeEl.max || rangeEl.getAttribute('aria-valuemax') || 15);
+                const step = Number(rangeEl.step || 1) || 1;
+                const clamped = Math.max(min, Math.min(max, min + Math.round((target - min) / step) * step));
+                const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+                try { rangeEl.focus(); } catch (_) {}
+                if (setter) setter.call(rangeEl, String(clamped));
+                else rangeEl.value = String(clamped);
+                rangeEl.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
+                rangeEl.dispatchEvent(new Event('change', { bubbles: true, composed: true }));
+                try { rangeEl.blur(); } catch (_) {}
+                const finalVal = Number(rangeEl.value);
+                return {
+                    mode: 'range_slider',
+                    picked: Number.isFinite(finalVal) ? finalVal : clamped,
+                    exact: Math.abs((Number.isFinite(finalVal) ? finalVal : clamped) - target) < 0.01,
+                    min,
+                    max,
+                    step,
+                };
+            }
+
+            // 2) Custom ARIA [role="slider"] (no inner <input type="range">)
+            const ariaSliders = Array.from(root.querySelectorAll('[role="slider"]'));
+            const ariaEl = ariaSliders.find(labelHint) || (ariaSliders.length === 1 ? ariaSliders[0] : null);
+            if (ariaEl) {
+                const min = Number(ariaEl.getAttribute('aria-valuemin') || 1);
+                const max = Number(ariaEl.getAttribute('aria-valuemax') || 15);
+                let cur = Number(ariaEl.getAttribute('aria-valuenow') || min);
+                const clamped = Math.max(min, Math.min(max, Math.round(target)));
+                try { ariaEl.focus(); } catch (_) {}
+                const key = clamped > cur ? 'ArrowRight' : 'ArrowLeft';
+                const steps = Math.min(40, Math.abs(clamped - cur));
+                for (let k = 0; k < steps; k++) {
+                    ariaEl.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+                    ariaEl.dispatchEvent(new KeyboardEvent('keyup', { key, bubbles: true, cancelable: true }));
+                }
+                let after = Number(ariaEl.getAttribute('aria-valuenow') || NaN);
+                if (!Number.isFinite(after) || Math.abs(after - clamped) > 0.5) {
+                    const rect = ariaEl.getBoundingClientRect();
+                    if (rect.width > 0 && max > min) {
+                        const x = rect.left + rect.width * ((clamped - min) / (max - min));
+                        const y = rect.top + rect.height / 2;
+                        ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click'].forEach(ev => {
+                            ariaEl.dispatchEvent(new MouseEvent(ev, { bubbles: true, cancelable: true, clientX: x, clientY: y }));
+                        });
+                        after = Number(ariaEl.getAttribute('aria-valuenow') || NaN);
+                    }
+                }
+                return {
+                    mode: 'aria_slider',
+                    picked: Number.isFinite(after) ? after : undefined,
+                    exact: Number.isFinite(after) ? Math.abs(after - target) < 0.01 : false,
+                    min,
+                    max,
+                };
+            }
+
+            // 3) Native <select>
+            const selects = Array.from(root.querySelectorAll('select'));
+            const durSelect = selects.find(s => Array.from(s.options).some(o => Number.isFinite(parseDur(o.textContent))));
+            if (durSelect) {
+                const opts = Array.from(durSelect.options)
+                    .map(el => ({ el, sec: parseDur(el.textContent) }))
+                    .filter(x => Number.isFinite(x.sec) && x.sec > 0);
+                if (opts.length > 0) {
+                    const best = chooseBest(opts);
+                    durSelect.value = best.item.el.value;
+                    durSelect.dispatchEvent(new Event('input', { bubbles: true }));
+                    durSelect.dispatchEvent(new Event('change', { bubbles: true }));
+                    return {
+                        mode: 'select',
+                        picked: best.item.sec,
+                        exact: best.exact,
+                        min: best.sorted[0].sec,
+                        max: best.sorted[best.sorted.length - 1].sec,
+                        available: best.sorted.map(x => x.sec),
+                    };
+                }
+            }
+
+            // 4) Radio buttons (e.g. "4 giây", "8 giây", "10 giây", "15 giây", "4s", "8s", "10s")
+            const radios = Array.from(root.querySelectorAll('button[role="radio"]'))
+                .map(el => ({ el, sec: parseDur(el.textContent) }))
+                .filter(x => Number.isFinite(x.sec) && x.sec > 0);
+            if (radios.length > 0) {
+                const best = chooseBest(radios);
+                if (best.item.el.getAttribute('aria-checked') !== 'true') {
+                    best.item.el.click();
+                }
+                return {
+                    mode: 'radio',
+                    picked: best.item.sec,
+                    exact: best.exact,
+                    min: best.sorted[0].sec,
+                    max: best.sorted[best.sorted.length - 1].sec,
+                    available: best.sorted.map(x => x.sec),
+                };
+            }
+
+            // 5) Dropdown button / mat-select / combobox (SVG chevron or arrow_drop_down)
+            const triggers = Array.from(root.querySelectorAll('button, [role="combobox"], mat-select'));
+            const durBtn = triggers.find(b => {
+                if (b.getAttribute('role') === 'radio') return false;
+                const txt = (b.textContent || '').replace(/\\s+/g, ' ').trim();
+                if (!/\\b\\d+(?:\\.\\d+)?\\s*(?:giây|s|sec|seconds?)\\b/i.test(txt)) return false;
+                if (/\\b(720p|1080p|360p|4k|x1|x2|x4|9:16|16:9|1:1)\\b/i.test(txt)) return false;
+                return (
+                    b.getAttribute('role') === 'combobox' ||
+                    b.tagName === 'MAT-SELECT' ||
+                    b.hasAttribute('aria-haspopup') ||
+                    /arrow_drop_down|expand_more/i.test(txt) ||
+                    !!b.querySelector('svg, mat-icon')
+                );
+            });
+            if (durBtn) {
+                const curSec = parseAnyDur(durBtn.textContent);
+                if (Number.isFinite(curSec) && Math.abs(curSec - target) < 0.01) {
+                    return { mode: 'dropdown_current', picked: curSec, exact: true };
+                }
+                durBtn.click();
+                return { mode: 'dropdown_opened' };
+            }
+
+            // Diagnostic summary when no duration control was matched
+            const summary = Array.from(root.querySelectorAll('input, select, [role="slider"], [role="combobox"], button[role="radio"], button'))
+                .slice(0, 20)
+                .map(el => {
+                    const txt = (el.textContent || '').replace(/\\s+/g, ' ').trim().slice(0, 28);
+                    return el.tagName.toLowerCase() + (el.getAttribute('type') ? ':' + el.getAttribute('type') : '') + (el.getAttribute('role') ? '[' + el.getAttribute('role') + ']' : '') + (txt ? '(' + txt + ')' : '');
+                })
+                .join(', ');
+            return { mode: 'none', overlaySummary: summary };
+        })(${targetDurationSec})`);
+
+        let effectiveRes = res || {};
+        if (res?.mode === 'dropdown_opened') {
+            await this.sleep(350);
+            const dropRes = await this.execJs<{
+                picked?: number;
+                exact?: boolean;
+                min?: number;
+                max?: number;
+                available?: number[];
+            }>(webview, `((target) => {
+                const parseDur = (txt) => {
+                    const m = String(txt || '').replace(/\\s+/g, ' ').trim().match(/^(\\d+(?:\\.\\d+)?)\\s*(?:giây|s|sec|seconds?)$/i);
+                    return m ? Number(m[1]) : NaN;
+                };
+                const allPanes = Array.from(document.querySelectorAll('.cdk-overlay-pane'));
+                const opts = allPanes
+                    .flatMap(p => Array.from(p.querySelectorAll('[role="menuitem"], [role="option"], mat-option, button')))
+                    .filter(el => !/arrow_drop_down|expand_more/i.test(el.textContent || '') && !el.hasAttribute('aria-haspopup'))
+                    .map(el => ({ el, sec: parseDur(el.textContent) }))
+                    .filter(x => Number.isFinite(x.sec) && x.sec > 0);
+                if (opts.length === 0) return {};
+                const sorted = [...opts].sort((a, b) => a.sec - b.sec);
+                const exact = sorted.find(x => Math.abs(x.sec - target) < 0.01);
+                const best = exact || sorted.find(x => x.sec >= target) || sorted[sorted.length - 1];
+                best.el.click();
+                return {
+                    picked: best.sec,
+                    exact: Boolean(exact),
+                    min: sorted[0].sec,
+                    max: sorted[sorted.length - 1].sec,
+                    available: sorted.map(x => x.sec),
+                };
+            })(${targetDurationSec})`);
+            await this.sleep(300);
+            effectiveRes = { ...res, ...dropRes };
+        }
+
+        let durationMessage = '';
+        if (effectiveRes.max && effectiveRes.max < targetDurationSec) {
+            const rangeText = effectiveRes.available?.length
+                ? `${effectiveRes.available.join('s, ')}s`
+                : `${effectiveRes.min || 1}s–${effectiveRes.max}s`;
+            durationMessage = `Google Flow trên tài khoản/model hiện tại chỉ hỗ trợ thời lượng ${rangeText} (yêu cầu ${targetDurationSec}s) — đã chọn tối đa ${effectiveRes.picked || effectiveRes.max}s.`;
+            onStatus?.(durationMessage);
+        } else if (effectiveRes.mode === 'none') {
+            durationMessage = `Không tìm thấy mục chỉnh thời lượng trong popover Google Flow (yêu cầu ${targetDurationSec}s).`;
+            onStatus?.(durationMessage);
+        }
+        console.info('[GoogleFlow][Duration] apply result:', {
+            targetDurationSec,
+            ...effectiveRes,
+        });
+        return {
+            appliedDurationSec: effectiveRes.picked,
+            durationMessage: durationMessage || undefined,
+        };
+    }
+
     private async configureFlowSettings(
         webview: any,
         options: {
@@ -1737,6 +1984,7 @@ export class GoogleFlowWebToolsService {
             durationSec?: number;
         },
         onStatus?: (msg: string) => void,
+        durationDiagOut?: { appliedDurationSec?: number; durationMessage?: string },
     ): Promise<boolean> {
         const targetDurationSec =
             options.mode === 'video' &&
@@ -1811,91 +2059,15 @@ export class GoogleFlowWebToolsService {
         })()`);
         await this.sleep(350);
 
-        // 2b) Mode Video -> chọn thời lượng gần nhất/khớp trong popover cài đặt (radio hoặc dropdown)
+        // 2b) Mode Video -> chọn thời lượng (slider mat-slider / ARIA slider / select / radio / dropdown)
         if (modeTarget === 'video' && targetDurationSec > 0) {
-            const durPick = await this.execJs<{
-                picked?: number;
-                exact?: boolean;
-                mode?: string;
-                available?: number[];
-            }>(webview, `((target) => {
-                const parseDur = (txt) => {
-                    const m = String(txt || '').replace(/\\s+/g, ' ').trim().match(/^(\\d+(?:\\.\\d+)?)\\s*(?:giây|s|sec|seconds?)$/i);
-                    return m ? Number(m[1]) : NaN;
-                };
-                const chooseBest = (items) => {
-                    const sorted = [...items].sort((a, b) => a.sec - b.sec);
-                    const exact = sorted.find(x => Math.abs(x.sec - target) < 0.01);
-                    if (exact) return { item: exact, exact: true };
-                    const ge = sorted.find(x => x.sec >= target);
-                    if (ge) return { item: ge, exact: false };
-                    return { item: sorted[sorted.length - 1], exact: false };
-                };
-                const radios = Array.from(document.querySelectorAll('.cdk-overlay-pane button[role="radio"]'))
-                    .map(el => ({ el, sec: parseDur(el.textContent) }))
-                    .filter(x => Number.isFinite(x.sec) && x.sec > 0);
-                if (radios.length > 0) {
-                    const best = chooseBest(radios);
-                    if (best.item.el.getAttribute('aria-checked') !== 'true') {
-                        best.item.el.click();
-                    }
-                    return {
-                        picked: best.item.sec,
-                        exact: best.exact,
-                        mode: 'radio',
-                        available: radios.map(x => x.sec),
-                    };
-                }
-                const btns = Array.from(document.querySelectorAll('.cdk-overlay-pane button, .cdk-overlay-pane [role="combobox"]'));
-                const durBtn = btns.find(b => /\\b\\d+(?:\\.\\d+)?\\s*(?:giây|s|sec|seconds?)\\b/i.test(b.textContent || '') && /arrow_drop_down|expand_more/i.test(b.textContent || ''));
-                if (durBtn) {
-                    const curMatch = (durBtn.textContent || '').match(/(\\d+(?:\\.\\d+)?)\\s*(?:giây|s|sec|seconds?)/i);
-                    const curSec = curMatch ? Number(curMatch[1]) : NaN;
-                    if (Number.isFinite(curSec) && Math.abs(curSec - target) < 0.01) {
-                        return { picked: curSec, exact: true, mode: 'dropdown_current' };
-                    }
-                    durBtn.click();
-                    return { mode: 'dropdown_opened' };
-                }
-                return { mode: 'none' };
-            })(${targetDurationSec})`);
-
-            if (durPick?.mode === 'dropdown_opened') {
-                await this.sleep(350);
-                const dropRes = await this.execJs<{
-                    picked?: number;
-                    exact?: boolean;
-                    available?: number[];
-                }>(webview, `((target) => {
-                    const parseDur = (txt) => {
-                        const m = String(txt || '').replace(/\\s+/g, ' ').trim().match(/^(\\d+(?:\\.\\d+)?)\\s*(?:giây|s|sec|seconds?)$/i);
-                        return m ? Number(m[1]) : NaN;
-                    };
-                    const opts = Array.from(document.querySelectorAll('.cdk-overlay-pane [role="menuitem"], .cdk-overlay-pane [role="option"], .cdk-overlay-pane button'))
-                        .filter(el => !/arrow_drop_down|expand_more/i.test(el.textContent || ''))
-                        .map(el => ({ el, sec: parseDur(el.textContent) }))
-                        .filter(x => Number.isFinite(x.sec) && x.sec > 0);
-                    if (opts.length === 0) return {};
-                    const sorted = [...opts].sort((a, b) => a.sec - b.sec);
-                    const exact = sorted.find(x => Math.abs(x.sec - target) < 0.01);
-                    const best = exact || sorted.find(x => x.sec >= target) || sorted[sorted.length - 1];
-                    best.el.click();
-                    return {
-                        picked: best.sec,
-                        exact: Boolean(exact),
-                        available: sorted.map(x => x.sec),
-                    };
-                })(${targetDurationSec})`);
-                await this.sleep(300);
-                if (dropRes?.picked && !dropRes.exact) {
-                    onStatus?.(
-                        `Google Flow hiện chỉ hỗ trợ các mức ${dropRes.available?.join('s, ')}s — đã chọn ${dropRes.picked}s thay vì ${targetDurationSec}s.`,
-                    );
-                }
-            } else if (durPick?.picked && !durPick.exact) {
-                onStatus?.(
-                    `Google Flow hiện chỉ hỗ trợ các mức ${durPick.available?.join('s, ')}s — đã chọn ${durPick.picked}s thay vì ${targetDurationSec}s.`,
-                );
+            const durDiag = await this.applyFlowVideoDuration(
+                webview,
+                targetDurationSec,
+                onStatus,
+            );
+            if (durationDiagOut) {
+                Object.assign(durationDiagOut, durDiag);
             }
         }
 
@@ -1926,6 +2098,30 @@ export class GoogleFlowWebToolsService {
             document.querySelectorAll('.cdk-overlay-backdrop').forEach(b => b.click());
         })()`);
         await this.sleep(300);
+
+        if (modeTarget === 'video' && targetDurationSec > 0 && durationDiagOut) {
+            const triggerText = await this.execJs<string>(
+                webview,
+                `(() => (document.querySelector('.settings-trigger-button')?.textContent || '').replace(/\\s+/g, ' ').trim())()`,
+            ).catch(() => '');
+            const m = String(triggerText || '').match(/(\d+(?:\.\d+)?)\s*(?:giây|s|sec|seconds?)/i);
+            const triggerSec = m ? Number(m[1]) : NaN;
+            if (Number.isFinite(triggerSec) && triggerSec > 0) {
+                durationDiagOut.appliedDurationSec = triggerSec;
+                if (
+                    Math.abs(triggerSec - targetDurationSec) > 0.5 &&
+                    !durationDiagOut.durationMessage
+                ) {
+                    durationDiagOut.durationMessage = `Google Flow vẫn hiển thị ${triggerSec}s sau khi cấu hình ${targetDurationSec}s (${triggerText}).`;
+                }
+            }
+            console.info('[GoogleFlow][Duration] trigger after close:', {
+                targetDurationSec,
+                triggerText,
+                appliedDurationSec: durationDiagOut.appliedDurationSec,
+                durationMessage: durationDiagOut.durationMessage,
+            });
+        }
         return false;
     }
 
@@ -3289,6 +3485,10 @@ export class GoogleFlowWebToolsService {
                 await this.ensureAllMediaSidebarTab(webview);
                 await this.clearPromptComposer(webview);
                 const subMode = params.videoSubMode || 'frames';
+                const durationDiag: {
+                    appliedDurationSec?: number;
+                    durationMessage?: string;
+                } = {};
                 const isCreativeAgent = await this.configureFlowSettings(
                     webview,
                     {
@@ -3298,6 +3498,7 @@ export class GoogleFlowWebToolsService {
                         durationSec: params.durationSec,
                     },
                     emitStatus,
+                    durationDiag,
                 );
                 const uploadedMeta = await this.uploadAndAttachReferenceImages(
                     webview,
@@ -3346,6 +3547,8 @@ export class GoogleFlowWebToolsService {
                     videoUrl: output.mediaUrl,
                     mimeType: output.mimeType || 'video/mp4',
                     durationSec: output.durationSec || 10,
+                    appliedDurationSec: durationDiag.appliedDurationSec,
+                    durationMessage: durationDiag.durationMessage,
                     projectUrl: proj.projectUrl,
                     projectName: proj.projectName,
                 };
