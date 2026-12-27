@@ -2610,27 +2610,42 @@ export class GoogleFlowWebToolsService {
         }
     }
 
-    private async captureBaselineTiles(webview: any): Promise<{ urls: Set<string>; failedCount: number }> {
+    private async captureBaselineTiles(
+        webview: any,
+    ): Promise<{ urls: Set<string>; failedCount: number; href: string }> {
         const res = await this.execJs(webview, `(() => {
-            const norm = (u) => String(u || '').replace(/=s\\d+[^/?#]*$/, '');
+            const norm = (u) => String(u || '').replace(/=[swh]\\d+[^/?#]*$/, '');
             const out = [];
             let failedCount = 0;
+            const mediaSelector = 'img[src*="/asb/"], img[src*="googleusercontent.com"], img[src*="googleapis.com"], img[src^="blob:"]';
             document.querySelectorAll('flow-grid-tile-container').forEach(tile => {
-                const img = tile.querySelector('img[src*="/asb/"]');
+                const img = tile.querySelector(mediaSelector);
                 if (img && img.src) {
                     out.push(norm(img.src));
-                } else {
+                }
+                const vid = tile.querySelector('video');
+                const vSrc = vid ? (vid.currentSrc || vid.src || '') : '';
+                if (vSrc) {
+                    out.push(norm(vSrc));
+                }
+                if (!img && !vSrc) {
                     const low = (tile.textContent || '').toLowerCase();
                     if (/không thành công|không thể tạo|chính sách|policy|failed|unsuccessful|violat|lỗi|vi phạm/i.test(low)) {
                         failedCount++;
                     }
                 }
             });
-            return { urls: out, failedCount };
+            // Ghi nhận thêm media trên trang chi tiết /edit/ (nếu Flow đang ở đó)
+            document.querySelectorAll('video').forEach(v => {
+                const s = v.currentSrc || v.src || '';
+                if (s) out.push(norm(s));
+            });
+            return { urls: out, failedCount, href: location.href || '' };
         })()`);
         return {
             urls: new Set(Array.isArray(res?.urls) ? res.urls : []),
             failedCount: Number(res?.failedCount) || 0,
+            href: String(res?.href || ''),
         };
     }
 
@@ -2951,6 +2966,7 @@ export class GoogleFlowWebToolsService {
             mode: 'image' | 'video';
             baselineUrls: Set<string>;
             baselineFailedCount?: number;
+            baselineHref?: string;
             uploadedFileNames: string[];
             partition: string;
             filePrefix: string;
@@ -3010,6 +3026,8 @@ export class GoogleFlowWebToolsService {
                 }
 
                 // 3) Quét các tile kết quả mới nhất trên lưới dự án
+                const normMedia = (u) => String(u || '').replace(/=[swh]\\d+[^/?#]*$/, '');
+                const mediaSelector = 'img[src*="/asb/"], img[src*="googleusercontent.com"], img[src*="googleapis.com"], img[src^="blob:"]';
                 const tiles = Array.from(document.querySelectorAll('flow-grid-tile-container'));
                 let inProgressCount = 0;
                 let progressLabel = '';
@@ -3027,20 +3045,30 @@ export class GoogleFlowWebToolsService {
                         if (pctMatch && !progressLabel) progressLabel = pctMatch[0];
                         continue;
                     }
-                    const img = tile.querySelector('img[src*="/asb/"]');
-                    if (!img) {
+                    const vidEl = tile.querySelector('video');
+                    const vidSrc = vidEl ? (vidEl.currentSrc || vidEl.src || (vidEl.querySelector('source')?.src || '')) : '';
+                    const img = tile.querySelector(mediaSelector);
+                    if (!img && !vidSrc) {
                         if (/không thành công|không thể tạo|chính sách|policy|failed|unsuccessful|violat|lỗi|vi phạm/i.test(tileLow)) {
                             const cleanedFail = tileText.replace(/\\b(warning|refresh|undo|delete|redo|more_vert)\\b/gi, '').replace(/\\s+/g, ' ').trim();
                             failedMsgs.push(cleanedFail.slice(0, 180) || 'Không thành công (có thể vi phạm chính sách nội dung)');
                         }
                         continue;
                     }
-                    if (!img.complete || img.naturalWidth < 100) continue;
-                    const base = norm(img.src);
+                    if (img && (!img.complete || img.naturalWidth < 100) && !vidSrc) continue;
+                    const candidateUrl = vidSrc || img.src;
+                    const base = normMedia(candidateUrl);
                     if (baseline.has(base)) continue;
+                    if (img && baseline.has(normMedia(img.src))) continue;
                     if (uploaded.some(u => tileLow.includes(u))) continue;
 
-                    const isVideoTile = tileLow.includes('play_circle') || tileLow.includes('play_arrow');
+                    const isVideoTile =
+                        !!vidSrc ||
+                        tileLow.includes('play_circle') ||
+                        tileLow.includes('play_arrow') ||
+                        !!tile.querySelector('video, [aria-label*="play" i], [aria-label*="phát" i]') ||
+                        /\\b\\d+:\\d{2}\\b/.test(tileText) ||
+                        /\\b\\d+\\s*(?:giây|sec|seconds?)\\b/i.test(tileText);
                     if (cfg.mode === 'video' && !isVideoTile) continue;
                     if (cfg.mode === 'image' && isVideoTile) {
                         unexpectedVideoTile = true;
@@ -3051,11 +3079,50 @@ export class GoogleFlowWebToolsService {
                         found: true,
                         tileIndex: idx,
                         baseUrl: base,
-                        rawImgSrc: img.src,
+                        rawImgSrc: img ? img.src : '',
+                        directVideoSrc: /^https?:\\/\\//i.test(vidSrc) ? vidSrc : '',
+                        directVideoDuration: vidEl && Number.isFinite(vidEl.duration) && vidEl.duration > 0.5 ? vidEl.duration : 0,
                         isVideoTile,
+                        directDetailView: false,
                         captchaVisible,
                         errorToast: ''
                     };
+                }
+
+                // Fallback: nếu Flow tự chuyển thẳng vào trang chi tiết /edit/<id> (không còn lưới tile)
+                if (tiles.length === 0 && /\\/edit\\//i.test(location.href) && location.href !== (cfg.baselineHref || '')) {
+                    if (cfg.mode === 'video') {
+                        const v = document.querySelector('video');
+                        const s = v ? (v.currentSrc || v.src || (v.querySelector('source')?.src || '')) : '';
+                        if (s && /^https?:\\/\\//i.test(s) && !baseline.has(normMedia(s))) {
+                            return {
+                                found: true,
+                                tileIndex: -1,
+                                baseUrl: normMedia(s),
+                                directVideoSrc: s,
+                                directVideoDuration: v && Number.isFinite(v.duration) && v.duration > 0.5 ? v.duration : 0,
+                                isVideoTile: true,
+                                directDetailView: true,
+                                captchaVisible,
+                                errorToast: '',
+                            };
+                        }
+                    } else {
+                        const detailImgs = Array.from(document.querySelectorAll(mediaSelector)).filter(el => el.complete && el.naturalWidth >= 256);
+                        const match = detailImgs.find(el => !baseline.has(normMedia(el.src)));
+                        if (match) {
+                            return {
+                                found: true,
+                                tileIndex: -1,
+                                baseUrl: normMedia(match.src),
+                                rawImgSrc: match.src,
+                                isVideoTile: false,
+                                directDetailView: true,
+                                captchaVisible,
+                                errorToast: '',
+                            };
+                        }
+                    }
                 }
 
                 // Chỉ báo lỗi nếu xuất hiện thẻ lỗi MỚI so với trước khi bấm Tạo (tránh nhận nhầm thẻ lỗi cũ khi thử lại)
@@ -3121,7 +3188,7 @@ export class GoogleFlowWebToolsService {
                 } catch (_) {}
 
                 return { found: false, inProgressCount, progressLabel, captchaVisible, errorToast: errorToast || newFailedTileMsg, agentAskText, approvalPromptText, unexpectedVideoTile };
-            })(${JSON.stringify({ baseline: baselineArr, baselineFailedCount: options.baselineFailedCount || 0, uploaded: uploadedLow, mode: options.mode })})`);
+            })(${JSON.stringify({ baseline: baselineArr, baselineFailedCount: options.baselineFailedCount || 0, baselineHref: options.baselineHref || '', uploaded: uploadedLow, mode: options.mode })})`);
                 consecutivePollErrors = 0;
             } catch (pollErr: any) {
                 consecutivePollErrors++;
@@ -3202,20 +3269,34 @@ export class GoogleFlowWebToolsService {
             const bridge = this.getElectronBridge();
 
             if (options.mode === 'image') {
-                const fullImageUrl = `${poll.baseUrl}=s0`;
+                const rawBase = String(poll.baseUrl || poll.rawImgSrc || '');
+                const fullImageUrl =
+                    /\/asb\/|googleusercontent\.com/i.test(rawBase) &&
+                    !/^blob:|^data:/i.test(rawBase) &&
+                    !/[?#]/.test(rawBase) &&
+                    !/=s0\b/.test(rawBase)
+                        ? `${rawBase}=s0`
+                        : (poll.rawImgSrc || rawBase);
                 options.onStatus?.('Đang tải ảnh gốc độ phân giải cao từ Google Flow...');
                 let downloaded: any = null;
-                if (bridge?.fetchWebToolPartitionMedia) {
-                    downloaded = await bridge.fetchWebToolPartitionMedia({
-                        url: fullImageUrl,
-                        partition: options.partition,
-                        returnBase64: true,
-                        saveToTemp: false,
-                        filePrefix: options.filePrefix,
-                    });
+                if (bridge?.fetchWebToolPartitionMedia && /^https?:\/\//i.test(fullImageUrl)) {
+                    for (let attempt = 0; attempt < 2; attempt++) {
+                        downloaded = await bridge.fetchWebToolPartitionMedia({
+                            url: fullImageUrl,
+                            partition: options.partition,
+                            returnBase64: true,
+                            saveToTemp: false,
+                            filePrefix: options.filePrefix,
+                        });
+                        if (downloaded?.success && downloaded?.base64) break;
+                        if (attempt === 0) await this.sleep(900);
+                    }
                 }
                 if (!downloaded?.success || !downloaded?.base64) {
                     downloaded = await this.fetchMediaViaWebview(webview, fullImageUrl);
+                }
+                if (poll.directDetailView) {
+                    await this.navigateBackToFlowGrid(webview);
                 }
                 if (!downloaded?.base64) {
                     throw new Error('Không thể tải ảnh kết quả từ Google Flow.');
@@ -3228,57 +3309,138 @@ export class GoogleFlowWebToolsService {
                 };
             }
 
-            // Mode VIDEO: mở trang chi tiết /edit/<assetId> để lấy trực tiếp URL <video src> 720p MP4
+            // Mode VIDEO: mở trang chi tiết /edit/<assetId> để lấy trực tiếp URL <video src> MP4 gốc
             options.onStatus?.('Video trên Google Flow đã dựng xong — đang lấy tệp MP4 chất lượng gốc...');
-            await this.execJs(webview, `((idx) => {
-                const tiles = Array.from(document.querySelectorAll('flow-grid-tile-container'));
-                const tile = tiles[idx];
-                const img = tile?.querySelector('img');
-                if (img) img.click();
-                else if (tile) tile.click();
-            })(${JSON.stringify(poll.tileIndex)})`);
-
             let videoInfo: { src: string; duration: number } | null = null;
-            for (let vAttempt = 0; vAttempt < 30; vAttempt++) {
-                if (options.isCancelled?.()) break;
-                await this.sleep(600);
-                const vRes = await this.execJs(webview, `(() => {
-                    const v = document.querySelector('video');
-                    if (!v) return null;
-                    const src = v.currentSrc || v.src || (v.querySelector('source')?.src || '');
-                    if (!src || !/^https?:\\/\\//i.test(src)) return null;
-                    return { src, duration: Number(v.duration) || 0, w: v.videoWidth || 0 };
-                })()`);
-                if (vRes?.src) {
-                    videoInfo = { src: vRes.src, duration: vRes.duration || 10 };
-                    break;
+            if (poll.directVideoSrc) {
+                videoInfo = {
+                    src: poll.directVideoSrc,
+                    duration: poll.directVideoDuration > 0.5 ? poll.directVideoDuration : 0,
+                };
+            }
+
+            const clickVideoTile = async (useTrusted: boolean) => {
+                if (poll.tileIndex < 0) return;
+                if (useTrusted) {
+                    const rect = await this.execJs<{ x: number; y: number } | null>(webview, `((idx) => {
+                        const tiles = Array.from(document.querySelectorAll('flow-grid-tile-container'));
+                        const tile = tiles[idx];
+                        if (!tile) return null;
+                        const target = tile.querySelector('a[href], img, video') || tile;
+                        target.scrollIntoView({ block: 'center' });
+                        const r = target.getBoundingClientRect();
+                        if (r.width < 10 || r.height < 10) return null;
+                        return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+                    })(${JSON.stringify(poll.tileIndex)})`).catch(() => null);
+                    if (rect) {
+                        await this.sendTrustedClickAt(webview, rect.x, rect.y);
+                        return;
+                    }
+                }
+                await this.execJs(webview, `((idx) => {
+                    const tiles = Array.from(document.querySelectorAll('flow-grid-tile-container'));
+                    const tile = tiles[idx];
+                    const target = tile?.querySelector('a[href], img, video') || tile;
+                    if (target) target.click();
+                })(${JSON.stringify(poll.tileIndex)})`).catch(() => {});
+            };
+
+            if (!videoInfo) {
+                await clickVideoTile(false);
+                for (let vAttempt = 0; vAttempt < 35; vAttempt++) {
+                    if (options.isCancelled?.()) break;
+                    await this.sleep(600);
+                    if (vAttempt === 5 || vAttempt === 12) {
+                        await clickVideoTile(true);
+                    }
+                    const vRes = await this.execJs<{ src: string; duration: number } | null>(webview, `(() => {
+                        const v = document.querySelector('video');
+                        if (!v) return null;
+                        const src = v.currentSrc || v.src || (v.querySelector('source')?.src || '');
+                        if (!src || !/^https?:\\/\\//i.test(src)) return null;
+                        return {
+                            src,
+                            duration: Number.isFinite(v.duration) && v.duration > 0.5 ? v.duration : 0,
+                        };
+                    })()`).catch(() => null);
+                    if (vRes?.src) {
+                        let realDur = Number(vRes.duration) || 0;
+                        // Đợi metadata video tải xong (tránh gán nhầm 10s cho clip 15s!)
+                        if (realDur <= 0.5) {
+                            for (let dTry = 0; dTry < 10; dTry++) {
+                                await this.sleep(500);
+                                const d = await this.execJs<number>(webview, `(() => {
+                                    const v = document.querySelector('video');
+                                    return v && Number.isFinite(v.duration) && v.duration > 0.5 ? v.duration : 0;
+                                })()`).catch(() => 0);
+                                if (d > 0.5) {
+                                    realDur = d;
+                                    break;
+                                }
+                            }
+                        }
+                        videoInfo = { src: vRes.src, duration: realDur };
+                        break;
+                    }
+                }
+            } else if (videoInfo.duration <= 0.5) {
+                for (let dTry = 0; dTry < 10; dTry++) {
+                    await this.sleep(500);
+                    const d = await this.execJs<number>(webview, `(() => {
+                        const v = document.querySelector('video');
+                        return v && Number.isFinite(v.duration) && v.duration > 0.5 ? v.duration : 0;
+                    })()`).catch(() => 0);
+                    if (d > 0.5) {
+                        videoInfo.duration = d;
+                        break;
+                    }
                 }
             }
 
-            // Quay lại trang lưới dự án để sẵn sàng cho nhịp/cảnh tiếp theo
-            try {
-                await this.execJs(webview, `(() => {
-                    const b = document.querySelector('button[aria-label*="quay lại"], button[aria-label*="Back"]');
-                    if (b) b.click();
-                    else history.back();
-                })()`);
-            } catch (_) {}
-
             if (!videoInfo?.src) {
+                await this.navigateBackToFlowGrid(webview);
                 throw new Error('Không lấy được đường dẫn video MP4 từ trang chi tiết Google Flow.');
             }
 
             options.onStatus?.('Đang tải tệp video MP4 từ Google Flow về máy...');
             let dlVid: any = null;
             if (bridge?.fetchWebToolPartitionMedia) {
-                dlVid = await bridge.fetchWebToolPartitionMedia({
-                    url: videoInfo.src,
-                    partition: options.partition,
-                    saveToTemp: true,
-                    returnBase64: false,
-                    filePrefix: options.filePrefix,
-                });
+                for (let attempt = 0; attempt < 2; attempt++) {
+                    dlVid = await bridge.fetchWebToolPartitionMedia({
+                        url: videoInfo.src,
+                        partition: options.partition,
+                        saveToTemp: true,
+                        returnBase64: false,
+                        filePrefix: options.filePrefix,
+                    });
+                    if (dlVid?.success && dlVid?.localPath) break;
+                    if (attempt === 0) await this.sleep(1000);
+                }
             }
+
+            // Fallback: tải trực tiếp trong session webview rồi lưu qua saveBase64 nếu fetch partition lỗi
+            if ((!dlVid?.success || !dlVid?.localPath) && bridge?.saveBase64) {
+                const viaWv = await this.fetchMediaViaWebview(webview, videoInfo.src);
+                if (viaWv?.base64) {
+                    const saved = await bridge.saveBase64({
+                        base64: viaWv.base64,
+                        fileName: `${options.filePrefix}_${Date.now()}.mp4`,
+                        folder: 'flow_videos',
+                        username: 'tmp',
+                    });
+                    if (saved?.success && saved?.path) {
+                        dlVid = {
+                            success: true,
+                            localPath: saved.path,
+                            mimeType: viaWv.mimeType || 'video/mp4',
+                        };
+                    }
+                }
+            }
+
+            // Quay lại trang lưới dự án sau khi lấy xong để lượt tạo tiếp theo không kẹt ở /edit/
+            await this.navigateBackToFlowGrid(webview);
+
             if (!dlVid?.success || !dlVid?.localPath) {
                 throw new Error(dlVid?.error || 'Không thể tải tệp video MP4 từ Google Flow về máy.');
             }
@@ -3287,7 +3449,7 @@ export class GoogleFlowWebToolsService {
                 localPath: dlVid.localPath,
                 mimeType: dlVid.mimeType || 'video/mp4',
                 mediaUrl: videoInfo.src,
-                durationSec: videoInfo.duration > 0.5 ? videoInfo.duration : 10,
+                durationSec: videoInfo.duration > 0.5 ? videoInfo.duration : 0,
             };
         }
 
@@ -3296,6 +3458,24 @@ export class GoogleFlowWebToolsService {
                 ? 'Hết thời gian chờ Google Flow tạo ảnh (3 phút).'
                 : 'Hết thời gian chờ Google Flow dựng video (6 phút).',
         );
+    }
+
+    private async navigateBackToFlowGrid(webview: any): Promise<void> {
+        try {
+            const onEdit = await this.execJs<boolean>(
+                webview,
+                `(() => /\\/edit\\//i.test(location.href || ''))()`,
+            ).catch(() => false);
+            if (!onEdit) return;
+            await this.execJs(webview, `(() => {
+                const byAria = document.querySelector('button[aria-label*="quay lại" i], button[aria-label*="back" i]');
+                if (byAria) { byAria.click(); return; }
+                const byIcon = Array.from(document.querySelectorAll('button')).find(b => /arrow_back/i.test(b.textContent || ''));
+                if (byIcon) { byIcon.click(); return; }
+                history.back();
+            })()`).catch(() => {});
+            await this.sleep(450);
+        } catch (_) {}
     }
 
     private async fetchMediaViaWebview(
@@ -3407,6 +3587,7 @@ export class GoogleFlowWebToolsService {
                     mode: 'image',
                     baselineUrls: baseline.urls,
                     baselineFailedCount: baseline.failedCount,
+                    baselineHref: baseline.href,
                     uploadedFileNames: uploadedMeta.map((m) => m.fileName),
                     partition,
                     filePrefix: 'flow_img',
@@ -3535,6 +3716,7 @@ export class GoogleFlowWebToolsService {
                     mode: 'video',
                     baselineUrls: baseline.urls,
                     baselineFailedCount: baseline.failedCount,
+                    baselineHref: baseline.href,
                     uploadedFileNames: uploadedMeta.map((m) => m.fileName),
                     partition,
                     filePrefix: 'flow_vid',
@@ -3546,7 +3728,7 @@ export class GoogleFlowWebToolsService {
                     localPath: output.localPath || '',
                     videoUrl: output.mediaUrl,
                     mimeType: output.mimeType || 'video/mp4',
-                    durationSec: output.durationSec || 10,
+                    durationSec: output.durationSec || 0,
                     appliedDurationSec: durationDiag.appliedDurationSec,
                     durationMessage: durationDiag.durationMessage,
                     projectUrl: proj.projectUrl,

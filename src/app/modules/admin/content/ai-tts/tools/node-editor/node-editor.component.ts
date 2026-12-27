@@ -3766,9 +3766,9 @@ export class NodeEditorComponent
                                         video: {
                                             base64: vidB64,
                                             url: flowVid?.videoUrl || '',
-                                            duration:
-                                                flowVid?.durationSec ||
-                                                nodeDuration,
+                                            duration: Number(
+                                                flowVid?.durationSec || 0,
+                                            ),
                                         },
                                     };
                                 }
@@ -4051,12 +4051,6 @@ export class NodeEditorComponent
                                         finalVideoUrl;
                                     nodesMapping[i].data.isVideo = true;
                                     nodesMapping[i].data.videoStart = 0;
-                                    nodesMapping[i].data.videoEnd =
-                                        generatedVideoDur > 0
-                                            ? generatedVideoDur
-                                            : undefined;
-                                    nodesMapping[i].data._lastLoadedVideoUrl =
-                                        finalVideoUrl;
                                     if (
                                         hasProjectStyleRefs ||
                                         nodesMapping[i].data.styleAppliedSig === undefined
@@ -4065,12 +4059,21 @@ export class NodeEditorComponent
                                             currentStyleSig;
                                     }
                                     if (generatedVideoDur > 0) {
+                                        nodesMapping[i].data.videoEnd =
+                                            generatedVideoDur;
                                         nodesMapping[i].data.totalDuration =
                                             generatedVideoDur;
+                                        nodesMapping[i].data._lastLoadedVideoUrl =
+                                            finalVideoUrl;
                                         nodesMapping[i].subtitle =
                                             Number.isInteger(generatedVideoDur)
                                                 ? `${generatedVideoDur}s`
                                                 : `${generatedVideoDur.toFixed(1)}s`;
+                                    } else {
+                                        // Chưa đọc được duration từ Flow -> để onVideoLoadedMetadata đọc độ dài thật từ file MP4
+                                        delete nodesMapping[i].data.videoEnd;
+                                        delete nodesMapping[i].data.totalDuration;
+                                        delete nodesMapping[i].data._lastLoadedVideoUrl;
                                     }
 
                                     if (electron && electron.extractLastFrame) {
@@ -6938,6 +6941,26 @@ Return valid JSON only with exactly these two keys (no extra commentary):
                     node.data.sceneData.videos[0].duration = parseFloat(
                         videoEl.duration.toFixed(2),
                     );
+                }
+                if (isNewVideoSource) {
+                    const realDur = parseFloat(videoEl.duration.toFixed(2));
+                    if (!node.data.sceneData) node.data.sceneData = {};
+                    node.data.sceneData.forcedDuration = realDur;
+                    node.subtitle = `${this.formatSceneDurationValue(videoEl.duration)}s`;
+                    const sIdx = node.data.sceneIndex;
+                    if (
+                        sIdx !== undefined &&
+                        sIdx !== null &&
+                        this.projectData?.scenes?.[sIdx]
+                    ) {
+                        this.projectData.scenes[sIdx].forcedDuration = realDur;
+                        if (this.projectData.scenes[sIdx].videos?.[0]) {
+                            this.projectData.scenes[sIdx].videos[0].duration =
+                                realDur;
+                        }
+                    }
+                    this.saveEditorState();
+                    this.saveProject(true);
                 }
             }
 
