@@ -252,6 +252,27 @@ export class ProjectStoreService {
 
     // ===================== SAVE / LOAD / LIST / REMOVE =====================
 
+    async openProjectFolder(
+        username: string | null | undefined,
+        uuid?: string | null,
+    ): Promise<{ success: boolean; path?: string; error?: string }> {
+        if (!this.isElectron) {
+            return { success: false, error: 'Tính năng mở thư mục chỉ hỗ trợ trên bản Desktop.' };
+        }
+        try {
+            const res = await this.electron.invoke('project-store:open-dir', {
+                username: this.activeUsername(username) || 'anonymous',
+                uuid: uuid || '',
+            });
+            return res && typeof res === 'object'
+                ? res
+                : { success: false, error: 'Không thể mở thư mục dự án.' };
+        } catch (e: any) {
+            console.error('[ProjectStore] Lỗi mở thư mục dự án:', e);
+            return { success: false, error: e?.message || 'Không thể mở thư mục dự án.' };
+        }
+    }
+
     async save(
         username: string | null | undefined,
         uuid: string,

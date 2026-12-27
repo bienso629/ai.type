@@ -366,6 +366,7 @@ export class AIWriterComponent implements OnInit, OnDestroy, AfterViewInit {
     customRefreshOutlinePrompt: string = '';
     referenceOutlineImageBase64: string | null = null;
     isRefreshingOutline: boolean = false;
+    isSharingFacebook: boolean = false;
 
     @ViewChild('nextChapterDialog') nextChapterDialog: TemplateRef<any>;
     nextChapterDialogRef: MatDialogRef<any>;
@@ -6753,6 +6754,131 @@ ${contentFromDone || '(Chưa có văn bản)'}
             this.loading = false;
             console.error('[NodeBB Process Error]', err);
             this.toastr.error('Lỗi khi xử lý hình ảnh hoặc định dạng Markdown.');
+            this.cd.markForCheck();
+        }
+    }
+
+    private _htmlBlockToFacebookCaption(html: string): string {
+        if (!html || typeof html !== 'string') return '';
+        const normalized = html
+            .replace(/<br\s*\/?>/gi, '\n')
+            .replace(/<\/(p|div|h[1-6]|li|tr|blockquote)>/gi, '\n\n')
+            .replace(/<li[^>]*>/gi, '- ');
+        const holder = document.createElement('div');
+        holder.innerHTML = normalized;
+        return (holder.textContent || '')
+            .replace(/\u00a0/g, ' ')
+            .replace(/[ \t]+\n/g, '\n')
+            .replace(/\n{3,}/g, '\n\n')
+            .trim();
+    }
+
+    private _isLikelyImageSource(raw: string): boolean {
+        const s = String(raw || '').trim();
+        if (!s) return false;
+        if (/^(https?:\/\/|file:\/\/|data:image\/)/i.test(s)) return true;
+        return /^(\/|[a-zA-Z]:[\\/]).+\.(png|jpe?g|webp|gif|bmp)(\?.*)?$/i.test(s);
+    }
+
+    async shareArticleToFacebook(): Promise<void> {
+        if (this.isSharingFacebook) return;
+
+        const title = String(this.detectForm?.get('step1')?.get('title')?.value || '').trim();
+        const bodyParts = (Array.isArray(this.done) ? this.done : [])
+            .map((block) => this._htmlBlockToFacebookCaption(String(block || '')))
+            .filter(Boolean);
+        let caption = bodyParts.join('\n\n').trim();
+        if (title) {
+            const firstLine = caption.split('\n')[0]?.trim() || '';
+            caption = firstLine.toLowerCase() === title.toLowerCase()
+                ? caption
+                : (caption ? `${title}\n\n${caption}` : title);
+        }
+
+        const images: string[] = [];
+        const seenImages = new Set<string>();
+        const pushImage = (raw: string) => {
+            const clean = String(raw || '').trim();
+            if (!this._isLikelyImageSource(clean) || seenImages.has(clean)) return;
+            seenImages.add(clean);
+            images.push(clean);
+        };
+
+        const rawThumbVal = String(this.detectForm?.get('step1')?.get('thumbnail')?.value || '');
+        if (rawThumbVal) {
+            rawThumbVal.split('\n').forEach((line) => pushImage(line));
+        }
+        if (Array.isArray(this.done)) {
+            for (const block of this.done) {
+                if (typeof block !== 'string') continue;
+                const imgMatches = block.matchAll(/<img[^>]+src=["']([^"']+)["'][^>]*>/gi);
+                for (const m of imgMatches) {
+                    pushImage(m[1]);
+                }
+            }
+        }
+        const shareImages = images.slice(0, 10);
+
+        if (!caption && shareImages.length === 0) {
+            this.toastr.warning('Bài viết chưa có nội dung hoặc hình ảnh để chia sẻ lên Facebook!');
+            return;
+        }
+
+        this.isSharingFacebook = true;
+        this.cd.markForCheck();
+        try {
+            if (caption) {
+                try {
+                    await navigator.clipboard.writeText(caption);
+                } catch (_) {}
+            }
+
+            window.dispatchEvent(
+                new CustomEvent('open-web-tool', {
+                    detail: {
+                        name: 'Facebook',
+                        url: 'https://www.facebook.com/',
+                    },
+                }),
+            );
+
+            const electronApi = (window as any)?.electron;
+            const invokeShare = electronApi?.shareToFacebookWebview
+                ? (payload: any) => electronApi.shareToFacebookWebview(payload)
+                : (electronApi?.invoke ? (payload: any) => electronApi.invoke('share-to-facebook-webview', payload) : null);
+
+            if (!invokeShare) {
+                this.toastr.info('Đã mở Facebook và sao chép sẵn nội dung vào clipboard.');
+                return;
+            }
+
+            const res = await invokeShare({
+                caption,
+                images: shareImages,
+                videoLocal: '',
+                videoUrl: '',
+                videoId: '',
+                hasExplicitMediaSelection: shareImages.length > 0,
+            });
+
+            if (res && res.success) {
+                const mediaNote = res.uploadedCount > 0
+                    ? `đã tải lên ${res.uploadedCount} hình ảnh`
+                    : 'không có tệp ảnh đính kèm';
+                const captionNote = caption
+                    ? (res.pastedCaption ? ' và đã điền sẵn nội dung' : ' (đã copy sẵn nội dung vào clipboard)')
+                    : '';
+                this.toastr.success(`Đã mở Facebook, ${mediaNote}${captionNote}. Hãy kiểm tra rồi bấm Đăng!`);
+            } else if (res && res.needLogin) {
+                this.toastr.warning(res.error);
+            } else {
+                this.toastr.warning(res?.error || 'Đã mở Facebook và sao chép sẵn nội dung vào clipboard.');
+            }
+        } catch (err: any) {
+            console.error('[AI Writer FB Share] Lỗi:', err);
+            this.toastr.warning(err?.message || 'Đã mở Facebook và sao chép sẵn nội dung vào clipboard.');
+        } finally {
+            this.isSharingFacebook = false;
             this.cd.markForCheck();
         }
     }

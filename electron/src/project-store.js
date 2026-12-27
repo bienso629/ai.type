@@ -10,7 +10,7 @@
  *
  * Ghi theo kiểu atomic (ghi file .tmp rồi rename) để tránh hỏng dữ liệu.
  */
-const { ipcMain, app } = require("electron");
+const { ipcMain, app, shell } = require("electron");
 const fs = require("fs");
 const path = require("path");
 
@@ -345,6 +345,23 @@ function registerProjectStoreHandlers() {
             return { success: true, migrated };
         } catch (e) {
             console.error("[project-store:migrate] Lỗi:", e);
+            return { success: false, error: e.message };
+        }
+    });
+
+    ipcMain.handle("project-store:open-dir", async (_event, payload) => {
+        try {
+            const { username, uuid } = payload || {};
+            const targetDir = uuid
+                ? getProjectDir(username, uuid)
+                : getUserRoot(username);
+            if (!targetDir) return { success: false, error: "Không xác định được thư mục dự án." };
+            fs.mkdirSync(targetDir, { recursive: true });
+            const errMsg = await shell.openPath(targetDir);
+            if (errMsg) return { success: false, error: errMsg, path: targetDir };
+            return { success: true, path: targetDir };
+        } catch (e) {
+            console.error("[project-store:open-dir] Lỗi:", e);
             return { success: false, error: e.message };
         }
     });

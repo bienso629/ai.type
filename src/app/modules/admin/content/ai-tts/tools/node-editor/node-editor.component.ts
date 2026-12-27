@@ -166,6 +166,16 @@ export class NodeEditorComponent
     modelInputValue: string = '';
 
     globalPromptText: string = '';
+    promptInputHeight: number = (() => {
+        try {
+            const saved = Number(localStorage.getItem('ai_type_node_prompt_height_v2'));
+            return Number.isFinite(saved) && saved >= 60 && saved <= 540 ? saved : 120;
+        } catch (_) {
+            return 120;
+        }
+    })();
+    private promptResizeMoveListener: ((e: PointerEvent) => void) | null = null;
+    private promptResizeUpListener: (() => void) | null = null;
     editingType: 'scene' | 'character' | 'master' | 'none' = 'none';
     editingCharacter: any = null;
     isBatchGeneratingCharacters: boolean = false;
@@ -483,6 +493,7 @@ export class NodeEditorComponent
 
         if (this.mouseMoveListener)
             window.removeEventListener('mousemove', this.mouseMoveListener);
+        this.cleanupPromptResizeListeners();
         if (this.mouseUpListener)
             window.removeEventListener('mouseup', this.mouseUpListener);
     }
@@ -2231,10 +2242,57 @@ export class NodeEditorComponent
 
     private saveProjectTimeout: any;
 
+    private cleanupPromptResizeListeners(): void {
+        if (this.promptResizeMoveListener) {
+            window.removeEventListener('pointermove', this.promptResizeMoveListener);
+            this.promptResizeMoveListener = null;
+        }
+        if (this.promptResizeUpListener) {
+            window.removeEventListener('pointerup', this.promptResizeUpListener);
+            window.removeEventListener('pointercancel', this.promptResizeUpListener);
+            this.promptResizeUpListener = null;
+        }
+    }
+
+    onPromptResizeStart(event: PointerEvent): void {
+        event.preventDefault();
+        event.stopPropagation();
+        this.cleanupPromptResizeListeners();
+
+        const startY = event.clientY;
+        const startHeight = this.promptInputHeight;
+        const maxHeight = Math.max(180, Math.round(window.innerHeight * 0.55));
+
+        this.promptResizeMoveListener = (moveEvent: PointerEvent) => {
+            const deltaY = startY - moveEvent.clientY;
+            const next = Math.max(40, Math.min(maxHeight, Math.round(startHeight + deltaY)));
+            this.promptInputHeight = next;
+            this.cdr.markForCheck();
+        };
+
+        this.promptResizeUpListener = () => {
+            try {
+                localStorage.setItem('ai_type_node_prompt_height_v2', String(this.promptInputHeight));
+            } catch (_) {}
+            this.cleanupPromptResizeListeners();
+        };
+
+        window.addEventListener('pointermove', this.promptResizeMoveListener);
+        window.addEventListener('pointerup', this.promptResizeUpListener);
+        window.addEventListener('pointercancel', this.promptResizeUpListener);
+    }
+
     manualSave() {
         this.saveEditorState();
         this.saveProject(true);
         this.toastr.success('Đã lưu dữ liệu!');
+    }
+
+    async openProjectFolder() {
+        const res = await this.projectStore.openProjectFolder(this.name || null, this.uuid);
+        if (!res?.success) {
+            this.toastr.warning(res?.error || 'Không thể mở thư mục gốc dự án.');
+        }
     }
 
     saveProject(immediate: boolean = false) {

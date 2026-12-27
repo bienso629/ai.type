@@ -1,4 +1,5 @@
 import { GoogleFlowWebToolsService, FlowReferenceImageInput } from 'app/_services/google-flow-webtools.service';
+import { ProjectStoreService } from 'app/_services/project-store.service';
 import {
     TrendCrawlQueueItem,
     TrendCrawlService,
@@ -143,6 +144,8 @@ export class AIFacePostComponent
     rewrittenPostsMap: Record<string, string> = {};
     selectedPreviewImages: string[] = [];
     selectedPreviewVideo: boolean = false;
+    previewVideoIsPortrait: boolean = false;
+    isOpeningVideoEditor: boolean = false;
     attachedAiRefImages: Array<{ id: string; name: string; dataUrl: string; mimeType: string }> = [];
     generatedPreviewImages: Set<string> = new Set();
     customImagePrompt: string = '';
@@ -1745,6 +1748,7 @@ export class AIFacePostComponent
         this.isPreviewRewritten = false;
         this.selectedPreviewImages = [];
         this.selectedPreviewVideo = false;
+        this.previewVideoIsPortrait = false;
         this.attachedAiRefImages = [];
         this.aiImageGenError = '';
         this.lastGeneratedAiImageUrl = '';
@@ -2030,6 +2034,18 @@ export class AIFacePostComponent
         return '';
     }
 
+    onPreviewVideoLoadedMetadata(event: Event): void {
+        const video = event?.target as HTMLVideoElement | null;
+        if (!video || !video.videoWidth || !video.videoHeight) {
+            this.previewVideoIsPortrait = false;
+        } else {
+            const ratio = video.videoWidth / video.videoHeight;
+            // Chi xem la video doc 9:16 (dung sai quanh 0.5625) moi thu gon dat canh anh; con lai mo full width
+            this.previewVideoIsPortrait = ratio <= 0.63;
+        }
+        this.cd.markForCheck();
+    }
+
     getPreviewLocalVideo(): string {
         if (!this.preview) return '';
         if (this.preview.videoLocal && this.isLocalMediaUrl(this.preview.videoLocal)) {
@@ -2089,11 +2105,109 @@ export class AIFacePostComponent
         }
     }
 
-    async copyVideoLink(url: string) {
+    private _buildTrendVideoUuid(row: any): string {
+        const rawKey = this.getPostRowKey(row) || this.getPrimaryLink(row) || this.getPlainPreviewText().slice(0, 120);
+        const cleanDirect = String(row?._id || row?.id || row?.uuid || '')
+            .trim()
+            .replace(/[^a-zA-Z0-9_-]/g, '_')
+            .slice(0, 48);
+        if (cleanDirect) return `trend_${cleanDirect}`;
+        let hash = 0;
+        for (let i = 0; i < rawKey.length; i++) {
+            hash = ((hash << 5) - hash + rawKey.charCodeAt(i)) | 0;
+        }
+        return `trend_${Math.abs(hash).toString(36)}_${rawKey.length}`;
+    }
+
+    private _escapeHtml(text: string): string {
+        return String(text || '')
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;');
+    }
+
+    async openPreviewInVideoEditor(): Promise<void> {
+        if (this.isOpeningVideoEditor || !this.preview) return;
+        const plainText = this.getPlainPreviewText();
+        const paragraphs = plainText
+            .split(/\r?\n+/)
+            .map((p) => p.trim())
+            .filter(Boolean);
+        if (paragraphs.length === 0) {
+            this.toastr.warning('Bài viết chưa có nội dung văn bản để dựng video.');
+            return;
+        }
+
+        const username = String(this.user?.name || 'admin').trim() || 'admin';
+        const projectUuid = this._buildTrendVideoUuid(this.preview);
+        const title = String(this.preview?.headline || this.preview?.title || paragraphs[0] || 'Video Trend')
+            .trim()
+            .slice(0, 120);
+        const sourceUrl = this.getPrimaryLink(this.preview) || 'https://www.facebook.com/';
+        const images = Array.isArray(this.preview?.images)
+            ? this.preview.images.filter((u: any) => typeof u === 'string' && u.trim())
+            : [];
+
+        this.isOpeningVideoEditor = true;
+        this.cd.markForCheck();
+        try {
+            const storageKey = `ai_type_audio_merger_data_${projectUuid}`;
+            const existingMem = this._multiAccountService.getItem(storageKey);
+            const existingDisk = await this._projectStore.load(username, projectUuid).catch(() => null);
+            const existingClips = existingMem?.clips || existingDisk?.meta?.meta?.clips || existingDisk?.meta?.clips;
+
+            if (!Array.isArray(existingClips) || existingClips.length === 0) {
+                const clips = paragraphs.map((p, idx) => ({
+                    id: `${projectUuid}_${idx + 1}`,
+                    name: p.slice(0, 70),
+                    description: p,
+                    duration: 0,
+                    voice: 'vi-VN-HoaiMyNeural',
+                    rate: 1.0,
+                    pitch: 0,
+                    username,
+                }));
+                const projectMeta = {
+                    uuid: projectUuid,
+                    title,
+                    clips,
+                    updatedAt: Date.now(),
+                };
+                this._multiAccountService.setItem(storageKey, projectMeta);
+                await this._projectStore.save(username, projectUuid, { meta: projectMeta }).catch(() => {});
+
+                const electron = (window as any)?.electron;
+                if (electron?.saveLocalArticle) {
+                    const htmlParagraphs = paragraphs.map((p) => `<p>${this._escapeHtml(p)}</p>`);
+                    await electron.saveLocalArticle({
+                        uuid: projectUuid,
+                        username,
+                        title,
+                        url: sourceUrl,
+                        domain: 'trend.facebook.com',
+                        content: htmlParagraphs.join('\n\n'),
+                        done: htmlParagraphs,
+                        thumbnail: images[0] || '',
+                    }).catch(() => {});
+                }
+            }
+
+            await this._router.navigate(['/voice2video', username, projectUuid]);
+        } catch (err: any) {
+            console.error('[Trend] Lỗi mở màn hình Dựng video:', err);
+            this.toastr.error(err?.message || 'Không thể mở màn hình Dựng video.');
+        } finally {
+            this.isOpeningVideoEditor = false;
+            this.cd.markForCheck();
+        }
+    }
+
+    async copyVideoLink(url: string, successMessage = 'Đã sao chép đường dẫn video.') {
         if (!url) return;
         try {
             await navigator.clipboard.writeText(url);
-            this.toastr.success('Đã sao chép đường dẫn video.');
+            this.toastr.success(successMessage);
         } catch (_) {
             this.toastr.warning('Không thể truy cập clipboard.');
         }
@@ -3525,7 +3639,8 @@ export class AIFacePostComponent
         private _matDialog: MatDialog,
         private _multiAccountService: MultiAccountService,
         private _googleFlowService: GoogleFlowWebToolsService,
-        private _trendCrawlService: TrendCrawlService
+        private _trendCrawlService: TrendCrawlService,
+        private _projectStore: ProjectStoreService
     ) {
         this.titleService.setTitle(
             `lấy post từ nhóm facebook | ai.type - công cụ tạo content`,

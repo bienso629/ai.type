@@ -58,7 +58,7 @@ const ALLOWED_INVOKE_CHANNELS = new Set([
     'probe-and-extract-frame', 'profile:check-character-glb', 'profile:get', 'profile:read-glb',
     'profile:save', 'profile:save-character-glb', 'project-store:delete', 'project-store:list',
     'project-store:list-created-videos', 'project-store:load', 'project-store:migrate',
-    'project-store:save', 'props:cancel-3d', 'props:delete', 'props:generate-3d', 'props:list', 'props:read-texture', 'props:save',
+    'project-store:open-dir', 'project-store:save', 'props:cancel-3d', 'props:delete', 'props:generate-3d', 'props:list', 'props:read-texture', 'props:save',
     'props:save-texture', 'props:upload', 'read-file-base64', 'read-file-buffer', 'read-local-article',
     'read-text-file', 'register-license', 'remote-bridge:get-info', 'remote-bridge:rotate-token', 'remote-bridge:set-token', 'remote-bridge:set-enabled',
     'remote-flow:cancel', 'remote-flow:enqueue', 'remote-flow:get-job', 'remote-flow:report-progress', 'remote-flow:report-result', 'remove-colab-account',

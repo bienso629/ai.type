@@ -7743,6 +7743,29 @@
                                         }
                                         <button
                                             mat-menu-item
+                                            (click)="shareArticleToFacebook()"
+                                            [disabled]="isSharingFacebook"
+                                        >
+                                            @if (!isSharingFacebook) {
+                                                <mat-icon
+                                                    class="icon-size-4"
+                                                    [svgIcon]="'facebook'"
+                                                ></mat-icon>
+                                            }
+                                            @if (isSharingFacebook) {
+                                                <mat-icon
+                                                    class="icon-size-4 animate-spin text-primary"
+                                                    [svgIcon]="'feather:loader'"
+                                                ></mat-icon>
+                                            }
+                                            <mat-label>{{
+                                                isSharingFacebook
+                                                    ? "Đang chuẩn bị Facebook..."
+                                                    : "Share lên Facebook"
+                                            }}</mat-label>
+                                        </button>
+                                        <button
+                                            mat-menu-item
                                             (click)="autoCreatePost()"
                                         >
                                             <mat-icon
