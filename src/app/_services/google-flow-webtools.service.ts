@@ -58,6 +58,7 @@ export interface FlowGenerateVideoParams {
     prompt: string;
     aspectRatio: '9:16' | '16:9';
     durationSec?: number;
+    voiceName?: string;
     referenceImages?: FlowReferenceImageInput[];
     characters?: FlowCharacterRegistrationInput[];
     styleDescription?: string;
@@ -76,6 +77,8 @@ export interface FlowGenerateVideoResult {
     durationSec: number;
     appliedDurationSec?: number;
     durationMessage?: string;
+    voiceAttached?: boolean;
+    voiceMessage?: string;
     projectUrl?: string;
     projectName?: string;
 }
@@ -90,6 +93,308 @@ interface FlowSavedProjectEntry {
     providedIn: 'root',
 })
 export class GoogleFlowWebToolsService {
+    private static readonly KNOWN_FLOW_VOICES: ReadonlyMap<string, { name: string; desc: string }> = new Map(
+        [
+            { name: 'Achernar', desc: 'Female, soft, high pitch' },
+            { name: 'Aoede', desc: 'Female, breezy, mid pitch' },
+            { name: 'Autonoe', desc: 'Female, bright, mid pitch' },
+            { name: 'Callirrhoe', desc: 'Female, easy-going, mid pitch' },
+            { name: 'Despina', desc: 'Female, smooth, mid pitch' },
+            { name: 'Erinome', desc: 'Female, clear' },
+            { name: 'Gacrux', desc: 'Female, mature' },
+            { name: 'Kore', desc: 'Female, firm' },
+            { name: 'Laomedeia', desc: 'Female, upbeat' },
+            { name: 'Leda', desc: 'Female, youthful' },
+            { name: 'Pulcherrima', desc: 'Female, forward' },
+            { name: 'Sulafat', desc: 'Female, warm' },
+            { name: 'Vindemiatrix', desc: 'Female, gentle' },
+            { name: 'Zephyr', desc: 'Female, bright' },
+            { name: 'Achird', desc: 'Male, friendly, mid pitch' },
+            { name: 'Algenib', desc: 'Male, gravelly, low pitch' },
+            { name: 'Algieba', desc: 'Male, easy-going, mid-low pitch' },
+            { name: 'Alnilam', desc: 'Male, firm, mid-low pitch' },
+            { name: 'Charon', desc: 'Male, informative, lower pitch' },
+            { name: 'Enceladus', desc: 'Male, breathy, lower pitch' },
+            { name: 'Fenrir', desc: 'Male, excitable' },
+            { name: 'Iapetus', desc: 'Male, clear' },
+            { name: 'Orus', desc: 'Male, firm' },
+            { name: 'Puck', desc: 'Male, upbeat' },
+            { name: 'Rasalgethi', desc: 'Male, informative' },
+            { name: 'Sadachbia', desc: 'Male, lively' },
+            { name: 'Sadaltager', desc: 'Male, knowledgeable' },
+            { name: 'Schedar', desc: 'Male, even' },
+            { name: 'Umbriel', desc: 'Male, easy-going' },
+            { name: 'Zubenelgenubi', desc: 'Male, casual' },
+        ].map((v) => [v.name.toLowerCase(), v]),
+    );
+
+    private resolveFlowVoiceInfo(
+        explicit?: string,
+        promptText?: string,
+    ): { name: string; desc: string } | null {
+        const direct = String(explicit || '').trim();
+        if (direct) {
+            const matched = GoogleFlowWebToolsService.KNOWN_FLOW_VOICES.get(direct.toLowerCase());
+            if (matched) return matched;
+        }
+        const rawPrompt = String(promptText || '');
+        const match = rawPrompt.match(/\[Voice:\s*([^\-\]\r\n"]+?)(?:\s*-\s*|\s*\])/i);
+        if (match?.[1]) {
+            const candidate = match[1].trim().toLowerCase();
+            const matched = GoogleFlowWebToolsService.KNOWN_FLOW_VOICES.get(candidate);
+            if (matched) return matched;
+        }
+        return null;
+    }
+
+    private async attachFlowVoiceIngredient(
+        webview: any,
+        voiceName: string,
+        onStatus?: (msg: string) => void,
+    ): Promise<{ attached: boolean; message?: string }> {
+        if (!voiceName) return { attached: false };
+        onStatus?.(`Đang gắn giọng đọc Google Flow "${voiceName}" vào câu lệnh...`);
+
+        const pickerRootJs = `
+            const getPickerRoot = () => {
+                const panes = Array.from(document.querySelectorAll('.cdk-overlay-pane, [role="dialog"]'))
+                    .filter(p => {
+                        const st = window.getComputedStyle(p);
+                        if (st.display === 'none' || st.visibility === 'hidden') return false;
+                        return /giọng\\s*nói|voices?|tìm\\s*kiếm\\s*thành\\s*phần|thêm\\s*vào\\s*câu\\s*lệnh|add\\s+to\\s+prompt|tất\\s*cả|nhân\\s*vật|hình\\s*đại\\s*diện/i.test(p.textContent || '');
+                    });
+                return panes[panes.length - 1] || null;
+            };
+        `;
+
+        // 1) Mở bảng Thành phần (nếu chưa mở)
+        const alreadyOpen = await this.execJs<boolean>(webview, `(() => {
+            ${pickerRootJs}
+            return !!getPickerRoot();
+        })()`).catch(() => false);
+
+        if (!alreadyOpen) {
+            const openInfo = await this.execJs<{ ok: boolean; x?: number; y?: number }>(webview, `(() => {
+                document.querySelectorAll('.cdk-overlay-backdrop').forEach(b => b.click());
+                const direct =
+                    document.querySelector('button.add-menu-trigger') ||
+                    document.querySelector('button[aria-label*="Thêm thành phần" i], button[aria-label*="Add ingredient" i], button[aria-label*="ingredient" i], button[aria-label*="Add to prompt" i]');
+                let target = direct;
+                if (!target) {
+                    const boxBtns = Array.from(document.querySelectorAll(
+                        'flow-creative-agent-prompt-box button, flow-prompt-box button, flow-base-prompt-box button'
+                    ));
+                    target = boxBtns.find(b => {
+                        const txt = (b.textContent || '').replace(/\\s+/g, ' ').trim().toLowerCase();
+                        return txt === 'add' || txt === '+' || /add_circle/i.test(txt);
+                    }) || null;
+                }
+                if (!target) return { ok: false };
+                target.scrollIntoView({ block: 'center' });
+                const r = target.getBoundingClientRect();
+                target.click();
+                return { ok: true, x: r.left + r.width / 2, y: r.top + r.height / 2 };
+            })()`).catch(() => ({ ok: false }));
+
+            if (!openInfo?.ok) {
+                return {
+                    attached: false,
+                    message: `Không mở được bảng Thành phần trên Google Flow để chọn giọng "${voiceName}".`,
+                };
+            }
+            await this.sleep(500);
+            const openedNow = await this.execJs<boolean>(webview, `(() => { ${pickerRootJs} return !!getPickerRoot(); })()`).catch(() => false);
+            if (!openedNow && 'x' in openInfo && openInfo.x && openInfo.y) {
+                await this.sendTrustedClickAt(webview, openInfo.x, openInfo.y);
+                await this.sleep(500);
+            }
+        }
+
+        // 2) Chuyển sang tab "Giọng nói" / "Voices" (không phụ thuộc tên ligature icon phía trước)
+        const clickVoiceTab = async (useTrusted: boolean) => {
+            const res: { ok: boolean; x?: number; y?: number; tabText?: string; summary?: string } =
+                await this.execJs<{ ok: boolean; x?: number; y?: number; tabText?: string; summary?: string }>(webview, `((clickNow) => {
+                ${pickerRootJs}
+                const root = getPickerRoot() || document;
+                const items = Array.from(root.querySelectorAll('button, [role="tab"], [role="menuitem"], [role="option"], a, div[tabindex="0"], li'));
+                const matched = items.filter(el => {
+                    const r = el.getBoundingClientRect();
+                    if (r.width < 30 || r.height < 18 || r.height > 72) return false;
+                    const t = (el.textContent || el.getAttribute('aria-label') || '').replace(/\\s+/g, ' ').trim();
+                    return t.length > 0 && t.length <= 48 && /\\b(giọng\\s*nói|voices?)\\b/i.test(t);
+                });
+                matched.sort((a, b) => (a.textContent || '').length - (b.textContent || '').length);
+                const voiceTab = matched.find(el => ['BUTTON', 'A', 'LI'].includes(el.tagName) || el.getAttribute('role') === 'tab') || matched[0];
+                if (voiceTab) {
+                    const r = voiceTab.getBoundingClientRect();
+                    if (clickNow) voiceTab.click();
+                    return {
+                        ok: true,
+                        x: r.left + r.width / 2,
+                        y: r.top + r.height / 2,
+                        tabText: (voiceTab.textContent || '').replace(/\\s+/g, ' ').trim(),
+                    };
+                }
+                const summary = items.slice(0, 18).map(el => (el.textContent || '').replace(/\\s+/g, ' ').trim().slice(0, 24)).filter(Boolean).join(', ');
+                return { ok: false, summary };
+            })(${JSON.stringify(!useTrusted)})`).catch(() => ({ ok: false }));
+            if (res?.ok && useTrusted && res.x && res.y) {
+                await this.sendTrustedClickAt(webview, res.x, res.y);
+            }
+            return res;
+        };
+
+        let tabClicked = await clickVoiceTab(false);
+        await this.sleep(450);
+        const hasVoiceList = async () => this.execJs<boolean>(webview, `(() => {
+            ${pickerRootJs}
+            const root = getPickerRoot();
+            if (!root) return false;
+            return /\\b(achernar|achird|algenib|algieba|alnilam|aoede|charon|despina|enceladus)\\b/i.test(root.textContent || '');
+        })()`).catch(() => false);
+        if (tabClicked?.ok && !(await hasVoiceList())) {
+            tabClicked = await clickVoiceTab(true);
+            await this.sleep(550);
+        }
+
+        if (!tabClicked?.ok) {
+            await this.execJs(webview, `document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`).catch(() => {});
+            console.info('[GoogleFlow][Voice] tab not found:', tabClicked);
+            return {
+                attached: false,
+                message: `Không thấy tab "Giọng nói" trong bảng Thành phần Google Flow để gắn "${voiceName}".`,
+            };
+        }
+
+        // 3) Chỉ gõ ô tìm kiếm nếu tên giọng chưa hiển thị sẵn trong danh sách
+        const locateVoiceRow = async (): Promise<{ ok: boolean; x?: number; y?: number; text?: string }> => this.execJs<{ ok: boolean; x?: number; y?: number; text?: string }>(webview, `((name) => {
+            ${pickerRootJs}
+            const root = getPickerRoot();
+            if (!root) return { ok: false };
+            const wordRe = new RegExp('\\\\b' + name.replace(/[^a-z0-9]/gi, '\\\\$&') + '\\\\b', 'i');
+            const candidates = Array.from(root.querySelectorAll('button, [role="option"], [role="listitem"], [role="radio"], li, div'))
+                .filter(el => {
+                    if (el.tagName === 'INPUT') return false;
+                    const r = el.getBoundingClientRect();
+                    if (r.width < 60 || r.height < 22 || r.height > 120) return false;
+                    const st = window.getComputedStyle(el);
+                    if (st.display === 'none' || st.visibility === 'hidden') return false;
+                    const txt = (el.textContent || '').replace(/\\s+/g, ' ').trim();
+                    if (!txt || txt.length > 160) return false;
+                    if (/hội thoại mẫu|tuỳ chỉnh đặc điểm|thêm vào câu lệnh/i.test(txt)) return false;
+                    return wordRe.test(txt);
+                });
+            candidates.sort((a, b) => (a.textContent || '').length - (b.textContent || '').length);
+            const hit = candidates.find(el => /(male|female|nam|nữ|pitch|soft|friendly|gravelly|smooth|firm|breezy|bright|easy-going|informative|breathy|clear|mature|upbeat|youthful|forward|warm|gentle|excitable|lively|knowledgeable|even|casual)/i.test(el.textContent || '')) || candidates[0];
+            if (!hit) return { ok: false };
+            hit.scrollIntoView({ block: 'center' });
+            const r = hit.getBoundingClientRect();
+            return {
+                ok: true,
+                x: r.left + r.width / 2,
+                y: r.top + r.height / 2,
+                text: (hit.textContent || '').replace(/\\s+/g, ' ').trim().slice(0, 70),
+            };
+        })(${JSON.stringify(voiceName)})`).catch(() => ({ ok: false }));
+
+        let row = await locateVoiceRow();
+        if (!row?.ok) {
+            await this.execJs(webview, `((name) => {
+                ${pickerRootJs}
+                const root = getPickerRoot() || document;
+                const search = root.querySelector('input[placeholder*="Tìm kiếm" i], input[placeholder*="Search" i], input[type="search"], input[type="text"]');
+                if (!search) return false;
+                search.focus();
+                const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+                if (setter) setter.call(search, name);
+                else search.value = name;
+                search.dispatchEvent(new Event('input', { bubbles: true }));
+                search.dispatchEvent(new Event('change', { bubbles: true }));
+                return true;
+            })(${JSON.stringify(voiceName)})`).catch(() => false);
+            await this.sleep(550);
+            row = await locateVoiceRow();
+        }
+
+        if (row?.ok && row.x && row.y) {
+            await this.sendTrustedClickAt(webview, row.x, row.y);
+            await this.sleep(450);
+        }
+
+        // 4) Tìm và bấm chuột thật (isTrusted=true) vào nút "Thêm vào câu lệnh" / "Add to prompt"
+        const clickAddBtn = async (): Promise<{ ok: boolean; disabled?: boolean; text?: string }> => {
+            const btnInfo: { ok: boolean; x?: number; y?: number; disabled?: boolean; text?: string } =
+                await this.execJs<{ ok: boolean; x?: number; y?: number; disabled?: boolean; text?: string }>(webview, `(() => {
+                ${pickerRootJs}
+                const root = getPickerRoot() || document;
+                const btns = Array.from(root.querySelectorAll('button, [role="button"]')).filter(b => {
+                    const r = b.getBoundingClientRect();
+                    const st = window.getComputedStyle(b);
+                    return r.width > 40 && r.height > 20 && st.display !== 'none' && st.visibility !== 'hidden';
+                });
+                const addBtn = btns.find(b => /thêm\\s+vào\\s+câu\\s+lệnh|add\\s+to\\s+prompt/i.test((b.textContent || '').replace(/\\s+/g, ' ').trim()));
+                if (!addBtn) return { ok: false };
+                const disabled = !!addBtn.disabled || addBtn.getAttribute('aria-disabled') === 'true';
+                const r = addBtn.getBoundingClientRect();
+                return {
+                    ok: true,
+                    disabled,
+                    x: r.left + r.width / 2,
+                    y: r.top + r.height / 2,
+                    text: (addBtn.textContent || '').replace(/\\s+/g, ' ').trim(),
+                };
+            })()`).catch(() => ({ ok: false }));
+
+            if (!btnInfo?.ok || btnInfo.disabled || !btnInfo.x || !btnInfo.y) {
+                return { ok: false, disabled: btnInfo?.disabled, text: btnInfo?.text };
+            }
+            await this.sendTrustedClickAt(webview, btnInfo.x, btnInfo.y);
+            return { ok: true, text: btnInfo.text };
+        };
+
+        let addRes = await clickAddBtn();
+        if (!addRes.ok && row?.ok && row.x && row.y) {
+            await this.sendTrustedClickAt(webview, row.x, row.y);
+            await this.sleep(500);
+            addRes = await clickAddBtn();
+        }
+        await this.sleep(550);
+
+        // 5) Kiểm tra modal đã tự đóng hoặc chip giọng đọc đã gắn trong composer chưa
+        const verifyState = await this.execJs<{ modalStillOpen: boolean; chipPresent: boolean }>(webview, `((name) => {
+            ${pickerRootJs}
+            const modalStillOpen = !!getPickerRoot();
+            const composer = document.querySelector('flow-creative-agent-prompt-box, flow-prompt-box, flow-base-prompt-box');
+            const chipPresent = composer
+                ? new RegExp('\\\\b' + name.replace(/[^a-z0-9]/gi, '\\\\$&') + '\\\\b', 'i').test(composer.textContent || '')
+                : false;
+            return { modalStillOpen, chipPresent };
+        })(${JSON.stringify(voiceName)})`).catch(() => ({ modalStillOpen: false, chipPresent: false }));
+
+        if (verifyState.modalStillOpen) {
+            await this.execJs(webview, `(() => {
+                document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+                document.querySelectorAll('.cdk-overlay-backdrop').forEach(b => b.click());
+            })()`).catch(() => {});
+            await this.sleep(250);
+        }
+
+        const attached = Boolean(addRes.ok && (!verifyState.modalStillOpen || verifyState.chipPresent));
+        console.info('[GoogleFlow][Voice]', { voiceName, tabClicked, row, addRes, verifyState, attached });
+        if (attached) {
+            onStatus?.(`Đã gắn giọng đọc Google Flow "${voiceName}" vào câu lệnh.`);
+            return { attached: true };
+        }
+        return {
+            attached: false,
+            message: !row?.ok
+                ? `Không tìm thấy giọng đọc "${voiceName}" trong tab Giọng nói của Google Flow.`
+                : addRes.disabled
+                  ? `Đã thấy "${voiceName}" nhưng nút "Thêm vào câu lệnh" đang bị khóa trên Google Flow.`
+                  : `Chưa gắn được chip giọng đọc "${voiceName}" vào câu lệnh trên Google Flow.`,
+        };
+    }
+
     private static readonly PROJECT_MAP_STORAGE_KEY = 'aitype_google_flow_projects_v1';
     private static readonly CHARACTER_MAP_STORAGE_KEY = 'aitype_google_flow_characters_v1';
     private _isBusy = false;
@@ -2194,6 +2499,8 @@ export class GoogleFlowWebToolsService {
         registeredFlowChars: string[] = [],
         styleDescription?: string,
         durationSec?: number,
+        voiceInfo?: { name: string; desc: string } | null,
+        voiceAttached?: boolean,
     ): string {
         const lines: string[] = [];
         const durHint =
@@ -2203,6 +2510,13 @@ export class GoogleFlowWebToolsService {
         if (isCreativeAgent) {
             lines.push(
                 `[Generate 1 single ${mode} only (1x), aspect ratio ${aspectRatio}${durHint}, execute immediately without asking confirmation.]`,
+            );
+        }
+        if (mode === 'video' && voiceInfo) {
+            lines.push(
+                voiceAttached
+                    ? `[VOICE LOCK]: Speak all dialogue STRICTLY using the attached Google Flow voice "${voiceInfo.name}" (${voiceInfo.desc}). Do NOT substitute or randomize the voice.`
+                    : `[VOICE LOCK]: Use Google Flow built-in voice "${voiceInfo.name}" (${voiceInfo.desc}) consistently for all spoken dialogue. Strictly keep the specified gender and vocal tone; do NOT substitute or randomize.`,
             );
         }
         const cleanStyleDesc = String(styleDescription || '')
@@ -3689,6 +4003,17 @@ export class GoogleFlowWebToolsService {
                     emitStatus,
                     effectiveIsCancelled,
                 );
+                const resolvedVoiceInfo = this.resolveFlowVoiceInfo(
+                    params.voiceName,
+                    params.prompt,
+                );
+                const voiceAttachResult = resolvedVoiceInfo
+                    ? await this.attachFlowVoiceIngredient(
+                          webview,
+                          resolvedVoiceInfo.name,
+                          emitStatus,
+                      )
+                    : { attached: false };
                 const baseline = await this.captureBaselineTiles(webview);
                 emitStatus('Đang gửi câu lệnh dựng video sang Google Flow...');
                 const hasStyleChip = uploadedMeta.some((m) => m.role === 'style');
@@ -3707,6 +4032,8 @@ export class GoogleFlowWebToolsService {
                     registeredFlowChars,
                     params.styleDescription,
                     params.durationSec,
+                    resolvedVoiceInfo,
+                    voiceAttachResult.attached,
                 );
                 const effectiveVideoPrompt = roleHeader
                     ? `${roleHeader}\n\n${dedupedPrompt}`
@@ -3731,6 +4058,8 @@ export class GoogleFlowWebToolsService {
                     durationSec: output.durationSec || 0,
                     appliedDurationSec: durationDiag.appliedDurationSec,
                     durationMessage: durationDiag.durationMessage,
+                    voiceAttached: resolvedVoiceInfo ? voiceAttachResult.attached : undefined,
+                    voiceMessage: voiceAttachResult.message,
                     projectUrl: proj.projectUrl,
                     projectName: proj.projectName,
                 };

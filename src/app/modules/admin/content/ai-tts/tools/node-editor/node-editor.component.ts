@@ -3757,6 +3757,10 @@ export class NodeEditorComponent
                                                     nodeRatio,
                                                 ),
                                             durationSec: nodeDuration,
+                                            voiceName:
+                                                this.resolveActiveFlowVoiceForScene(
+                                                    effectiveVideoPromptText,
+                                                ),
                                             referenceImages: flowVidRefs,
                                             characters: flowChars,
                                             styleDescription: projectStyleDescription,
@@ -3771,6 +3775,9 @@ export class NodeEditorComponent
                                     if (flowVid?.projectUrl && this.projectData) {
                                         this.projectData.flowProjectUrl =
                                             flowVid.projectUrl;
+                                    }
+                                    if (flowVid?.voiceMessage) {
+                                        this.toastr.warning(flowVid.voiceMessage);
                                     }
                                     if (
                                         flowVid?.durationSec &&
@@ -8284,6 +8291,203 @@ Return valid JSON only with exactly these two keys (no extra commentary):
         }
     }
 
+    private upsertVoiceTagInText(
+        rawText: string,
+        charName: string,
+        subtitleText: string,
+    ): string {
+        let effectiveDialogue = subtitleText ? subtitleText.trim() : '';
+        const currentPrompt = rawText || '';
+
+        if (!effectiveDialogue && currentPrompt) {
+            const existingMatch = currentPrompt.match(
+                /\[Voice:\s*[^\-\]]*-\s*"((?:\\.|[^"\\])*)"\s*\]/i,
+            );
+            if (existingMatch?.[1]?.trim()) {
+                effectiveDialogue = existingMatch[1].trim();
+            }
+        }
+
+        const voiceTag = effectiveDialogue
+            ? `[Voice: ${charName} - "${effectiveDialogue}"]`
+            : `[Voice: ${charName} - ]`;
+
+        const voiceBlockRegex =
+            /\[Voice:\s*(?:"(?:\\.|[^"\\])*"|[^\]"])*\]/gi;
+        if (voiceBlockRegex.test(currentPrompt)) {
+            const cleaned = currentPrompt
+                .replace(/\n*\[Voice:\s*(?:"(?:\\.|[^"\\])*"|[^\]"])*\]/gi, '')
+                .replace(/\n{3,}/g, '\n\n')
+                .trim();
+            return cleaned ? `${cleaned}\n${voiceTag}` : voiceTag;
+        }
+        if (!currentPrompt.trim()) {
+            return voiceTag;
+        }
+        return `${currentPrompt.replace(/\s+$/, '')}\n${voiceTag}`;
+    }
+
+    private resolveActiveFlowVoiceForScene(promptText: string): string | undefined {
+        const match = String(promptText || '').match(
+            /\[Voice:\s*([^\-\]\r\n"]+?)(?:\s*-\s*|\s*\])/i,
+        );
+        const rawCandidate = match?.[1]?.trim().toLowerCase() || '';
+        const allVoices = [...this.flowFemaleVoices, ...this.flowMaleVoices];
+        if (rawCandidate) {
+            const known = allVoices.find(
+                (v) => v.name.toLowerCase() === rawCandidate,
+            );
+            if (known) return known.name;
+        }
+        const projectDefault = String(
+            this.projectData?.defaultFlowVoice || '',
+        ).trim();
+        return projectDefault || undefined;
+    }
+
+    private getSceneSubtitleTextForVoice(node?: NodeItem | null, scene?: any): string {
+        const directSub =
+            scene?.subtitles?.[0]?.text ||
+            node?.data?.sceneData?.subtitles?.[0]?.text ||
+            '';
+        if (String(directSub || '').trim()) {
+            return String(directSub).trim();
+        }
+        if (node) {
+            const connectedTts = this.connections
+                .filter((c) => c.toNode === node.id)
+                .map((c) => this.nodes.find((n) => n.id === c.fromNode))
+                .find((n) => n && n.type === 'tts' && n.data?.text);
+            if (connectedTts?.data?.text) {
+                return String(connectedTts.data.text).trim();
+            }
+        }
+        return '';
+    }
+
+    applyDefaultFlowVoice(voiceName: string): void {
+        if (!this.projectData) return;
+        const cleanVoice = String(voiceName || '').trim();
+        if (!cleanVoice) {
+            delete this.projectData.defaultFlowVoice;
+            this.saveEditorState();
+            this.saveProject(true);
+            this.cdr.markForCheck();
+            this.toastr.info('Đã bỏ giọng đọc mặc định toàn dự án.');
+            return;
+        }
+
+        this.projectData.defaultFlowVoice = cleanVoice;
+        const updatedSceneIndices = new Set<number>();
+        let updatedCount = 0;
+
+        const updateScenePromptObj = (
+            sceneObj: any,
+            subtitleText: string,
+        ): void => {
+            if (!sceneObj || typeof sceneObj !== 'object') return;
+            if (sceneObj.prompt !== undefined) {
+                sceneObj.prompt = this.upsertVoiceTagInText(
+                    sceneObj.prompt,
+                    cleanVoice,
+                    subtitleText,
+                );
+            } else if (sceneObj.visualPrompt !== undefined) {
+                sceneObj.visualPrompt = this.upsertVoiceTagInText(
+                    sceneObj.visualPrompt,
+                    cleanVoice,
+                    subtitleText,
+                );
+            } else if (sceneObj.imagePrompt !== undefined) {
+                sceneObj.imagePrompt = this.upsertVoiceTagInText(
+                    sceneObj.imagePrompt,
+                    cleanVoice,
+                    subtitleText,
+                );
+            } else {
+                sceneObj.prompt = this.upsertVoiceTagInText(
+                    '',
+                    cleanVoice,
+                    subtitleText,
+                );
+            }
+        };
+
+        for (const node of this.nodes) {
+            if (node.type !== 'video') continue;
+            const sIdx = node.data?.sceneIndex;
+            const projectScene =
+                sIdx !== undefined &&
+                sIdx !== null &&
+                this.projectData?.scenes?.[sIdx]
+                    ? this.projectData.scenes[sIdx]
+                    : null;
+            const subtitleText = this.getSceneSubtitleTextForVoice(
+                node,
+                projectScene,
+            );
+            if (node.data?.sceneData) {
+                updateScenePromptObj(node.data.sceneData, subtitleText);
+            }
+            if (projectScene && projectScene !== node.data?.sceneData) {
+                updateScenePromptObj(projectScene, subtitleText);
+            }
+            if (node.data?.text && /\[Voice:/i.test(node.data.text)) {
+                node.data.text = this.upsertVoiceTagInText(
+                    node.data.text,
+                    cleanVoice,
+                    subtitleText,
+                );
+            }
+            if (sIdx !== undefined && sIdx !== null) {
+                updatedSceneIndices.add(sIdx);
+            }
+            updatedCount++;
+        }
+
+        if (Array.isArray(this.projectData.scenes)) {
+            this.projectData.scenes.forEach((scene: any, idx: number) => {
+                if (updatedSceneIndices.has(idx)) return;
+                const subtitleText = this.getSceneSubtitleTextForVoice(
+                    null,
+                    scene,
+                );
+                updateScenePromptObj(scene, subtitleText);
+                updatedCount++;
+            });
+        }
+
+        if (
+            this.editingType === 'scene' &&
+            this.selectedNode &&
+            this.selectedNode.type === 'video'
+        ) {
+            const sIdx = this.selectedNode.data?.sceneIndex;
+            const projectScene =
+                sIdx !== undefined &&
+                sIdx !== null &&
+                this.projectData?.scenes?.[sIdx]
+                    ? this.projectData.scenes[sIdx]
+                    : null;
+            const subtitleText = this.getSceneSubtitleTextForVoice(
+                this.selectedNode,
+                projectScene,
+            );
+            this.globalPromptText = this.upsertVoiceTagInText(
+                this.globalPromptText,
+                cleanVoice,
+                subtitleText,
+            );
+        }
+
+        this.saveEditorState();
+        this.saveProject(true);
+        this.cdr.markForCheck();
+        this.toastr.success(
+            `Đã đặt giọng "${cleanVoice}" mặc định cho toàn bộ ${updatedCount} scene.`,
+        );
+    }
+
     insertVoiceTag(voiceName?: string) {
         if (this.editingType === 'none') return;
 
@@ -8303,9 +8507,13 @@ Return valid JSON only with exactly these two keys (no extra commentary):
             subtitleText = this.selectedNode.data.text;
         }
 
-        let charName = voiceName?.trim() || 'Tên Nhân Vật';
+        let charName =
+            voiceName?.trim() ||
+            String(this.projectData?.defaultFlowVoice || '').trim() ||
+            'Tên Nhân Vật';
         if (
             !voiceName?.trim() &&
+            !this.projectData?.defaultFlowVoice &&
             this.projectData &&
             this.projectData.characters &&
             this.projectData.characters.length > 0
@@ -8313,39 +8521,11 @@ Return valid JSON only with exactly these two keys (no extra commentary):
             charName = this.projectData.characters[0].name || charName;
         }
 
-        let voiceTag = `[Voice: ${charName} - ]`;
-        let effectiveDialogue = subtitleText ? subtitleText.trim() : '';
-
-        const voiceBlockRegex =
-            /\[Voice:\s*(?:"(?:\\.|[^"\\])*"|[^\]"])*\]/gi;
-        const currentPrompt = this.globalPromptText || '';
-
-        if (!effectiveDialogue && currentPrompt) {
-            const existingMatch = currentPrompt.match(
-                /\[Voice:\s*[^\-\]]*-\s*"((?:\\.|[^"\\])*)"\s*\]/i,
-            );
-            if (existingMatch?.[1]?.trim()) {
-                effectiveDialogue = existingMatch[1].trim();
-            }
-        }
-
-        if (effectiveDialogue) {
-            voiceTag = `[Voice: ${charName} - "${effectiveDialogue}"]`;
-        }
-
-        if (voiceBlockRegex.test(currentPrompt)) {
-            const cleaned = currentPrompt
-                .replace(/\n*\[Voice:\s*(?:"(?:\\.|[^"\\])*"|[^\]"])*\]/gi, '')
-                .replace(/\n{3,}/g, '\n\n')
-                .trim();
-            this.globalPromptText = cleaned
-                ? `${cleaned}\n${voiceTag}`
-                : voiceTag;
-        } else if (!currentPrompt.trim()) {
-            this.globalPromptText = voiceTag;
-        } else {
-            this.globalPromptText = `${currentPrompt.replace(/\s+$/, '')}\n${voiceTag}`;
-        }
+        this.globalPromptText = this.upsertVoiceTagInText(
+            this.globalPromptText,
+            charName,
+            subtitleText,
+        );
         this.updatePrompt(this.globalPromptText);
     }
 

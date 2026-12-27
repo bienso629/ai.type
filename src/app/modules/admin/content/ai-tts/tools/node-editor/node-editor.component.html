@@ -1499,6 +1499,99 @@
                         <mat-icon>record_voice_over</mat-icon>
                         <span>Giọng nam ({{ flowMaleVoices.length }})</span>
                     </button>
+                    <div class="h-px bg-gray-100 my-1 mx-2"></div>
+                    <button
+                        mat-menu-item
+                        [matMenuTriggerFor]="defaultFlowVoiceMenu"
+                    >
+                        <mat-icon class="text-teal-600">settings_voice</mat-icon>
+                        <span>{{
+                            projectData?.defaultFlowVoice
+                                ? "Mặc định dự án: " +
+                                  projectData.defaultFlowVoice
+                                : "Đặt mặc định tất cả scene"
+                        }}</span>
+                    </button>
+                </mat-menu>
+                <mat-menu
+                    #defaultFlowVoiceMenu="matMenu"
+                    class="faint-shadow-menu"
+                >
+                    @if (projectData?.defaultFlowVoice) {
+                        <button
+                            mat-menu-item
+                            (click)="applyDefaultFlowVoice('')"
+                        >
+                            <mat-icon>close</mat-icon>
+                            <span>Bỏ giọng mặc định</span>
+                        </button>
+                    }
+                    <button
+                        mat-menu-item
+                        [matMenuTriggerFor]="defaultFlowFemaleVoicesMenu"
+                    >
+                        <mat-icon>record_voice_over</mat-icon>
+                        <span>Giọng nữ ({{ flowFemaleVoices.length }})</span>
+                    </button>
+                    <button
+                        mat-menu-item
+                        [matMenuTriggerFor]="defaultFlowMaleVoicesMenu"
+                    >
+                        <mat-icon>record_voice_over</mat-icon>
+                        <span>Giọng nam ({{ flowMaleVoices.length }})</span>
+                    </button>
+                </mat-menu>
+                <mat-menu
+                    #defaultFlowFemaleVoicesMenu="matMenu"
+                    class="scrollable-menu faint-shadow-menu"
+                >
+                    @for (v of flowFemaleVoices; track v.name) {
+                        <button
+                            mat-menu-item
+                            (click)="applyDefaultFlowVoice(v.name)"
+                        >
+                            <div class="flex items-center justify-between gap-4 w-full">
+                                <span
+                                    class="text-sm font-medium"
+                                    [ngClass]="
+                                        projectData?.defaultFlowVoice === v.name
+                                            ? 'text-teal-700 font-semibold'
+                                            : 'text-gray-800'
+                                    "
+                                    >{{ v.name }}</span
+                                >
+                                <span class="text-[11px] text-gray-400">{{
+                                    v.desc
+                                }}</span>
+                            </div>
+                        </button>
+                    }
+                </mat-menu>
+                <mat-menu
+                    #defaultFlowMaleVoicesMenu="matMenu"
+                    class="scrollable-menu faint-shadow-menu"
+                >
+                    @for (v of flowMaleVoices; track v.name) {
+                        <button
+                            mat-menu-item
+                            (click)="applyDefaultFlowVoice(v.name)"
+                        >
+                            <div class="flex items-center justify-between gap-4 w-full">
+                                <span
+                                    class="text-sm font-medium"
+                                    [ngClass]="
+                                        projectData?.defaultFlowVoice === v.name
+                                            ? 'text-teal-700 font-semibold'
+                                            : 'text-gray-800'
+                                    "
+                                    >{{ v.name }}</span
+                                >
+                                <span class="text-[11px] text-gray-400">{{
+                                    v.desc
+                                }}</span>
+                            </div>
+                        </button>
+                    }
                 </mat-menu>
                 <mat-menu
                     #flowFemaleVoicesMenu="matMenu"
@@ -1510,9 +1603,15 @@
                             (click)="insertVoiceTag(v.name)"
                         >
                             <div class="flex items-center justify-between gap-4 w-full">
-                                <span class="text-sm font-medium text-gray-800">{{
-                                    v.name
-                                }}</span>
+                                <span
+                                    class="text-sm font-medium"
+                                    [ngClass]="
+                                        projectData?.defaultFlowVoice === v.name
+                                            ? 'text-teal-700 font-semibold'
+                                            : 'text-gray-800'
+                                    "
+                                    >{{ v.name }}</span
+                                >
                                 <span class="text-[11px] text-gray-400">{{
                                     v.desc
                                 }}</span>
@@ -1530,9 +1629,15 @@
                             (click)="insertVoiceTag(v.name)"
                         >
                             <div class="flex items-center justify-between gap-4 w-full">
-                                <span class="text-sm font-medium text-gray-800">{{
-                                    v.name
-                                }}</span>
+                                <span
+                                    class="text-sm font-medium"
+                                    [ngClass]="
+                                        projectData?.defaultFlowVoice === v.name
+                                            ? 'text-teal-700 font-semibold'
+                                            : 'text-gray-800'
+                                    "
+                                    >{{ v.name }}</span
+                                >
                                 <span class="text-[11px] text-gray-400">{{
                                     v.desc
                                 }}</span>
