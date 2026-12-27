@@ -134,6 +134,40 @@ export class NodeEditorComponent
     sceneDurationInput: number = 5;
     private sceneDurationDirty: boolean = false;
     readonly sceneDurationPresets: number[] = [3, 5, 8, 10, 15];
+    readonly flowFemaleVoices: { name: string; desc: string }[] = [
+        { name: 'Achernar', desc: 'Soft, high pitch' },
+        { name: 'Aoede', desc: 'Breezy, mid pitch' },
+        { name: 'Autonoe', desc: 'Bright, mid pitch' },
+        { name: 'Callirrhoe', desc: 'Easy-going, mid pitch' },
+        { name: 'Despina', desc: 'Smooth, mid pitch' },
+        { name: 'Erinome', desc: 'Clear' },
+        { name: 'Gacrux', desc: 'Mature' },
+        { name: 'Kore', desc: 'Firm' },
+        { name: 'Laomedeia', desc: 'Upbeat' },
+        { name: 'Leda', desc: 'Youthful' },
+        { name: 'Pulcherrima', desc: 'Forward' },
+        { name: 'Sulafat', desc: 'Warm' },
+        { name: 'Vindemiatrix', desc: 'Gentle' },
+        { name: 'Zephyr', desc: 'Bright' },
+    ];
+    readonly flowMaleVoices: { name: string; desc: string }[] = [
+        { name: 'Achird', desc: 'Friendly, mid pitch' },
+        { name: 'Algenib', desc: 'Gravelly, low pitch' },
+        { name: 'Algieba', desc: 'Easy-going, mid-low' },
+        { name: 'Alnilam', desc: 'Firm, mid-low pitch' },
+        { name: 'Charon', desc: 'Informative, lower pitch' },
+        { name: 'Enceladus', desc: 'Breathy, lower pitch' },
+        { name: 'Fenrir', desc: 'Excitable' },
+        { name: 'Iapetus', desc: 'Clear' },
+        { name: 'Orus', desc: 'Firm' },
+        { name: 'Puck', desc: 'Upbeat' },
+        { name: 'Rasalgethi', desc: 'Informative' },
+        { name: 'Sadachbia', desc: 'Lively' },
+        { name: 'Sadaltager', desc: 'Knowledgeable' },
+        { name: 'Schedar', desc: 'Even' },
+        { name: 'Umbriel', desc: 'Easy-going' },
+        { name: 'Zubenelgenubi', desc: 'Casual' },
+    ];
 
     private mouseMoveListener: any;
     private mouseUpListener: any;
@@ -8250,7 +8284,7 @@ Return valid JSON only with exactly these two keys (no extra commentary):
         }
     }
 
-    insertVoiceTag() {
+    insertVoiceTag(voiceName?: string) {
         if (this.editingType === 'none') return;
 
         let subtitleText = '';
@@ -8269,8 +8303,9 @@ Return valid JSON only with exactly these two keys (no extra commentary):
             subtitleText = this.selectedNode.data.text;
         }
 
-        let charName = 'Tên Nhân Vật';
+        let charName = voiceName?.trim() || 'Tên Nhân Vật';
         if (
+            !voiceName?.trim() &&
             this.projectData &&
             this.projectData.characters &&
             this.projectData.characters.length > 0
@@ -8278,15 +8313,38 @@ Return valid JSON only with exactly these two keys (no extra commentary):
             charName = this.projectData.characters[0].name || charName;
         }
 
-        let voiceTag = `\n[Voice: ${charName} - ]`;
-        if (subtitleText && subtitleText.trim() !== '') {
-            voiceTag = `\n[Voice: ${charName} - "${subtitleText.trim()}"]`;
+        let voiceTag = `[Voice: ${charName} - ]`;
+        let effectiveDialogue = subtitleText ? subtitleText.trim() : '';
+
+        const voiceBlockRegex =
+            /\[Voice:\s*(?:"(?:\\.|[^"\\])*"|[^\]"])*\]/gi;
+        const currentPrompt = this.globalPromptText || '';
+
+        if (!effectiveDialogue && currentPrompt) {
+            const existingMatch = currentPrompt.match(
+                /\[Voice:\s*[^\-\]]*-\s*"((?:\\.|[^"\\])*)"\s*\]/i,
+            );
+            if (existingMatch?.[1]?.trim()) {
+                effectiveDialogue = existingMatch[1].trim();
+            }
         }
 
-        if (!this.globalPromptText) {
-            this.globalPromptText = voiceTag.trim();
+        if (effectiveDialogue) {
+            voiceTag = `[Voice: ${charName} - "${effectiveDialogue}"]`;
+        }
+
+        if (voiceBlockRegex.test(currentPrompt)) {
+            const cleaned = currentPrompt
+                .replace(/\n*\[Voice:\s*(?:"(?:\\.|[^"\\])*"|[^\]"])*\]/gi, '')
+                .replace(/\n{3,}/g, '\n\n')
+                .trim();
+            this.globalPromptText = cleaned
+                ? `${cleaned}\n${voiceTag}`
+                : voiceTag;
+        } else if (!currentPrompt.trim()) {
+            this.globalPromptText = voiceTag;
         } else {
-            this.globalPromptText += voiceTag;
+            this.globalPromptText = `${currentPrompt.replace(/\s+$/, '')}\n${voiceTag}`;
         }
         this.updatePrompt(this.globalPromptText);
     }

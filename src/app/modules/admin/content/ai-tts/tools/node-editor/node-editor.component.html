@@ -1475,10 +1475,70 @@
                         <mat-icon>flip_to_back</mat-icon>
                         <span>Frame cuối cùng</span>
                     </button>
-                    <button mat-menu-item (click)="insertVoiceTag()">
+                    <button mat-menu-item [matMenuTriggerFor]="flowVoiceMenu">
                         <mat-icon>mic</mat-icon>
                         <span>Chèn thoại (voice)</span>
                     </button>
+                </mat-menu>
+                <mat-menu #flowVoiceMenu="matMenu" class="faint-shadow-menu">
+                    <button mat-menu-item (click)="insertVoiceTag()">
+                        <mat-icon>person</mat-icon>
+                        <span>Mặc định (Tên nhân vật)</span>
+                    </button>
+                    <button
+                        mat-menu-item
+                        [matMenuTriggerFor]="flowFemaleVoicesMenu"
+                    >
+                        <mat-icon>record_voice_over</mat-icon>
+                        <span>Giọng nữ ({{ flowFemaleVoices.length }})</span>
+                    </button>
+                    <button
+                        mat-menu-item
+                        [matMenuTriggerFor]="flowMaleVoicesMenu"
+                    >
+                        <mat-icon>record_voice_over</mat-icon>
+                        <span>Giọng nam ({{ flowMaleVoices.length }})</span>
+                    </button>
+                </mat-menu>
+                <mat-menu
+                    #flowFemaleVoicesMenu="matMenu"
+                    class="scrollable-menu faint-shadow-menu"
+                >
+                    @for (v of flowFemaleVoices; track v.name) {
+                        <button
+                            mat-menu-item
+                            (click)="insertVoiceTag(v.name)"
+                        >
+                            <div class="flex items-center justify-between gap-4 w-full">
+                                <span class="text-sm font-medium text-gray-800">{{
+                                    v.name
+                                }}</span>
+                                <span class="text-[11px] text-gray-400">{{
+                                    v.desc
+                                }}</span>
+                            </div>
+                        </button>
+                    }
+                </mat-menu>
+                <mat-menu
+                    #flowMaleVoicesMenu="matMenu"
+                    class="scrollable-menu faint-shadow-menu"
+                >
+                    @for (v of flowMaleVoices; track v.name) {
+                        <button
+                            mat-menu-item
+                            (click)="insertVoiceTag(v.name)"
+                        >
+                            <div class="flex items-center justify-between gap-4 w-full">
+                                <span class="text-sm font-medium text-gray-800">{{
+                                    v.name
+                                }}</span>
+                                <span class="text-[11px] text-gray-400">{{
+                                    v.desc
+                                }}</span>
+                            </div>
+                        </button>
+                    }
                 </mat-menu>
                 <input
                     type="file"
