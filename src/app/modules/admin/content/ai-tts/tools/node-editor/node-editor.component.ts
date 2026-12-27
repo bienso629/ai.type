@@ -3395,10 +3395,14 @@ export class NodeEditorComponent
                             this.cdr.detectChanges();
 
                             let nodeDuration =
-                                nodesMapping[i].data?.sceneData?.videos?.[0]
-                                    ?.duration ||
-                                nodesMapping[i].data?.sceneData
-                                    ?.forcedDuration ||
+                                Number(
+                                    nodesMapping[i].data?.sceneData
+                                        ?.forcedDuration,
+                                ) ||
+                                Number(
+                                    nodesMapping[i].data?.sceneData?.videos?.[0]
+                                        ?.duration,
+                                ) ||
                                 5;
                             if (
                                 isSceneAvatarActive &&
@@ -3718,6 +3722,7 @@ export class NodeEditorComponent
                                                 this.resolveFlowVideoAspectRatio(
                                                     nodeRatio,
                                                 ),
+                                            durationSec: nodeDuration,
                                             referenceImages: flowVidRefs,
                                             characters: flowChars,
                                             styleDescription: projectStyleDescription,
@@ -3732,6 +3737,20 @@ export class NodeEditorComponent
                                     if (flowVid?.projectUrl && this.projectData) {
                                         this.projectData.flowProjectUrl =
                                             flowVid.projectUrl;
+                                    }
+                                    if (
+                                        flowVid?.durationSec &&
+                                        nodeDuration > 0 &&
+                                        Math.abs(
+                                            Number(flowVid.durationSec) -
+                                                nodeDuration,
+                                        ) > 0.5 &&
+                                        Number(flowVid.durationSec) <
+                                            nodeDuration
+                                    ) {
+                                        this.toastr.warning(
+                                            `Google Flow trả về ${this.formatSceneDurationValue(flowVid.durationSec)}s thay vì ${this.formatSceneDurationValue(nodeDuration)}s (có thể vượt giới hạn của model hiện tại trên Flow).`,
+                                        );
                                     }
                                     const vidB64 = await this.readFlowVideoBase64(
                                         flowVid?.localPath,

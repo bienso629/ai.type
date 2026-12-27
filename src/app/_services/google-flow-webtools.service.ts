@@ -57,6 +57,7 @@ export interface FlowGenerateImageResult {
 export interface FlowGenerateVideoParams {
     prompt: string;
     aspectRatio: '9:16' | '16:9';
+    durationSec?: number;
     referenceImages?: FlowReferenceImageInput[];
     characters?: FlowCharacterRegistrationInput[];
     styleDescription?: string;
@@ -1733,15 +1734,22 @@ export class GoogleFlowWebToolsService {
             mode: 'image' | 'video';
             aspectRatio: '9:16' | '16:9' | '1:1' | '4:3' | '3:4';
             videoSubMode?: 'ingredients' | 'frames';
+            durationSec?: number;
         },
         onStatus?: (msg: string) => void,
     ): Promise<boolean> {
+        const targetDurationSec =
+            options.mode === 'video' &&
+            Number.isFinite(Number(options.durationSec)) &&
+            Number(options.durationSec) > 0
+                ? Math.max(1, Math.round(Number(options.durationSec)))
+                : 0;
         const isCreativeAgent = await this.isCreativeAgentPromptUi(webview);
         if (isCreativeAgent) {
             onStatus?.(
                 options.mode === 'image'
                     ? `Đang chuẩn bị tạo Hình ảnh (${options.aspectRatio} · x1) trên Google Flow...`
-                    : `Đang chuẩn bị dựng Video (${options.aspectRatio} · x1) trên Google Flow...`,
+                    : `Đang chuẩn bị dựng Video (${options.aspectRatio}${targetDurationSec ? ` · ${targetDurationSec}s` : ''} · x1) trên Google Flow...`,
             );
             if (options.mode === 'video') {
                 await this.ensureCreativeAgentAutoConfirmVideo(webview);
@@ -1752,7 +1760,7 @@ export class GoogleFlowWebToolsService {
         onStatus?.(
             options.mode === 'image'
                 ? `Đang thiết lập chế độ Hình ảnh (${options.aspectRatio} · x1) trên Google Flow...`
-                : `Đang thiết lập chế độ Video (${options.aspectRatio} · x1) trên Google Flow...`,
+                : `Đang thiết lập chế độ Video (${options.aspectRatio}${targetDurationSec ? ` · ${targetDurationSec}s` : ''} · x1) trên Google Flow...`,
         );
 
         const modeTarget = options.mode;
@@ -1802,6 +1810,94 @@ export class GoogleFlowWebToolsService {
             }
         })()`);
         await this.sleep(350);
+
+        // 2b) Mode Video -> chọn thời lượng gần nhất/khớp trong popover cài đặt (radio hoặc dropdown)
+        if (modeTarget === 'video' && targetDurationSec > 0) {
+            const durPick = await this.execJs<{
+                picked?: number;
+                exact?: boolean;
+                mode?: string;
+                available?: number[];
+            }>(webview, `((target) => {
+                const parseDur = (txt) => {
+                    const m = String(txt || '').replace(/\\s+/g, ' ').trim().match(/^(\\d+(?:\\.\\d+)?)\\s*(?:giây|s|sec|seconds?)$/i);
+                    return m ? Number(m[1]) : NaN;
+                };
+                const chooseBest = (items) => {
+                    const sorted = [...items].sort((a, b) => a.sec - b.sec);
+                    const exact = sorted.find(x => Math.abs(x.sec - target) < 0.01);
+                    if (exact) return { item: exact, exact: true };
+                    const ge = sorted.find(x => x.sec >= target);
+                    if (ge) return { item: ge, exact: false };
+                    return { item: sorted[sorted.length - 1], exact: false };
+                };
+                const radios = Array.from(document.querySelectorAll('.cdk-overlay-pane button[role="radio"]'))
+                    .map(el => ({ el, sec: parseDur(el.textContent) }))
+                    .filter(x => Number.isFinite(x.sec) && x.sec > 0);
+                if (radios.length > 0) {
+                    const best = chooseBest(radios);
+                    if (best.item.el.getAttribute('aria-checked') !== 'true') {
+                        best.item.el.click();
+                    }
+                    return {
+                        picked: best.item.sec,
+                        exact: best.exact,
+                        mode: 'radio',
+                        available: radios.map(x => x.sec),
+                    };
+                }
+                const btns = Array.from(document.querySelectorAll('.cdk-overlay-pane button, .cdk-overlay-pane [role="combobox"]'));
+                const durBtn = btns.find(b => /\\b\\d+(?:\\.\\d+)?\\s*(?:giây|s|sec|seconds?)\\b/i.test(b.textContent || '') && /arrow_drop_down|expand_more/i.test(b.textContent || ''));
+                if (durBtn) {
+                    const curMatch = (durBtn.textContent || '').match(/(\\d+(?:\\.\\d+)?)\\s*(?:giây|s|sec|seconds?)/i);
+                    const curSec = curMatch ? Number(curMatch[1]) : NaN;
+                    if (Number.isFinite(curSec) && Math.abs(curSec - target) < 0.01) {
+                        return { picked: curSec, exact: true, mode: 'dropdown_current' };
+                    }
+                    durBtn.click();
+                    return { mode: 'dropdown_opened' };
+                }
+                return { mode: 'none' };
+            })(${targetDurationSec})`);
+
+            if (durPick?.mode === 'dropdown_opened') {
+                await this.sleep(350);
+                const dropRes = await this.execJs<{
+                    picked?: number;
+                    exact?: boolean;
+                    available?: number[];
+                }>(webview, `((target) => {
+                    const parseDur = (txt) => {
+                        const m = String(txt || '').replace(/\\s+/g, ' ').trim().match(/^(\\d+(?:\\.\\d+)?)\\s*(?:giây|s|sec|seconds?)$/i);
+                        return m ? Number(m[1]) : NaN;
+                    };
+                    const opts = Array.from(document.querySelectorAll('.cdk-overlay-pane [role="menuitem"], .cdk-overlay-pane [role="option"], .cdk-overlay-pane button'))
+                        .filter(el => !/arrow_drop_down|expand_more/i.test(el.textContent || ''))
+                        .map(el => ({ el, sec: parseDur(el.textContent) }))
+                        .filter(x => Number.isFinite(x.sec) && x.sec > 0);
+                    if (opts.length === 0) return {};
+                    const sorted = [...opts].sort((a, b) => a.sec - b.sec);
+                    const exact = sorted.find(x => Math.abs(x.sec - target) < 0.01);
+                    const best = exact || sorted.find(x => x.sec >= target) || sorted[sorted.length - 1];
+                    best.el.click();
+                    return {
+                        picked: best.sec,
+                        exact: Boolean(exact),
+                        available: sorted.map(x => x.sec),
+                    };
+                })(${targetDurationSec})`);
+                await this.sleep(300);
+                if (dropRes?.picked && !dropRes.exact) {
+                    onStatus?.(
+                        `Google Flow hiện chỉ hỗ trợ các mức ${dropRes.available?.join('s, ')}s — đã chọn ${dropRes.picked}s thay vì ${targetDurationSec}s.`,
+                    );
+                }
+            } else if (durPick?.picked && !durPick.exact) {
+                onStatus?.(
+                    `Google Flow hiện chỉ hỗ trợ các mức ${durPick.available?.join('s, ')}s — đã chọn ${durPick.picked}s thay vì ${targetDurationSec}s.`,
+                );
+            }
+        }
 
         // Mode Hình ảnh -> tỉ lệ khung hình nằm trong nút dropdown (VD: "9:16 arrow_drop_down")
         if (modeTarget === 'image') {
@@ -1901,11 +1997,16 @@ export class GoogleFlowWebToolsService {
         promptText?: string,
         registeredFlowChars: string[] = [],
         styleDescription?: string,
+        durationSec?: number,
     ): string {
         const lines: string[] = [];
+        const durHint =
+            mode === 'video' && Number.isFinite(Number(durationSec)) && Number(durationSec) > 0
+                ? `, duration ${Math.max(1, Math.round(Number(durationSec)))}s`
+                : '';
         if (isCreativeAgent) {
             lines.push(
-                `[Generate 1 single ${mode} only (1x), aspect ratio ${aspectRatio}, execute immediately without asking confirmation.]`,
+                `[Generate 1 single ${mode} only (1x), aspect ratio ${aspectRatio}${durHint}, execute immediately without asking confirmation.]`,
             );
         }
         const cleanStyleDesc = String(styleDescription || '')
@@ -3194,6 +3295,7 @@ export class GoogleFlowWebToolsService {
                         mode: 'video',
                         aspectRatio: params.aspectRatio,
                         videoSubMode: subMode,
+                        durationSec: params.durationSec,
                     },
                     emitStatus,
                 );
@@ -3222,6 +3324,7 @@ export class GoogleFlowWebToolsService {
                     dedupedPrompt,
                     registeredFlowChars,
                     params.styleDescription,
+                    params.durationSec,
                 );
                 const effectiveVideoPrompt = roleHeader
                     ? `${roleHeader}\n\n${dedupedPrompt}`

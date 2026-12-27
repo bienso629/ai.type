@@ -164,14 +164,12 @@
                             </div>
                         }
                         @if (row && !row.isGroupHeader && row.uuid) {
-                            <div class="flex items-center gap-1.5 justify-self-stretch">
+                            <div class="flex items-center gap-1.5 w-full min-w-0">
                                 <mat-label
                                     matTooltipPosition="above"
-                                    [matTooltip]="
-                                        'app.continue_editing_content' | transloco
-                                    "
+                                    [matTooltip]="row.uuid"
                                     (click)="openRowArticle(row)"
-                                    class="h-7 leading-7 items-center cursor-pointer px-3 rounded-full text-sm font-semibold bg-primary-300 hover:bg-primary-400 text-primary-800"
+                                    class="h-7 leading-7 cursor-pointer px-3 rounded-full text-sm font-semibold bg-primary-300 hover:bg-primary-400 text-primary-800 block max-w-full min-w-0 truncate"
                                 >
                                     {{ row.uuid }}
                                 </mat-label>
@@ -280,8 +278,11 @@
                             </div>
 
                             @if (isMobile) {
-                                <div class="flex items-center gap-1.5 mt-0.5 text-[10.5px] text-secondary leading-none">
-                                    <span class="px-1 py-0.5 rounded bg-primary-100 dark:bg-primary-900 text-primary-700 dark:text-primary-300 font-medium font-mono text-[9.5px]">
+                                <div class="flex items-center gap-1.5 mt-0.5 text-[10.5px] text-secondary leading-none min-w-0">
+                                    <span
+                                        class="px-1 py-0.5 rounded bg-primary-100 dark:bg-primary-900 text-primary-700 dark:text-primary-300 font-medium font-mono text-[9.5px] truncate max-w-[110px] shrink-0"
+                                        [matTooltip]="row.uuid"
+                                    >
                                         {{ row.uuid }}
                                     </span>
                                     @if (getDomainString(row)) {
