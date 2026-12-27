@@ -1,7 +1,7 @@
-<div class="relative w-full h-full flex flex-col bg-gray-50">
-    <!-- Fixed Left Toolbar Row (always visible on the left without overlapping scenes) -->
+<div class="relative w-full flex-1 min-h-0 flex flex-col bg-gray-50">
+    <!-- Fixed Left Toolbar Row (always visible on the left without overlapping header or scenes) -->
     <div
-        class="shrink-0 z-[150] flex items-center bg-gray-50/95 backdrop-blur-sm border-b border-gray-200/60 py-2 pl-4 sm:pl-[95px] pr-4"
+        class="shrink-0 z-30 flex items-center bg-gray-50 border-b border-gray-200/60 py-2 pl-4 sm:pl-6 pr-4"
         (mousedown)="$event.stopPropagation()"
     >
         <div
@@ -178,6 +178,24 @@
                                             >mic</mat-icon
                                         >
                                     </div>
+                                } @else if (node.type === "video") {
+                                    <button
+                                        type="button"
+                                        #durTrigger="matMenuTrigger"
+                                        class="text-xs font-medium text-gray-500 hover:text-teal-700 hover:bg-teal-50 px-1.5 py-0.5 rounded-full transition-colors cursor-pointer leading-none tabular-nums"
+                                        [matMenuTriggerFor]="sceneDurationMenu"
+                                        (mousedown)="$event.stopPropagation()"
+                                        (click)="
+                                            openSceneDurationMenu(
+                                                node,
+                                                $event,
+                                                durTrigger
+                                            )
+                                        "
+                                        matTooltip="Nhấn để chỉnh thời lượng scene"
+                                    >
+                                        {{ node.subtitle }}
+                                    </button>
                                 } @else {
                                     <span
                                         class="text-xs text-gray-400 font-medium"
@@ -1809,14 +1827,14 @@
                         <mat-autocomplete
                             #modelAutoImage="matAutocomplete"
                             panelClass="custom-model-panel"
-                            panelWidth="450px"
+                            panelWidth="320px"
                             (optionSelected)="onModelSelected($event.option.value)"
                         >
                             @for (group of filteredModelGroups; track group) {
                                 <mat-optgroup [label]="group.name">
                                     @for (model of group.models; track model) {
                                         <mat-option [value]="model">
-                                            <span class="text-sm">{{ model }}</span>
+                                            <span class="text-[14px]">{{ model }}</span>
                                         </mat-option>
                                     }
                                 </mat-optgroup>
@@ -1882,14 +1900,14 @@
                         <mat-autocomplete
                             #modelAutoVideo="matAutocomplete"
                             panelClass="custom-model-panel"
-                            panelWidth="450px"
+                            panelWidth="320px"
                             (optionSelected)="onModelSelected($event.option.value)"
                         >
                             @for (group of filteredModelGroups; track group) {
                                 <mat-optgroup [label]="group.name">
                                     @for (model of group.models; track model) {
                                         <mat-option [value]="model">
-                                            <span class="text-sm">{{ model }}</span>
+                                            <span class="text-[14px]">{{ model }}</span>
                                         </mat-option>
                                     }
                                 </mat-optgroup>
@@ -2134,5 +2152,108 @@
                 }}</span>
             </div>
         </button>
+    </mat-menu>
+
+    <!-- Scene Duration Popover Menu -->
+    <mat-menu
+        #sceneDurationMenu="matMenu"
+        (closed)="onSceneDurationMenuClosed()"
+    >
+        <div
+            class="px-3 py-2 w-56 flex flex-col gap-2.5"
+            (click)="$event.stopPropagation()"
+            (mousedown)="$event.stopPropagation()"
+        >
+            <div class="flex items-center justify-between">
+                <span class="text-xs font-semibold text-gray-700"
+                    >Thời lượng scene</span
+                >
+                <span class="text-[11px] text-gray-400 tabular-nums"
+                    >1 – 30s</span
+                >
+            </div>
+
+            <div class="flex items-center gap-1.5">
+                <button
+                    type="button"
+                    class="w-7 h-7 rounded-full bg-gray-100 hover:bg-gray-200 disabled:opacity-40 text-gray-700 flex items-center justify-center transition-colors shrink-0"
+                    [disabled]="(sceneDurationInput || 0) <= 1"
+                    (click)="stepSceneDuration(-1)"
+                    matTooltip="Giảm 1 giây"
+                >
+                    <mat-icon class="icon-size-4 !m-0">remove</mat-icon>
+                </button>
+                <div
+                    class="flex-1 flex items-center justify-center bg-gray-50 rounded-full px-2.5 h-7"
+                >
+                    <input
+                        type="number"
+                        min="1"
+                        max="30"
+                        step="0.5"
+                        class="w-12 bg-transparent border-0 outline-none text-center text-xs font-semibold text-gray-800 p-0 tabular-nums [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+                        [ngModel]="sceneDurationInput"
+                        (ngModelChange)="onSceneDurationInputChange($event)"
+                        (keydown.arrowup)="$event.stopPropagation()"
+                        (keydown.arrowdown)="$event.stopPropagation()"
+                        (keydown.enter)="
+                            applySceneDurationFromMenu(true);
+                            $event.preventDefault();
+                            $event.stopPropagation()
+                        "
+                        (keydown.escape)="cancelSceneDurationMenu()"
+                    />
+                    <span class="text-xs text-gray-400 font-medium">s</span>
+                </div>
+                <button
+                    type="button"
+                    class="w-7 h-7 rounded-full bg-gray-100 hover:bg-gray-200 disabled:opacity-40 text-gray-700 flex items-center justify-center transition-colors shrink-0"
+                    [disabled]="(sceneDurationInput || 0) >= 30"
+                    (click)="stepSceneDuration(1)"
+                    matTooltip="Tăng 1 giây"
+                >
+                    <mat-icon class="icon-size-4 !m-0">add</mat-icon>
+                </button>
+                <button
+                    type="button"
+                    class="h-7 px-2.5 rounded-full bg-teal-600 hover:bg-teal-700 text-white text-[11px] font-medium transition-colors shrink-0"
+                    (click)="applySceneDurationFromMenu(true)"
+                >
+                    Lưu
+                </button>
+            </div>
+
+            <div class="flex items-center justify-between gap-1">
+                @for (preset of sceneDurationPresets; track preset) {
+                    <button
+                        type="button"
+                        class="flex-1 h-6 rounded-full text-[11px] font-medium transition-colors tabular-nums"
+                        [ngClass]="
+                            sceneDurationInput === preset
+                                ? 'bg-teal-600 text-white'
+                                : 'bg-gray-100 hover:bg-teal-50 text-gray-600 hover:text-teal-700'
+                        "
+                        (click)="applySceneDurationPreset(preset)"
+                    >
+                        {{ preset }}s
+                    </button>
+                }
+            </div>
+
+            @if (
+                activeDurationNode?.data?.videoUrl &&
+                activeDurationNode?.data?.totalDuration > 0 &&
+                sceneDurationInput > activeDurationNode.data.totalDuration
+            ) {
+                <div class="text-[11px] leading-snug text-amber-600">
+                    Video hiện tại dài
+                    {{
+                        formatSceneDurationValue(
+                            activeDurationNode.data.totalDuration
+                        )
+                    }}s; mức mới sẽ áp dụng khi tạo lại.
+                </div>
+            }
+        </div>
     </mat-menu>
 </div>

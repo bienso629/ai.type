@@ -16259,7 +16259,7 @@ app.whenReady().then(async () => {
     // ===== SAVE BASE64 IPC =====
     ipcMain.handle("save-base64", async (_event, payload) => {
         try {
-            let { base64, fileName, folder, username, customDataSubDir } = payload || {};
+            let { base64, fileName, folder, username, customDataSubDir, customDir } = payload || {};
             if (!base64) return { success: false, error: "Empty base64 data" };
 
             // Strip data URI prefix if present
@@ -16270,8 +16270,11 @@ app.whenReady().then(async () => {
             const docDir = documentsDir || path.join(os.homedir(), "Documents");
             const dataRoot = path.join(docDir, "ai.type", "data");
             let targetDir = path.join(dataRoot, "uploads");
-            if (customDataSubDir && typeof customDataSubDir === "string") {
-                const safeSegs = customDataSubDir
+            const effectiveSubDir = (customDataSubDir && typeof customDataSubDir === "string")
+                ? customDataSubDir
+                : (customDir && typeof customDir === "string" ? customDir : "");
+            if (effectiveSubDir) {
+                const safeSegs = effectiveSubDir
                     .replace(/\\/g, "/")
                     .split("/")
                     .filter((s) => s && s !== "." && s !== "..");
@@ -17993,7 +17996,14 @@ ipcMain.handle('render-custom-video', async (event, projectData) => {
         else if (projectData.exportRatio === '1:1') { w = 1080; h = 1080; }
 
         const includeSubtitle = projectData.withSubtitle === true;
-        const workspaceDir = path.join(app.getPath('documents'), 'ai.type', 'data', 'exports', projectData.uuid || Date.now().toString());
+        const safeProjUuid = String(projectData.uuid || '').trim().replace(/[^A-Za-z0-9._-]/g, '');
+        const safeProjUser = String(projectData.username || 'admin').trim().replace(/[^A-Za-z0-9._-]/g, '') || 'admin';
+        const projectRootDir = safeProjUuid
+            ? path.join(app.getPath('documents'), 'ai.type', 'data', 'tts', safeProjUser, safeProjUuid)
+            : '';
+        const workspaceDir = projectRootDir
+            ? path.join(projectRootDir, 'render_tmp')
+            : path.join(app.getPath('documents'), 'ai.type', 'data', 'exports', Date.now().toString());
 
         if (fs.existsSync(workspaceDir)) fs.rmSync(workspaceDir, { recursive: true, force: true });
         fs.mkdirSync(workspaceDir, { recursive: true });
@@ -18083,7 +18093,9 @@ ipcMain.handle('render-custom-video', async (event, projectData) => {
 
         // --- BƯỚC 4: MUXING & EXPORT ---
         const safeTitle = projectData.title.replace(/[^a-z0-9]/gi, '_').toLowerCase();
-        const finalExportPath = path.join(app.getPath('documents'), 'ai.type', 'data', 'exports', `${safeTitle}_${Date.now()}.mp4`);
+        const finalExportPath = projectRootDir
+            ? path.join(projectRootDir, `${safeTitle}_${Date.now()}.mp4`)
+            : path.join(app.getPath('documents'), 'ai.type', 'data', 'exports', `${safeTitle}_${Date.now()}.mp4`);
 
         await spawnFFmpeg(['-y', '-i', 'final_video_muted.mp4', '-i', 'final_audio.wav', '-map', '0:v:0', '-map', '1:a:0', '-c:v', 'copy', '-c:a', 'aac', '-b:a', '192k', 'output.mp4'], workspaceDir);
 
@@ -23402,7 +23414,7 @@ ipcMain.on('open-crm', () => {
 // =====================================================================
 ipcMain.handle('render-final-composition', async (event, payload) => {
     try {
-        const { projectTitle, projectUuid, aspectRatio, videos } = payload;
+        const { projectTitle, projectUuid, aspectRatio, videos, username } = payload;
         if (!videos || videos.length === 0) {
             return { success: false, error: "Không có video nào để ghép." };
         }
@@ -23416,8 +23428,17 @@ ipcMain.handle('render-final-composition', async (event, payload) => {
 
         const ffmpegPath = binaries.ffmpeg || "ffmpeg";
         const docPath = app.getPath('documents');
-        const workspaceDir = path.join(docPath, 'ai.type', 'data', 'exports', 'workspace', projectUuid);
-        const outputDir = path.join(docPath, 'ai.type', 'data', 'exports', 'output', projectUuid);
+        const safeProjUuid = String(projectUuid || '').trim().replace(/[^A-Za-z0-9._-]/g, '');
+        const safeProjUser = String(username || 'admin').trim().replace(/[^A-Za-z0-9._-]/g, '') || 'admin';
+        const projectRootDir = safeProjUuid
+            ? path.join(docPath, 'ai.type', 'data', 'tts', safeProjUser, safeProjUuid)
+            : '';
+        const workspaceDir = projectRootDir
+            ? path.join(projectRootDir, 'render_tmp')
+            : path.join(docPath, 'ai.type', 'data', 'exports', 'workspace', projectUuid);
+        const outputDir = projectRootDir
+            ? projectRootDir
+            : path.join(docPath, 'ai.type', 'data', 'exports', 'output', projectUuid);
 
         if (!fs.existsSync(workspaceDir)) fs.mkdirSync(workspaceDir, { recursive: true });
         if (!fs.existsSync(outputDir)) fs.mkdirSync(outputDir, { recursive: true });

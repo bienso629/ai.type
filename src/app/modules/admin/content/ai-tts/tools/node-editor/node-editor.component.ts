@@ -90,7 +90,7 @@ import { isRemoteBridgeEnabled, resolveRemoteMediaUrl } from 'app/core/services/
     styleUrls: ['./node-editor.component.scss'],
     changeDetection: ChangeDetectionStrategy.Eager,
     host: {
-        class: 'absolute inset-0 flex flex-col overflow-hidden',
+        class: 'relative flex flex-col flex-auto w-full h-full min-h-0 overflow-hidden',
     },
 })
 export class NodeEditorComponent
@@ -128,6 +128,12 @@ export class NodeEditorComponent
     } | null = null;
     hoveredNode: NodeItem | null = null;
     hoveredInput: { node: NodeItem; port: string } | null = null;
+
+    activeDurationNode: NodeItem | null = null;
+    private activeDurationMenuTrigger: MatMenuTrigger | null = null;
+    sceneDurationInput: number = 5;
+    private sceneDurationDirty: boolean = false;
+    readonly sceneDurationPresets: number[] = [3, 5, 8, 10, 15];
 
     private mouseMoveListener: any;
     private mouseUpListener: any;
@@ -7128,6 +7134,190 @@ Return valid JSON only with exactly these two keys (no extra commentary):
         }
     }
 
+    formatSceneDurationValue(seconds: number): string {
+        const rounded = Math.round(Number(seconds) * 10) / 10;
+        if (!Number.isFinite(rounded) || rounded <= 0) return '5';
+        return Number.isInteger(rounded) ? `${rounded}` : rounded.toFixed(1);
+    }
+
+    getNodeCurrentDuration(node: NodeItem): number {
+        const data = node?.data || {};
+        const fromForced = Number(data.sceneData?.forcedDuration);
+        if (Number.isFinite(fromForced) && fromForced > 0) {
+            return Math.max(1, Math.min(30, Math.round(fromForced * 10) / 10));
+        }
+        const fromVideo = Number(data.sceneData?.videos?.[0]?.duration);
+        if (Number.isFinite(fromVideo) && fromVideo > 0) {
+            return Math.max(1, Math.min(30, Math.round(fromVideo * 10) / 10));
+        }
+        const fromTotal = Number(data.totalDuration);
+        if (Number.isFinite(fromTotal) && fromTotal > 0) {
+            return Math.max(1, Math.min(30, Math.round(fromTotal * 10) / 10));
+        }
+        const fromSubtitle = parseFloat(
+            String(node?.subtitle || '').replace(/[^0-9.]/g, ''),
+        );
+        if (Number.isFinite(fromSubtitle) && fromSubtitle > 0) {
+            return Math.max(1, Math.min(30, Math.round(fromSubtitle * 10) / 10));
+        }
+        return 5;
+    }
+
+    openSceneDurationMenu(
+        node: NodeItem,
+        event: MouseEvent,
+        trigger?: MatMenuTrigger,
+    ): void {
+        event.stopPropagation();
+        if (
+            this.activeDurationNode &&
+            this.activeDurationNode !== node &&
+            this.sceneDurationDirty
+        ) {
+            this.setSceneDuration(
+                this.activeDurationNode,
+                this.sceneDurationInput,
+            );
+            this.sceneDurationDirty = false;
+        }
+        this.activeDurationNode = node;
+        this.activeDurationMenuTrigger = trigger || null;
+        this.sceneDurationInput = this.getNodeCurrentDuration(node);
+        this.sceneDurationDirty = false;
+    }
+
+    onSceneDurationInputChange(rawValue: any): void {
+        this.sceneDurationInput = rawValue;
+        this.sceneDurationDirty = true;
+    }
+
+    stepSceneDuration(delta: number): void {
+        const current = Number(this.sceneDurationInput);
+        const base =
+            Number.isFinite(current) && current > 0
+                ? current
+                : this.activeDurationNode
+                  ? this.getNodeCurrentDuration(this.activeDurationNode)
+                  : 5;
+        const next = Math.max(1, Math.min(30, Math.round((base + delta) * 10) / 10));
+        this.sceneDurationInput = next;
+        this.sceneDurationDirty = false;
+        if (this.activeDurationNode) {
+            this.setSceneDuration(this.activeDurationNode, next);
+        }
+    }
+
+    applySceneDurationPreset(preset: number): void {
+        this.sceneDurationInput = preset;
+        this.sceneDurationDirty = false;
+        if (this.activeDurationNode) {
+            this.setSceneDuration(this.activeDurationNode, preset);
+        }
+    }
+
+    applySceneDurationFromMenu(closeAfter: boolean = false): void {
+        const target = this.activeDurationNode;
+        const parsed = Number(this.sceneDurationInput);
+        this.sceneDurationDirty = false;
+        if (target && Number.isFinite(parsed) && parsed > 0) {
+            const clamped = Math.max(1, Math.min(30, Math.round(parsed * 10) / 10));
+            this.sceneDurationInput = clamped;
+            this.setSceneDuration(target, clamped);
+        }
+        if (closeAfter) {
+            this.activeDurationMenuTrigger?.closeMenu();
+        }
+    }
+
+    cancelSceneDurationMenu(): void {
+        this.sceneDurationDirty = false;
+        this.activeDurationMenuTrigger?.closeMenu();
+        this.activeDurationMenuTrigger = null;
+    }
+
+    onSceneDurationMenuClosed(): void {
+        if (this.activeDurationNode && this.sceneDurationDirty) {
+            const parsed = Number(this.sceneDurationInput);
+            if (Number.isFinite(parsed) && parsed > 0) {
+                this.setSceneDuration(this.activeDurationNode, parsed);
+            }
+        }
+        this.sceneDurationDirty = false;
+        this.activeDurationMenuTrigger = null;
+    }
+
+    setSceneDuration(node: NodeItem, rawSec: number): void {
+        if (!node || !node.data) return;
+        const parsed = Number(rawSec);
+        if (!Number.isFinite(parsed)) return;
+        const clamped = Math.max(1, Math.min(30, Math.round(parsed * 10) / 10));
+
+        const replaceDurationNote = (value: any): any => {
+            if (typeof value !== 'string' || !value) return value;
+            return value.replace(
+                /(NOTE:\s*This\s*scene\s*is\s*)([\d.]+)(\s*seconds?\s*long)/gi,
+                `$1${clamped}$3`,
+            );
+        };
+
+        if (!node.data.sceneData) {
+            node.data.sceneData = {};
+        }
+        node.data.sceneData.forcedDuration = clamped;
+        if (node.data.sceneData.videos?.[0]) {
+            node.data.sceneData.videos[0].duration = clamped;
+        }
+        ['prompt', 'videoPrompt', 'script'].forEach((key) => {
+            if (typeof node.data.sceneData[key] === 'string') {
+                node.data.sceneData[key] = replaceDurationNote(
+                    node.data.sceneData[key],
+                );
+            }
+        });
+        if (typeof node.data.text === 'string') {
+            node.data.text = replaceDurationNote(node.data.text);
+        }
+
+        const sIdx = node.data.sceneIndex;
+        if (
+            sIdx !== undefined &&
+            sIdx !== null &&
+            this.projectData?.scenes?.[sIdx]
+        ) {
+            const scene = this.projectData.scenes[sIdx];
+            scene.forcedDuration = clamped;
+            if (scene.videos?.[0]) {
+                scene.videos[0].duration = clamped;
+            }
+            ['prompt', 'videoPrompt', 'script'].forEach((key) => {
+                if (typeof scene[key] === 'string') {
+                    scene[key] = replaceDurationNote(scene[key]);
+                }
+            });
+        }
+
+        const totalDur = Number(node.data.totalDuration);
+        if (node.data.videoUrl && Number.isFinite(totalDur) && totalDur > 0) {
+            const start =
+                node.data.videoStart !== undefined
+                    ? Number(node.data.videoStart)
+                    : 0;
+            const speed = Number(node.data.videoSpeed) || 1;
+            const actualSpeed = speed < 0 ? 1 / Math.abs(speed) : speed;
+            const targetEnd = start + clamped * actualSpeed;
+            node.data.videoEnd = parseFloat(
+                Math.min(totalDur, Math.max(start + 0.1, targetEnd)).toFixed(2),
+            );
+        }
+
+        const formatted = this.formatSceneDurationValue(clamped);
+        node.subtitle = node.data.videoUrl ? `${formatted}s` : `~${formatted}s`;
+
+        this.saveEditorState();
+        this.saveProject(true);
+        this.cdr.markForCheck();
+    }
+
     onVideoTimeUpdate(node: any, videoEl: HTMLVideoElement) {
         if (this.isCompositionOutputNode(node)) {
             if (videoEl && videoEl.duration && !isNaN(videoEl.duration)) {
@@ -7349,6 +7539,7 @@ Return valid JSON only with exactly these two keys (no extra commentary):
                 {
                     projectTitle: this.projectData?.title || 'final_video',
                     projectUuid: this.uuid,
+                    username: this.name || this.projectData?.username || 'admin',
                     aspectRatio:
                         this.projectData?.settings?.aspectRatio || '16:9',
                     videos: videosData,
