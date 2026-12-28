@@ -927,6 +927,22 @@ export class NodeEditorComponent
                 });
             }
 
+            // Đồng bộ cache node.data.prompt từ sceneData để tránh gửi prompt cũ
+            this.nodes.forEach((node) => {
+                if (
+                    (node.type === 'video' || node.type === 'storyboard') &&
+                    node.data?.sceneData
+                ) {
+                    const syncedPrompt =
+                        node.data.sceneData.prompt ||
+                        node.data.sceneData.visualPrompt ||
+                        node.data.sceneData.imagePrompt;
+                    if (syncedPrompt) {
+                        node.data.prompt = syncedPrompt;
+                    }
+                }
+            });
+
             // Auto-fix overlapping TTS nodes and missing video input port for backward compatibility
             this.nodes.forEach((node) => {
                 if (node.type === 'video' && node.id !== 'vid_0') {
@@ -2277,6 +2293,7 @@ export class NodeEditorComponent
                 data: {
                     imageUrl: '',
                     videoUrl: '',
+                    prompt: combinedPrompt,
                     text: audioText,
                     isVideo: false,
                     showOnCanvas: true,
@@ -3128,9 +3145,10 @@ export class NodeEditorComponent
                 let finalPrompt = '';
 
                 let promptTextRaw =
-                    n.data?.prompt ||
                     n.data?.sceneData?.prompt ||
                     n.data?.sceneData?.visualPrompt ||
+                    n.data?.sceneData?.imagePrompt ||
+                    n.data?.prompt ||
                     n.data?.text ||
                     n.title ||
                     '';
@@ -3213,9 +3231,10 @@ export class NodeEditorComponent
                 hasSceneBaseFrameAtZero.push(pushedBaseFrame);
 
                 let promptText =
-                    n.data?.prompt ||
                     n.data?.sceneData?.prompt ||
                     n.data?.sceneData?.visualPrompt ||
+                    n.data?.sceneData?.imagePrompt ||
+                    n.data?.prompt ||
                     n.data?.text ||
                     n.title ||
                     '';
@@ -5342,9 +5361,10 @@ export class NodeEditorComponent
                     const constraintMsg =
                         '\n\n[MANDATORY: Seamless continuous motion from previous frame. NO teleportation. NO cuts.]';
                     let prompt =
-                        this.selectedNode.data.prompt ||
                         this.selectedNode.data.sceneData?.prompt ||
                         this.selectedNode.data.sceneData?.visualPrompt ||
+                        this.selectedNode.data.sceneData?.imagePrompt ||
+                        this.selectedNode.data.prompt ||
                         '';
                     if (
                         prompt &&
@@ -5381,9 +5401,10 @@ export class NodeEditorComponent
                 const constraintMsg =
                     '\n\n[MANDATORY: Seamless continuous motion from previous frame. NO teleportation. NO cuts.]';
                 let prompt =
-                    this.selectedNode.data.prompt ||
                     this.selectedNode.data.sceneData?.prompt ||
                     this.selectedNode.data.sceneData?.visualPrompt ||
+                    this.selectedNode.data.sceneData?.imagePrompt ||
+                    this.selectedNode.data.prompt ||
                     '';
 
                 if (prompt.includes(constraintMsg)) {
@@ -8669,6 +8690,13 @@ Return valid JSON only with exactly these two keys (no extra commentary):
             );
             if (node.data?.sceneData) {
                 updateScenePromptObj(node.data.sceneData, subtitleText);
+                const syncedVoicePrompt =
+                    node.data.sceneData.prompt ||
+                    node.data.sceneData.visualPrompt ||
+                    node.data.sceneData.imagePrompt;
+                if (syncedVoicePrompt) {
+                    node.data.prompt = syncedVoicePrompt;
+                }
             }
             if (projectScene && projectScene !== node.data?.sceneData) {
                 updateScenePromptObj(projectScene, subtitleText);
