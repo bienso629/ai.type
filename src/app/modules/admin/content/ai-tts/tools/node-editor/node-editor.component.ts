@@ -90,7 +90,7 @@ import { isRemoteBridgeEnabled, resolveRemoteMediaUrl } from 'app/core/services/
     styleUrls: ['./node-editor.component.scss'],
     changeDetection: ChangeDetectionStrategy.Eager,
     host: {
-        class: 'relative flex flex-col flex-auto w-full h-full min-h-0 overflow-hidden',
+        class: '!absolute inset-0 flex flex-col w-full h-full min-h-0 overflow-hidden',
     },
 })
 export class NodeEditorComponent
@@ -927,8 +927,19 @@ export class NodeEditorComponent
                 });
             }
 
-            // Auto-fix overlapping TTS nodes for backward compatibility
+            // Auto-fix overlapping TTS nodes and missing video input port for backward compatibility
             this.nodes.forEach((node) => {
+                if (node.type === 'video' && node.id !== 'vid_0') {
+                    if (!Array.isArray(node.inputs)) node.inputs = [];
+                    const hasVideoIn = node.inputs.some(
+                        (p) =>
+                            !p.startsWith('tts_in') &&
+                            !p.startsWith('storyboard'),
+                    );
+                    if (!hasVideoIn) {
+                        node.inputs = ['prev_scene_in', ...node.inputs];
+                    }
+                }
                 if (node.type === 'tts') {
                     const conn = this.connections.find(
                         (c) => c.fromNode === node.id && c.toPort === 'tts_in',
@@ -2074,12 +2085,229 @@ export class NodeEditorComponent
             },
         };
         this.nodes = [...this.nodes, newAudio];
+        this.attachCompanionSceneForAudio(newAudio);
         this.selectNode(newAudio);
+        this.updateConnectionPaths();
         this.calculateCanvasSize();
         this.closeContextMenu();
         this.saveEditorState();
+        this.saveProject(true);
 
         setTimeout(() => this.cdr.detectChanges(), 0);
+    }
+
+    hasConnectedScene(audioNode: NodeItem): boolean {
+        if (!audioNode || audioNode.type !== 'tts') return true;
+        return this.connections.some((c) => {
+            if (c.fromNode !== audioNode.id || c.toPort !== 'tts_in') {
+                return false;
+            }
+            const target = this.nodes.find((n) => n.id === c.toNode);
+            return (
+                !!target &&
+                target.type === 'video' &&
+                target.data?.showOnCanvas !== false
+            );
+        });
+    }
+
+    createSceneForExistingAudio(audioNode: NodeItem): void {
+        if (!audioNode || audioNode.type !== 'tts') return;
+        const scene = this.attachCompanionSceneForAudio(audioNode);
+        this.selectNode(scene);
+        this.updateConnectionPaths();
+        this.calculateCanvasSize();
+        this.saveEditorState();
+        this.saveProject(true);
+        this.cdr.detectChanges();
+        this.toastr.success(`Đã bổ sung ${scene.title} cho audio.`);
+    }
+
+    private findMatchedVisualPromptForAudio(audioText: string): {
+        visualPrompt: string;
+        constraints: string;
+    } {
+        const norm = (s: any) =>
+            String(s || '')
+                .replace(/\s+/g, ' ')
+                .trim()
+                .toLowerCase();
+        const targetText = norm(audioText);
+        if (!targetText || !Array.isArray(this.projectData?.scenes)) {
+            return { visualPrompt: '', constraints: '' };
+        }
+
+        for (const scene of this.projectData.scenes) {
+            const subs = Array.isArray(scene?.subtitles) ? scene.subtitles : [];
+            const subIdx = subs.findIndex(
+                (sub: any) => norm(sub?.text) === targetText,
+            );
+            if (subIdx === -1) continue;
+
+            const rawPrompt = String(
+                scene?.prompt || scene?.visualPrompt || '',
+            );
+            const constraintsMatch = rawPrompt.match(/\(Constraints:[^\n]*\)/i);
+            const constraints = constraintsMatch ? constraintsMatch[0].trim() : '';
+            const cleaned = rawPrompt
+                .replace(/\n*\[Voice:\s*(?:"(?:\\.|[^"\\])*"|[^\]"])*\]/gi, '')
+                .replace(/\(Constraints:[^\n]*\)/gi, '')
+                .trim();
+            const paragraphs = cleaned
+                .split(/\n{2,}/)
+                .map((p) => p.trim())
+                .filter(Boolean);
+            if (paragraphs.length === 0) {
+                return { visualPrompt: '', constraints };
+            }
+            const chosen =
+                subIdx < paragraphs.length
+                    ? paragraphs[subIdx]
+                    : paragraphs[paragraphs.length - 1];
+            return { visualPrompt: chosen, constraints };
+        }
+        return { visualPrompt: '', constraints: '' };
+    }
+
+    private attachCompanionSceneForAudio(audioNode: NodeItem): NodeItem {
+        const existingConn = this.connections.find(
+            (c) => c.fromNode === audioNode.id && c.toPort === 'tts_in',
+        );
+        if (existingConn) {
+            const existingTarget = this.nodes.find(
+                (n) => n.id === existingConn.toNode && n.type === 'video',
+            );
+            if (existingTarget) {
+                if (!existingTarget.data) existingTarget.data = {};
+                existingTarget.data.showOnCanvas = true;
+                return existingTarget;
+            }
+        }
+
+        const currentRatio = this.getCurrentProjectAspectRatio();
+        const audioSceneIdx = audioNode.data?.sceneIndex;
+        let sceneNode =
+            audioSceneIdx !== undefined && audioSceneIdx !== null
+                ? this.nodes.find(
+                      (n) =>
+                          n.type === 'video' &&
+                          !n.data?.showOnCanvas &&
+                          n.data?.sceneIndex === audioSceneIdx,
+                  )
+                : undefined;
+
+        const audioText = String(audioNode.data?.text || '').trim();
+        const rawDur = parseFloat(
+            String(audioNode.subtitle || audioNode.data?.duration || '').replace(
+                /[^0-9.]/g,
+                '',
+            ),
+        );
+        const estSec =
+            Number.isFinite(rawDur) && rawDur >= 1
+                ? Math.max(1, Math.min(30, Math.round(rawDur)))
+                : 5;
+
+        const targetHeight = this.getNodeHeight(
+            sceneNode || { type: 'video', data: { aspectRatio: currentRatio } },
+        );
+        const sceneX = audioNode.x;
+        const sceneY = Math.max(80, audioNode.y - targetHeight - 25);
+        if (audioNode.y < sceneY + targetHeight + 25) {
+            audioNode.y = sceneY + targetHeight + 25;
+            audioNode.baseY = audioNode.y;
+        }
+
+        if (sceneNode) {
+            if (!sceneNode.data) sceneNode.data = {};
+            sceneNode.data.showOnCanvas = true;
+            sceneNode.x = sceneX;
+            sceneNode.y = sceneY;
+            sceneNode.baseX = sceneX;
+            sceneNode.baseY = sceneY;
+            if (!Array.isArray(sceneNode.inputs)) sceneNode.inputs = [];
+            const hasVideoIn = sceneNode.inputs.some(
+                (p) => !p.startsWith('tts_in') && !p.startsWith('storyboard'),
+            );
+            if (!hasVideoIn) {
+                sceneNode.inputs.unshift('prev_scene_in');
+            }
+            if (!sceneNode.inputs.includes('tts_in')) {
+                sceneNode.inputs.push('tts_in');
+            }
+        } else {
+            const stamp = `${Date.now()}_${Math.floor(Math.random() * 1000)}`;
+            const sceneCount = this.nodes.filter((n) => n.type === 'video').length;
+            const defaultVoice = String(
+                this.projectData?.defaultFlowVoice || '',
+            ).trim();
+            const matched = this.findMatchedVisualPromptForAudio(audioText);
+            const promptParts: string[] = [];
+            if (matched.visualPrompt) promptParts.push(matched.visualPrompt);
+            if (matched.constraints) promptParts.push(matched.constraints);
+            let combinedPrompt = promptParts.join('\n\n');
+            if (defaultVoice) {
+                combinedPrompt = this.upsertVoiceTagInText(
+                    combinedPrompt,
+                    defaultVoice,
+                    audioText,
+                );
+            }
+            const sceneData: any = {
+                prompt: combinedPrompt,
+                visualPrompt: matched.visualPrompt || '',
+                aspectRatio: currentRatio,
+                ratio: currentRatio,
+                forcedDuration: estSec,
+                subtitles: audioText
+                    ? [{ text: audioText, duration: estSec }]
+                    : [],
+            };
+            sceneNode = {
+                id: `scene_${stamp}`,
+                type: 'video',
+                title: `Scene Visuals ${sceneCount + 1}`,
+                subtitle: `~${estSec}s`,
+                x: sceneX,
+                y: sceneY,
+                baseX: sceneX,
+                baseY: sceneY,
+                inputs: ['prev_scene_in', 'tts_in'],
+                outputs: ['out'],
+                data: {
+                    imageUrl: '',
+                    videoUrl: '',
+                    text: audioText,
+                    isVideo: false,
+                    showOnCanvas: true,
+                    aspectRatio: currentRatio,
+                    sceneData,
+                    projectCharacters: this.projectData?.characters || [],
+                },
+            };
+            this.nodes = [...this.nodes, sceneNode];
+        }
+
+        const alreadyLinked = this.connections.some(
+            (c) =>
+                c.fromNode === audioNode.id &&
+                c.toNode === sceneNode!.id &&
+                c.toPort === 'tts_in',
+        );
+        if (!alreadyLinked) {
+            this.connections = [
+                ...this.connections,
+                {
+                    id: `c_tts_${Date.now()}_${Math.floor(Math.random() * 1000)}`,
+                    fromNode: audioNode.id,
+                    fromPort: 'out',
+                    toNode: sceneNode.id,
+                    toPort: 'tts_in',
+                },
+            ];
+        }
+
+        return sceneNode;
     }
 
     autoStashDisconnectedNodes(silent: boolean = false) {
@@ -2174,9 +2402,13 @@ export class NodeEditorComponent
         node.baseX = x;
         node.baseY = y;
 
-        this.selectNode(node);
+        const companionScene = this.attachCompanionSceneForAudio(node);
+        this.selectNode(companionScene || node);
+        this.updateConnectionPaths();
+        this.calculateCanvasSize();
         this.closeContextMenu();
         this.saveEditorState();
+        this.saveProject(true);
         setTimeout(() => this.cdr.detectChanges(), 0);
     }
 
@@ -2837,8 +3069,6 @@ export class NodeEditorComponent
                         return false;
                     if (targetModality === 'IMAGE' && n.data?.imageUrl)
                         return false;
-                    if (targetModality === 'VIDEO' && n.data?.videoUrl)
-                        return false;
                     return true;
                 });
             }
@@ -2858,7 +3088,9 @@ export class NodeEditorComponent
                 } else {
                     this.toastr.warning(
                         generateAll
-                            ? 'Tất cả các scene đều đã có hình/video, không có gì mới để tạo!'
+                            ? targetModality === 'IMAGE'
+                                ? 'Tất cả các scene đều đã có hình ảnh, không có gì mới để tạo!'
+                                : 'Không có scene nào sẵn sàng để tạo video!'
                             : 'Vui lòng chọn một scene cụ thể để tạo!',
                     );
                 }
@@ -4657,18 +4889,23 @@ export class NodeEditorComponent
 
             let savedText = text;
 
-            // Parse Master Prompt
+            // Parse Master Prompt (chỉ cập nhật khi còn ranh giới section rõ ràng, tránh nuốt [Voice:]/(Constraints:) hoặc nội dung scene)
             const masterMarker = 'Master Prompt: ';
-            let masterMatch = text.match(
-                /Master Prompt:\s*([\s\S]*?)(?=\n\nCharacters:|\n\nAction\/Visuals:|$)/is,
+            const masterMatch = text.match(
+                /Master Prompt:\s*([\s\S]*?)(?=\n+(?:Setting|Time|Characters|Dialogue|Action\/Visuals):|\n+\(Constraints:|\n+\[Voice:)/is,
             );
             if (masterMatch && this.projectData) {
-                this.projectData.masterPrompt = masterMatch[1].trim();
+                const nextMaster = masterMatch[1]
+                    .replace(/\n*\[Voice:\s*(?:"(?:\\.|[^"\\])*"|[^\]"])*\]/gi, '')
+                    .trim();
+                if (nextMaster) {
+                    this.projectData.masterPrompt = nextMaster;
+                }
             }
 
             // Parse Characters
             let charMatch = text.match(
-                /Characters:\n([\s\S]*?)(?=\n\nAction\/Visuals:|$)/is,
+                /Characters:\n([\s\S]*?)(?=\n\n(?:Dialogue|Action\/Visuals):|$)/is,
             );
             if (charMatch && this.projectData && this.projectData.characters) {
                 const charLines = charMatch[1].split('\n');
@@ -4708,11 +4945,15 @@ export class NodeEditorComponent
                 }
             }
 
-            // Parse Scene Prompt (Action/Visuals)
-            const visualMarker = 'Action/Visuals: ';
-            const index = text.lastIndexOf(visualMarker);
-            if (index !== -1) {
-                savedText = text.substring(index + visualMarker.length).trim();
+            // Parse Scene Prompt (Action/Visuals) — hỗ trợ cả "Action/Visuals: " lẫn "Action/Visuals:\n"
+            const visualMarkerRegex = /Action\/Visuals:\s*/gi;
+            let visualMatchEnd = -1;
+            let vm: RegExpExecArray | null;
+            while ((vm = visualMarkerRegex.exec(text)) !== null) {
+                visualMatchEnd = vm.index + vm[0].length;
+            }
+            if (visualMatchEnd !== -1) {
+                savedText = text.substring(visualMatchEnd).trim();
             } else {
                 const dialogMarker = 'Dialogue: ';
                 const charMarker = 'Characters:\n';
