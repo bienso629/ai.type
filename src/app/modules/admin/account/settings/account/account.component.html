@@ -625,6 +625,24 @@
             </mat-tab>
 
             <mat-tab label="{{ 'account.tabs.ai' | transloco }}">
+                @if (canUseGoogleFlow) {
+                    <div class="full-width-toggle mt-2 mb-4">
+                        <mat-slide-toggle
+                            [formControlName]="'enableGoogleFlow'"
+                            [labelPosition]="'before'"
+                            class="fuse-mat-dense fuse-mat-emphasized-affix w-full"
+                            [color]="'primary'"
+                            (change)="onToggleChange($event)"
+                        >
+                            <mat-label class="toggle-label text-md">
+                                Sử dụng Google Flow (Web Tools)
+                                <span class="text-gray-400">
+                                    (dùng chung cho tất cả chỗ tạo/sửa hình ảnh và video; tắt để chuyển về Gemini API / AI Proxy)
+                                </span>
+                            </mat-label>
+                        </mat-slide-toggle>
+                    </div>
+                }
                 <mat-accordion class="ai-config-accordion" [multi]="false">
                     <!-- Panel 1: Cấu hình của AI (Gemini) -->
                     <mat-expansion-panel

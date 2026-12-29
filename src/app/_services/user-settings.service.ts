@@ -7,6 +7,8 @@ import { MultiAccountService } from './multi-account.service';
 
 const AUTO_SAVE_LOCAL_HINT_PREFIX = 'ai_type_auto_save_local_hint_';
 const AUTO_SAVE_LOCAL_HINT_LAST = 'ai_type_auto_save_local_hint_last';
+const GOOGLE_FLOW_HINT_PREFIX = 'ai_type_google_flow_hint_';
+const GOOGLE_FLOW_HINT_LAST = 'ai_type_google_flow_hint_last';
 const LOCAL_ACCOUNT_SETTINGS_PREFIX = 'ai_type_local_account_settings_';
 
 const PORTABLE_CONFIG_KDF_ITERATIONS = 210000;
@@ -166,6 +168,34 @@ export class UserSettingsService {
         } catch (_) {}
     }
 
+    private _readGoogleFlowHint(explicitUsername?: string): boolean | null {
+        if (typeof localStorage === 'undefined') return null;
+        try {
+            const key = this._resolveAccountHintKey(explicitUsername);
+            if (key) {
+                const scoped = localStorage.getItem(GOOGLE_FLOW_HINT_PREFIX + key);
+                if (scoped === 'false') return false;
+                if (scoped === 'true') return true;
+            }
+            const last = localStorage.getItem(GOOGLE_FLOW_HINT_LAST);
+            if (last === 'false') return false;
+            if (last === 'true') return true;
+        } catch (_) {}
+        return null;
+    }
+
+    private _writeGoogleFlowHint(enabled: boolean, explicitUsername?: string): void {
+        if (typeof localStorage === 'undefined') return;
+        const val = enabled ? 'true' : 'false';
+        try {
+            const key = this._resolveAccountHintKey(explicitUsername);
+            if (key) {
+                localStorage.setItem(GOOGLE_FLOW_HINT_PREFIX + key, val);
+            }
+            localStorage.setItem(GOOGLE_FLOW_HINT_LAST, val);
+        } catch (_) {}
+    }
+
     private _readLocalStorageRecord(accountKey: string): {
         exists: boolean;
         settings: any;
@@ -285,6 +315,12 @@ export class UserSettingsService {
         ) {
             this._writeAutoSaveLocalHint(this._settings?.autoSaveLocal !== false, accountKey);
         }
+        if (
+            Object.prototype.hasOwnProperty.call(this._settings, 'enableGoogleFlow') ||
+            this._readGoogleFlowHint(accountKey) === null
+        ) {
+            this._writeGoogleFlowHint(this._settings?.enableGoogleFlow !== false, accountKey);
+        }
         this._syncToAppConfig(this._settings);
         this._settingsSubject.next(this._settings);
     }
@@ -348,6 +384,21 @@ export class UserSettingsService {
             return this._settings?.autoSaveLocal !== false;
         }
         const hint = this._readAutoSaveLocalHint();
+        if (hint !== null) {
+            return hint;
+        }
+        return true;
+    }
+
+    /** Flag "Sử dụng Google Flow" dung chung toan ung dung (mac dinh bat) */
+    isGoogleFlowEnabled(): boolean {
+        if (!this._loaded) {
+            this._hydrateFromLocalStorageSync();
+        }
+        if (Object.prototype.hasOwnProperty.call(this._settings || {}, 'enableGoogleFlow')) {
+            return this._settings?.enableGoogleFlow !== false;
+        }
+        const hint = this._readGoogleFlowHint();
         if (hint !== null) {
             return hint;
         }
@@ -977,6 +1028,19 @@ export function isAutoSaveLocalEnabled(): boolean {
     if (typeof localStorage !== 'undefined') {
         try {
             const last = localStorage.getItem(AUTO_SAVE_LOCAL_HINT_LAST);
+            if (last === 'false') return false;
+            if (last === 'true') return true;
+        } catch (_) {}
+    }
+    return true;
+}
+
+/** Flag "Sử dụng Google Flow" dung chung toan ung dung (mac dinh bat). */
+export function isGoogleFlowEnabled(): boolean {
+    if (_instance) return _instance.isGoogleFlowEnabled();
+    if (typeof localStorage !== 'undefined') {
+        try {
+            const last = localStorage.getItem(GOOGLE_FLOW_HINT_LAST);
             if (last === 'false') return false;
             if (last === 'true') return true;
         } catch (_) {}

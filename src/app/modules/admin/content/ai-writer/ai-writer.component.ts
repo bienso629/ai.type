@@ -112,7 +112,7 @@ interface JobState {
     done_chunks: number;
 }
 
-import { getSettings, isAutoSaveLocalEnabled } from 'app/_services/user-settings.service';
+import { getSettings, isAutoSaveLocalEnabled, isGoogleFlowEnabled } from 'app/_services/user-settings.service';
 
 @Component({
     selector: 'ai-writer',
@@ -247,27 +247,12 @@ export class AIWriterComponent implements OnInit, OnDestroy, AfterViewInit {
     customImagePrompt: string = '';
     referenceImageBase64: string | null = null;
     currentParagraphItem: any = null;
-    imageEngine: 'google_flow' | 'default' = (() => {
-        try {
-            return localStorage.getItem('ai_writer_image_engine') === 'default'
-                ? 'default'
-                : 'google_flow';
-        } catch (_) {
-            return 'google_flow';
-        }
-    })();
-
-    get isImageGoogleFlow(): boolean {
-        return this.isElectronEnv && this.imageEngine === 'google_flow';
+    get imageEngine(): 'google_flow' | 'default' {
+        return this.isImageGoogleFlow ? 'google_flow' : 'default';
     }
 
-    setImageEngine(engine: 'google_flow' | 'default'): void {
-        if (this.isGeneratingImage) return;
-        this.imageEngine = engine === 'google_flow' ? 'google_flow' : 'default';
-        try {
-            localStorage.setItem('ai_writer_image_engine', this.imageEngine);
-        } catch (_) {}
-        this.cd.markForCheck();
+    get isImageGoogleFlow(): boolean {
+        return this.isElectronEnv && isGoogleFlowEnabled();
     }
 
     private async _generateArticleImageBase64(imagePrompt: string): Promise<string> {
@@ -390,7 +375,9 @@ export class AIWriterComponent implements OnInit, OnDestroy, AfterViewInit {
     bulkVideoDuration: number = 10;
     bulkVideoPrompt: string = '';
     bulkVideoConcurrency: number = 2;
-    bulkVideoEngine: 'google_flow' | 'default' = 'google_flow';
+    get bulkVideoEngine(): 'google_flow' | 'default' {
+        return this.isBulkVideoGoogleFlow ? 'google_flow' : 'default';
+    }
     private _bulkVideoFlowProjectKey: string = '';
     private _bulkVideoFlowProjectUrl: string = '';
     bulkVideoFiles: Array<{
@@ -9182,26 +9169,10 @@ Chỉ trả về JSON thuần túy, bắt đầu từ '{' và kết thúc bằng
     }
 
     get isBulkVideoGoogleFlow(): boolean {
-        return this.isElectronEnv && this.bulkVideoEngine === 'google_flow';
-    }
-
-    setBulkVideoEngine(engine: 'google_flow' | 'default'): void {
-        if (this.bulkVideoInProgress) return;
-        this.bulkVideoEngine = engine === 'google_flow' ? 'google_flow' : 'default';
-        if (this.bulkVideoEngine === 'google_flow') {
-            this.bulkVideoConcurrency = 1;
-        }
-        this.persistBulkVideoPreferences();
-        this.cd.markForCheck();
+        return this.isElectronEnv && isGoogleFlowEnabled();
     }
 
     private loadBulkVideoPreferences(): void {
-        try {
-            const savedEngine = localStorage.getItem('ai_writer_bulk_video_engine');
-            this.bulkVideoEngine = savedEngine === 'default' ? 'default' : 'google_flow';
-        } catch (_) {
-            this.bulkVideoEngine = 'google_flow';
-        }
         try {
             const raw = localStorage.getItem('archives_bulk_video_prefs');
             if (!raw) return;
@@ -9219,11 +9190,13 @@ Chỉ trả về JSON thuần túy, bắt đầu từ '{' và kết thúc bằng
                 this.bulkVideoConcurrency = Number(prefs.concurrency);
             }
         } catch (_) {}
+        if (this.isBulkVideoGoogleFlow) {
+            this.bulkVideoConcurrency = 1;
+        }
     }
 
     persistBulkVideoPreferences(): void {
         try {
-            localStorage.setItem('ai_writer_bulk_video_engine', this.bulkVideoEngine);
             localStorage.setItem(
                 'archives_bulk_video_prefs',
                 JSON.stringify({

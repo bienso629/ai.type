@@ -17,6 +17,7 @@ import {
     isRemoteBridgeEnabled,
 } from 'app/core/services/remote-bridge.client';
 import { GenaiService } from 'app/genai.service';
+import { isGoogleFlowEnabled } from 'app/_services/user-settings.service';
 import { ToastrService } from 'ngx-toastr';
 
 export type AiEditImageEngine = 'google_flow' | 'default';
@@ -59,21 +60,6 @@ export interface AiEditImageDialogData {
                     </div>
                 </div>
                 <div class="flex items-center gap-3 shrink-0">
-                    @if (canUseGoogleFlow) {
-                        <mat-slide-toggle
-                            [color]="'primary'"
-                            [checked]="selectedEngine === 'google_flow'"
-                            [disabled]="isEditing || isApplying"
-                            (change)="setEngine($event.checked ? 'google_flow' : 'default')"
-                            [matTooltip]="
-                                selectedEngine === 'google_flow'
-                                    ? 'Đang bật Google Flow trên Web Tools để sửa hình ảnh. Tắt để dùng API / AI Proxy.'
-                                    : 'Bật để dùng Google Flow trên Web Tools sửa hình ảnh (tắt = API / AI Proxy).'
-                            "
-                        >
-                            <span class="text-[13px] font-semibold whitespace-nowrap">{{ isRemoteFlow ? 'Google Flow (Desktop)' : 'Google Flow' }}</span>
-                        </mat-slide-toggle>
-                    }
                     <button
                         type="button"
                         mat-icon-button
@@ -349,8 +335,6 @@ export interface AiEditImageDialogData {
     `,
 })
 export class AiEditImageDialog implements OnInit, OnDestroy {
-    private static readonly ENGINE_STORAGE_KEY = 'ai_edit_image_engine';
-
     workingSourceSrc = '';
     workingSourceSafeUrl: SafeUrl = '';
     editPrompt = '';
@@ -358,7 +342,10 @@ export class AiEditImageDialog implements OnInit, OnDestroy {
 
     canUseGoogleFlow = false;
     isRemoteFlow = false;
-    selectedEngine: AiEditImageEngine = 'default';
+
+    get selectedEngine(): AiEditImageEngine {
+        return this.canUseGoogleFlow && isGoogleFlowEnabled() ? 'google_flow' : 'default';
+    }
     selectedAspectRatio: AiEditAspectRatio = '16:9';
     aspectRatioManuallyPicked = false;
     readonly aspectRatios: AiEditAspectRatio[] = ['1:1', '4:3', '3:4', '16:9', '9:16'];
@@ -418,15 +405,6 @@ export class AiEditImageDialog implements OnInit, OnDestroy {
         this._setWorkingSource(String(this.data?.imageSrc || '').trim());
         this.isRemoteFlow = isRemoteBridgeEnabled();
         this.canUseGoogleFlow = isNativeElectronEnv() || this.isRemoteFlow;
-        if (this.canUseGoogleFlow) {
-            let saved: string | null = null;
-            try {
-                saved = localStorage.getItem(AiEditImageDialog.ENGINE_STORAGE_KEY);
-            } catch (_) {}
-            this.selectedEngine = saved === 'default' ? 'default' : 'google_flow';
-        } else {
-            this.selectedEngine = 'default';
-        }
         this._genaiService
             .getActiveAiProviderLabel(false)
             .then((label) => {
@@ -435,18 +413,6 @@ export class AiEditImageDialog implements OnInit, OnDestroy {
                 this._cd.markForCheck();
             })
             .catch(() => {});
-    }
-
-    setEngine(engine: AiEditImageEngine): void {
-        if (this.isEditing || this.isApplying) return;
-        const next: AiEditImageEngine =
-            engine === 'google_flow' && this.canUseGoogleFlow ? 'google_flow' : 'default';
-        this.selectedEngine = next;
-        this.usedProviderLabel = '';
-        try {
-            localStorage.setItem(AiEditImageDialog.ENGINE_STORAGE_KEY, next);
-        } catch (_) {}
-        this._cd.markForCheck();
     }
 
     selectAspectRatio(ratio: AiEditAspectRatio): void {

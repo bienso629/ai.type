@@ -67,7 +67,7 @@ interface NodeConnection {
     color?: string;
 }
 
-import { getSettings, UserSettingsService } from 'app/_services/user-settings.service';
+import { getSettings, isGoogleFlowEnabled, UserSettingsService } from 'app/_services/user-settings.service';
 import { isRemoteBridgeEnabled, resolveRemoteMediaUrl } from 'app/core/services/remote-bridge.client';
 
 @Component({
@@ -2855,6 +2855,7 @@ export class NodeEditorComponent
 
             const useGoogleFlowChar =
                 this.isElectronEnv &&
+                isGoogleFlowEnabled() &&
                 (this.isGoogleFlowModel(this.selectedModel) ||
                     (!this.isMitomAiEnabled &&
                         this.selectedModel !== 'Local ComfyUI'));
@@ -3297,6 +3298,7 @@ export class NodeEditorComponent
                     : this.selectedModel;
             const useGoogleFlowForScene =
                 this.isElectronEnv &&
+                isGoogleFlowEnabled() &&
                 targetModality !== 'AUDIO' &&
                 (this.isGoogleFlowModel(currentModelPreview) ||
                     (!this.isMitomAiEnabled &&
@@ -8250,6 +8252,7 @@ Return valid JSON only with exactly these two keys (no extra commentary):
         const electron = (window as any).electron;
         const useGoogleFlowChar =
             this.isElectronEnv &&
+            isGoogleFlowEnabled() &&
             (this.isGoogleFlowModel(this.selectedModel) ||
                 (!this.isMitomAiEnabled &&
                     this.selectedModel !== 'Local ComfyUI'));

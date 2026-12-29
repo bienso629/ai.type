@@ -1044,21 +1044,6 @@
             </div>
 
             <div class="flex items-center gap-3 shrink-0">
-                @if (isElectronEnv) {
-                    <mat-slide-toggle
-                        [color]="'primary'"
-                        [checked]="isGoogleFlowQuickVideo"
-                        [disabled]="isGeneratingPrompts || isGeneratingQuickVideos || isAnySketchGenerating"
-                        (change)="setQuickVideoEngine($event.checked ? 'google_flow' : 'default')"
-                        [matTooltip]="
-                            isGoogleFlowQuickVideo
-                                ? 'Đang bật Google Flow trên Web Tools cho cả Ảnh phác họa và Tạo video nhanh (mỗi thư mục 1 dự án riêng có tên trên Flow). Tắt để quay về API mặc định / AI Proxy.'
-                                : 'Bật để dùng Google Flow trên Web Tools tạo Ảnh phác họa và Tạo video nhanh (tắt = API mặc định / AI Proxy).'
-                        "
-                    >
-                        <span class="text-[13px] font-semibold whitespace-nowrap">Google Flow</span>
-                    </mat-slide-toggle>
-                }
                 <button
                     type="button"
                     mat-icon-button

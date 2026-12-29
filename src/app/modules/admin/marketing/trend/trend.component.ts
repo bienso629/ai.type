@@ -57,7 +57,7 @@ import moment from 'moment';
 import { HelperService } from 'app/helper.service';
 import { GenaiService } from 'app/genai.service';
 
-import { getSettings, isAutoSaveLocalEnabled } from 'app/_services/user-settings.service';
+import { getSettings, isAutoSaveLocalEnabled, isGoogleFlowEnabled } from 'app/_services/user-settings.service';
 import { MultiAccountService } from 'app/_services/multi-account.service';
 
 @Component({
@@ -95,17 +95,7 @@ export class AIFacePostComponent
     }
 
     get isGoogleFlowTrendImage(): boolean {
-        if (!this.isElectronEnv) return false;
-        const pref = localStorage.getItem("trend_image_engine_preference");
-        // Mặc định luôn bật Google Flow trên Electron
-        return pref === null ? true : pref === "google_flow";
-    }
-
-    setGoogleFlowTrendImage(enabled: boolean): void {
-        try {
-            localStorage.setItem("trend_image_engine_preference", enabled ? "google_flow" : "default");
-        } catch (_) {}
-        this.cd.markForCheck();
+        return this.isElectronEnv && isGoogleFlowEnabled();
     }
 
     fbCookiePath: String =

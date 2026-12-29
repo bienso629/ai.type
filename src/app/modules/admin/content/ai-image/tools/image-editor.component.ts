@@ -14,6 +14,15 @@ import { ToastrService } from 'ngx-toastr';
 import { Subject } from 'rxjs';
 import { debounceTime } from 'rxjs/operators';
 import { GenaiService } from 'app/genai.service';
+import { isGoogleFlowEnabled } from 'app/_services/user-settings.service';
+import {
+    FlowReferenceImageInput,
+    GoogleFlowWebToolsService,
+} from 'app/_services/google-flow-webtools.service';
+import {
+    isNativeElectronEnv,
+    isRemoteBridgeEnabled,
+} from 'app/core/services/remote-bridge.client';
 import {
     extractPromptFromImageBase64,
     extractPromptFromImageBytes,
@@ -254,6 +263,15 @@ export class ImageEditorDialogComponent implements OnInit, OnDestroy {
     fontGroups: any[] = [];
     aiPrompt: string = '';
     isGeneratingAi: boolean = false;
+    canUseGoogleFlow: boolean = false;
+    isRemoteFlow: boolean = false;
+    flowStatusText: string = '';
+    private _destroyed: boolean = false;
+    private _flowCancelRequested: boolean = false;
+
+    get useGoogleFlow(): boolean {
+        return this.canUseGoogleFlow && isGoogleFlowEnabled();
+    }
     attachedImage: { name: string; mimeType: string; dataUrl: string; size: number } | null = null;
     isDragOverAttach: boolean = false;
     aiEditHistory: AIEditHistoryEntry[] = [];
@@ -366,6 +384,7 @@ export class ImageEditorDialogComponent implements OnInit, OnDestroy {
         private toastr: ToastrService,
         private cdr: ChangeDetectorRef,
         private genaiService: GenaiService,
+        private googleFlowService: GoogleFlowWebToolsService,
     ) {
         this.saveTrigger.pipe(debounceTime(1000)).subscribe(() => {
             if (!this.isUndoing) this.saveStateToStorage();
@@ -373,6 +392,8 @@ export class ImageEditorDialogComponent implements OnInit, OnDestroy {
     }
 
     ngOnInit(): void {
+        this.isRemoteFlow = isRemoteBridgeEnabled();
+        this.canUseGoogleFlow = isNativeElectronEnv() || this.isRemoteFlow;
         this.refreshGradientPresets();
         this.loadAvailableFonts();
         if (this.data?.prompt) {
@@ -532,7 +553,18 @@ export class ImageEditorDialogComponent implements OnInit, OnDestroy {
     }
 
     ngOnDestroy(): void {
+        this._destroyed = true;
+        this._flowCancelRequested = true;
         this.saveTrigger.complete();
+    }
+
+    cancelGoogleFlow(): void {
+        this._flowCancelRequested = true;
+        this.flowStatusText = 'Đang hủy tiến trình Google Flow...';
+        try {
+            this.googleFlowService.cancelActiveTask();
+        } catch {}
+        this.cdr.markForCheck();
     }
 
     initCanvas(src: string, isInitialLoad = false) {
@@ -1465,6 +1497,8 @@ export class ImageEditorDialogComponent implements OnInit, OnDestroy {
         if (!this.aiPrompt?.trim() || this.isGeneratingAi) return;
 
         this.isGeneratingAi = true;
+        this.flowStatusText = '';
+        this._flowCancelRequested = false;
         this.cdr.markForCheck();
 
         try {
@@ -1473,6 +1507,7 @@ export class ImageEditorDialogComponent implements OnInit, OnDestroy {
             const currentDataUrl = attached
                 ? attached.dataUrl
                 : this.canvasRef.nativeElement.toDataURL('image/png');
+            const sourceMime = attached ? attached.mimeType : 'image/png';
             const base64Data = currentDataUrl.split(',')[1];
 
             // Đọc kích thước thật của ảnh nguồn (đính kèm hoặc canvas)
@@ -1495,14 +1530,60 @@ export class ImageEditorDialogComponent implements OnInit, OnDestroy {
 
             // Xác định tỷ lệ ảnh gần nhất
             const currentRatio = origWidth / origHeight;
-            let ratioStr = '1:1';
+            let ratioStr: '1:1' | '4:3' | '3:4' | '16:9' | '9:16' = '1:1';
             if (currentRatio > 1.5) ratioStr = '16:9';
             else if (currentRatio > 1.2) ratioStr = '4:3';
             else if (currentRatio < 0.6) ratioStr = '9:16';
             else if (currentRatio < 0.8) ratioStr = '3:4';
 
             const userPrompt = this.aiPrompt.trim();
-            const editInstruction = `TASK: IMAGE INPAINTING / DIRECT IMAGE EDITING ON INPUT IMAGE.
+            let newImageBase64 = '';
+            let newMimeType = 'image/png';
+
+            if (this.useGoogleFlow && this.canUseGoogleFlow) {
+                const extFromMime = (mime: string) =>
+                    mime.includes('png') ? 'png' : mime.includes('webp') ? 'webp' : 'jpg';
+                const flowRefs: FlowReferenceImageInput[] = [
+                    {
+                        base64: base64Data,
+                        mimeType: sourceMime,
+                        fileName: `edit_source.${extFromMime(sourceMime)}`,
+                        role: 'reference',
+                        label: 'Source image to edit',
+                    },
+                ];
+                const flowPrompt = `Edit attached image #1 precisely according to this request: "${userPrompt}". Preserve the main subject identity, framing, composition, and natural lighting of image #1 unless explicitly asked to change them. Output ONE clean, sharp, high-resolution edited image. If any text appears in the edited image, keep or render it strictly in Vietnamese language.`;
+
+                this.flowStatusText = this.isRemoteFlow
+                    ? 'Đang gửi yêu cầu sang Google Flow trên máy tính Desktop...'
+                    : 'Đang gửi ảnh và yêu cầu sang Google Flow...';
+                this.cdr.markForCheck();
+
+                const flowRes = await this.googleFlowService.generateImage({
+                    prompt: flowPrompt,
+                    aspectRatio: ratioStr,
+                    referenceImages: flowRefs,
+                    projectKey: 'ai_edit_image_editor',
+                    projectName: 'Chỉnh sửa ảnh AI',
+                    onStatus: (msg: string) => {
+                        if (this._destroyed) return;
+                        this.flowStatusText = msg;
+                        this.cdr.markForCheck();
+                    },
+                    isCancelled: () => this._flowCancelRequested || this._destroyed,
+                });
+
+                if (this._destroyed) return;
+                if (this._flowCancelRequested) {
+                    this.toastr.info('Đã hủy chỉnh sửa Google Flow.');
+                    return;
+                }
+                if (flowRes?.base64) {
+                    newImageBase64 = String(flowRes.base64).replace(/^data:[^;]+;base64,/, '');
+                    newMimeType = flowRes.mimeType || 'image/png';
+                }
+            } else {
+                const editInstruction = `TASK: IMAGE INPAINTING / DIRECT IMAGE EDITING ON INPUT IMAGE.
 STRICT NEGATIVE CONSTRAINT: DO NOT GENERATE A NEW IMAGE. DO NOT CHANGE THE SCENE, SUBJECT, PERSON, FACE, CLOTHING, BACKGROUND, PERSPECTIVE, OR LIGHTING.
 MANDATORY RULES:
 1. BASE IMAGE PRESERVATION: The input image must serve as the direct base. Keep 100% of the original photo intact, including the exact person, facial features, body pose, background environment (sky, clouds, ground, lighting, colors, camera viewpoint), resolution, and composition.
@@ -1510,49 +1591,47 @@ MANDATORY RULES:
 "${userPrompt}"
 3. SEAMLESS BLENDING: The requested change must blend photorealistically into the original existing scene. Everything else in the image must remain pixel-level consistent with the input image.`;
 
-            const generateOptions = {
-                model: 'gemini-3.1-flash-image-preview',
-                contents: [
-                    {
-                        role: 'user',
-                        parts: [
-                            {
-                                inlineData: {
-                                    data: base64Data,
-                                    mimeType: attached ? attached.mimeType : 'image/png',
-                                },
-                            } as any,
-                            { text: editInstruction },
-                        ],
-                    },
-                ],
-                config: {
-                    responseModalities: ['TEXT', 'IMAGE'],
-                    imageConfig: {
-                        aspectRatio: ratioStr,
-                        imageSize: `${origWidth}x${origHeight}`,
-                    },
-                    isImageEdit: true,
-                    bypassModelOverride: true,
-                } as any,
-            };
+                const generateOptions = {
+                    model: 'gemini-3.1-flash-image-preview',
+                    contents: [
+                        {
+                            role: 'user',
+                            parts: [
+                                {
+                                    inlineData: {
+                                        data: base64Data,
+                                        mimeType: sourceMime,
+                                    },
+                                } as any,
+                                { text: editInstruction },
+                            ],
+                        },
+                    ],
+                    config: {
+                        responseModalities: ['TEXT', 'IMAGE'],
+                        imageConfig: {
+                            aspectRatio: ratioStr,
+                            imageSize: `${origWidth}x${origHeight}`,
+                        },
+                        isImageEdit: true,
+                        bypassModelOverride: true,
+                    } as any,
+                };
 
-            const response = await this.genaiService.generateContent(generateOptions);
-            const candidates = response?.candidates;
+                const response = await this.genaiService.generateContent(generateOptions);
+                const candidates = response?.candidates;
 
-            let newImageBase64 = '';
-            let newMimeType = 'image/png';
-
-            if (candidates?.[0]?.content?.parts) {
-                for (const part of candidates[0].content.parts) {
-                    if (part.inlineData) {
-                        newImageBase64 = part.inlineData.data;
-                        newMimeType = part.inlineData.mimeType || 'image/png';
-                        break;
-                    } else if ((part as any).image) {
-                        newImageBase64 = (part as any).image.data;
-                        newMimeType = (part as any).image.mimeType || 'image/png';
-                        break;
+                if (candidates?.[0]?.content?.parts) {
+                    for (const part of candidates[0].content.parts) {
+                        if (part.inlineData) {
+                            newImageBase64 = part.inlineData.data;
+                            newMimeType = part.inlineData.mimeType || 'image/png';
+                            break;
+                        } else if ((part as any).image) {
+                            newImageBase64 = (part as any).image.data;
+                            newMimeType = (part as any).image.mimeType || 'image/png';
+                            break;
+                        }
                     }
                 }
             }
@@ -1609,9 +1688,14 @@ MANDATORY RULES:
                 this.toastr.warning('Không nhận được hình ảnh trả về từ AI.');
             }
         } catch (err: any) {
-            console.error('Lỗi tạo ảnh AI trong Editor:', err);
-            this.toastr.error('Lỗi khi áp dụng AI: ' + (err.message || 'Vui lòng thử lại.'));
+            if (this._flowCancelRequested) {
+                this.toastr.info('Đã hủy chỉnh sửa Google Flow.');
+            } else {
+                console.error('Lỗi tạo ảnh AI trong Editor:', err);
+                this.toastr.error('Lỗi khi áp dụng AI: ' + (err.message || 'Vui lòng thử lại.'));
+            }
         } finally {
+            this.flowStatusText = '';
             this.isGeneratingAi = false;
             this.cdr.markForCheck();
         }

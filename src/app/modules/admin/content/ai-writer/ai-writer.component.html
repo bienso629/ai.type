@@ -9,7 +9,7 @@
     >
         <div class="flex-1 min-w-0">
             <!-- Breadcrumbs -->
-            <div class="hidden sm:flex flex-wrap items-center font-medium">
+            <div class="ai-writer-breadcrumbs hidden sm:flex flex-wrap items-center font-medium">
                 <div class="flex items-center whitespace-nowrap">
                     <a
                         class="text-base text-primary-500"
@@ -7915,21 +7915,6 @@
                 </div>
             </div>
             <div class="flex items-center gap-3 shrink-0">
-                @if (isElectronEnv) {
-                    <mat-slide-toggle
-                        [color]="'primary'"
-                        [checked]="isImageGoogleFlow"
-                        [disabled]="isGeneratingImage"
-                        (change)="setImageEngine($event.checked ? 'google_flow' : 'default')"
-                        [matTooltip]="
-                            isImageGoogleFlow
-                                ? 'Đang bật Google Flow trên Web Tools để tạo hình ảnh. Tắt để dùng API / AI Proxy.'
-                                : 'Bật để dùng Google Flow trên Web Tools tạo hình ảnh (tắt = API / AI Proxy).'
-                        "
-                    >
-                        <span class="text-[13px] font-semibold whitespace-nowrap">Google Flow</span>
-                    </mat-slide-toggle>
-                }
                 <button
                     type="button"
                     mat-icon-button
@@ -8381,21 +8366,6 @@
                 </div>
             </div>
             <div class="flex items-center gap-3 shrink-0">
-                @if (isElectronEnv) {
-                    <mat-slide-toggle
-                        [color]="'primary'"
-                        [checked]="isBulkVideoGoogleFlow"
-                        [disabled]="bulkVideoInProgress"
-                        (change)="setBulkVideoEngine($event.checked ? 'google_flow' : 'default')"
-                        [matTooltip]="
-                            isBulkVideoGoogleFlow
-                                ? 'Đang bật Google Flow trên Web Tools (mỗi bài viết 1 dự án riêng có tên trên Flow). Tắt để quay về AI Proxy / Google Gemini Veo 3.1.'
-                                : 'Bật để dùng Google Flow trên Web Tools tạo video hàng loạt (tắt = AI Proxy / Google Gemini Veo 3.1).'
-                        "
-                    >
-                        <span class="text-[13px] font-semibold whitespace-nowrap">Google Flow</span>
-                    </mat-slide-toggle>
-                }
                 <button
                     type="button"
                     mat-icon-button

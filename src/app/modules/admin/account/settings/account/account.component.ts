@@ -28,8 +28,10 @@ import {
     UserSettingsService,
     getSettings,
     isAutoSaveLocalEnabled,
+    isGoogleFlowEnabled,
     updateUserSettingsCache,
 } from 'app/_services/user-settings.service';
+import { isRemoteBridgeEnabled } from 'app/core/services/remote-bridge.client';
 
 @Component({
     selector: 'settings-account',
@@ -496,6 +498,10 @@ export class SettingsAccountComponent implements OnInit {
         this.save();
     }
 
+    get canUseGoogleFlow(): boolean {
+        return this.isElectron || isRemoteBridgeEnabled();
+    }
+
 
 
     @ViewChild('configSecurityDialog') configSecurityDialogTpl: TemplateRef<any>;
@@ -637,6 +643,11 @@ export class SettingsAccountComponent implements OnInit {
                     ? (initialSettings.autoSaveLocal !== undefined ? initialSettings.autoSaveLocal : isAutoSaveLocalEnabled())
                     : false
             ],
+            enableGoogleFlow: [
+                initialSettings.enableGoogleFlow !== undefined
+                    ? initialSettings.enableGoogleFlow !== false
+                    : isGoogleFlowEnabled()
+            ],
             closethread: [false],
             proccessing: [false],
             linkDonate: [initialSettings.linkDonate || ''],
@@ -754,6 +765,9 @@ export class SettingsAccountComponent implements OnInit {
                     ? settings.autoSaveLocal
                     : isAutoSaveLocalEnabled())
                 : false,
+            enableGoogleFlow: settings.enableGoogleFlow !== undefined
+                ? settings.enableGoogleFlow !== false
+                : isGoogleFlowEnabled(),
             closethread: false,
             proccessing: false,
             linkDonate: settings.linkDonate || '',

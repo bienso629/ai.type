@@ -323,7 +323,7 @@
                                     class="icon-size-5 text-blue-600"
                                     svgIcon="feather:type"
                                 ></mat-icon>
-                                <h3 class="font-semibold text-sm text-blue-600">
+                                <h3 class="font-semibold text-[14px] text-blue-600">
                                     {{ "app.auto_text" | transloco }}
                                 </h3>
                             </div>
@@ -1147,7 +1147,7 @@
                             </div>
                         }
                         @if (!selectedId || !getSelectedText()) {
-                            <div class="text-xs text-gray-200 text-center py-2">
+                            <div class="text-[13px] text-gray-200 text-center py-2">
                                 {{ "app.no_text_selected" | transloco }}
                             </div>
                         }
@@ -1160,7 +1160,7 @@
                                     svgIcon="heroicons_outline:photograph"
                                 ></mat-icon>
                                 <h3
-                                    class="font-semibold text-sm text-purple-600"
+                                    class="font-semibold text-[14px] text-purple-600"
                                 >
                                     Logo
                                 </h3>
@@ -1294,14 +1294,14 @@
                             </div>
                         }
                         @if (!selectedId || !getSelectedLogo()) {
-                            <div class="text-xs text-gray-200 text-center py-2">
+                            <div class="text-[13px] text-gray-200 text-center py-2">
                                 {{ "app.no_logo_selected" | transloco }}
                             </div>
                         }
                     </div>
                     <div class="rounded-lg p-4 bg-white border border-gray-100">
                         <h3
-                            class="font-semibold text-sm text-gray-800 mb-3 flex items-center gap-2"
+                            class="font-semibold text-[14px] text-gray-800 mb-3 flex items-center gap-2"
                         >
                             <mat-icon
                                 class="icon-size-5 text-pink-600"
@@ -1381,7 +1381,7 @@
                             }
                             @if (layers.length === 0) {
                                 <div
-                                    class="text-xs text-center text-gray-100 py-4"
+                                    class="text-[13px] text-center text-gray-100 py-4"
                                 >
                                     {{ "app.no_layers" | transloco }}
                                 </div>
@@ -1394,7 +1394,7 @@
                                 class="icon-size-5 text-primary-700"
                                 svgIcon="heroicons_outline:photograph"
                             ></mat-icon>
-                            <h3 class="font-semibold text-sm text-primary-700">
+                            <h3 class="font-semibold text-[14px] text-primary-700">
                                 {{ "app.auto_save_image" | transloco }}
                             </h3>
                         </div>
@@ -1433,11 +1433,11 @@
                                 class="absolute inset-0 flex justify-between items-center px-2 pointer-events-none z-10"
                             >
                                 <span
-                                    class="text-[10px] font-semibold text-gray-500 bg-white/80 px-1 rounded"
+                                    class="text-[12px] font-semibold text-gray-500 bg-white/80 px-1 rounded"
                                     >{{ "app.quality" | transloco }}</span
                                 >
                                 <span
-                                    class="text-[10px] font-semibold text-green-600 bg-white/80 px-1 rounded"
+                                    class="text-[12px] font-semibold text-green-600 bg-white/80 px-1 rounded"
                                     >{{
                                         (output.quality * 100).toFixed(0)
                                     }}%</span
@@ -1456,10 +1456,10 @@
                             </mat-slider>
                         </div>
 
-                        <!-- Nút Attach files: đưa ảnh vào prompt chỉnh sửa AI -->
+                        <!-- Ô Prompt & Nút AI chỉnh sửa ảnh trước khi lưu (hỗ trợ đính kèm / kéo-thả ảnh gốc) -->
                         <input #attachInput type="file" accept="image/png,image/jpeg,image/webp" (change)="onAttachFileSelected($event)" hidden />
                         <div
-                            class="flex flex-col gap-1 mb-4"
+                            class="flex flex-col gap-1.5 mb-4"
                             (dragover)="onAttachDragOver($event)"
                             (dragleave)="onAttachDragLeave($event)"
                             (drop)="onAttachDrop($event)"
@@ -1467,63 +1467,79 @@
                             [class.ring-primary-500]="isDragOverAttach"
                             [class.rounded-lg]="isDragOverAttach"
                         >
-                            @if (!attachedImage) {
-                                <button
-                                    type="button"
-                                    mat-stroked-button
-                                    class="w-full text-sm"
-                                    (click)="openAttachFileDialog(attachInput)"
-                                >
-                                    <mat-icon class="icon-size-4 mr-1" svgIcon="heroicons_outline:paper-clip"></mat-icon>
-                                    Attach files
-                                </button>
-                                <span class="text-[10px] text-gray-400 text-center">hoặc kéo-thả ảnh vào đây (PNG, JPG, WEBP)</span>
-                            }
+                            <div class="flex items-center justify-between gap-2">
+                                <span class="text-[13.5px] font-medium text-gray-700 dark:text-gray-300">
+                                    AI Prompt chỉnh sửa ảnh:
+                                </span>
+                            </div>
                             @if (attachedImage) {
-                                <div class="flex items-center gap-2 p-1 rounded border border-gray-100 bg-gray-50">
+                                <div class="flex items-center gap-2 p-1.5 rounded border border-gray-100 bg-gray-50">
                                     <img [src]="attachedImage.dataUrl" [alt]="attachedImage.name" class="w-10 h-10 rounded object-cover flex-shrink-0" />
                                     <div class="flex-1 min-w-0">
-                                        <div class="text-xs font-medium text-gray-800 truncate" [matTooltip]="attachedImage.name">{{ attachedImage.name }}</div>
-                                        <div class="text-[10px] text-gray-500">{{ formatAttachSize(attachedImage.size) }} - dung lam anh goc cho AI</div>
+                                        <div class="text-[13px] font-medium text-gray-800 truncate" [matTooltip]="attachedImage.name">{{ attachedImage.name }}</div>
+                                        <div class="text-[12px] text-gray-500">{{ formatAttachSize(attachedImage.size) }} - dùng làm ảnh gốc cho AI</div>
                                     </div>
-                                    <button type="button" mat-icon-button class="w-6 h-6 min-h-6 min-w-6" (click)="clearAttachedImage()" matTooltip="Gỡ ảnh đính kèm">
+                                    <button type="button" mat-icon-button class="w-7 h-7 min-h-7 min-w-7" (click)="clearAttachedImage()" matTooltip="Gỡ ảnh đính kèm">
                                         <mat-icon class="icon-size-4" svgIcon="heroicons_solid:x-mark"></mat-icon>
                                     </button>
                                 </div>
                             }
-                        </div>
-
-                        <!-- Ô Prompt & Nút AI chỉnh sửa ảnh trước khi lưu -->
-                        <div class="flex flex-col gap-1 mb-4">
-                            <span class="text-sm font-medium text-gray-700 dark:text-gray-300">
-                                AI Prompt chỉnh sửa ảnh:
-                            </span>
-                            <mat-form-field appearance="outline" class="w-full text-sm fuse-mat-dense mb-0" subscriptSizing="dynamic">
+                            <mat-form-field appearance="outline" class="w-full text-[14px] fuse-mat-dense mb-0" subscriptSizing="dynamic">
                                 <textarea
                                     matInput
                                     rows="3"
+                                    class="text-[14px] leading-relaxed"
                                     [(ngModel)]="aiPrompt"
                                     placeholder="Nhập yêu cầu sửa ảnh (giữ nguyên bố cục ảnh cũ)..."
                                     [disabled]="isGeneratingAi || processing"
                                     (keydown.enter)="$event.ctrlKey ? generateWithAi() : null"
                                 ></textarea>
-                                <button
-                                    matSuffix
-                                    mat-icon-button
-                                    color="accent"
-                                    class="mr-1 self-end mb-1 w-8 h-8 min-h-8 min-w-8 flex items-center justify-center rounded-full"
-                                    (click)="generateWithAi()"
-                                    [disabled]="!aiPrompt?.trim() || isGeneratingAi || processing"
-                                    [matTooltip]="'Áp dụng AI (Ctrl + Enter)'"
-                                >
-                                    @if (!isGeneratingAi) {
-                                        <mat-icon class="icon-size-4" [svgIcon]="'heroicons_outline:sparkles'"></mat-icon>
-                                    }
-                                    @if (isGeneratingAi) {
-                                        <mat-spinner [diameter]="16"></mat-spinner>
-                                    }
-                                </button>
+                                <div matSuffix class="flex flex-col items-center gap-0.5 self-end mr-1 mb-1">
+                                    <button
+                                        type="button"
+                                        mat-icon-button
+                                        class="w-7 h-7 min-h-7 min-w-7 flex items-center justify-center rounded-full"
+                                        [class.text-primary-600]="!!attachedImage"
+                                        (click)="openAttachFileDialog(attachInput)"
+                                        [disabled]="isGeneratingAi || processing"
+                                        matTooltip="Đính kèm ảnh gốc cho AI (hoặc kéo-thả PNG, JPG, WEBP)"
+                                    >
+                                        <mat-icon class="icon-size-4" svgIcon="heroicons_outline:paper-clip"></mat-icon>
+                                    </button>
+                                    <button
+                                        type="button"
+                                        mat-icon-button
+                                        color="accent"
+                                        class="w-7 h-7 min-h-7 min-w-7 flex items-center justify-center rounded-full"
+                                        (click)="generateWithAi()"
+                                        [disabled]="!aiPrompt?.trim() || isGeneratingAi || processing"
+                                        [matTooltip]="
+                                            useGoogleFlow && canUseGoogleFlow
+                                                ? 'Áp dụng Google Flow (Ctrl + Enter)'
+                                                : 'Áp dụng AI (Ctrl + Enter)'
+                                        "
+                                    >
+                                        @if (!isGeneratingAi) {
+                                            <mat-icon class="icon-size-4" [svgIcon]="'heroicons_outline:sparkles'"></mat-icon>
+                                        }
+                                        @if (isGeneratingAi) {
+                                            <mat-spinner [diameter]="16"></mat-spinner>
+                                        }
+                                    </button>
+                                </div>
                             </mat-form-field>
+                            @if (isGeneratingAi && useGoogleFlow && flowStatusText) {
+                                <div class="flex items-center justify-between gap-2 px-2 py-1.5 rounded bg-gray-50 dark:bg-gray-800 text-[13px] text-gray-600 dark:text-gray-300">
+                                    <span class="truncate" [matTooltip]="flowStatusText">{{ flowStatusText }}</span>
+                                    <button
+                                        type="button"
+                                        class="text-[13px] font-semibold text-red-600 hover:underline whitespace-nowrap shrink-0"
+                                        (click)="cancelGoogleFlow()"
+                                    >
+                                        Hủy
+                                    </button>
+                                </div>
+                            }
                         </div>
 
                         <button

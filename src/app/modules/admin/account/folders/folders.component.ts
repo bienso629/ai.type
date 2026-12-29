@@ -15,7 +15,7 @@ import {
     FlowReferenceImageInput,
     GoogleFlowWebToolsService
 } from 'app/_services/google-flow-webtools.service';
-import { getSettings } from 'app/_services/user-settings.service';
+import { getSettings, isGoogleFlowEnabled } from 'app/_services/user-settings.service';
 import { HelperService } from 'app/helper.service';
 import { VideoTimelineDialogComponent } from 'app/modules/admin/content/ai-tts/tools/video-timeline-dialog.component';
 
@@ -190,8 +190,9 @@ export class WorkspaceFoldersComponent implements OnInit {
     // Cấu hình dialog tùy chỉnh lần đầu khi thư mục chưa có prompt_video.txt
     private readonly _promptInstructionStorageKey = 'ws_folder_prompt_custom_instruction';
     private readonly _promptAutoSketchStorageKey = 'ws_folder_prompt_auto_sketch';
-    private readonly _quickVideoEngineStorageKey = 'ws_folder_quick_video_engine';
-    quickVideoEngine: 'default' | 'google_flow' = 'google_flow';
+    get quickVideoEngine(): 'default' | 'google_flow' {
+        return this.isGoogleFlowQuickVideo ? 'google_flow' : 'default';
+    }
     promptCustomizeMode: 'ai' | 'manual' = 'ai';
     promptCustomizeEditOnly = false;
     promptCustomInstruction = '';
@@ -312,19 +313,11 @@ export class WorkspaceFoldersComponent implements OnInit {
     }
 
     get isGoogleFlowQuickVideo(): boolean {
-        return this.isElectronEnv && this.quickVideoEngine === 'google_flow';
+        return this.isElectronEnv && isGoogleFlowEnabled();
     }
 
     get isAnySketchGenerating(): boolean {
         return this.promptResults.some(r => r.previewImageStatus === 'generating');
-    }
-
-    setQuickVideoEngine(engine: 'default' | 'google_flow'): void {
-        this.quickVideoEngine = engine === 'google_flow' ? 'google_flow' : 'default';
-        try {
-            localStorage.setItem(this._quickVideoEngineStorageKey, this.quickVideoEngine);
-        } catch (_) {}
-        this._cdr.markForCheck();
     }
 
     private _getFlowProjectMeta(job: FolderPromptResult): { projectKey: string; projectName: string } {
@@ -1258,15 +1251,6 @@ export class WorkspaceFoldersComponent implements OnInit {
                 this.promptAutoGenerateSketch = false;
             } else if (savedAutoSketch === 'true') {
                 this.promptAutoGenerateSketch = true;
-            }
-            if (this.isElectronEnv) {
-                this.quickVideoEngine = 'google_flow';
-                const savedEngine = localStorage.getItem(this._quickVideoEngineStorageKey);
-                if (savedEngine === 'google_flow' || savedEngine === 'default') {
-                    this.quickVideoEngine = savedEngine;
-                }
-            } else {
-                this.quickVideoEngine = 'default';
             }
         } catch (_) {}
     }

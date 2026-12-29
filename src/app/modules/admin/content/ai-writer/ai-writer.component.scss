@@ -21,6 +21,12 @@ ai-writer {
         font-size: 15px !important;
         line-height: 1.5 !important;
     }
+
+    // Giữ kích thước chuẩn Tailwind text-base (0.875rem = 12.25px) cho breadcrumb header
+    .ai-writer-breadcrumbs .text-base {
+        font-size: 0.875rem !important;
+        line-height: 1.25rem !important;
+    }
 }
 
 .mat-badge-small.mat-badge-overlap .mat-badge-content {

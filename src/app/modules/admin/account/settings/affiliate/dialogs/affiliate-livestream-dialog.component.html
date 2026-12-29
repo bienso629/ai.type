@@ -1114,21 +1114,6 @@
                         }
                     </div>
                     <div class="flex flex-wrap items-center gap-3">
-                        @if (isElectronEnv) {
-                            <mat-slide-toggle
-                                [color]="'primary'"
-                                [checked]="isGoogleFlowEngine"
-                                [disabled]="isGeneratingBackdrop || isAnySceneVideoGenerating"
-                                (change)="setMediaEngine($event.checked ? 'google_flow' : 'default')"
-                                [matTooltip]="
-                                    isGoogleFlowEngine
-                                        ? 'Đang bật Google Flow trên Web Tools (mỗi sản phẩm 1 dự án riêng). Tắt để quay về API mặc định.'
-                                        : 'Bật để tạo ảnh và video qua Google Flow trên Web Tools (tắt = API mặc định).'
-                                "
-                            >
-                                <span class="text-sm font-medium">Google Flow</span>
-                            </mat-slide-toggle>
-                        }
                         @if (!backdropPreviewSrc && !backdropImageUrl) {
                             <button
                                 type="button"

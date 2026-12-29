@@ -4,7 +4,7 @@ import { MAT_DIALOG_DATA, MatDialogRef } from '@angular/material/dialog';
 import { Subject, takeUntil } from 'rxjs';
 import { ToastrService } from 'ngx-toastr';
 import { MultiAccountService } from 'app/_services/multi-account.service';
-import { UserSettingsService } from 'app/_services/user-settings.service';
+import { UserSettingsService, isGoogleFlowEnabled } from 'app/_services/user-settings.service';
 import { UserClientService } from 'app/_services/user';
 import { ShopeeOfferItem, ShopeeOffersService } from 'app/_services/shopee-offers.service';
 import {
@@ -188,7 +188,9 @@ export class AffiliateLivestreamDialogComponent implements OnInit, OnDestroy {
     isGeneratingScript = false;
     isGeneratingBackdrop = false;
     backdropStatusText = '';
-    mediaEngine: AffiliateMediaEngine = 'default';
+    get mediaEngine(): AffiliateMediaEngine {
+        return this.isGoogleFlowEngine ? 'google_flow' : 'default';
+    }
     flowProjectUrl = '';
     flowProjectName = '';
     private readonly MEDIA_ENGINE_STORAGE_KEY = 'affiliate_livestream_media_engine';
@@ -396,15 +398,7 @@ export class AffiliateLivestreamDialogComponent implements OnInit, OnDestroy {
     }
 
     get isGoogleFlowEngine(): boolean {
-        return this.isElectronEnv && this.mediaEngine === 'google_flow';
-    }
-
-    setMediaEngine(engine: AffiliateMediaEngine): void {
-        this.mediaEngine = engine === 'google_flow' ? 'google_flow' : 'default';
-        try {
-            localStorage.setItem(this.MEDIA_ENGINE_STORAGE_KEY, this.mediaEngine);
-        } catch (_) {}
-        this._cdr.markForCheck();
+        return this.isElectronEnv && isGoogleFlowEnabled();
     }
 
     cancelFlowGeneration(): void {
@@ -629,15 +623,6 @@ export class AffiliateLivestreamDialogComponent implements OnInit, OnDestroy {
                     this.useTts = false;
                 } else if (savedPref === 'true') {
                     this.useTts = true;
-                }
-            } catch (_) {}
-        }
-        if (this.isElectronEnv) {
-            this.mediaEngine = 'google_flow';
-            try {
-                const savedEngine = localStorage.getItem(this.MEDIA_ENGINE_STORAGE_KEY);
-                if (savedEngine === 'google_flow' || savedEngine === 'default') {
-                    this.mediaEngine = savedEngine;
                 }
             } catch (_) {}
         }
@@ -1596,7 +1581,7 @@ export class AffiliateLivestreamDialogComponent implements OnInit, OnDestroy {
         };
 
         try {
-            const anchorUrl = await this.ensureBackdropAnchorUrl(scene, updateSubStatus, 'google_flow');
+            const anchorUrl = await this.ensureBackdropAnchorUrl(scene, updateSubStatus, this.mediaEngine);
             const startFrameUrl = await this.resolveStartFrameForSubtitle(scene, subIndex, anchorUrl);
             const uuid = this._livestreamService.getLivestreamUuid(this.product);
 
@@ -1741,7 +1726,7 @@ export class AffiliateLivestreamDialogComponent implements OnInit, OnDestroy {
                     );
                 }
 
-                const anchorUrl = await this.ensureBackdropAnchorUrl(scene, updateSceneStatus, 'google_flow');
+                const anchorUrl = await this.ensureBackdropAnchorUrl(scene, updateSceneStatus, this.mediaEngine);
                 const uuid = this._livestreamService.getLivestreamUuid(this.product);
 
                 const succeededNums: number[] = [];

@@ -64,7 +64,7 @@ interface ReferenceFile {
     fileName: string;
 }
 
-import { getSettings } from 'app/_services/user-settings.service';
+import { getSettings, isGoogleFlowEnabled } from 'app/_services/user-settings.service';
 
 @Component({
     selector: 'ai-image',
@@ -106,22 +106,12 @@ export class AIImageComponent
     fileName = '';
 
     form: UntypedFormGroup;
-    imageEngine: 'google_flow' | 'default' = 'google_flow';
-
     get isElectronEnv(): boolean {
         return !!(window as any).electron;
     }
 
     get isGoogleFlowImage(): boolean {
-        return this.isElectronEnv && this.imageEngine === 'google_flow';
-    }
-
-    setGoogleFlowImage(enabled: boolean): void {
-        this.imageEngine = enabled ? 'google_flow' : 'default';
-        try {
-            localStorage.setItem('ai_image_engine_preference', this.imageEngine);
-        } catch (_) {}
-        this.cd.markForCheck();
+        return this.isElectronEnv && isGoogleFlowEnabled();
     }
     imageUrls: any = [];
     // Danh sach anh Gallery native (base64) - giu lai de khoi bi fetch() ghi de mat

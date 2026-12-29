@@ -50,6 +50,7 @@ import {
     UserSettingsService,
     getSettings,
     isAutoSaveLocalEnabled,
+    isGoogleFlowEnabled,
 } from 'app/_services/user-settings.service';
 
 @Component({
@@ -144,7 +145,9 @@ export class AIArchiveComponent implements OnInit, OnDestroy {
 
     // ── Bulk Video Generation State ──
     bulkVideoDialogRef: any = null;
-    bulkVideoEngine: 'google_flow' | 'default' = 'google_flow';
+    get bulkVideoEngine(): 'google_flow' | 'default' {
+        return this.isBulkVideoGoogleFlow ? 'google_flow' : 'default';
+    }
     private _bulkVideoFlowProjectKey: string = '';
     private _bulkVideoFlowProjectUrl: string = '';
     bulkVideoViewMode: 'config' | 'progress' = 'config';
@@ -212,17 +215,7 @@ export class AIArchiveComponent implements OnInit, OnDestroy {
     }
 
     get isBulkVideoGoogleFlow(): boolean {
-        return this.isElectronEnv && this.bulkVideoEngine === 'google_flow';
-    }
-
-    setBulkVideoEngine(engine: 'google_flow' | 'default'): void {
-        if (this.bulkVideoInProgress) return;
-        this.bulkVideoEngine = engine === 'google_flow' ? 'google_flow' : 'default';
-        if (this.bulkVideoEngine === 'google_flow') {
-            this.bulkVideoConcurrency = 1;
-        }
-        this.persistBulkVideoPreferences();
-        this.cd.markForCheck();
+        return this.isElectronEnv && isGoogleFlowEnabled();
     }
 
     get bulkVideoFinishedCount(): number {
@@ -1325,12 +1318,6 @@ Chỉ trả về JSON thuần túy hợp lệ. Không giải thích, không dùn
 
     private loadBulkVideoPreferences(): void {
         try {
-            const savedEngine = localStorage.getItem('archives_bulk_video_engine');
-            this.bulkVideoEngine = savedEngine === 'default' ? 'default' : 'google_flow';
-        } catch (_) {
-            this.bulkVideoEngine = 'google_flow';
-        }
-        try {
             const raw = localStorage.getItem('archives_bulk_video_prefs');
             if (!raw) return;
             const prefs = JSON.parse(raw);
@@ -1347,11 +1334,13 @@ Chỉ trả về JSON thuần túy hợp lệ. Không giải thích, không dùn
                 this.bulkVideoConcurrency = Number(prefs.concurrency);
             }
         } catch (_) {}
+        if (this.isBulkVideoGoogleFlow) {
+            this.bulkVideoConcurrency = 1;
+        }
     }
 
     persistBulkVideoPreferences(): void {
         try {
-            localStorage.setItem('archives_bulk_video_engine', this.bulkVideoEngine);
             localStorage.setItem(
                 'archives_bulk_video_prefs',
                 JSON.stringify({

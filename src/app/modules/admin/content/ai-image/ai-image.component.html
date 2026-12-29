@@ -26,22 +26,6 @@
 
         <div class="flex shrink-0 items-center gap-2 mt-0 sm:ml-4">
 
-            @if (isElectronEnv) {
-                <mat-slide-toggle
-                    [color]="'primary'"
-                    [checked]="isGoogleFlowImage"
-                    (change)="setGoogleFlowImage($event.checked)"
-                    [matTooltip]="
-                        isGoogleFlowImage
-                            ? 'Đang sử dụng Google Flow (Web Tools) để tạo hình ảnh. Bấm để chuyển về API mặc định / AI Proxy.'
-                            : 'Bật để sử dụng Google Flow (Web Tools) tạo hình ảnh mặc định.'
-                    "
-                    class="mr-2"
-                >
-                    <span class="text-xs font-semibold whitespace-nowrap">Google Flow</span>
-                </mat-slide-toggle>
-            }
-
             @if (domains) {
                 <mat-form-field
                     stopPropagation

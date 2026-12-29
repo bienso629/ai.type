@@ -1009,21 +1009,6 @@
                 </div>
             </div>
             <div class="flex items-center gap-3 shrink-0">
-                @if (isElectronEnv) {
-                    <mat-slide-toggle
-                        [color]="'primary'"
-                        [checked]="isBulkVideoGoogleFlow"
-                        [disabled]="bulkVideoInProgress"
-                        (change)="setBulkVideoEngine($event.checked ? 'google_flow' : 'default')"
-                        [matTooltip]="
-                            isBulkVideoGoogleFlow
-                                ? 'Đang bật Google Flow trên Web Tools (mỗi bài viết 1 dự án riêng có tên trên Flow). Tắt để quay về AI Proxy / Google Gemini Veo 3.1.'
-                                : 'Bật để dùng Google Flow trên Web Tools tạo video hàng loạt (tắt = AI Proxy / Google Gemini Veo 3.1).'
-                        "
-                    >
-                        <span class="text-[13px] font-semibold whitespace-nowrap">Google Flow</span>
-                    </mat-slide-toggle>
-                }
                 <button
                     type="button"
                     mat-icon-button

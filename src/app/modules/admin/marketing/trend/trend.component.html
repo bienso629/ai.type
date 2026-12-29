@@ -1229,21 +1229,6 @@
                 </div>
             </div>
             <div class="flex items-center gap-3 shrink-0">
-                @if (isElectronEnv) {
-                    <mat-slide-toggle
-                        [color]="'primary'"
-                        [checked]="isGoogleFlowTrendImage"
-                        [disabled]="isGeneratingAiImage"
-                        (change)="setGoogleFlowTrendImage($event.checked)"
-                        [matTooltip]="
-                            isGoogleFlowTrendImage
-                                ? 'Đang bật Google Flow trên Web Tools để tạo hình ảnh. Tắt để chuyển về AI Proxy / Gemini API.'
-                                : 'Bật để dùng Google Flow trên Web Tools tạo ảnh AI từ ảnh tham chiếu (tắt = AI Proxy / Gemini API).'
-                        "
-                    >
-                        <span class="text-[13px] font-semibold whitespace-nowrap">Google Flow</span>
-                    </mat-slide-toggle>
-                }
                 <button
                     type="button"
                     mat-icon-button
