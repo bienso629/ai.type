@@ -7137,7 +7137,8 @@
                                                                     mat-menu-item
                                                                     (click)="
                                                                         openGenerateImageDialog(
-                                                                            item
+                                                                            item,
+                                                                            i
                                                                         )
                                                                     "
                                                                     [color]="'primary'"
@@ -7929,6 +7930,28 @@
 
         <!-- Body -->
         <div class="flex-1 overflow-y-auto p-6 flex flex-col gap-4 min-h-0">
+            <div class="flex flex-wrap items-center gap-1.5">
+                <span
+                    class="text-[14px] font-semibold text-gray-700 dark:text-gray-200 mr-1 shrink-0"
+                >
+                    Tỉ lệ hình ảnh:
+                </span>
+                @for (ratio of imageAspectRatioOptions; track ratio) {
+                    <button
+                        type="button"
+                        class="px-3 py-1 rounded-full text-[13px] font-semibold cursor-pointer transition-colors border-0"
+                        [ngClass]="
+                            selectedImageAspectRatio === ratio
+                                ? 'bg-primary text-white'
+                                : 'bg-gray-200 dark:bg-gray-700 text-gray-700 dark:text-gray-200 hover:bg-gray-300 dark:hover:bg-gray-600'
+                        "
+                        [disabled]="isGeneratingImage"
+                        (click)="setImageAspectRatio(ratio)"
+                    >
+                        {{ ratio }}
+                    </button>
+                }
+            </div>
             <div class="flex flex-col gap-1.5">
                 <span
                     class="text-[14px] font-semibold text-gray-700 dark:text-gray-200"

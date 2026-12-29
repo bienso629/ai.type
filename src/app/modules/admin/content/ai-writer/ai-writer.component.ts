@@ -247,6 +247,26 @@ export class AIWriterComponent implements OnInit, OnDestroy, AfterViewInit {
     customImagePrompt: string = '';
     referenceImageBase64: string | null = null;
     currentParagraphItem: any = null;
+    currentParagraphIndex: number | null = null;
+    readonly imageAspectRatioOptions: Array<'1:1' | '4:3' | '3:4' | '16:9' | '9:16'> = ['1:1', '4:3', '3:4', '16:9', '9:16'];
+    selectedImageAspectRatio: '1:1' | '4:3' | '3:4' | '16:9' | '9:16' = (() => {
+        try {
+            const saved = localStorage.getItem('ai_writer_image_aspect_ratio');
+            if (saved === '1:1' || saved === '4:3' || saved === '3:4' || saved === '16:9' || saved === '9:16') {
+                return saved;
+            }
+        } catch (_) {}
+        return '16:9';
+    })();
+
+    setImageAspectRatio(ratio: '1:1' | '4:3' | '3:4' | '16:9' | '9:16'): void {
+        if (this.isGeneratingImage) return;
+        this.selectedImageAspectRatio = ratio;
+        try {
+            localStorage.setItem('ai_writer_image_aspect_ratio', ratio);
+        } catch (_) {}
+        this.cd.markForCheck();
+    }
     get imageEngine(): 'google_flow' | 'default' {
         return this.isImageGoogleFlow ? 'google_flow' : 'default';
     }
@@ -255,7 +275,7 @@ export class AIWriterComponent implements OnInit, OnDestroy, AfterViewInit {
         return this.isElectronEnv && isGoogleFlowEnabled();
     }
 
-    private async _generateArticleImageBase64(imagePrompt: string): Promise<string> {
+    private async _generateArticleImageBase64(imagePrompt: string): Promise<{ base64: string; mimeType: string }> {
         if (this.isImageGoogleFlow) {
             const flowRefs: FlowReferenceImageInput[] = [];
             if (this.referenceImageBase64) {
@@ -293,13 +313,16 @@ export class AIWriterComponent implements OnInit, OnDestroy, AfterViewInit {
 
             const flowRes = await this._googleFlowService.generateImage({
                 prompt: imagePrompt,
-                aspectRatio: '16:9',
+                aspectRatio: this.selectedImageAspectRatio,
                 referenceImages: flowRefs.length > 0 ? flowRefs : undefined,
                 projectKey,
                 projectName: rawProjectName,
                 savedProjectUrl: cachedProjectUrl,
                 onStatus: (msg: string) => {
                     console.log('[AI Writer][Google Flow Image]:', msg);
+                    if (msg && msg.startsWith('Lưu ý:')) {
+                        this.toastr.warning(msg);
+                    }
                 },
             });
 
@@ -310,7 +333,29 @@ export class AIWriterComponent implements OnInit, OnDestroy, AfterViewInit {
             if (!flowRes?.base64) {
                 throw new Error('Google Flow không trả về dữ liệu ảnh hợp lệ.');
             }
-            return flowRes.base64;
+            const cleanBase64 = String(flowRes.base64).replace(/^data:[^;]+;base64,/, '');
+            const outMime = flowRes.mimeType || 'image/png';
+            // Kiểm tra kích thước thực tế của ảnh trả về so với tỉ lệ người dùng đã chọn
+            try {
+                const targetParts = this.selectedImageAspectRatio.split(':').map(Number);
+                const targetRatio = targetParts[0] / targetParts[1];
+                const dim = await new Promise<{ w: number; h: number }>((resolve) => {
+                    const img = new Image();
+                    img.onload = () => resolve({ w: img.naturalWidth, h: img.naturalHeight });
+                    img.onerror = () => resolve({ w: 0, h: 0 });
+                    img.src = `data:${outMime};base64,${cleanBase64}`;
+                });
+                if (dim.w > 0 && dim.h > 0 && Number.isFinite(targetRatio)) {
+                    const actualRatio = dim.w / dim.h;
+                    if (Math.abs(actualRatio - targetRatio) / targetRatio > 0.12) {
+                        this.toastr.warning(
+                            `Ảnh Google Flow trả về là ${dim.w}x${dim.h}, khác tỉ lệ ${this.selectedImageAspectRatio} đã chọn.`,
+                            'Lệch tỉ lệ ảnh',
+                        );
+                    }
+                }
+            } catch (_) {}
+            return { base64: cleanBase64, mimeType: outMime };
         }
 
         const partsForImage: any[] = [{ text: imagePrompt }];
@@ -334,16 +379,23 @@ export class AIWriterComponent implements OnInit, OnDestroy, AfterViewInit {
         const imageResponse = await this._genaiService.generateContent({
             model: 'gemini-3.8-flash',
             contents: [{ role: 'user', parts: partsForImage }],
-            config: { responseModalities: ['IMAGE'] },
+            config: {
+                responseModalities: ['IMAGE'],
+                imageConfig: {
+                    aspectRatio: this.selectedImageAspectRatio,
+                },
+            },
         } as any);
 
         const parts = imageResponse.candidates?.[0]?.content?.parts || [];
         for (const part of parts) {
             if (part.inlineData && part.inlineData.data) {
-                return part.inlineData.data;
+                const cleanBase64 = String(part.inlineData.data).replace(/^data:[^;]+;base64,/, '');
+                const outMime = part.inlineData.mimeType || 'image/png';
+                return { base64: cleanBase64, mimeType: outMime };
             }
         }
-        return '';
+        return { base64: '', mimeType: 'image/png' };
     }
 
     @ViewChild('refreshOutlineDialog') refreshOutlineDialog: TemplateRef<any>;
@@ -4728,10 +4780,15 @@ ${contentFromDone || '(Chưa có văn bản)'}
             }
             imagePrompt += ', if there is any text in the image, it MUST be written in Vietnamese language.';
 
-            const base64Str = await this._generateArticleImageBase64(imagePrompt);
+            const { base64: base64Str, mimeType } = await this._generateArticleImageBase64(imagePrompt);
 
             if (base64Str) {
-                const fileName = `outline_image_${Date.now()}.png`;
+                const ext = mimeType.includes('jpeg') || mimeType.includes('jpg')
+                    ? 'jpg'
+                    : mimeType.includes('webp')
+                        ? 'webp'
+                        : 'png';
+                const fileName = `outline_image_${Date.now()}.${ext}`;
                 let cdnUrl: string | null = null;
                 try {
                     cdnUrl = await this._genaiService.uploadBase64ToCdn(base64Str, fileName, 'thumbnails');
@@ -4756,18 +4813,24 @@ ${contentFromDone || '(Chưa có văn bản)'}
                     }
                 }
 
-                const finalImgSrc = cdnUrl || (localPath ? `file://${localPath}` : `data:image/png;base64,${base64Str}`);
-                const thumbValue = cdnUrl || localPath || `data:image/png;base64,${base64Str}`;
+                const finalImgSrc = cdnUrl || (localPath ? this.toFileUrl(localPath) : `data:${mimeType};base64,${base64Str}`);
+                const thumbValue = cdnUrl || localPath || `data:${mimeType};base64,${base64Str}`;
 
                 if (finalImgSrc) {
                     const existingValue = this.detectForm.get('step1').get('thumbnail').value || '';
                     const newValue = existingValue.trim() ? existingValue.trim() + '\n' + thumbValue : thumbValue;
                     this.detectForm.get('step1').get('thumbnail').setValue(newValue);
-                    
-                    (this as any).isThumbnailChanged = true;
-                    this.update(false); // Lưu lại ngay lập tức
 
-                    this.source.img.push(`<p id="source-img-${uuid.v4()}"><img src="${finalImgSrc}" /></p>`);
+                    if (!this.source) {
+                        this.source = {};
+                    }
+                    if (!Array.isArray(this.source.img)) {
+                        this.source.img = [];
+                    }
+                    this.source.img.unshift(`<p id="source-img-${uuid.v4()}"><img src="${finalImgSrc}" /></p>`);
+
+                    (this as any).isThumbnailChanged = true;
+                    this.update(false); // Lưu lại ngay lập tức sau khi đã thêm ảnh vào kho
 
                     this.toastr.success(cdnUrl ? 'Ảnh minh họa đã tạo và tải lên CDN thành công!' : (localPath ? 'Ảnh minh họa đã tạo và lưu vào ổ cứng.' : 'Ảnh minh họa đã tạo thành công!'));
                     this.cd.markForCheck();
@@ -4777,16 +4840,16 @@ ${contentFromDone || '(Chưa có văn bản)'}
             } else {
                 this.toastr.error('Không nhận được dữ liệu ảnh từ máy chủ AI!');
             }
-        } catch (error) {
+        } catch (error: any) {
             console.error('Lỗi tạo ảnh từ dàn ý:', error);
-            this.toastr.error('Có lỗi xảy ra khi tạo ảnh từ dàn ý!');
+            this.toastr.error(error?.message ? `Lỗi tạo ảnh: ${error.message}` : 'Có lỗi xảy ra khi tạo ảnh từ dàn ý!');
         } finally {
             this.isGeneratingImage = false;
             this.cd.markForCheck();
         }
     }
 
-    async generateImageFromParagraph(item: any) {
+    async generateImageFromParagraph(item: any, paragraphIndex: number | null = null) {
         if (this.isGeneratingImage) return;
 
         const paragraphText = this.removeHTML.transform(item);
@@ -4813,10 +4876,15 @@ ${contentFromDone || '(Chưa có văn bản)'}
             }
             imagePrompt += ', if there is any text in the image, it MUST be written in Vietnamese language.';
 
-            const base64Str = await this._generateArticleImageBase64(imagePrompt);
+            const { base64: base64Str, mimeType } = await this._generateArticleImageBase64(imagePrompt);
 
             if (base64Str) {
-                const fileName = `paragraph_image_${Date.now()}.png`;
+                const ext = mimeType.includes('jpeg') || mimeType.includes('jpg')
+                    ? 'jpg'
+                    : mimeType.includes('webp')
+                        ? 'webp'
+                        : 'png';
+                const fileName = `paragraph_image_${Date.now()}.${ext}`;
                 let cdnUrl: string | null = null;
                 try {
                     cdnUrl = await this._genaiService.uploadBase64ToCdn(base64Str, fileName, 'thumbnails');
@@ -4841,13 +4909,36 @@ ${contentFromDone || '(Chưa có văn bản)'}
                     }
                 }
 
-                const finalImgSrc = cdnUrl || (localPath ? `file://${localPath}` : `data:image/png;base64,${base64Str}`);
+                const finalImgSrc = cdnUrl || (localPath ? this.toFileUrl(localPath) : `data:${mimeType};base64,${base64Str}`);
 
                 if (finalImgSrc) {
-                    this.source.img.push(`<p id="source-img-${uuid.v4()}"><img src="${finalImgSrc}" /></p>`);
+                    if (!this.source) {
+                        this.source = {};
+                    }
+                    if (!Array.isArray(this.source.img)) {
+                        this.source.img = [];
+                    }
+                    this.source.img.unshift(`<p id="source-img-${uuid.v4()}"><img src="${finalImgSrc}" /></p>`);
+
+                    if (!Array.isArray(this.done)) {
+                        this.done = [];
+                    }
+                    const outlineImgHtml = `<p id="outline-img-${uuid.v4()}"><img src="${finalImgSrc}" /></p>`;
+                    const resolvedIdx =
+                        paragraphIndex !== null &&
+                        paragraphIndex >= 0 &&
+                        paragraphIndex < this.done.length
+                            ? paragraphIndex
+                            : this.done.indexOf(item);
+                    if (resolvedIdx >= 0) {
+                        this.done.splice(resolvedIdx + 1, 0, outlineImgHtml);
+                    } else {
+                        this.done.push(outlineImgHtml);
+                    }
+
                     this.update(false); // Lưu lại ngay lập tức
 
-                    this.toastr.success(cdnUrl ? 'Ảnh minh họa đã tạo và tải lên CDN thành công!' : (localPath ? 'Ảnh minh họa đã tạo và lưu vào ổ cứng.' : 'Ảnh minh họa đã tạo thành công!'));
+                    this.toastr.success(cdnUrl ? 'Ảnh minh họa đã tạo, tải lên CDN và chèn ngay dưới đoạn văn!' : (localPath ? 'Ảnh minh họa đã tạo, lưu ổ cứng và chèn ngay dưới đoạn văn!' : 'Ảnh minh họa đã tạo và chèn ngay dưới đoạn văn!'));
                     this.cd.markForCheck();
                 } else {
                     this.toastr.error('Lưu ảnh thất bại.');
@@ -4855,9 +4946,9 @@ ${contentFromDone || '(Chưa có văn bản)'}
             } else {
                 this.toastr.error('Không nhận được dữ liệu ảnh từ máy chủ AI!');
             }
-        } catch (error) {
+        } catch (error: any) {
             console.error('Lỗi tạo ảnh từ đoạn văn:', error);
-            this.toastr.error('Có lỗi xảy ra khi tạo ảnh từ đoạn văn!');
+            this.toastr.error(error?.message ? `Lỗi tạo ảnh: ${error.message}` : 'Có lỗi xảy ra khi tạo ảnh từ đoạn văn!');
         } finally {
             this.isGeneratingImage = false;
             this.cd.markForCheck();
@@ -7183,8 +7274,9 @@ ${contentFromDone || '(Chưa có văn bản)'}
         }
     }
 
-    openGenerateImageDialog(targetItem: any = null) {
+    openGenerateImageDialog(targetItem: any = null, paragraphIndex: number | null = null) {
         this.currentParagraphItem = targetItem;
+        this.currentParagraphIndex = paragraphIndex;
         this.customImagePrompt = '';
         this.referenceImageBase64 = null;
 
@@ -7742,8 +7834,11 @@ ${contentFromDone || '(Chưa có văn bản)'}
         if (this.generateImageDialogRef) {
             this.generateImageDialogRef.close();
         }
-        if (this.currentParagraphItem) {
-            this.generateImageFromParagraph(this.currentParagraphItem);
+        const targetItem = this.currentParagraphItem;
+        const targetIndex = this.currentParagraphIndex;
+        this.currentParagraphIndex = null;
+        if (targetItem) {
+            this.generateImageFromParagraph(targetItem, targetIndex);
         } else {
             this.generateImageFromOutline();
         }

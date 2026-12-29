@@ -2306,6 +2306,76 @@ export class GoogleFlowWebToolsService {
             );
             if (options.mode === 'video') {
                 await this.ensureCreativeAgentAutoConfirmVideo(webview);
+            } else if (options.mode === 'image') {
+                const hasSettingsTrigger = await this.execJs<boolean>(webview, `(() => {
+                    const trig = document.querySelector('.settings-trigger-button');
+                    if (!trig || trig.hidden) return false;
+                    const r = trig.getBoundingClientRect();
+                    return r.width > 10 && r.height > 10;
+                })()`).catch(() => false);
+                if (hasSettingsTrigger) {
+                    await this.execJs(webview, `(() => {
+                        document.querySelectorAll('.cdk-overlay-backdrop').forEach(b => b.click());
+                        const trig = document.querySelector('.settings-trigger-button');
+                        if (trig && !trig.hidden) trig.click();
+                    })()`).catch(() => {});
+                    await this.sleep(400);
+                    await this.ensureFlowImageModeSelected(webview);
+                    await this.applyFlowImageAspectRatio(webview, options.aspectRatio, onStatus);
+                    await this.execJs(webview, `(() => {
+                        document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+                        document.querySelectorAll('.cdk-overlay-backdrop').forEach(b => b.click());
+                    })()`).catch(() => {});
+                    await this.sleep(250);
+                } else {
+                    // Thử 1: nút tỉ lệ nằm trực tiếp trong composer của Creative Agent
+                    let setOk = await this.applyFlowImageAspectRatio(
+                        webview,
+                        options.aspectRatio,
+                        onStatus,
+                        'flow-creative-agent-prompt-box, flow-base-prompt-box, flow-prompt-box',
+                        false,
+                    );
+                    // Thử 2: mở "Cài đặt tác nhân" / "Agent settings" trong flow-agent-panel
+                    if (!setOk) {
+                        const openedAgentSettings = await this.execJs<boolean>(webview, `(() => {
+                            const btn = document.querySelector('flow-agent-panel button[aria-label*="Cài đặt tác nhân"], flow-agent-panel button[aria-label*="Agent settings"]');
+                            if (!btn) return false;
+                            btn.click();
+                            return true;
+                        })()`).catch(() => false);
+                        if (openedAgentSettings) {
+                            await this.sleep(450);
+                            setOk = await this.applyFlowImageAspectRatio(
+                                webview,
+                                options.aspectRatio,
+                                onStatus,
+                                'flow-agent-panel, .cdk-overlay-pane',
+                                true,
+                            );
+                            await this.execJs(webview, `(() => {
+                                document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+                                const panel = document.querySelector('flow-agent-panel');
+                                const backBtn = Array.from(panel?.querySelectorAll('button') || []).find(b =>
+                                    (b.textContent || '').includes('arrow_back')
+                                );
+                                if (backBtn) backBtn.click();
+                            })()`).catch(() => {});
+                            await this.sleep(350);
+                        } else {
+                            const domSummary = await this.execJs<string>(webview, `(() => {
+                                const btns = Array.from(document.querySelectorAll('flow-agent-panel button, flow-creative-agent-prompt-box button, flow-base-prompt-box button, .settings-trigger-button'))
+                                    .filter(b => { const r = b.getBoundingClientRect(); return r.width > 10 && r.height > 10; })
+                                    .map(b => (b.textContent || b.getAttribute('aria-label') || '').replace(/\\s+/g, ' ').trim())
+                                    .filter(Boolean)
+                                    .slice(0, 12);
+                                return btns.join(' | ');
+                            })()`).catch(() => '');
+                            console.info('[GoogleFlow][ImageAspect] no settings trigger in Creative Agent:', { aspectRatio: options.aspectRatio, domSummary });
+                            onStatus?.(`Lưu ý: Creative Agent không có nút cài đặt tỉ lệ ${options.aspectRatio} (đang thấy: ${domSummary || 'trống'}).`);
+                        }
+                    }
+                }
             }
             return true;
         }
@@ -2341,6 +2411,9 @@ export class GoogleFlowWebToolsService {
             }
         })()`);
         await this.sleep(450);
+        if (modeTarget === 'image') {
+            await this.ensureFlowImageModeSelected(webview);
+        }
 
         // 2) Chọn x1 + tỉ lệ khung hình + sub-mode (nếu là video)
         await this.execJs(webview, `(() => {
@@ -2376,25 +2449,9 @@ export class GoogleFlowWebToolsService {
             }
         }
 
-        // Mode Hình ảnh -> tỉ lệ khung hình nằm trong nút dropdown (VD: "9:16 arrow_drop_down")
+        // Mode Hình ảnh -> chọn tỉ lệ khung hình (hỗ trợ cả radio buttons lẫn dropdown/combobox không phụ thuộc ligature arrow_drop_down)
         if (modeTarget === 'image') {
-            const needAspectPick = await this.execJs(webview, `(() => {
-                const btns = Array.from(document.querySelectorAll('.cdk-overlay-pane button'));
-                const arBtn = btns.find(b => /\\b(9:16|16:9|1:1|4:3|3:4)\\b/.test(b.textContent || '') && /arrow_drop_down/i.test(b.textContent || ''));
-                if (!arBtn) return false;
-                if ((arBtn.textContent || '').includes(${JSON.stringify(aspectTarget)})) return false;
-                arBtn.click();
-                return true;
-            })()`);
-            if (needAspectPick) {
-                await this.sleep(350);
-                await this.execJs(webview, `(() => {
-                    const opts = Array.from(document.querySelectorAll('.cdk-overlay-pane [role="menuitem"], .cdk-overlay-pane [role="option"], .cdk-overlay-pane button'));
-                    const match = opts.find(el => (el.textContent || '').includes(${JSON.stringify(aspectTarget)}) && !/arrow_drop_down/i.test(el.textContent || ''));
-                    if (match) match.click();
-                })()`);
-                await this.sleep(300);
-            }
+            await this.applyFlowImageAspectRatio(webview, aspectTarget, onStatus);
         }
 
         // Đóng popover cài đặt
@@ -2428,6 +2485,275 @@ export class GoogleFlowWebToolsService {
             });
         }
         return false;
+    }
+
+    private async ensureFlowImageModeSelected(webview: any): Promise<boolean> {
+        const res: { found: boolean; checked: boolean; x?: number; y?: number; text?: string } =
+            await this.execJs<{ found: boolean; checked: boolean; x?: number; y?: number; text?: string }>(webview, `(() => {
+                const els = Array.from(document.querySelectorAll('.cdk-overlay-pane button[role="radio"], .cdk-overlay-pane [role="radio"], .cdk-overlay-pane [role="tab"], .cdk-overlay-pane mat-button-toggle button'));
+                const modeBtn = els.find(b => {
+                    const r = b.getBoundingClientRect();
+                    if (r.width < 12 || r.height < 12) return false;
+                    const t = ((b.textContent || '') + ' ' + (b.getAttribute('aria-label') || '')).trim().toLowerCase();
+                    return t.includes('hình ảnh') || t.includes('image');
+                });
+                if (!modeBtn) return { found: false, checked: false };
+                const checked =
+                    modeBtn.getAttribute('aria-checked') === 'true' ||
+                    modeBtn.getAttribute('aria-selected') === 'true' ||
+                    modeBtn.getAttribute('aria-pressed') === 'true';
+                if (!checked) modeBtn.click();
+                const r = modeBtn.getBoundingClientRect();
+                return {
+                    found: true,
+                    checked:
+                        modeBtn.getAttribute('aria-checked') === 'true' ||
+                        modeBtn.getAttribute('aria-selected') === 'true' ||
+                        modeBtn.getAttribute('aria-pressed') === 'true',
+                    x: r.left + r.width / 2,
+                    y: r.top + r.height / 2,
+                    text: (modeBtn.textContent || '').replace(/\\s+/g, ' ').trim().slice(0, 40),
+                };
+            })()`).catch(() => ({ found: false, checked: false }));
+
+        if (res.found && !res.checked && res.x && res.y) {
+            await this.sleep(200);
+            await this.sendTrustedClickAt(webview, res.x, res.y);
+            await this.sleep(400);
+        } else if (res.found) {
+            await this.sleep(250);
+        }
+        return res.found;
+    }
+
+    private async applyFlowImageAspectRatio(
+        webview: any,
+        aspectTarget: string,
+        onStatus?: (msg: string) => void,
+        rootSelector: string = '.cdk-overlay-pane',
+        emitWarning: boolean = true,
+    ): Promise<boolean> {
+        const cleanTarget = String(aspectTarget || '').trim();
+        if (!cleanTarget) return false;
+
+        // Tránh \b vì Angular Material ghép text icon + label không có dấu cách (VD: "crop_portrait9:16", "crop_landscape4:3")
+        const ratioPattern = new RegExp(`(^|[^\\d])${cleanTarget.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}([^\\d]|$)`);
+        const readTxtJs = `
+            const readTxt = (el) => {
+                try {
+                    const w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+                    const parts = [];
+                    let n;
+                    while ((n = w.nextNode())) {
+                        const s = (n.nodeValue || '').trim();
+                        if (s) parts.push(s);
+                    }
+                    const aria = (el.getAttribute && el.getAttribute('aria-label')) || '';
+                    if (aria.trim()) parts.push(aria.trim());
+                    return parts.join(' ').replace(/\\s+/g, ' ').trim();
+                } catch (_) {
+                    return (((el.innerText || el.textContent || '') + ' ' + (el.getAttribute?.('aria-label') || '')).replace(/\\s+/g, ' ').trim());
+                }
+            };
+            const makeRatioRe = (t) => new RegExp('(^|[^\\\\d])' + t + '([^\\\\d]|$)');
+            const arRe = /(^|[^\\d])(9:16|16:9|1:1|4:3|3:4)([^\\d]|$)/;
+        `;
+        const iconHintMap: Record<string, string[]> = {
+            '16:9': ['crop_16_9', 'widescreen'],
+            '9:16': ['crop_9_16'],
+            '1:1': ['crop_square'],
+            '4:3': ['crop_4_3'],
+            '3:4': ['crop_3_4'],
+        };
+        const iconHints = iconHintMap[cleanTarget] || [];
+
+        // 1) Thử chọn trực tiếp từ nhóm radio / tab / toggle button trong vùng rootSelector
+        const radioRes: { found: boolean; checked: boolean; x?: number; y?: number; text?: string } =
+            await this.execJs<{ found: boolean; checked: boolean; x?: number; y?: number; text?: string }>(webview, `((target, hints, rootSel) => {
+                ${readTxtJs}
+                const re = makeRatioRe(target);
+                const roots = Array.from(document.querySelectorAll(rootSel));
+                const radios = roots.flatMap(rt => Array.from(rt.querySelectorAll('button[role="radio"], [role="radio"], [role="menuitemradio"], mat-button-toggle button, [role="tab"]')));
+                const visible = radios.filter(el => {
+                    const r = el.getBoundingClientRect();
+                    return r.width > 12 && r.height > 12;
+                });
+                // Ưu tiên khớp chính xác chữ tỉ lệ (VD: "4:3"), sau đó mới fallback theo icon gợi ý
+                const match =
+                    visible.find(el => re.test(readTxt(el))) ||
+                    visible.find(el => {
+                        const low = readTxt(el).toLowerCase();
+                        return hints.some(h => h.length > 3 && low.includes(h));
+                    });
+                if (!match) return { found: false, checked: false };
+                const isChecked = (el) =>
+                    el.getAttribute('aria-checked') === 'true' ||
+                    el.getAttribute('aria-selected') === 'true' ||
+                    el.getAttribute('aria-pressed') === 'true';
+                if (!isChecked(match)) match.click();
+                const r = match.getBoundingClientRect();
+                return {
+                    found: true,
+                    checked: isChecked(match),
+                    x: r.left + r.width / 2,
+                    y: r.top + r.height / 2,
+                    text: readTxt(match).slice(0, 40),
+                };
+            })(${JSON.stringify(cleanTarget)}, ${JSON.stringify(iconHints)}, ${JSON.stringify(rootSelector)})`).catch(() => ({ found: false, checked: false }));
+
+        if (radioRes.found) {
+            if (!radioRes.checked && radioRes.x && radioRes.y) {
+                await this.sleep(200);
+                await this.sendTrustedClickAt(webview, radioRes.x, radioRes.y);
+                await this.sleep(250);
+            }
+            console.info('[GoogleFlow][ImageAspect] radio result:', { cleanTarget, rootSelector, radioRes });
+            return true;
+        }
+
+        // 2) Thử mở dropdown / combobox chứa tỉ lệ khung hình (không bắt buộc có chữ arrow_drop_down)
+        const triggerRes: {
+            found: boolean;
+            already: boolean;
+            x?: number;
+            y?: number;
+            text?: string;
+            paneCountBefore?: number;
+            candidates?: string[];
+        } = await this.execJs(webview, `((target, rootSel) => {
+            ${readTxtJs}
+            const targetRe = makeRatioRe(target);
+            const paneCountBefore = Array.from(document.querySelectorAll('.cdk-overlay-pane')).filter(p => {
+                const st = window.getComputedStyle(p);
+                return st.display !== 'none' && st.visibility !== 'hidden' && p.querySelector('button, [role="menuitem"], [role="menuitemradio"], [role="option"], mat-option');
+            }).length;
+            const roots = Array.from(document.querySelectorAll(rootSel));
+            const btns = roots.flatMap(rt => Array.from(rt.querySelectorAll('button, [role="combobox"], mat-select'))).filter(b => {
+                const r = b.getBoundingClientRect();
+                return r.width > 12 && r.height > 12;
+            });
+            const candidates = btns
+                .map(b => readTxt(b))
+                .filter(Boolean)
+                .slice(0, 20);
+            const arBtn = btns.find(b => {
+                if (b.getAttribute('role') === 'radio') return false;
+                const txt = readTxt(b);
+                if (!arRe.test(txt)) return false;
+                const role = (b.getAttribute('role') || '').toLowerCase();
+                return (
+                    b.tagName === 'MAT-SELECT' ||
+                    role === 'combobox' ||
+                    b.hasAttribute('aria-haspopup') ||
+                    /arrow_drop_down|expand_more|keyboard_arrow_down/i.test(txt) ||
+                    !!b.querySelector('svg, mat-icon') ||
+                    txt.length <= 24
+                );
+            });
+            if (!arBtn) return { found: false, already: false, paneCountBefore, candidates };
+            const t = readTxt(arBtn);
+            if (targetRe.test(t)) return { found: true, already: true, text: t, paneCountBefore };
+            arBtn.click();
+            const r = arBtn.getBoundingClientRect();
+            return { found: true, already: false, x: r.left + r.width / 2, y: r.top + r.height / 2, text: t, paneCountBefore };
+        })(${JSON.stringify(cleanTarget)}, ${JSON.stringify(rootSelector)})`).catch(() => ({ found: false, already: false }));
+
+        if (triggerRes.found && triggerRes.already) {
+            console.info('[GoogleFlow][ImageAspect] already set:', { cleanTarget, rootSelector, text: triggerRes.text });
+            return true;
+        }
+        if (!triggerRes.found) {
+            console.info('[GoogleFlow][ImageAspect] trigger not found:', { cleanTarget, rootSelector, candidates: triggerRes.candidates });
+            if (emitWarning) {
+                const list = (triggerRes.candidates || []).slice(0, 10).join(' | ');
+                onStatus?.(`Lưu ý: Không tìm thấy nút chọn tỉ lệ ${cleanTarget} trên Google Flow (đang thấy: ${list || 'trống'}).`);
+            }
+            return false;
+        }
+
+        await this.sleep(350);
+
+        const countActivePanes = async () =>
+            this.execJs<number>(webview, `Array.from(document.querySelectorAll('.cdk-overlay-pane')).filter(p => {
+                const st = window.getComputedStyle(p);
+                return st.display !== 'none' && st.visibility !== 'hidden' && p.querySelector('button, [role="menuitem"], [role="menuitemradio"], [role="option"], mat-option');
+            }).length`).catch(() => 0);
+
+        const beforeCount = Number(triggerRes.paneCountBefore || 0);
+        if ((await countActivePanes()) <= beforeCount && triggerRes.x && triggerRes.y) {
+            await this.sendTrustedClickAt(webview, triggerRes.x, triggerRes.y);
+            await this.sleep(350);
+        }
+
+        const clickOption = async (useTrusted: boolean) => {
+            const optRes: { found: boolean; x?: number; y?: number; text?: string; menuItems?: string[] } =
+                await this.execJs<{ found: boolean; x?: number; y?: number; text?: string; menuItems?: string[] }>(webview, `((target, triggerText, clickNow) => {
+                    ${readTxtJs}
+                    const targetRe = makeRatioRe(target);
+                    const panes = Array.from(document.querySelectorAll('.cdk-overlay-pane')).filter(p => {
+                        const st = window.getComputedStyle(p);
+                        return st.display !== 'none' && st.visibility !== 'hidden' && p.querySelector('[role="menuitem"], [role="menuitemradio"], [role="option"], mat-option, button');
+                    });
+                    const searchRoot = panes.length > 0 ? panes[panes.length - 1] : document;
+                    const opts = Array.from(searchRoot.querySelectorAll('[role="menuitem"], [role="menuitemradio"], [role="option"], mat-option, button')).filter(el => {
+                        const r = el.getBoundingClientRect();
+                        return r.width > 12 && r.height > 12;
+                    });
+                    const menuItems = opts
+                        .map(el => readTxt(el))
+                        .filter(Boolean)
+                        .slice(0, 20);
+                    const match = opts.find(el => {
+                        const txt = readTxt(el);
+                        if (!targetRe.test(txt)) return false;
+                        if (triggerText && txt === triggerText && /arrow_drop_down|expand_more|keyboard_arrow_down/i.test(txt)) return false;
+                        return true;
+                    });
+                    if (!match) return { found: false, menuItems };
+                    const r = match.getBoundingClientRect();
+                    if (clickNow) match.click();
+                    return {
+                        found: true,
+                        x: r.left + r.width / 2,
+                        y: r.top + r.height / 2,
+                        text: readTxt(match).slice(0, 40),
+                    };
+                })(${JSON.stringify(cleanTarget)}, ${JSON.stringify(triggerRes.text || '')}, ${JSON.stringify(!useTrusted)})`).catch(() => ({ found: false }));
+            if (optRes.found && useTrusted && optRes.x && optRes.y) {
+                await this.sendTrustedClickAt(webview, optRes.x, optRes.y);
+            }
+            return optRes;
+        };
+
+        let optRes = await clickOption(false);
+        await this.sleep(300);
+
+        const readCurrentRatioText = async () =>
+            this.execJs<string>(
+                webview,
+                `((rootSel) => {
+                    ${readTxtJs}
+                    const roots = Array.from(document.querySelectorAll(rootSel + ', .settings-trigger-button'));
+                    const btns = roots.flatMap(rt => rt.matches('.settings-trigger-button') ? [rt] : Array.from(rt.querySelectorAll('button, [role="combobox"], mat-select')));
+                    const hit = btns.find(b => arRe.test(readTxt(b)));
+                    return hit ? readTxt(hit) : '';
+                })(${JSON.stringify(rootSelector)})`,
+            ).catch(() => '');
+
+        let verified = await readCurrentRatioText();
+        if (!ratioPattern.test(String(verified || '')) && optRes.found && optRes.x && optRes.y) {
+            await this.sendTrustedClickAt(webview, optRes.x, optRes.y);
+            await this.sleep(300);
+            verified = await readCurrentRatioText();
+        }
+
+        const ok = ratioPattern.test(String(verified || ''));
+        if (!ok && emitWarning) {
+            const items = (optRes.menuItems || []).slice(0, 10).join(' | ');
+            onStatus?.(`Lưu ý: Google Flow chưa xác nhận được tỉ lệ ${cleanTarget} (đang hiển thị: ${verified || 'không rõ'}; menu: ${items || 'không có'}).`);
+        }
+        console.info('[GoogleFlow][ImageAspect] dropdown result:', { cleanTarget, rootSelector, triggerRes, optRes, verified, ok });
+        return ok;
     }
 
     private slugifyAscii(raw?: string): string {
@@ -2507,10 +2833,20 @@ export class GoogleFlowWebToolsService {
             mode === 'video' && Number.isFinite(Number(durationSec)) && Number(durationSec) > 0
                 ? `, duration ${Math.max(1, Math.round(Number(durationSec)))}s`
                 : '';
+        const orientationMap: Record<string, string> = {
+            '16:9': '16:9 widescreen landscape (horizontal, wider than tall)',
+            '9:16': '9:16 vertical portrait (tall, narrower than wide)',
+            '1:1': '1:1 square (equal width and height)',
+            '4:3': '4:3 standard landscape (horizontal)',
+            '3:4': '3:4 vertical portrait (tall)',
+        };
+        const aspectSpec = orientationMap[String(aspectRatio || '').trim()] || String(aspectRatio || '');
         if (isCreativeAgent) {
             lines.push(
-                `[Generate 1 single ${mode} only (1x), aspect ratio ${aspectRatio}${durHint}, execute immediately without asking confirmation.]`,
+                `[Generate 1 single ${mode} only (1x), strict aspect ratio ${aspectSpec}${durHint}, execute immediately without asking confirmation.]`,
             );
+        } else if (mode === 'image' && aspectSpec) {
+            lines.push(`[Aspect ratio: ${aspectSpec}]`);
         }
         if (mode === 'video' && voiceInfo) {
             lines.push(
