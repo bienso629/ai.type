@@ -5,6 +5,7 @@ import {
     isRemoteBridgeEnabled,
     resolveRemoteMediaUrl,
 } from 'app/core/services/remote-bridge.client';
+import { isGoogleFlowAiWatermarkEnabled } from 'app/_services/user-settings.service';
 
 export interface FlowBackgroundTaskState {
     isBusy: boolean;
@@ -4156,6 +4157,98 @@ export class GoogleFlowWebToolsService {
         }
     }
 
+    private async applyAiWatermarkToImage(
+        base64: string,
+        mimeType: string,
+    ): Promise<{ base64: string; dataUrl: string; mimeType: string }> {
+        const cleanBase64 = String(base64 || '').replace(/^data:[^;]+;base64,/, '');
+        const outMime =
+            mimeType === 'image/jpeg' || mimeType === 'image/webp' || mimeType === 'image/png'
+                ? mimeType
+                : 'image/png';
+        const fallbackDataUrl = `data:${outMime};base64,${cleanBase64}`;
+        if (!cleanBase64 || typeof document === 'undefined' || typeof Image === 'undefined') {
+            return { base64: cleanBase64, dataUrl: fallbackDataUrl, mimeType: outMime };
+        }
+        try {
+            const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+                const el = new Image();
+                el.onload = () => resolve(el);
+                el.onerror = () => reject(new Error('Không thể đọc ảnh để gắn watermark'));
+                el.src = fallbackDataUrl;
+            });
+            const w = img.naturalWidth || img.width;
+            const h = img.naturalHeight || img.height;
+            if (!w || !h) {
+                return { base64: cleanBase64, dataUrl: fallbackDataUrl, mimeType: outMime };
+            }
+            const canvas = document.createElement('canvas');
+            canvas.width = w;
+            canvas.height = h;
+            const ctx = canvas.getContext('2d');
+            if (!ctx) {
+                return { base64: cleanBase64, dataUrl: fallbackDataUrl, mimeType: outMime };
+            }
+            ctx.drawImage(img, 0, 0, w, h);
+
+            const text = 'Hình ảnh do AI tạo ra mang tính chất tham khảo';
+            const minSide = Math.min(w, h);
+            const margin = Math.max(10, Math.round(minSide * 0.02));
+            let fontSize = Math.max(11, Math.min(28, Math.round(minSide * 0.024)));
+            ctx.font = `600 ${fontSize}px "Noto Sans", "Inter", "Segoe UI", Arial, sans-serif`;
+
+            let padX = Math.max(8, Math.round(fontSize * 0.55));
+            let padY = Math.max(5, Math.round(fontSize * 0.35));
+            let textW = ctx.measureText(text).width;
+            const maxPillW = Math.max(80, w - margin * 2);
+            if (textW + padX * 2 > maxPillW) {
+                const scale = Math.max(0.55, (maxPillW - padX * 2) / Math.max(1, textW));
+                fontSize = Math.max(9, Math.floor(fontSize * scale));
+                padX = Math.max(6, Math.round(fontSize * 0.5));
+                padY = Math.max(4, Math.round(fontSize * 0.32));
+                ctx.font = `600 ${fontSize}px "Noto Sans", "Inter", "Segoe UI", Arial, sans-serif`;
+                textW = ctx.measureText(text).width;
+            }
+
+            const pillW = Math.min(maxPillW, Math.ceil(textW + padX * 2));
+            const pillH = Math.ceil(fontSize + padY * 2);
+            const x = w - margin - pillW;
+            const y = h - margin - pillH;
+            const radius = Math.min(8, Math.round(pillH / 3));
+
+            ctx.save();
+            ctx.fillStyle = 'rgba(0, 0, 0, 0.48)';
+            ctx.beginPath();
+            ctx.moveTo(x + radius, y);
+            ctx.lineTo(x + pillW - radius, y);
+            ctx.quadraticCurveTo(x + pillW, y, x + pillW, y + radius);
+            ctx.lineTo(x + pillW, y + pillH - radius);
+            ctx.quadraticCurveTo(x + pillW, y + pillH, x + pillW - radius, y + pillH);
+            ctx.lineTo(x + radius, y + pillH);
+            ctx.quadraticCurveTo(x, y + pillH, x, y + pillH - radius);
+            ctx.lineTo(x, y + radius);
+            ctx.quadraticCurveTo(x, y, x + radius, y);
+            ctx.closePath();
+            ctx.fill();
+
+            ctx.fillStyle = 'rgba(255, 255, 255, 0.94)';
+            ctx.textBaseline = 'middle';
+            ctx.textAlign = 'left';
+            ctx.fillText(text, x + padX, y + pillH / 2 + 0.5, pillW - padX * 2);
+            ctx.restore();
+
+            const outDataUrl =
+                outMime === 'image/png'
+                    ? canvas.toDataURL('image/png')
+                    : canvas.toDataURL(outMime, 0.95);
+            const outBase64 = outDataUrl.split(',')[1] || cleanBase64;
+            return { base64: outBase64, dataUrl: outDataUrl, mimeType: outMime };
+        } catch (err) {
+            console.warn('[GoogleFlow][Watermark] Không thể gắn watermark:', err);
+            return { base64: cleanBase64, dataUrl: fallbackDataUrl, mimeType: outMime };
+        }
+    }
+
     async generateImage(params: FlowGenerateImageParams): Promise<FlowGenerateImageResult> {
         if (isRemoteBridgeEnabled()) {
             return this.runRemoteFlowJob<FlowGenerateImageResult>('image', params);
@@ -4245,7 +4338,7 @@ export class GoogleFlowWebToolsService {
                     isCancelled: effectiveIsCancelled,
                     timeoutMs: 180000,
                 });
-                return {
+                const rawResult = {
                     base64: output.base64 || '',
                     dataUrl: output.dataUrl || '',
                     mimeType: output.mimeType || 'image/png',
@@ -4253,6 +4346,17 @@ export class GoogleFlowWebToolsService {
                     projectUrl: proj.projectUrl,
                     projectName: proj.projectName,
                 };
+                if (rawResult.base64 && isGoogleFlowAiWatermarkEnabled()) {
+                    emitStatus('Đang gắn watermark vào hình ảnh Google Flow...');
+                    const wm = await this.applyAiWatermarkToImage(
+                        rawResult.base64,
+                        rawResult.mimeType,
+                    );
+                    rawResult.base64 = wm.base64;
+                    rawResult.dataUrl = wm.dataUrl;
+                    rawResult.mimeType = wm.mimeType;
+                }
+                return rawResult;
             });
             this.updateTaskState({
                 isBusy: false,

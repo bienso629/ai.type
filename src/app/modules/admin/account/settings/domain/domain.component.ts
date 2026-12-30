@@ -217,7 +217,12 @@ export class SettingsDomainComponent implements OnInit, OnDestroy {
         try {
             const summaryParts: string[] = [];
 
-            // 1. Shopee
+            const updateSourceSynced = (src: 'shopee' | 'lazada' | 'tiktok', synced: number) => {
+                perSourceSynced[src] = Math.max(perSourceSynced[src], Number(synced) || 0);
+                totalSynced = perSourceSynced.shopee + perSourceSynced.lazada + perSourceSynced.tiktok;
+            };
+
+            // 1. Shopee (bám theo tiến trình Đồng bộ Shopee Affiliate đang chạy nếu có)
             if (syncSources.shopee && !this._cancelAffiliateToWeb) {
                 reportRunning('Đang đọc và đẩy kho Shopee...', null);
                 const res = await this._storefrontSyncService.syncProductsStream(
@@ -228,7 +233,8 @@ export class SettingsDomainComponent implements OnInit, OnDestroy {
                         }),
                     'shopee',
                     username,
-                    (done, total) => {
+                    (done, total, synced) => {
+                        updateSourceSynced('shopee', synced);
                         const pct = total > 0 ? Math.min(100, Math.round((done / total) * 100)) : null;
                         reportRunning(`Đẩy Shopee ${done}/${total || '?'}...`, pct);
                     },
@@ -236,12 +242,27 @@ export class SettingsDomainComponent implements OnInit, OnDestroy {
                         skipTaskRegistry: true,
                         skipRefreshStatus: true,
                         shouldCancel: () => this._cancelAffiliateToWeb,
+                        getLiveTotal: () => this._shopeeOffersService.currentState.totalInDb || 0,
+                        followWhile: () => this._shopeeOffersService.currentState.isSyncing,
+                        followEventName: 'shopee-offers-synced',
+                        forEachUpdatedSince: (cursor, onPage) =>
+                            this._shopeeOffersService.forEachOffersUpdatedSince(username, cursor, onPage, {
+                                pageSize: 500,
+                                shouldCancel: () => this._cancelAffiliateToWeb,
+                            }),
+                        onStatusMessage: (msg, pct, synced) => {
+                            updateSourceSynced('shopee', synced);
+                            reportRunning(msg, pct);
+                        },
                     },
                 );
                 if (res.syncedCount > 0) {
-                    perSourceSynced.shopee = res.syncedCount;
-                    totalSynced += res.syncedCount;
-                    summaryParts.push(`Shopee: ${res.syncedCount}`);
+                    updateSourceSynced('shopee', res.syncedCount);
+                    summaryParts.push(
+                        res.deltaSyncedCount > 0
+                            ? `Shopee: ${res.syncedCount} (+${res.deltaSyncedCount} vét mới)`
+                            : `Shopee: ${res.syncedCount}`,
+                    );
                 }
             }
 
@@ -256,7 +277,8 @@ export class SettingsDomainComponent implements OnInit, OnDestroy {
                         }),
                     'lazada',
                     username,
-                    (done, total) => {
+                    (done, total, synced) => {
+                        updateSourceSynced('lazada', synced);
                         const pct = total > 0 ? Math.min(100, Math.round((done / total) * 100)) : null;
                         reportRunning(`Đẩy Lazada ${done}/${total || '?'}...`, pct);
                     },
@@ -267,8 +289,7 @@ export class SettingsDomainComponent implements OnInit, OnDestroy {
                     },
                 );
                 if (res.syncedCount > 0) {
-                    perSourceSynced.lazada = res.syncedCount;
-                    totalSynced += res.syncedCount;
+                    updateSourceSynced('lazada', res.syncedCount);
                     summaryParts.push(`Lazada: ${res.syncedCount}`);
                 }
             }
@@ -294,6 +315,7 @@ export class SettingsDomainComponent implements OnInit, OnDestroy {
                         'tiktok',
                         username,
                         (done, total) => {
+                            updateSourceSynced('tiktok', done);
                             const pct = total > 0 ? Math.round((done / total) * 100) : null;
                             reportRunning(`Đẩy TikTok ${done}/${total}...`, pct);
                         },
@@ -302,8 +324,7 @@ export class SettingsDomainComponent implements OnInit, OnDestroy {
                             shouldCancel: () => this._cancelAffiliateToWeb,
                         },
                     );
-                    perSourceSynced.tiktok = res.syncedCount;
-                    totalSynced += res.syncedCount;
+                    updateSourceSynced('tiktok', res.syncedCount);
                     summaryParts.push(`TikTok: ${res.syncedCount}`);
                 }
             }

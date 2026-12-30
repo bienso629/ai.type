@@ -8483,11 +8483,18 @@ ipcMain.handle('count-local-shopee-offer-uncategorized', async (event, payload) 
                 hideExpired = false,
                 sortBy = 'updatedAt',
                 afterId = '',
+                includeTotal = false,
+                updatedSince = '',
+                updatedAfter = '',
+                updatedAfterId = '',
                 page = {}
             } = payload || {};
             const pageNumber = Math.max(0, parseInt(page.pageNumber, 10) || 0);
             const size = Math.min(500, Math.max(1, parseInt(page.size, 10) || 50));
             const trimmedAfterId = String(afterId || '').trim();
+            const trimmedUpdatedSince = String(updatedSince || '').trim();
+            const trimmedUpdatedAfter = String(updatedAfter || '').trim();
+            const trimmedUpdatedAfterId = String(updatedAfterId || '').trim();
             const db = getArticlesDatabase(username);
             await ensureShopeeOffersDeduplicated(db, username);
 
@@ -8498,6 +8505,7 @@ ipcMain.handle('count-local-shopee-offer-uncategorized', async (event, payload) 
                 price_asc: 'price ASC',
                 price_desc: 'price DESC',
                 updatedAt: 'updated_at DESC',
+                updated_asc: 'updated_at ASC, id ASC',
                 id_asc: 'id ASC'
             };
             const orderClause = orderMap[sortBy] || 'updated_at DESC';
@@ -8637,8 +8645,9 @@ ipcMain.handle('count-local-shopee-offer-uncategorized', async (event, payload) 
                 }
             } else {
                 const isIdAsc = sortBy === 'id_asc';
+                const isUpdatedAsc = sortBy === 'updated_asc';
                 const useCursor = isIdAsc && Boolean(trimmedAfterId);
-                if (!useCursor) {
+                if (!useCursor || includeTotal === true || isUpdatedAsc) {
                     totalDocs = await new Promise((resolve) => {
                         db.get(`SELECT COUNT(*) as cnt FROM local_shopee_offers WHERE ${whereSql}`, params, (err, row) => {
                             resolve(!err && row ? row.cnt : 0);
@@ -8647,7 +8656,27 @@ ipcMain.handle('count-local-shopee-offer-uncategorized', async (event, payload) 
                 }
 
                 rows = await new Promise((resolve, reject) => {
-                    if (isIdAsc) {
+                    if (isUpdatedAsc) {
+                        const updWhereParts = [...whereParts];
+                        const updParams = [...params];
+                        if (trimmedUpdatedAfter) {
+                            if (trimmedUpdatedAfterId) {
+                                updWhereParts.push('(updated_at > ? OR (updated_at = ? AND id > ?))');
+                                updParams.push(trimmedUpdatedAfter, trimmedUpdatedAfter, trimmedUpdatedAfterId);
+                            } else {
+                                updWhereParts.push('updated_at > ?');
+                                updParams.push(trimmedUpdatedAfter);
+                            }
+                        } else if (trimmedUpdatedSince) {
+                            updWhereParts.push('updated_at >= ?');
+                            updParams.push(trimmedUpdatedSince);
+                        }
+                        db.all(
+                            `SELECT * FROM local_shopee_offers WHERE ${updWhereParts.join(' AND ')} ORDER BY updated_at ASC, id ASC LIMIT ?`,
+                            [...updParams, size],
+                            (err, resultRows) => (err ? reject(err) : resolve(resultRows || []))
+                        );
+                    } else if (isIdAsc) {
                         // Dung toan tu + de SQLite duyet truc tiep chi muc khoa chinh id thay vi quet temp B-tree 170k+ dong
                         const idWhereParts = whereParts.map((part) => {
                             if (part === 'username = ?') return '+username = ?';
@@ -8682,6 +8711,7 @@ ipcMain.handle('count-local-shopee-offer-uncategorized', async (event, payload) 
                 data: {
                     docs,
                     totalDocs,
+                    totalInDb: totalDocs,
                     page: pageNumber,
                     size
                 }

@@ -219,6 +219,8 @@ export class SettingsAffiliateComponent implements OnInit, OnDestroy {
     syncingStorefrontProgressText = '';
     syncingStorefrontOfferId: string | null = null;
     removingStorefrontOfferId: string | null = null;
+    checkingShopeeAvailability = false;
+    shopeeAvailabilityStatusText = '';
 
     get hasMoreOffers(): boolean {
         return this.shopeeOffers.length < this.offerTotalDocs;
@@ -3948,6 +3950,45 @@ export class SettingsAffiliateComponent implements OnInit, OnDestroy {
         }
     }
 
+    async toggleShopeeAvailabilityCheck(): Promise<void> {
+        if (this.checkingShopeeAvailability) {
+            this._storefrontSyncService.stopShopeeAvailabilityCheck();
+            this.shopeeAvailabilityStatusText = 'Đang dừng sau lô hiện tại...';
+            this._cdr.markForCheck();
+            return;
+        }
+        this.checkingShopeeAvailability = true;
+        this.shopeeAvailabilityStatusText = 'Đang lấy danh sách sản phẩm ưu tiên từ s.type.vn...';
+        this._cdr.markForCheck();
+        try {
+            const res = await this._storefrontSyncService.runShopeeAvailabilityCheck({
+                batchSize: 15,
+                staleHours: 168,
+                delayMs: 1200,
+                maxItems: 300,
+                onProgress: (st) => {
+                    this._ngZone.run(() => {
+                        this.shopeeAvailabilityStatusText = st.message;
+                        this._cdr.markForCheck();
+                    });
+                },
+            });
+            this.shopeeAvailabilityStatusText = res.message;
+            if (res.blocked) {
+                this._toastr.warning(res.message);
+            } else {
+                this._toastr.success(res.message);
+            }
+        } catch (err: any) {
+            const msg = err?.message || 'Lỗi kiểm tra ngầm trạng thái sản phẩm Shopee.';
+            this.shopeeAvailabilityStatusText = msg;
+            this._toastr.error(msg);
+        } finally {
+            this.checkingShopeeAvailability = false;
+            this._cdr.markForCheck();
+        }
+    }
+
     async syncSingleOfferToStorefront(item: ShopeeOfferItem, platform: StorefrontPlatform): Promise<void> {
         const rowId = this.trackByOfferId(0, item);
         if (this.syncingStorefrontOfferId === rowId) return;
@@ -4068,7 +4109,18 @@ export class SettingsAffiliateComponent implements OnInit, OnDestroy {
                         this.syncingStorefrontProgressText = `Đang đẩy ${done}/${total || '?'} SP...`;
                         this._cdr.markForCheck();
                     },
-                    { initialTotal },
+                    platform === 'shopee'
+                        ? {
+                              initialTotal,
+                              getLiveTotal: () => this._shopeeOffersService.currentState.totalInDb || 0,
+                              followWhile: () => this._shopeeOffersService.currentState.isSyncing,
+                              followEventName: 'shopee-offers-synced',
+                              forEachUpdatedSince: (cursor, onPage) =>
+                                  this._shopeeOffersService.forEachOffersUpdatedSince(username, cursor, onPage, {
+                                      pageSize: 500,
+                                  }),
+                          }
+                        : { initialTotal },
                 );
 
                 if (streamRes.readCount === 0) {

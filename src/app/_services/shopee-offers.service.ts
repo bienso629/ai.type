@@ -4798,17 +4798,24 @@ async listLocalOfferCategories(username?: string): Promise<Array<{ id: string; n
         if (useLocalCursor) {
             let afterId = '';
             let usedLocal = false;
+            let pageIdx = 0;
             while (loaded < maxItems && !options?.shouldCancel?.()) {
+                // Cập nhật lại tổng số dòng trong kho mỗi 10 trang (~5.000 SP) hoặc khi Shopee đang đồng bộ song song
+                const refreshTotal = !afterId || pageIdx % 10 === 0 || this.currentState.isSyncing;
                 const localRes = await electron.listLocalShopeeOffers({
                     username: targetUser,
                     sortBy: 'id_asc',
                     afterId,
+                    includeTotal: refreshTotal,
                     page: { pageNumber: 0, size: pageSize },
                 }).catch(() => null);
                 if (!localRes?.success || !localRes.data) break;
                 const rawDocs: ShopeeOfferItem[] = Array.isArray(localRes.data.docs) ? localRes.data.docs : [];
-                if (!afterId && typeof localRes.data.totalDocs === 'number' && localRes.data.totalDocs > totalDocs) {
-                    totalDocs = localRes.data.totalDocs;
+                if (typeof localRes.data.totalDocs === 'number' && localRes.data.totalDocs > 0) {
+                    const liveTotal = Math.max(localRes.data.totalDocs, this.currentState.totalInDb || 0);
+                    if (liveTotal > totalDocs) totalDocs = liveTotal;
+                } else if ((this.currentState.totalInDb || 0) > totalDocs) {
+                    totalDocs = this.currentState.totalInDb;
                 }
                 if (rawDocs.length === 0) {
                     if (usedLocal || totalDocs > 0) break;
@@ -4816,6 +4823,7 @@ async listLocalOfferCategories(username?: string): Promise<Array<{ id: string; n
                     break;
                 }
                 usedLocal = true;
+                pageIdx++;
                 const lastRaw = rawDocs[rawDocs.length - 1];
                 const nextAfterId = String(lastRaw?.id || lastRaw?._id || '').trim();
                 const pageItems: ShopeeOfferItem[] = [];
@@ -4832,13 +4840,13 @@ async listLocalOfferCategories(username?: string): Promise<Array<{ id: string; n
                 }
                 if (pageItems.length > 0) {
                     loaded += pageItems.length;
-                    await onPage(pageItems, loaded, Math.max(totalDocs, loaded));
+                    await onPage(pageItems, loaded, Math.max(totalDocs, loaded, this.currentState.totalInDb || 0));
                 }
                 if (!nextAfterId || nextAfterId === afterId || rawDocs.length < pageSize) break;
                 afterId = nextAfterId;
             }
             if (usedLocal) {
-                return { loaded, total: Math.max(totalDocs, loaded) };
+                return { loaded, total: Math.max(totalDocs, loaded, this.currentState.totalInDb || 0) };
             }
         }
 
@@ -4877,6 +4885,66 @@ async listLocalOfferCategories(username?: string): Promise<Array<{ id: string; n
         }
 
         return { loaded, total: Math.max(totalDocs, loaded) };
+    }
+
+    async forEachOffersUpdatedSince(
+        username: string | undefined,
+        cursor: { updatedSince?: string; updatedAfter?: string; updatedAfterId?: string },
+        onPage: (docs: ShopeeOfferItem[], loaded: number, total: number) => Promise<void> | void,
+        options?: {
+            pageSize?: number;
+            shouldCancel?: () => boolean;
+        },
+    ): Promise<{ loaded: number; total: number; updatedAfter: string; updatedAfterId: string }> {
+        const targetUser = username || this.getUsername();
+        const pageSize = Math.min(500, Math.max(1, options?.pageSize || 500));
+        const electron = (window as any).electron;
+        let updatedAfter = String(cursor?.updatedAfter || '').trim();
+        let updatedAfterId = String(cursor?.updatedAfterId || '').trim();
+        const updatedSince = String(cursor?.updatedSince || '').trim();
+        let loaded = 0;
+        let totalDocs = Math.max(0, this.currentState.totalInDb || 0);
+
+        if (!electron?.listLocalShopeeOffers) {
+            return { loaded: 0, total: totalDocs, updatedAfter, updatedAfterId };
+        }
+
+        while (!options?.shouldCancel?.()) {
+            const localRes = await electron.listLocalShopeeOffers({
+                username: targetUser,
+                sortBy: 'updated_asc',
+                updatedSince: updatedAfter ? '' : updatedSince,
+                updatedAfter,
+                updatedAfterId,
+                includeTotal: true,
+                page: { pageNumber: 0, size: pageSize },
+            }).catch(() => null);
+            if (!localRes?.success || !localRes.data) break;
+            const rawDocs: ShopeeOfferItem[] = Array.isArray(localRes.data.docs) ? localRes.data.docs : [];
+            const dbTotal = Number(localRes.data.totalInDb || localRes.data.totalDocs || 0);
+            if (dbTotal > totalDocs) totalDocs = dbTotal;
+            if ((this.currentState.totalInDb || 0) > totalDocs) {
+                totalDocs = this.currentState.totalInDb;
+            }
+            if (rawDocs.length === 0) break;
+
+            const lastRaw: any = rawDocs[rawDocs.length - 1];
+            const nextUpdatedAt = String(lastRaw?.updatedAt || lastRaw?.updated_at || '').trim();
+            const nextId = String(lastRaw?.id || lastRaw?._id || '').trim();
+            if (!nextUpdatedAt || (nextUpdatedAt === updatedAfter && nextId === updatedAfterId)) {
+                break;
+            }
+
+            const pageItems = rawDocs.map((raw) => this.applyRemovedImagesFilterToOffer(raw, targetUser));
+            loaded += pageItems.length;
+            updatedAfter = nextUpdatedAt;
+            updatedAfterId = nextId;
+            await onPage(pageItems, loaded, Math.max(totalDocs, loaded));
+
+            if (rawDocs.length < pageSize) break;
+        }
+
+        return { loaded, total: totalDocs, updatedAfter, updatedAfterId };
     }
 
     /**

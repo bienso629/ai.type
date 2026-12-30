@@ -147,6 +147,21 @@
                                     <mat-label class="ml-2">Gắn link</mat-label>
                                 </button>
 
+                                <button
+                                    type="button"
+                                    mat-stroked-button
+                                    (click)="toggleShopeeAvailabilityCheck()"
+                                    matTooltip="Kiểm tra ngầm trực tiếp với Shopee (ưu tiên sản phẩm có lượt click cao, giữ nguyên link & SEO)"
+                                >
+                                    <mat-icon
+                                        class="icon-size-4"
+                                        [svgIcon]="checkingShopeeAvailability ? 'feather:square' : 'feather:activity'"
+                                    ></mat-icon>
+                                    <mat-label class="ml-2">
+                                        {{ checkingShopeeAvailability ? 'Dừng kiểm tra' : 'Kiểm tra ngầm' }}
+                                    </mat-label>
+                                </button>
+
                                 @if (shopeeSyncState?.isSyncing) {
                                     <button
                                         type="button"
@@ -203,6 +218,12 @@
                                 }
                             </div>
                         </div>
+
+                        @if (shopeeAvailabilityStatusText) {
+                            <div class="mb-4 px-3 py-2 rounded-lg bg-sky-50 dark:bg-sky-950/30 border border-sky-200 dark:border-sky-800 text-base text-sky-900 dark:text-sky-200">
+                                {{ shopeeAvailabilityStatusText }}
+                            </div>
+                        }
 
                         @if (shopeeSyncState?.isSyncing || shopeeSyncState?.statusText) {
                             <div class="mb-4 px-3 py-2 rounded-lg bg-orange-50 dark:bg-orange-950/30 border border-orange-200 dark:border-orange-800 text-lg text-orange-800 dark:text-orange-200 flex items-center justify-between gap-2">

@@ -61,6 +61,41 @@ export interface StorefrontSceneSyncPayload {
     owner_username?: string;
 }
 
+export interface StorefrontAvailabilitySummary {
+    total: number;
+    active: number;
+    discontinued: number;
+    soldOut: number;
+    unchecked: number;
+}
+
+export interface StorefrontAvailabilityQueueItem {
+    id: string;
+    item_id: string;
+    shop_id: string;
+    slug: string;
+    product_name: string;
+    product_link: string;
+    click_count: number;
+    availability_status: 'active' | 'discontinued' | 'sold_out' | 'unknown';
+    availability_checked_at: string;
+    availability_note: string;
+}
+
+export interface StorefrontAvailabilityCheckProgress {
+    running: boolean;
+    checked: number;
+    active: number;
+    discontinued: number;
+    soldOut: number;
+    skippedUnknown: number;
+    pendingRemaining: number;
+    blocked: boolean;
+    blockedKind: '' | 'rate_limit' | 'captcha' | 'auth';
+    message: string;
+    summary: StorefrontAvailabilitySummary | null;
+}
+
 export interface StorefrontLivestreamSyncPayload {
     room_id?: string;
     id?: string;
@@ -106,6 +141,13 @@ export class StorefrontSyncService {
         syncKey: DEFAULT_SYNC_KEY,
     });
     readonly config$ = this._config$.asObservable();
+
+    private _availabilityChecking = false;
+    private _availabilityCancelRequested = false;
+
+    get isCheckingAvailability(): boolean {
+        return this._availabilityChecking;
+    }
 
     constructor(private _taskRegistry: BackgroundTaskRegistryService) {
         const initial = this.getConfig();
@@ -777,15 +819,54 @@ export class StorefrontSyncService {
             shouldCancel?: () => boolean;
             skipRefreshStatus?: boolean;
             initialTotal?: number;
+            getLiveTotal?: () => number;
+            followWhile?: () => boolean;
+            followEventName?: string;
+            forEachUpdatedSince?: (
+                cursor: { updatedSince?: string; updatedAfter?: string; updatedAfterId?: string },
+                onPage: (items: ShopeeOfferItem[], loaded: number, total: number) => Promise<void>,
+            ) => Promise<{ loaded: number; total: number; updatedAfter: string; updatedAfterId: string }>;
+            onStatusMessage?: (msg: string, pct: number | null, synced: number, total: number) => void;
         }
-    ): Promise<{ syncedCount: number; readCount: number }> {
+    ): Promise<{ syncedCount: number; readCount: number; deltaSyncedCount: number }> {
         const { baseUrl } = this.getConfig();
         const batchSize = 250;
         let syncedCount = 0;
+        let deltaSyncedCount = 0;
         let readCount = 0;
         let sentCount = 0;
+        let inDeltaPhase = false;
         let knownTotal = Math.max(0, Number(options?.initialTotal) || 0);
         let pending: any[] = [];
+        // Mốc thời gian bắt đầu quét chính (lùi 2s để không sót lô ghi sát ranh giới giao dịch SQLite)
+        const sweepStartIso = new Date(Date.now() - 2000).toISOString();
+
+        const getEffectiveTotal = () => {
+            const live = Math.max(0, Number(options?.getLiveTotal?.() || 0));
+            if (live > knownTotal) knownTotal = live;
+            return Math.max(knownTotal, sentCount, readCount);
+        };
+
+        const waitForNextBatchOrEvent = (ms: number): Promise<void> => {
+            if (options?.shouldCancel?.()) return Promise.resolve();
+            const eventName = options?.followEventName;
+            return new Promise((resolve) => {
+                let finished = false;
+                const done = () => {
+                    if (finished) return;
+                    finished = true;
+                    clearTimeout(timer);
+                    if (eventName) {
+                        window.removeEventListener(eventName, done);
+                    }
+                    resolve();
+                };
+                const timer = setTimeout(done, ms);
+                if (eventName) {
+                    window.addEventListener(eventName, done, { once: true });
+                }
+            });
+        };
 
         const runLoop = async (
             onBatchProgress?: (done: number, total: number, synced: number) => void,
@@ -797,8 +878,11 @@ export class StorefrontSyncService {
                     pending = pending.slice(batch.length);
                     const data = await this._postProductsBatchWithRetry(baseUrl, ownerUsername, batch);
                     syncedCount += data.syncedCount;
+                    if (inDeltaPhase) {
+                        deltaSyncedCount += data.syncedCount;
+                    }
                     sentCount += batch.length;
-                    const total = Math.max(knownTotal, sentCount, readCount);
+                    const total = getEffectiveTotal();
                     if (onBatchProgress) {
                         onBatchProgress(sentCount, total, syncedCount);
                     }
@@ -808,28 +892,116 @@ export class StorefrontSyncService {
                 }
             };
 
-            await forEachPage(async (items, loaded, total) => {
-                if (options?.shouldCancel?.()) return;
-                if (total > knownTotal) knownTotal = total;
-                if (loaded > readCount) readCount = loaded;
-                if (Array.isArray(items) && items.length > 0) {
-                    for (const it of items) {
-                        if (it && String(it.product_name || '').trim()) {
-                            pending.push(this.normalizeOfferForSync(it, platformHint, ownerUsername));
+            const onSyncedHint = (ev: Event) => {
+                const detail: any = (ev as CustomEvent)?.detail;
+                const hintTotal = Number(detail?.totalInDb || 0);
+                if (hintTotal > knownTotal) {
+                    knownTotal = hintTotal;
+                }
+            };
+            const followEventName = options?.followEventName;
+            if (followEventName) {
+                window.addEventListener(followEventName, onSyncedHint);
+            }
+
+            try {
+                // Pha 1: quét toàn bộ kho hiện có theo khóa chính
+                await forEachPage(async (items, loaded, total) => {
+                    if (options?.shouldCancel?.()) return;
+                    if (total > knownTotal) knownTotal = total;
+                    const live = Number(options?.getLiveTotal?.() || 0);
+                    if (live > knownTotal) knownTotal = live;
+                    if (loaded > readCount) readCount = loaded;
+                    if (Array.isArray(items) && items.length > 0) {
+                        for (const it of items) {
+                            if (it && String(it.product_name || '').trim()) {
+                                pending.push(this.normalizeOfferForSync(it, platformHint, ownerUsername));
+                            }
                         }
                     }
-                }
-                await flushBatch(false);
-            });
+                    await flushBatch(false);
+                });
 
-            if (!options?.shouldCancel?.()) {
-                await flushBatch(true);
+                if (!options?.shouldCancel?.()) {
+                    await flushBatch(true);
+                }
+
+                // Pha 2: bám theo tiến trình thu thập đang chạy (vét mọi SP mới/cập nhật kể cả id nhỏ hơn con trỏ Pha 1)
+                if (options?.forEachUpdatedSince && !options?.shouldCancel?.()) {
+                    inDeltaPhase = true;
+                    let cursor: { updatedSince?: string; updatedAfter?: string; updatedAfterId?: string } = {
+                        updatedSince: sweepStartIso,
+                        updatedAfter: '',
+                        updatedAfterId: '',
+                    };
+
+                    const runDeltaSweep = async (): Promise<number> => {
+                        let pulled = 0;
+                        const deltaRes = await options.forEachUpdatedSince!(cursor, async (items, _loaded, total) => {
+                            if (options?.shouldCancel?.()) return;
+                            if (total > knownTotal) knownTotal = total;
+                            const live = Number(options?.getLiveTotal?.() || 0);
+                            if (live > knownTotal) knownTotal = live;
+                            if (Array.isArray(items) && items.length > 0) {
+                                for (const it of items) {
+                                    if (it && String(it.product_name || '').trim()) {
+                                        pending.push(this.normalizeOfferForSync(it, platformHint, ownerUsername));
+                                        pulled++;
+                                    }
+                                }
+                            }
+                            await flushBatch(false);
+                        });
+                        if (!options?.shouldCancel?.()) {
+                            await flushBatch(true);
+                        }
+                        if (deltaRes.total > knownTotal) {
+                            knownTotal = deltaRes.total;
+                        }
+                        if (deltaRes.updatedAfter) {
+                            cursor = {
+                                updatedSince: '',
+                                updatedAfter: deltaRes.updatedAfter,
+                                updatedAfterId: deltaRes.updatedAfterId || '',
+                            };
+                        }
+                        return pulled;
+                    };
+
+                    while (!options?.shouldCancel?.()) {
+                        const producerRunning = Boolean(options?.followWhile?.());
+                        const pulled = await runDeltaSweep();
+                        if (options?.shouldCancel?.()) break;
+                        if (producerRunning) {
+                            if (pulled === 0) {
+                                const total = getEffectiveTotal();
+                                const pct = total > 0 ? Math.min(99, Math.round((Math.min(syncedCount, total) / total) * 100)) : null;
+                                const waitMsg =
+                                    deltaSyncedCount > 0
+                                        ? `Đang bám theo Shopee (đã đẩy ${syncedCount}/${total || '?'} SP · +${deltaSyncedCount} mới/cập nhật, chờ lô mới...)`
+                                        : `Đang bám theo Shopee (đã đẩy ${syncedCount}/${total || '?'} SP, chờ lô mới...)`;
+                                options?.onStatusMessage?.(waitMsg, pct, syncedCount, total);
+                                if (onBatchProgress && !options?.onStatusMessage) {
+                                    onBatchProgress(sentCount, total, syncedCount);
+                                }
+                                await waitForNextBatchOrEvent(2000);
+                            }
+                            continue;
+                        }
+                        // Tiến trình nguồn đã kết thúc -> đã vét xong lượt cuối (nếu không còn pulled mới thì thoát)
+                        if (pulled === 0) break;
+                    }
+                }
+            } finally {
+                if (followEventName) {
+                    window.removeEventListener(followEventName, onSyncedHint);
+                }
             }
 
             if (!options?.shouldCancel?.() && !options?.skipRefreshStatus) {
                 await this.refreshStatus();
             }
-            return { syncedCount, readCount };
+            return { syncedCount, readCount, deltaSyncedCount };
         };
 
         if (options?.skipTaskRegistry) {
@@ -853,7 +1025,7 @@ export class StorefrontSyncService {
                     const pct = total > 0 ? Math.min(100, Math.round((done / total) * 100)) : null;
                     ctx.setProgress(
                         pct,
-                        total > 0 && done >= total
+                        total > 0 && done >= total && !options?.followWhile?.()
                             ? `Đã đồng bộ xong ${synced}/${total} sản phẩm.`
                             : `Đang đồng bộ ${done}/${total || '?'} sản phẩm...`,
                         [
@@ -1030,5 +1202,266 @@ export class StorefrontSyncService {
             throw new Error(data?.error || `Gỡ livestream thất bại (HTTP ${resp.status})`);
         }
         return Boolean(data.deleted);
+    }
+
+    async fetchShopeeAvailabilityQueue(options?: {
+        limit?: number;
+        staleHours?: number;
+        onlyUnchecked?: boolean;
+        excludeIds?: string[];
+    }): Promise<{
+        items: StorefrontAvailabilityQueueItem[];
+        pendingCount: number;
+        summary: StorefrontAvailabilitySummary;
+    }> {
+        const { baseUrl } = this.getConfig();
+        const params = new URLSearchParams();
+        params.set('platform', 'shopee');
+        params.set('limit', String(Math.min(200, Math.max(1, options?.limit || 15))));
+        if (options?.staleHours !== undefined) {
+            params.set('staleHours', String(options.staleHours));
+        }
+        if (options?.onlyUnchecked) {
+            params.set('onlyUnchecked', '1');
+        }
+        if (Array.isArray(options?.excludeIds) && options!.excludeIds.length > 0) {
+            params.set('excludeIds', options!.excludeIds.slice(-300).join(','));
+        }
+        const resp = await fetch(`${baseUrl}/api/sync/products/availability-queue?${params.toString()}`, {
+            method: 'GET',
+            headers: this._authHeaders(),
+        });
+        const data = await resp.json().catch(() => ({}));
+        if (!resp.ok || !data?.success) {
+            throw new Error(data?.error || `Không lấy được danh sách kiểm tra (HTTP ${resp.status})`);
+        }
+        return {
+            items: Array.isArray(data.items) ? data.items : [],
+            pendingCount: Number(data.pendingCount) || 0,
+            summary: data.summary || { total: 0, active: 0, discontinued: 0, soldOut: 0, unchecked: 0 },
+        };
+    }
+
+    async updateProductsAvailabilityBatch(
+        items: Array<{ id: string; status: 'active' | 'discontinued' | 'sold_out' | 'unknown'; note?: string }>
+    ): Promise<{ updatedCount: number; skippedUnknown: number; summary: StorefrontAvailabilitySummary }> {
+        const { baseUrl } = this.getConfig();
+        const resp = await fetch(`${baseUrl}/api/sync/products/availability`, {
+            method: 'POST',
+            headers: this._authHeaders({ 'Content-Type': 'application/json' }),
+            body: JSON.stringify({ platform: 'shopee', items }),
+        });
+        const data = await resp.json().catch(() => ({}));
+        if (!resp.ok || !data?.success) {
+            throw new Error(data?.error || `Cập nhật trạng thái sản phẩm thất bại (HTTP ${resp.status})`);
+        }
+        return {
+            updatedCount: Number(data.updatedCount) || 0,
+            skippedUnknown: Number(data.skippedUnknown) || 0,
+            summary: data.summary || { total: 0, active: 0, discontinued: 0, soldOut: 0, unchecked: 0 },
+        };
+    }
+
+    stopShopeeAvailabilityCheck(): void {
+        this._availabilityCancelRequested = true;
+    }
+
+    async runShopeeAvailabilityCheck(options?: {
+        batchSize?: number;
+        staleHours?: number;
+        delayMs?: number;
+        maxItems?: number;
+        onProgress?: (progress: StorefrontAvailabilityCheckProgress) => void;
+    }): Promise<StorefrontAvailabilityCheckProgress> {
+        if (this._availabilityChecking) {
+            return {
+                running: true,
+                checked: 0,
+                active: 0,
+                discontinued: 0,
+                soldOut: 0,
+                skippedUnknown: 0,
+                pendingRemaining: 0,
+                blocked: false,
+                blockedKind: '',
+                message: 'Tiến trình kiểm tra tồn kho ngầm đang chạy.',
+                summary: null,
+            };
+        }
+
+        const electron: any = (window as any).electron;
+        if (!electron?.checkShopeeProductsAvailability && !electron?.invoke) {
+            throw new Error('Tính năng kiểm tra trực tiếp Shopee cần chạy trên ứng dụng desktop AI.Type.');
+        }
+
+        const { baseUrl } = this.getConfig();
+        const batchSize = Math.min(30, Math.max(5, options?.batchSize || 15));
+        const staleHours = options?.staleHours !== undefined ? options.staleHours : 168;
+        const delayMs = Math.max(500, Math.min(10000, options?.delayMs || 1200));
+        const maxItems = Math.max(batchSize, options?.maxItems || 300);
+        const affCfg = getSettings()?.affiliate || {};
+
+        this._availabilityChecking = true;
+        this._availabilityCancelRequested = false;
+
+        const state: StorefrontAvailabilityCheckProgress = {
+            running: true,
+            checked: 0,
+            active: 0,
+            discontinued: 0,
+            soldOut: 0,
+            skippedUnknown: 0,
+            pendingRemaining: 0,
+            blocked: false,
+            blockedKind: '',
+            message: 'Đang lấy danh sách sản phẩm ưu tiên cần kiểm tra...',
+            summary: null,
+        };
+        const excludeIds: string[] = [];
+
+        const emit = (msg?: string) => {
+            if (msg !== undefined) state.message = msg;
+            options?.onProgress?.({ ...state });
+        };
+
+        try {
+            return await this._taskRegistry.runTask(
+                {
+                    id: 'shopee-availability-check',
+                    order: 65,
+                    title: 'Kiểm tra ngầm Shopee',
+                    subtitle: `Đích: ${this.extractDomainHost(baseUrl)}`,
+                    initialMessage: state.message,
+                    progressTone: 'sky',
+                    resourceKeys: [`shopee-availability:${this.extractDomainHost(baseUrl)}`],
+                    onCancel: () => this.stopShopeeAvailabilityCheck(),
+                },
+                async (ctx) => {
+                    while (!this._availabilityCancelRequested && state.checked < maxItems) {
+                        const queue = await this.fetchShopeeAvailabilityQueue({
+                            limit: Math.min(batchSize, maxItems - state.checked),
+                            staleHours,
+                            excludeIds,
+                        });
+                        state.summary = queue.summary;
+                        state.pendingRemaining = queue.pendingCount;
+
+                        if (!queue.items.length) {
+                            break;
+                        }
+
+                        emit(`Đang hỏi Shopee ${queue.items.length} sản phẩm (ưu tiên lượt click cao)...`);
+                        const ipcPayload = {
+                            items: queue.items.map((it) => ({
+                                id: it.id,
+                                shop_id: it.shop_id,
+                                item_id: it.item_id,
+                                product_link: it.product_link,
+                            })),
+                            appId: String(affCfg.shopeeAppId || '').trim(),
+                            secret: String(affCfg.shopeeSecret || '').trim(),
+                            cookie: String(affCfg.shopeeCookie || '').trim(),
+                            delayMs,
+                        };
+                        const checkRes = electron.checkShopeeProductsAvailability
+                            ? await electron.checkShopeeProductsAvailability(ipcPayload)
+                            : await electron.invoke('check-shopee-products-availability', ipcPayload);
+
+                        const results = Array.isArray(checkRes?.results) ? checkRes.results : [];
+                        const confirmed: Array<{ id: string; status: 'active' | 'discontinued' | 'sold_out'; note?: string }> = [];
+
+                        for (const r of results) {
+                            if (!r?.id) continue;
+                            state.checked++;
+                            if (r.status === 'active') {
+                                state.active++;
+                                confirmed.push({ id: r.id, status: 'active', note: r.note || '' });
+                            } else if (r.status === 'discontinued') {
+                                state.discontinued++;
+                                confirmed.push({ id: r.id, status: 'discontinued', note: r.note || '' });
+                            } else if (r.status === 'sold_out') {
+                                state.soldOut++;
+                                confirmed.push({ id: r.id, status: 'sold_out', note: r.note || '' });
+                            } else {
+                                state.skippedUnknown++;
+                                excludeIds.push(r.id);
+                            }
+                        }
+
+                        if (confirmed.length > 0) {
+                            const updated = await this.updateProductsAvailabilityBatch(confirmed);
+                            state.summary = updated.summary;
+                        }
+
+                        if (checkRes?.blocked) {
+                            state.blocked = true;
+                            state.blockedKind = checkRes.blockedKind || 'rate_limit';
+                            const reasonText =
+                                state.blockedKind === 'captcha'
+                                    ? 'Shopee yêu cầu xác minh captcha'
+                                    : state.blockedKind === 'auth'
+                                      ? 'Phiên đăng nhập Shopee hết hạn'
+                                      : 'Shopee tạm giới hạn tần suất (429)';
+                            emit(`Tạm dừng an toàn: ${reasonText}. Đã giữ nguyên trạng thái các sản phẩm chưa xác minh.`);
+                            ctx.setProgress(
+                                null,
+                                state.message,
+                                [
+                                    { label: 'Còn bán', value: state.active },
+                                    { label: 'Ngừng bán', value: state.discontinued },
+                                    { label: 'Tạm hết', value: state.soldOut },
+                                    { label: 'Bỏ qua', value: state.skippedUnknown },
+                                ],
+                            );
+                            break;
+                        }
+
+                        const pct = Math.min(100, Math.round((state.checked / maxItems) * 100));
+                        emit(
+                            `Đã kiểm tra ${state.checked} SP (còn bán: ${state.active}, ngừng bán: ${state.discontinued}, tạm hết: ${state.soldOut}, bỏ qua: ${state.skippedUnknown}).`
+                        );
+                        ctx.setProgress(
+                            pct,
+                            state.message,
+                            [
+                                { label: 'Còn bán', value: state.active },
+                                { label: 'Ngừng bán', value: state.discontinued },
+                                { label: 'Tạm hết', value: state.soldOut },
+                                { label: 'Bỏ qua', value: state.skippedUnknown },
+                            ],
+                        );
+                    }
+
+                    state.running = false;
+                    if (!state.blocked) {
+                        if (this._availabilityCancelRequested) {
+                            emit(
+                                `Đã dừng. Kết quả phiên này: còn bán ${state.active}, ngừng bán ${state.discontinued}, tạm hết ${state.soldOut}, bỏ qua ${state.skippedUnknown}.`
+                            );
+                        } else if (state.checked === 0) {
+                            emit('Không còn sản phẩm Shopee nào đến lượt kiểm tra.');
+                        } else {
+                            emit(
+                                `Hoàn tất lượt kiểm tra ${state.checked} SP: còn bán ${state.active}, ngừng bán ${state.discontinued}, tạm hết ${state.soldOut}, bỏ qua ${state.skippedUnknown}.`
+                            );
+                        }
+                    }
+                    ctx.setProgress(
+                        state.blocked ? null : 100,
+                        state.message,
+                        [
+                            { label: 'Còn bán', value: state.active },
+                            { label: 'Ngừng bán', value: state.discontinued },
+                            { label: 'Tạm hết', value: state.soldOut },
+                            { label: 'Bỏ qua', value: state.skippedUnknown },
+                        ],
+                    );
+                    return { ...state };
+                },
+            );
+        } finally {
+            this._availabilityChecking = false;
+            this._availabilityCancelRequested = false;
+        }
     }
 }

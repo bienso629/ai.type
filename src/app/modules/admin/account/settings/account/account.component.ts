@@ -29,6 +29,7 @@ import {
     getSettings,
     isAutoSaveLocalEnabled,
     isGoogleFlowEnabled,
+    isGoogleFlowAiWatermarkEnabled,
     updateUserSettingsCache,
 } from 'app/_services/user-settings.service';
 import { isRemoteBridgeEnabled } from 'app/core/services/remote-bridge.client';
@@ -648,6 +649,11 @@ export class SettingsAccountComponent implements OnInit {
                     ? initialSettings.enableGoogleFlow !== false
                     : isGoogleFlowEnabled()
             ],
+            enableGoogleFlowAiWatermark: [
+                initialSettings.enableGoogleFlowAiWatermark !== undefined
+                    ? initialSettings.enableGoogleFlowAiWatermark === true
+                    : isGoogleFlowAiWatermarkEnabled()
+            ],
             closethread: [false],
             proccessing: [false],
             linkDonate: [initialSettings.linkDonate || ''],
@@ -768,6 +774,9 @@ export class SettingsAccountComponent implements OnInit {
             enableGoogleFlow: settings.enableGoogleFlow !== undefined
                 ? settings.enableGoogleFlow !== false
                 : isGoogleFlowEnabled(),
+            enableGoogleFlowAiWatermark: settings.enableGoogleFlowAiWatermark !== undefined
+                ? settings.enableGoogleFlowAiWatermark === true
+                : isGoogleFlowAiWatermarkEnabled(),
             closethread: false,
             proccessing: false,
             linkDonate: settings.linkDonate || '',

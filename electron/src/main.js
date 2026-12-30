@@ -22289,6 +22289,287 @@ ipcMain.handle('generate-shopee-affiliate-links', async (_event, payload) => {
     };
 });
 
+// Kiểm tra ngầm trạng thái còn bán / tạm hết hàng / ngừng bán thực tế từ Shopee (không xóa, không đoán theo ngày)
+ipcMain.handle('check-shopee-products-availability', async (_event, payload) => {
+    const nodeCrypto = require('crypto');
+    const {
+        items = [],
+        appId = '',
+        secret = '',
+        cookie = '',
+        delayMs = 1200,
+    } = payload || {};
+
+    const cleanAppId = String(appId || '').trim();
+    const cleanSecret = String(secret || '').trim();
+    const manualCookie = String(cookie || '').trim();
+    const baseDelay = Math.max(400, Math.min(10000, Number(delayMs) || 1200));
+
+    const list = Array.isArray(items) ? items : [];
+    const results = [];
+    if (list.length === 0) {
+        return { success: true, results, blocked: false, blockedKind: '', error: '' };
+    }
+
+    const extractIds = (it) => {
+        let shopId = String(it?.shop_id || it?.shopId || '').trim();
+        let itemId = String(it?.item_id || it?.itemId || '').trim();
+        const link = String(it?.product_link || it?.productLink || '').trim();
+        if ((!shopId || !itemId) && link) {
+            const m1 = link.match(/shopee\.vn\/product\/(\d+)\/(\d+)/i);
+            const m2 = link.match(/-i\.(\d+)\.(\d+)/i);
+            if (m1) {
+                shopId = shopId || m1[1];
+                itemId = itemId || m1[2];
+            } else if (m2) {
+                shopId = shopId || m2[1];
+                itemId = itemId || m2[2];
+            }
+        }
+        return { shopId, itemId };
+    };
+
+    const sess = session.fromPartition('persist:gemini-webview');
+    const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+    const checkViaOpenApi = async (itemId) => {
+        if (!cleanAppId || !cleanSecret || !/^\d+$/.test(itemId)) return null;
+        try {
+            const bodyObj = {
+                query: 'query checkProduct($itemId: Int64) { productOfferV2(itemId: $itemId, limit: 1) { nodes { itemId shopId } } }',
+                variables: { itemId: Number(itemId) },
+            };
+            const payloadStr = JSON.stringify(bodyObj);
+            const ts = Math.floor(Date.now() / 1000);
+            const sig = nodeCrypto
+                .createHash('sha256')
+                .update(`${cleanAppId}${ts}${payloadStr}${cleanSecret}`)
+                .digest('hex');
+
+            const controller = new AbortController();
+            const timer = setTimeout(() => controller.abort(), 8000);
+            const resp = await fetch('https://open-api.affiliate.shopee.vn/graphql', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    Authorization: `SHA256 Credential=${cleanAppId}, Timestamp=${ts}, Signature=${sig}`,
+                },
+                body: payloadStr,
+                signal: controller.signal,
+            });
+            clearTimeout(timer);
+            if (!resp.ok) return null;
+            const data = await resp.json().catch(() => null);
+            const nodes = data?.data?.productOfferV2?.nodes;
+            if (Array.isArray(nodes) && nodes.some((n) => String(n?.itemId || '') === String(itemId))) {
+                return { status: 'active', source: 'open_api', note: 'Xác nhận đang bán qua Shopee Open API' };
+            }
+            // Không tìm thấy trong productOfferV2 KHÔNG đồng nghĩa sản phẩm ngừng bán (có thể chỉ ngừng hoa hồng) -> chuyển sang Tầng 2 kiểm tra trực tiếp
+            return null;
+        } catch (_) {
+            return null;
+        }
+    };
+
+    const classifyPdpJson = (json, targetItemId) => {
+        if (!json || typeof json !== 'object') {
+            return { status: 'unknown', blocked: false, blockedKind: '', note: 'Phản hồi JSON rỗng' };
+        }
+        const errCode = Number(json.error);
+        const errMsg = String(json.error_msg || json.message || '').trim();
+        if (errCode === 90309999 || /verify|captcha|anti.?bot/i.test(errMsg)) {
+            return { status: 'unknown', blocked: true, blockedKind: 'captcha', note: errMsg || 'Shopee yêu cầu xác minh captcha' };
+        }
+        if (/rate.?limit|too many/i.test(errMsg)) {
+            return { status: 'unknown', blocked: true, blockedKind: 'rate_limit', note: errMsg || 'Shopee giới hạn tần suất' };
+        }
+        if (/unauth|forbidden|login required/i.test(errMsg)) {
+            return { status: 'unknown', blocked: true, blockedKind: 'auth', note: errMsg || 'Phiên đăng nhập Shopee hết hạn' };
+        }
+
+        const item = (json.data && typeof json.data === 'object' && json.data.item && typeof json.data.item === 'object')
+            ? json.data.item
+            : (json.item && typeof json.item === 'object' ? json.item : null);
+
+        if (item) {
+            const respItemId = item.item_id ?? item.itemid ?? item.itemId;
+            if (respItemId && targetItemId && String(respItemId) !== String(targetItemId)) {
+                return { status: 'unknown', blocked: false, blockedKind: '', note: 'Sai lệch item_id phản hồi' };
+            }
+            const itemStatusStr = String(item.item_status || '').trim().toLowerCase();
+            const statusNum = typeof item.status === 'number' ? item.status : null;
+
+            if (
+                ['deleted', 'banned', 'unlisted', 'seller_delete', 'reviewing_banned', 'removed'].includes(itemStatusStr) ||
+                statusNum === 0 || statusNum === 2 || statusNum === 4 || statusNum === 8 ||
+                item.is_deleted === true ||
+                json?.data?.product_info?.is_deleted === true
+            ) {
+                const detail = itemStatusStr || `status=${statusNum}`;
+                return { status: 'discontinued', blocked: false, blockedKind: '', note: `Shopee xác nhận ${detail}` };
+            }
+
+            if (itemStatusStr === 'sold_out') {
+                return { status: 'sold_out', blocked: false, blockedKind: '', note: 'Shopee xác nhận sold_out' };
+            }
+
+            if (Array.isArray(item.models) && item.models.length > 0) {
+                const stocks = item.models
+                    .map((m) => (typeof m?.stock === 'number' ? m.stock : (typeof m?.normal_stock === 'number' ? m.normal_stock : null)))
+                    .filter((s) => s !== null);
+                if (stocks.length === item.models.length && stocks.every((s) => s <= 0)) {
+                    return { status: 'sold_out', blocked: false, blockedKind: '', note: 'Tất cả phân loại đều hết hàng (stock=0)' };
+                }
+                if (stocks.some((s) => s > 0)) {
+                    return { status: 'active', blocked: false, blockedKind: '', note: 'Còn hàng' };
+                }
+            }
+
+            if (typeof item.stock === 'number' && item.stock <= 0 && typeof item.normal_stock === 'number' && item.normal_stock <= 0) {
+                return { status: 'sold_out', blocked: false, blockedKind: '', note: 'Hết hàng (stock=0, normal_stock=0)' };
+            }
+
+            if (
+                itemStatusStr === 'normal' ||
+                statusNum === 1 ||
+                (typeof item.stock === 'number' && item.stock > 0) ||
+                Boolean(json?.data?.product_price)
+            ) {
+                return { status: 'active', blocked: false, blockedKind: '', note: 'Đang bán' };
+            }
+        }
+
+        if (Number.isFinite(errCode) && errCode !== 0 && /not\s*found|does\s*not\s*exist|no\s*longer\s*available|item.*deleted|sản phẩm không tồn tại|đã bị xóa/i.test(errMsg)) {
+            return { status: 'discontinued', blocked: false, blockedKind: '', note: `Shopee báo: ${errMsg}` };
+        }
+
+        return { status: 'unknown', blocked: false, blockedKind: '', note: errMsg || 'Phản hồi Shopee chưa đủ căn cứ kết luận' };
+    };
+
+    const fetchShopeeEndpoint = async (url, referer, targetItemId) => {
+        try {
+            const controller = new AbortController();
+            const timer = setTimeout(() => controller.abort(), 8000);
+            const headers = {
+                Accept: 'application/json, text/plain, */*',
+                'Accept-Language': 'vi-VN,vi;q=0.9,en-US;q=0.8',
+                Referer: referer,
+                ...(manualCookie ? { Cookie: manualCookie } : {}),
+            };
+            const fetcher = manualCookie ? fetch : sess.fetch.bind(sess);
+            const resp = await fetcher(url, { method: 'GET', headers, signal: controller.signal });
+            clearTimeout(timer);
+
+            if (resp.status === 429) {
+                return { status: 'unknown', blocked: true, blockedKind: 'rate_limit', note: 'Shopee trả về HTTP 429' };
+            }
+            if (resp.status === 401 || resp.status === 403) {
+                return { status: 'unknown', blocked: true, blockedKind: 'auth', note: `Shopee trả về HTTP ${resp.status}` };
+            }
+            if (!resp.ok) {
+                return { status: 'unknown', blocked: false, blockedKind: '', note: `HTTP ${resp.status}` };
+            }
+            const ct = String(resp.headers.get('content-type') || '');
+            if (!ct.includes('json')) {
+                return { status: 'unknown', blocked: true, blockedKind: 'captcha', note: 'Shopee chuyển hướng HTML/xác minh' };
+            }
+            const json = await resp.json().catch(() => null);
+            return classifyPdpJson(json, targetItemId);
+        } catch (err) {
+            return { status: 'unknown', blocked: false, blockedKind: '', note: err?.message || 'Lỗi kết nối Shopee' };
+        }
+    };
+
+    let blocked = false;
+    let blockedKind = '';
+    let lastError = '';
+
+    for (let i = 0; i < list.length; i++) {
+        const it = list[i];
+        const id = String(it?.id || '').trim();
+        const { shopId, itemId } = extractIds(it);
+        if (!id || !itemId) {
+            results.push({ id, status: 'unknown', source: 'invalid_id', note: 'Thiếu id hoặc item_id Shopee' });
+            continue;
+        }
+
+        // Tầng 1: Shopee Affiliate Open API (nếu có cấu hình App ID + Secret)
+        const openRes = await checkViaOpenApi(itemId);
+        if (openRes) {
+            results.push({ id, ...openRes });
+            continue;
+        }
+
+        // Tầng 2: Kiểm tra trực tiếp endpoint PDP Shopee trong phiên đăng nhập
+        const referer = shopId
+            ? `https://shopee.vn/product/${encodeURIComponent(shopId)}/${encodeURIComponent(itemId)}`
+            : 'https://shopee.vn/';
+        const endpoints = [];
+        if (shopId) {
+            endpoints.push(`https://shopee.vn/api/v4/pdp/get_pc?shop_id=${encodeURIComponent(shopId)}&item_id=${encodeURIComponent(itemId)}`);
+            endpoints.push(`https://shopee.vn/api/v4/item/get?itemid=${encodeURIComponent(itemId)}&shopid=${encodeURIComponent(shopId)}`);
+        } else {
+            endpoints.push(`https://shopee.vn/api/v4/item/get?itemid=${encodeURIComponent(itemId)}`);
+        }
+
+        const primary = await fetchShopeeEndpoint(endpoints[0], referer, itemId);
+        if (primary.blocked) {
+            blocked = true;
+            blockedKind = primary.blockedKind || 'rate_limit';
+            lastError = primary.note || 'Shopee tạm chặn kiểm tra.';
+            results.push({ id, status: 'unknown', source: 'pdp', note: primary.note });
+            break;
+        }
+
+        let finalRes = primary;
+        // Bắt buộc xác nhận chéo ở endpoint thứ 2 trước khi kết luận ngừng bán/tạm hết hàng (hoặc khi primary chưa rõ)
+        if (endpoints[1] && (primary.status === 'discontinued' || primary.status === 'sold_out' || primary.status === 'unknown')) {
+            await sleep(250 + Math.floor(Math.random() * 200));
+            const secondary = await fetchShopeeEndpoint(endpoints[1], referer, itemId);
+            if (secondary.blocked) {
+                blocked = true;
+                blockedKind = secondary.blockedKind || 'rate_limit';
+                lastError = secondary.note || 'Shopee tạm chặn kiểm tra.';
+                results.push({ id, status: 'unknown', source: 'pdp', note: secondary.note });
+                break;
+            }
+            if (secondary.status === 'active') {
+                finalRes = secondary;
+            } else if (primary.status === 'discontinued' && secondary.status === 'discontinued') {
+                finalRes = primary;
+            } else if (primary.status === 'sold_out' && secondary.status === 'sold_out') {
+                finalRes = primary;
+            } else if (secondary.status === 'sold_out' && primary.status === 'unknown') {
+                finalRes = secondary;
+            } else if (primary.status === 'discontinued' || primary.status === 'sold_out') {
+                // Nếu chỉ 1 nguồn báo ngừng bán/hết hàng còn nguồn 2 chưa rõ -> giữ nguyên unknown để tránh báo sai
+                finalRes = { status: 'unknown', note: `Chưa xác nhận chéo (${primary.note})` };
+            }
+        } else if (!endpoints[1] && primary.status === 'discontinued') {
+            finalRes = primary;
+        }
+
+        results.push({
+            id,
+            status: finalRes.status,
+            source: 'pdp',
+            note: finalRes.note || '',
+        });
+
+        if (i < list.length - 1) {
+            await sleep(baseDelay + Math.floor(Math.random() * 500));
+        }
+    }
+
+    return {
+        success: true,
+        results,
+        blocked,
+        blockedKind,
+        error: lastError,
+    };
+});
+
 // Tải tạm tệp âm thanh / video tham chiếu lên kho lưu trữ HTTPS tự hủy (dành cho audio_url / video_url khi cdn1.type.vn chỉ nhận ảnh)
 ipcMain.handle('upload-temp-media', async (_event, payload) => {
     try {

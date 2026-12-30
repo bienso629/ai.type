@@ -9,6 +9,8 @@ const AUTO_SAVE_LOCAL_HINT_PREFIX = 'ai_type_auto_save_local_hint_';
 const AUTO_SAVE_LOCAL_HINT_LAST = 'ai_type_auto_save_local_hint_last';
 const GOOGLE_FLOW_HINT_PREFIX = 'ai_type_google_flow_hint_';
 const GOOGLE_FLOW_HINT_LAST = 'ai_type_google_flow_hint_last';
+const GOOGLE_FLOW_AI_WATERMARK_HINT_PREFIX = 'ai_type_google_flow_ai_watermark_hint_';
+const GOOGLE_FLOW_AI_WATERMARK_HINT_LAST = 'ai_type_google_flow_ai_watermark_hint_last';
 const LOCAL_ACCOUNT_SETTINGS_PREFIX = 'ai_type_local_account_settings_';
 
 const PORTABLE_CONFIG_KDF_ITERATIONS = 210000;
@@ -196,6 +198,34 @@ export class UserSettingsService {
         } catch (_) {}
     }
 
+    private _readGoogleFlowAiWatermarkHint(explicitUsername?: string): boolean | null {
+        if (typeof localStorage === 'undefined') return null;
+        try {
+            const key = this._resolveAccountHintKey(explicitUsername);
+            if (key) {
+                const scoped = localStorage.getItem(GOOGLE_FLOW_AI_WATERMARK_HINT_PREFIX + key);
+                if (scoped === 'false') return false;
+                if (scoped === 'true') return true;
+            }
+            const last = localStorage.getItem(GOOGLE_FLOW_AI_WATERMARK_HINT_LAST);
+            if (last === 'false') return false;
+            if (last === 'true') return true;
+        } catch (_) {}
+        return null;
+    }
+
+    private _writeGoogleFlowAiWatermarkHint(enabled: boolean, explicitUsername?: string): void {
+        if (typeof localStorage === 'undefined') return;
+        const val = enabled ? 'true' : 'false';
+        try {
+            const key = this._resolveAccountHintKey(explicitUsername);
+            if (key) {
+                localStorage.setItem(GOOGLE_FLOW_AI_WATERMARK_HINT_PREFIX + key, val);
+            }
+            localStorage.setItem(GOOGLE_FLOW_AI_WATERMARK_HINT_LAST, val);
+        } catch (_) {}
+    }
+
     private _readLocalStorageRecord(accountKey: string): {
         exists: boolean;
         settings: any;
@@ -321,6 +351,12 @@ export class UserSettingsService {
         ) {
             this._writeGoogleFlowHint(this._settings?.enableGoogleFlow !== false, accountKey);
         }
+        if (
+            Object.prototype.hasOwnProperty.call(this._settings, 'enableGoogleFlowAiWatermark') ||
+            this._readGoogleFlowAiWatermarkHint(accountKey) === null
+        ) {
+            this._writeGoogleFlowAiWatermarkHint(this._settings?.enableGoogleFlowAiWatermark === true, accountKey);
+        }
         this._syncToAppConfig(this._settings);
         this._settingsSubject.next(this._settings);
     }
@@ -403,6 +439,21 @@ export class UserSettingsService {
             return hint;
         }
         return true;
+    }
+
+    /** Flag gắn watermark ảnh AI tạo bởi Google Flow (mac dinh tat) */
+    isGoogleFlowAiWatermarkEnabled(): boolean {
+        if (!this._loaded) {
+            this._hydrateFromLocalStorageSync();
+        }
+        if (Object.prototype.hasOwnProperty.call(this._settings || {}, 'enableGoogleFlowAiWatermark')) {
+            return this._settings?.enableGoogleFlowAiWatermark === true;
+        }
+        const hint = this._readGoogleFlowAiWatermarkHint();
+        if (hint !== null) {
+            return hint;
+        }
+        return false;
     }
 
     /** Ghi va ma hoa settings xuong kho local (RAM + localStorage AES + Vault Electron 0600) */
@@ -1046,6 +1097,19 @@ export function isGoogleFlowEnabled(): boolean {
         } catch (_) {}
     }
     return true;
+}
+
+/** Flag gắn watermark ảnh AI tạo bởi Google Flow (mac dinh tat). */
+export function isGoogleFlowAiWatermarkEnabled(): boolean {
+    if (_instance) return _instance.isGoogleFlowAiWatermarkEnabled();
+    if (typeof localStorage !== 'undefined') {
+        try {
+            const last = localStorage.getItem(GOOGLE_FLOW_AI_WATERMARK_HINT_LAST);
+            if (last === 'false') return false;
+            if (last === 'true') return true;
+        } catch (_) {}
+    }
+    return false;
 }
 
 /** Cap nhat va luu settings xuong kho local da ma hoa. */
