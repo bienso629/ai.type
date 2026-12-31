@@ -96,6 +96,17 @@ export interface StorefrontAvailabilityCheckProgress {
     summary: StorefrontAvailabilitySummary | null;
 }
 
+export interface StorefrontSyncCheckpoint {
+    fullCompleted: boolean;
+    sweepStartIso: string;
+    resumeAfterId: string;
+    resumeDone: number;
+    deltaUpdatedAfter: string;
+    deltaUpdatedAfterId: string;
+    lastSyncedAt: string;
+    lastRemoteProductCount: number;
+}
+
 export interface StorefrontLivestreamSyncPayload {
     room_id?: string;
     id?: string;
@@ -115,6 +126,7 @@ export interface StorefrontLivestreamSyncPayload {
 const DEFAULT_BASE_URL = 'https://s.type.vn';
 const DEFAULT_SYNC_KEY = 'stype_sync_2026_aff_scene_8f4c2a9b1e7d';
 const CONFIG_STORAGE_KEY = 'ai_type_storefront_sync_config_v1';
+const CHECKPOINT_STORAGE_PREFIX = 'ai_type_storefront_sync_checkpoint_v1::';
 
 const INITIAL_STATUS: StorefrontSyncStatus = {
     connected: false,
@@ -156,6 +168,58 @@ export class StorefrontSyncService {
 
     get currentStatus(): StorefrontSyncStatus {
         return this._status$.value;
+    }
+
+    private _buildCheckpointKey(host: string, platform: StorefrontPlatform, ownerUsername: string): string {
+        const h = this.extractDomainHost(host) || 's.type.vn';
+        const p = String(platform || 'shopee').trim().toLowerCase();
+        const u = String(ownerUsername || 'admin').trim().toLowerCase();
+        return `${CHECKPOINT_STORAGE_PREFIX}${h}::${p}::${u}`;
+    }
+
+    getSyncCheckpoint(platform: StorefrontPlatform, ownerUsername = 'admin', hostOverride?: string): StorefrontSyncCheckpoint | null {
+        try {
+            const key = this._buildCheckpointKey(hostOverride || this.getConfig().baseUrl, platform, ownerUsername);
+            const raw = localStorage.getItem(key);
+            if (!raw) return null;
+            const parsed = JSON.parse(raw);
+            if (!parsed || typeof parsed !== 'object') return null;
+            return {
+                fullCompleted: Boolean(parsed.fullCompleted),
+                sweepStartIso: String(parsed.sweepStartIso || ''),
+                resumeAfterId: String(parsed.resumeAfterId || ''),
+                resumeDone: Math.max(0, Number(parsed.resumeDone) || 0),
+                deltaUpdatedAfter: String(parsed.deltaUpdatedAfter || ''),
+                deltaUpdatedAfterId: String(parsed.deltaUpdatedAfterId || ''),
+                lastSyncedAt: String(parsed.lastSyncedAt || ''),
+                lastRemoteProductCount: Math.max(0, Number(parsed.lastRemoteProductCount) || 0),
+            };
+        } catch {
+            return null;
+        }
+    }
+
+    saveSyncCheckpoint(
+        platform: StorefrontPlatform,
+        ownerUsername: string,
+        checkpoint: StorefrontSyncCheckpoint,
+        hostOverride?: string,
+    ): void {
+        try {
+            const key = this._buildCheckpointKey(hostOverride || this.getConfig().baseUrl, platform, ownerUsername);
+            localStorage.setItem(key, JSON.stringify(checkpoint));
+        } catch {
+            // Bỏ qua nếu bộ nhớ cục bộ bị đầy hoặc không khả dụng
+        }
+    }
+
+    clearSyncCheckpoint(platform: StorefrontPlatform, ownerUsername = 'admin', hostOverride?: string): void {
+        try {
+            const key = this._buildCheckpointKey(hostOverride || this.getConfig().baseUrl, platform, ownerUsername);
+            localStorage.removeItem(key);
+        } catch {
+            // ignore
+        }
     }
 
     extractDomainHost(url?: string | null): string {
@@ -809,7 +873,8 @@ export class StorefrontSyncService {
 
     async syncProductsStream(
         forEachPage: (
-            onPage: (items: ShopeeOfferItem[], loaded: number, total: number) => Promise<void>
+            onPage: (items: ShopeeOfferItem[], loaded: number, total: number) => Promise<void>,
+            startAfterId?: string,
         ) => Promise<any>,
         platformHint: StorefrontPlatform,
         ownerUsername = 'admin',
@@ -822,24 +887,78 @@ export class StorefrontSyncService {
             getLiveTotal?: () => number;
             followWhile?: () => boolean;
             followEventName?: string;
+            useCheckpoint?: boolean;
+            resetCheckpoint?: boolean;
             forEachUpdatedSince?: (
                 cursor: { updatedSince?: string; updatedAfter?: string; updatedAfterId?: string },
                 onPage: (items: ShopeeOfferItem[], loaded: number, total: number) => Promise<void>,
             ) => Promise<{ loaded: number; total: number; updatedAfter: string; updatedAfterId: string }>;
             onStatusMessage?: (msg: string, pct: number | null, synced: number, total: number) => void;
         }
-    ): Promise<{ syncedCount: number; readCount: number; deltaSyncedCount: number }> {
+    ): Promise<{
+        syncedCount: number;
+        readCount: number;
+        deltaSyncedCount: number;
+        mode: 'full' | 'resume' | 'delta';
+        resumedFrom: number;
+    }> {
         const { baseUrl } = this.getConfig();
+        const host = this.extractDomainHost(baseUrl);
         const batchSize = 250;
-        let syncedCount = 0;
+        const useCheckpoint = Boolean(options?.useCheckpoint);
+
+        if (useCheckpoint && options?.resetCheckpoint) {
+            this.clearSyncCheckpoint(platformHint, ownerUsername, host);
+        }
+
+        const existingCp = useCheckpoint ? this.getSyncCheckpoint(platformHint, ownerUsername, host) : null;
+        const canDeltaOnly = Boolean(
+            existingCp?.fullCompleted &&
+                options?.forEachUpdatedSince &&
+                (existingCp.deltaUpdatedAfter || existingCp.sweepStartIso),
+        );
+        const canResumeFull = Boolean(
+            existingCp && !existingCp.fullCompleted && existingCp.resumeAfterId,
+        );
+        const mode: 'full' | 'resume' | 'delta' = canDeltaOnly ? 'delta' : canResumeFull ? 'resume' : 'full';
+        const resumedFrom = mode === 'resume' ? existingCp!.resumeDone : 0;
+
+        let syncedCount = mode === 'resume' ? existingCp!.resumeDone : 0;
         let deltaSyncedCount = 0;
-        let readCount = 0;
-        let sentCount = 0;
-        let inDeltaPhase = false;
-        let knownTotal = Math.max(0, Number(options?.initialTotal) || 0);
-        let pending: any[] = [];
-        // Mốc thời gian bắt đầu quét chính (lùi 2s để không sót lô ghi sát ranh giới giao dịch SQLite)
-        const sweepStartIso = new Date(Date.now() - 2000).toISOString();
+        let readCount = mode === 'resume' ? existingCp!.resumeDone : 0;
+        let sentCount = mode === 'resume' ? existingCp!.resumeDone : 0;
+        let inDeltaPhase = mode === 'delta';
+        let knownTotal = Math.max(0, Number(options?.initialTotal) || 0, mode === 'resume' ? existingCp!.resumeDone : 0);
+
+        interface PendingSyncEntry {
+            payload: any;
+            cursorId: string;
+            updatedAt: string;
+        }
+        let pending: PendingSyncEntry[] = [];
+
+        // Mốc thời gian bắt đầu quét chính (giữ nguyên khi resume để Pha 2 vét đủ mọi SP phát sinh trong lúc tạm dừng)
+        const sweepStartIso =
+            (mode === 'resume' || mode === 'delta') && existingCp?.sweepStartIso
+                ? existingCp.sweepStartIso
+                : new Date(Date.now() - 2000).toISOString();
+
+        const checkpoint: StorefrontSyncCheckpoint = {
+            fullCompleted: mode === 'delta',
+            sweepStartIso,
+            resumeAfterId: mode === 'resume' ? existingCp!.resumeAfterId : '',
+            resumeDone: mode === 'resume' ? existingCp!.resumeDone : 0,
+            deltaUpdatedAfter: mode === 'delta' ? existingCp!.deltaUpdatedAfter : '',
+            deltaUpdatedAfterId: mode === 'delta' ? existingCp!.deltaUpdatedAfterId : '',
+            lastSyncedAt: new Date().toISOString(),
+            lastRemoteProductCount: Math.max(0, this.currentStatus?.productCount || existingCp?.lastRemoteProductCount || 0),
+        };
+
+        const persistCheckpoint = () => {
+            if (!useCheckpoint) return;
+            checkpoint.lastSyncedAt = new Date().toISOString();
+            this.saveSyncCheckpoint(platformHint, ownerUsername, checkpoint, host);
+        };
 
         const getEffectiveTotal = () => {
             const live = Math.max(0, Number(options?.getLiveTotal?.() || 0));
@@ -874,14 +993,30 @@ export class StorefrontSyncService {
             const flushBatch = async (forceAll: boolean) => {
                 while (pending.length > 0 && (forceAll || pending.length >= batchSize)) {
                     if (options?.shouldCancel?.()) break;
-                    const batch = pending.slice(0, batchSize);
-                    pending = pending.slice(batch.length);
+                    const batchEntries = pending.slice(0, batchSize);
+                    pending = pending.slice(batchEntries.length);
+                    const batch = batchEntries.map((e) => e.payload);
                     const data = await this._postProductsBatchWithRetry(baseUrl, ownerUsername, batch);
                     syncedCount += data.syncedCount;
                     if (inDeltaPhase) {
                         deltaSyncedCount += data.syncedCount;
                     }
-                    sentCount += batch.length;
+                    sentCount += batchEntries.length;
+
+                    // Lưu con trỏ chính xác theo phần tử cuối cùng THỰC SỰ đã đẩy thành công trong batch
+                    const lastEntry = batchEntries[batchEntries.length - 1];
+                    if (useCheckpoint && lastEntry) {
+                        if (!inDeltaPhase && lastEntry.cursorId) {
+                            checkpoint.resumeAfterId = lastEntry.cursorId;
+                            checkpoint.resumeDone = syncedCount;
+                            persistCheckpoint();
+                        } else if (inDeltaPhase && lastEntry.updatedAt) {
+                            checkpoint.deltaUpdatedAfter = lastEntry.updatedAt;
+                            checkpoint.deltaUpdatedAfterId = lastEntry.cursorId || '';
+                            persistCheckpoint();
+                        }
+                    }
+
                     const total = getEffectiveTotal();
                     if (onBatchProgress) {
                         onBatchProgress(sentCount, total, syncedCount);
@@ -905,35 +1040,67 @@ export class StorefrontSyncService {
             }
 
             try {
-                // Pha 1: quét toàn bộ kho hiện có theo khóa chính
-                await forEachPage(async (items, loaded, total) => {
-                    if (options?.shouldCancel?.()) return;
-                    if (total > knownTotal) knownTotal = total;
-                    const live = Number(options?.getLiveTotal?.() || 0);
-                    if (live > knownTotal) knownTotal = live;
-                    if (loaded > readCount) readCount = loaded;
-                    if (Array.isArray(items) && items.length > 0) {
-                        for (const it of items) {
-                            if (it && String(it.product_name || '').trim()) {
-                                pending.push(this.normalizeOfferForSync(it, platformHint, ownerUsername));
+                // Pha 1: quét toàn bộ kho (hoặc chạy tiếp từ resumeAfterId nếu lần trước bị dừng giữa chừng)
+                if (mode !== 'delta') {
+                    const startAfterId = mode === 'resume' ? existingCp!.resumeAfterId : '';
+                    if (mode === 'resume' && existingCp!.resumeDone > 0) {
+                        const total = getEffectiveTotal();
+                        const pct = total > 0 ? Math.min(99, Math.round((existingCp!.resumeDone / total) * 100)) : null;
+                        options?.onStatusMessage?.(
+                            `Tiếp tục đẩy Shopee từ ${existingCp!.resumeDone}/${total || '?'}...`,
+                            pct,
+                            existingCp!.resumeDone,
+                            total,
+                        );
+                    }
+
+                    await forEachPage(async (items, loaded, total) => {
+                        if (options?.shouldCancel?.()) return;
+                        if (total > knownTotal) knownTotal = total;
+                        const live = Number(options?.getLiveTotal?.() || 0);
+                        if (live > knownTotal) knownTotal = live;
+                        const adjustedLoaded = resumedFrom + loaded;
+                        if (adjustedLoaded > readCount) readCount = adjustedLoaded;
+                        if (Array.isArray(items) && items.length > 0) {
+                            for (const it of items) {
+                                if (it && String(it.product_name || '').trim()) {
+                                    pending.push({
+                                        payload: this.normalizeOfferForSync(it, platformHint, ownerUsername),
+                                        cursorId: String((it as any)?.id || (it as any)?._id || '').trim(),
+                                        updatedAt: String((it as any)?.updatedAt || (it as any)?.updated_at || '').trim(),
+                                    });
+                                }
                             }
                         }
-                    }
-                    await flushBatch(false);
-                });
+                        await flushBatch(false);
+                    }, startAfterId);
 
-                if (!options?.shouldCancel?.()) {
-                    await flushBatch(true);
+                    if (!options?.shouldCancel?.()) {
+                        await flushBatch(true);
+                        if (!options?.shouldCancel?.() && useCheckpoint) {
+                            checkpoint.fullCompleted = true;
+                            checkpoint.resumeAfterId = '';
+                            checkpoint.resumeDone = syncedCount;
+                            persistCheckpoint();
+                        }
+                    }
                 }
 
-                // Pha 2: bám theo tiến trình thu thập đang chạy (vét mọi SP mới/cập nhật kể cả id nhỏ hơn con trỏ Pha 1)
+                // Pha 2: vét phần mới/cập nhật sau mốc checkpoint và bám theo tiến trình thu thập đang chạy
                 if (options?.forEachUpdatedSince && !options?.shouldCancel?.()) {
                     inDeltaPhase = true;
-                    let cursor: { updatedSince?: string; updatedAfter?: string; updatedAfterId?: string } = {
-                        updatedSince: sweepStartIso,
-                        updatedAfter: '',
-                        updatedAfterId: '',
-                    };
+                    let cursor: { updatedSince?: string; updatedAfter?: string; updatedAfterId?: string } =
+                        mode === 'delta' && existingCp?.deltaUpdatedAfter
+                            ? {
+                                  updatedSince: '',
+                                  updatedAfter: existingCp.deltaUpdatedAfter,
+                                  updatedAfterId: existingCp.deltaUpdatedAfterId || '',
+                              }
+                            : {
+                                  updatedSince: sweepStartIso,
+                                  updatedAfter: '',
+                                  updatedAfterId: '',
+                              };
 
                     const runDeltaSweep = async (): Promise<number> => {
                         let pulled = 0;
@@ -945,7 +1112,11 @@ export class StorefrontSyncService {
                             if (Array.isArray(items) && items.length > 0) {
                                 for (const it of items) {
                                     if (it && String(it.product_name || '').trim()) {
-                                        pending.push(this.normalizeOfferForSync(it, platformHint, ownerUsername));
+                                        pending.push({
+                                            payload: this.normalizeOfferForSync(it, platformHint, ownerUsername),
+                                            cursorId: String((it as any)?.id || (it as any)?._id || '').trim(),
+                                            updatedAt: String((it as any)?.updatedAt || (it as any)?.updated_at || '').trim(),
+                                        });
                                         pulled++;
                                     }
                                 }
@@ -954,16 +1125,21 @@ export class StorefrontSyncService {
                         });
                         if (!options?.shouldCancel?.()) {
                             await flushBatch(true);
+                            if (deltaRes.updatedAfter) {
+                                cursor = {
+                                    updatedSince: '',
+                                    updatedAfter: deltaRes.updatedAfter,
+                                    updatedAfterId: deltaRes.updatedAfterId || '',
+                                };
+                                if (useCheckpoint) {
+                                    checkpoint.deltaUpdatedAfter = deltaRes.updatedAfter;
+                                    checkpoint.deltaUpdatedAfterId = deltaRes.updatedAfterId || '';
+                                    persistCheckpoint();
+                                }
+                            }
                         }
                         if (deltaRes.total > knownTotal) {
                             knownTotal = deltaRes.total;
-                        }
-                        if (deltaRes.updatedAfter) {
-                            cursor = {
-                                updatedSince: '',
-                                updatedAfter: deltaRes.updatedAfter,
-                                updatedAfterId: deltaRes.updatedAfterId || '',
-                            };
                         }
                         return pulled;
                     };
@@ -977,9 +1153,13 @@ export class StorefrontSyncService {
                                 const total = getEffectiveTotal();
                                 const pct = total > 0 ? Math.min(99, Math.round((Math.min(syncedCount, total) / total) * 100)) : null;
                                 const waitMsg =
-                                    deltaSyncedCount > 0
-                                        ? `Đang bám theo Shopee (đã đẩy ${syncedCount}/${total || '?'} SP · +${deltaSyncedCount} mới/cập nhật, chờ lô mới...)`
-                                        : `Đang bám theo Shopee (đã đẩy ${syncedCount}/${total || '?'} SP, chờ lô mới...)`;
+                                    mode === 'delta'
+                                        ? deltaSyncedCount > 0
+                                            ? `Đang bám theo Shopee (+${deltaSyncedCount} SP mới/cập nhật, chờ lô mới...)`
+                                            : `Đang bám theo Shopee (đã đủ tới mốc gần nhất, chờ lô mới...)`
+                                        : deltaSyncedCount > 0
+                                          ? `Đang bám theo Shopee (đã đẩy ${syncedCount}/${total || '?'} SP · +${deltaSyncedCount} mới/cập nhật, chờ lô mới...)`
+                                          : `Đang bám theo Shopee (đã đẩy ${syncedCount}/${total || '?'} SP, chờ lô mới...)`;
                                 options?.onStatusMessage?.(waitMsg, pct, syncedCount, total);
                                 if (onBatchProgress && !options?.onStatusMessage) {
                                     onBatchProgress(sentCount, total, syncedCount);
@@ -988,7 +1168,7 @@ export class StorefrontSyncService {
                             }
                             continue;
                         }
-                        // Tiến trình nguồn đã kết thúc -> đã vét xong lượt cuối (nếu không còn pulled mới thì thoát)
+                        // Tiến trình nguồn đã kết thúc -> đã vét xong lượt cuối
                         if (pulled === 0) break;
                     }
                 }
@@ -999,9 +1179,13 @@ export class StorefrontSyncService {
             }
 
             if (!options?.shouldCancel?.() && !options?.skipRefreshStatus) {
-                await this.refreshStatus();
+                const st = await this.refreshStatus();
+                if (useCheckpoint && st?.connected) {
+                    checkpoint.lastRemoteProductCount = st.productCount || 0;
+                    persistCheckpoint();
+                }
             }
-            return { syncedCount, readCount, deltaSyncedCount };
+            return { syncedCount, readCount, deltaSyncedCount, mode, resumedFrom };
         };
 
         if (options?.skipTaskRegistry) {
@@ -1014,9 +1198,14 @@ export class StorefrontSyncService {
                 order: 60,
                 title: 'Đồng bộ Storefront',
                 subtitle: `Đích: ${this.extractDomainHost(baseUrl)}`,
-                initialMessage: knownTotal > 0
-                    ? `Đang chuẩn bị đồng bộ ${knownTotal} sản phẩm...`
-                    : 'Đang chuẩn bị đồng bộ toàn bộ sản phẩm...',
+                initialMessage:
+                    mode === 'delta'
+                        ? 'Đang kiểm tra sản phẩm mới/cập nhật kể từ lần đẩy trước...'
+                        : mode === 'resume'
+                          ? `Đang tiếp tục đồng bộ từ ${resumedFrom} sản phẩm...`
+                          : knownTotal > 0
+                            ? `Đang chuẩn bị đồng bộ ${knownTotal} sản phẩm...`
+                            : 'Đang chuẩn bị đồng bộ toàn bộ sản phẩm...',
                 progressTone: 'sky',
                 resourceKeys: [`storefront:${this.extractDomainHost(baseUrl)}`],
             },
@@ -1025,11 +1214,13 @@ export class StorefrontSyncService {
                     const pct = total > 0 ? Math.min(100, Math.round((done / total) * 100)) : null;
                     ctx.setProgress(
                         pct,
-                        total > 0 && done >= total && !options?.followWhile?.()
-                            ? `Đã đồng bộ xong ${synced}/${total} sản phẩm.`
-                            : `Đang đồng bộ ${done}/${total || '?'} sản phẩm...`,
+                        mode === 'delta'
+                            ? `Đang đẩy bổ sung ${synced} sản phẩm mới/cập nhật...`
+                            : total > 0 && done >= total && !options?.followWhile?.()
+                              ? `Đã đồng bộ xong ${synced}/${total} sản phẩm.`
+                              : `Đang đồng bộ ${done}/${total || '?'} sản phẩm...`,
                         [
-                            { label: 'Đã gửi', value: `${done}/${total || '?'}` },
+                            { label: mode === 'delta' ? 'Mới/cập nhật' : 'Đã gửi', value: mode === 'delta' ? synced : `${done}/${total || '?'}` },
                             { label: 'Thành công', value: synced },
                         ],
                     );

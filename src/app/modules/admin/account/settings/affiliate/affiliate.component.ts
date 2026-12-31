@@ -4098,11 +4098,21 @@ export class SettingsAffiliateComponent implements OnInit, OnDestroy {
                 this._cdr.markForCheck();
                 this._toastr.info(`Đang đồng bộ toàn bộ sản phẩm ${platformLabel} lên ${this.storefrontDomainLabel}...`);
 
+                const remoteStatus = platform === 'shopee'
+                    ? await this._storefrontSyncService.refreshStatus().catch(() => null)
+                    : null;
+                const resetShopeeCp = Boolean(
+                    platform === 'shopee' && remoteStatus?.connected && (remoteStatus.productCount || 0) === 0,
+                );
+
                 const streamRes = await this._storefrontSyncService.syncProductsStream(
-                    (onPage) =>
+                    (onPage, startAfterId) =>
                         platform === 'lazada'
                             ? this._lazadaOffersService.forEachOfferPage(username, onPage, { pageSize: 500 })
-                            : this._shopeeOffersService.forEachOfferPage(username, onPage, { pageSize: 500 }),
+                            : this._shopeeOffersService.forEachOfferPage(username, onPage, {
+                                  pageSize: 500,
+                                  startAfterId,
+                              }),
                     platform,
                     username,
                     (done, total) => {
@@ -4112,6 +4122,8 @@ export class SettingsAffiliateComponent implements OnInit, OnDestroy {
                     platform === 'shopee'
                         ? {
                               initialTotal,
+                              useCheckpoint: true,
+                              resetCheckpoint: resetShopeeCp,
                               getLiveTotal: () => this._shopeeOffersService.currentState.totalInDb || 0,
                               followWhile: () => this._shopeeOffersService.currentState.isSyncing,
                               followEventName: 'shopee-offers-synced',
@@ -4123,7 +4135,12 @@ export class SettingsAffiliateComponent implements OnInit, OnDestroy {
                         : { initialTotal },
                 );
 
-                if (streamRes.readCount === 0) {
+                if (streamRes.mode === 'delta' && streamRes.syncedCount === 0) {
+                    this._toastr.success(`Đã cập nhật đầy đủ sản phẩm ${platformLabel} mới nhất trên ${this.storefrontDomainLabel}!`);
+                    return;
+                }
+
+                if (streamRes.readCount === 0 && streamRes.mode === 'full') {
                     const cached = platform === 'lazada' ? this.lazadaOffers : this.shopeeOffers;
                     if (cached.length === 0) {
                         this._toastr.warning(`Chưa có sản phẩm ${platformLabel} nào để đồng bộ lên ${this.storefrontDomainLabel}.`);

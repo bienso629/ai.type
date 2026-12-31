@@ -4783,6 +4783,7 @@ async listLocalOfferCategories(username?: string): Promise<Array<{ id: string; n
             pageSize?: number;
             sortBy?: string;
             maxItems?: number;
+            startAfterId?: string;
             shouldCancel?: () => boolean;
         },
     ): Promise<{ loaded: number; total: number }> {
@@ -4796,12 +4797,12 @@ async listLocalOfferCategories(username?: string): Promise<Array<{ id: string; n
 
         const useLocalCursor = Boolean(electron?.listLocalShopeeOffers) && (!options?.sortBy || options.sortBy === 'id_asc');
         if (useLocalCursor) {
-            let afterId = '';
+            let afterId = String(options?.startAfterId || '').trim();
             let usedLocal = false;
             let pageIdx = 0;
             while (loaded < maxItems && !options?.shouldCancel?.()) {
                 // Cập nhật lại tổng số dòng trong kho mỗi 10 trang (~5.000 SP) hoặc khi Shopee đang đồng bộ song song
-                const refreshTotal = !afterId || pageIdx % 10 === 0 || this.currentState.isSyncing;
+                const refreshTotal = pageIdx === 0 || pageIdx % 10 === 0 || this.currentState.isSyncing;
                 const localRes = await electron.listLocalShopeeOffers({
                     username: targetUser,
                     sortBy: 'id_asc',

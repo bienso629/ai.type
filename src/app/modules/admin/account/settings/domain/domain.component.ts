@@ -128,7 +128,14 @@ export class SettingsDomainComponent implements OnInit, OnDestroy {
 
     private _cancelAffiliateToWeb: boolean = false;
 
-    async syncAffiliateToDomainWeb(data: any): Promise<void> {
+    hasStorefrontCheckpoint(data: any): boolean {
+        const host = this.normalizeDomain(String(data?.domain || '').trim());
+        if (!host) return false;
+        const username = this.getCurrentUsername();
+        return Boolean(this._storefrontSyncService.getSyncCheckpoint('shopee', username, host));
+    }
+
+    async syncAffiliateToDomainWeb(data: any, forceReset = false): Promise<void> {
         if (this.isSyncingAffiliateToWeb) return;
         const rawDom = String(data?.domain || '').trim();
         if (!rawDom) {
@@ -216,19 +223,35 @@ export class SettingsDomainComponent implements OnInit, OnDestroy {
 
         try {
             const summaryParts: string[] = [];
+            let shopeeDeltaUpToDate = false;
+
+            const remoteStatus = await this._storefrontSyncService.refreshStatus().catch(() => null);
+            const remoteEmpty = Boolean(remoteStatus?.connected && (remoteStatus.productCount || 0) === 0);
+            const shouldResetShopee = Boolean(forceReset || remoteEmpty);
 
             const updateSourceSynced = (src: 'shopee' | 'lazada' | 'tiktok', synced: number) => {
                 perSourceSynced[src] = Math.max(perSourceSynced[src], Number(synced) || 0);
                 totalSynced = perSourceSynced.shopee + perSourceSynced.lazada + perSourceSynced.tiktok;
             };
 
-            // 1. Shopee (bám theo tiến trình Đồng bộ Shopee Affiliate đang chạy nếu có)
+            // 1. Shopee (bám theo tiến trình Đồng bộ Shopee Affiliate + lưu checkpoint tiếp tục/chỉ đẩy mới)
             if (syncSources.shopee && !this._cancelAffiliateToWeb) {
-                reportRunning('Đang đọc và đẩy kho Shopee...', null);
+                const cp = shouldResetShopee
+                    ? null
+                    : this._storefrontSyncService.getSyncCheckpoint('shopee', username, host);
+                reportRunning(
+                    cp?.fullCompleted
+                        ? 'Đang kiểm tra sản phẩm Shopee mới/cập nhật...'
+                        : cp?.resumeAfterId
+                          ? `Đang tiếp tục đẩy Shopee từ ${cp.resumeDone}...`
+                          : 'Đang đọc và đẩy kho Shopee...',
+                    null,
+                );
                 const res = await this._storefrontSyncService.syncProductsStream(
-                    (onPage) =>
+                    (onPage, startAfterId) =>
                         this._shopeeOffersService.forEachOfferPage(username, onPage, {
                             pageSize: 500,
+                            startAfterId,
                             shouldCancel: () => this._cancelAffiliateToWeb,
                         }),
                     'shopee',
@@ -236,11 +259,18 @@ export class SettingsDomainComponent implements OnInit, OnDestroy {
                     (done, total, synced) => {
                         updateSourceSynced('shopee', synced);
                         const pct = total > 0 ? Math.min(100, Math.round((done / total) * 100)) : null;
-                        reportRunning(`Đẩy Shopee ${done}/${total || '?'}...`, pct);
+                        reportRunning(
+                            done === synced && cp?.fullCompleted
+                                ? `Đẩy bổ sung Shopee ${synced} SP mới/cập nhật...`
+                                : `Đẩy Shopee ${done}/${total || '?'}...`,
+                            pct,
+                        );
                     },
                     {
                         skipTaskRegistry: true,
                         skipRefreshStatus: true,
+                        useCheckpoint: true,
+                        resetCheckpoint: shouldResetShopee,
                         shouldCancel: () => this._cancelAffiliateToWeb,
                         getLiveTotal: () => this._shopeeOffersService.currentState.totalInDb || 0,
                         followWhile: () => this._shopeeOffersService.currentState.isSyncing,
@@ -259,10 +289,14 @@ export class SettingsDomainComponent implements OnInit, OnDestroy {
                 if (res.syncedCount > 0) {
                     updateSourceSynced('shopee', res.syncedCount);
                     summaryParts.push(
-                        res.deltaSyncedCount > 0
-                            ? `Shopee: ${res.syncedCount} (+${res.deltaSyncedCount} vét mới)`
-                            : `Shopee: ${res.syncedCount}`,
+                        res.mode === 'delta'
+                            ? `Shopee: +${res.syncedCount} mới/cập nhật`
+                            : res.deltaSyncedCount > 0
+                              ? `Shopee: ${res.syncedCount} (+${res.deltaSyncedCount} vét mới)`
+                              : `Shopee: ${res.syncedCount}`,
                     );
+                } else if (res.mode === 'delta') {
+                    shopeeDeltaUpToDate = true;
                 }
             }
 
@@ -361,8 +395,42 @@ export class SettingsDomainComponent implements OnInit, OnDestroy {
             }
 
             this.storefrontStatus = await this._storefrontSyncService.refreshStatus();
+            if (this.storefrontStatus?.connected && syncSources.shopee) {
+                const latestCp = this._storefrontSyncService.getSyncCheckpoint('shopee', username, host);
+                if (latestCp) {
+                    latestCp.lastRemoteProductCount = this.storefrontStatus.productCount || 0;
+                    this._storefrontSyncService.saveSyncCheckpoint('shopee', username, latestCp, host);
+                }
+            }
 
-            if (totalSynced === 0) {
+            if (totalSynced === 0 && shopeeDeltaUpToDate) {
+                const msg = `Website ${host} đã cập nhật đầy đủ sản phẩm Shopee mới nhất (chưa có sản phẩm mới/cập nhật kể từ lần đẩy trước).`;
+                this._taskRegistry.upsert({
+                    id: taskId,
+                    order: 58,
+                    title: taskTitle,
+                    visible: true,
+                    isActive: false,
+                    needsAttention: false,
+                    status: 'done',
+                    statusLabel: 'Đã đủ',
+                    badgeTone: 'emerald',
+                    progressPercent: 100,
+                    progressTone: 'sky',
+                    subtitle: `Website: ${host}`,
+                    message: msg,
+                    messageTone: 'neutral',
+                    actions: [
+                        {
+                            id: 'dismiss',
+                            label: 'Ẩn',
+                            variant: 'ghost',
+                            handler: () => this._taskRegistry.remove(taskId),
+                        },
+                    ],
+                });
+                this.toastr.success(msg);
+            } else if (totalSynced === 0) {
                 const msg = `Chưa có sản phẩm Affiliate (Shopee/Lazada/TikTok) nào trong kho để đẩy lên ${host}.`;
                 this._taskRegistry.upsert({
                     id: taskId,

@@ -568,35 +568,53 @@
                                 }
                             </span>
                         </div>
-                        <button
-                            type="button"
-                            mat-flat-button
-                            color="primary"
-                            class="shrink-0"
-                            [disabled]="
-                                isSyncingAffiliateToWeb ||
-                                !(data.domain || '').trim()
-                            "
-                            (click)="syncAffiliateToDomainWeb(data)"
-                            matTooltip="Đẩy toàn bộ sản phẩm Shopee, Lazada, TikTok trong kho lên website này"
-                        >
-                            <mat-icon
-                                class="icon-size-4 !text-white"
-                                [class.animate-spin]="isSyncingAffiliateToWeb"
-                                [svgIcon]="
-                                    isSyncingAffiliateToWeb
-                                        ? 'feather:refresh-cw'
-                                        : 'feather:upload-cloud'
+                        <div class="flex items-center gap-1.5 shrink-0">
+                            @if (!isSyncingAffiliateToWeb && hasStorefrontCheckpoint(data)) {
+                                <button
+                                    type="button"
+                                    mat-icon-button
+                                    [disabled]="!(data.domain || '').trim()"
+                                    (click)="syncAffiliateToDomainWeb(data, true)"
+                                    matTooltip="Xóa mốc đã đẩy và đẩy lại toàn bộ từ đầu"
+                                >
+                                    <mat-icon
+                                        class="icon-size-4"
+                                        [svgIcon]="'feather:rotate-ccw'"
+                                    ></mat-icon>
+                                </button>
+                            }
+                            <button
+                                type="button"
+                                mat-flat-button
+                                color="primary"
+                                class="shrink-0"
+                                [disabled]="
+                                    isSyncingAffiliateToWeb ||
+                                    !(data.domain || '').trim()
                                 "
-                            ></mat-icon>
-                            <span class="ml-2">
-                                {{
-                                    isSyncingAffiliateToWeb
-                                        ? syncAffiliateProgressText || "Đang đẩy..."
-                                        : "Lên web"
-                                }}
-                            </span>
-                        </button>
+                                (click)="syncAffiliateToDomainWeb(data)"
+                                matTooltip="Đẩy tiếp hoặc chỉ đẩy sản phẩm mới/cập nhật kể từ lần đẩy trước"
+                            >
+                                <mat-icon
+                                    class="icon-size-4 !text-white"
+                                    [class.animate-spin]="isSyncingAffiliateToWeb"
+                                    [svgIcon]="
+                                        isSyncingAffiliateToWeb
+                                            ? 'feather:refresh-cw'
+                                            : 'feather:upload-cloud'
+                                    "
+                                ></mat-icon>
+                                <span class="ml-2">
+                                    {{
+                                        isSyncingAffiliateToWeb
+                                            ? syncAffiliateProgressText || "Đang đẩy..."
+                                            : hasStorefrontCheckpoint(data)
+                                              ? "Đẩy tiếp"
+                                              : "Lên web"
+                                    }}
+                                </span>
+                            </button>
+                        </div>
                     </div>
                 }
             }
