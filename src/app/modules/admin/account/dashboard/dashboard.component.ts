@@ -169,6 +169,22 @@ export class DashboardComponent implements OnInit, OnDestroy {
         bestMonthDetail: '',
     };
     yearlySummaryChartOptions: any = null;
+    gscChartRange: '7d' | '28d' | '3m' | 'year' = 'year';
+    gscChartGranularity: 'day' | 'month' = 'day';
+    gscChartMetrics: { clicks: boolean; impressions: boolean; ctr: boolean; position: boolean } = {
+        clicks: true,
+        impressions: true,
+        ctr: false,
+        position: false,
+    };
+    gscChartSummary = {
+        clicks: 0,
+        impressions: 0,
+        ctr: 0,
+        position: 0,
+        rangeLabel: '',
+    };
+    gscChartOptions: any = null;
 
     healthGsc: {
         loading: boolean;
@@ -180,6 +196,13 @@ export class DashboardComponent implements OnInit, OnDestroy {
         position: number;
         statusLabel: string;
         statusClass: string;
+        dailyRows: Array<{
+            date: string;
+            clicks: number;
+            impressions: number;
+            ctr: number;
+            position: number;
+        }>;
     } = this._createEmptyGscHealth();
 
     healthPageSpeed: {
@@ -931,6 +954,13 @@ export class DashboardComponent implements OnInit, OnDestroy {
             position: 0,
             statusLabel: 'Chưa kiểm tra',
             statusClass: 'bg-slate-100 text-slate-600',
+            dailyRows: [] as Array<{
+                date: string;
+                clicks: number;
+                impressions: number;
+                ctr: number;
+                position: number;
+            }>,
         };
     }
 
@@ -1006,6 +1036,11 @@ export class DashboardComponent implements OnInit, OnDestroy {
         this.yearlySummaryIsWebDomain = itemType === 'website' && this._isLikelyWebDomain(item.domain);
 
         this.healthGsc = this._createEmptyGscHealth();
+        this.gscChartOptions = null;
+        this.gscChartRange = 'year';
+        this.gscChartGranularity = 'day';
+        this.gscChartMetrics = { clicks: true, impressions: true, ctr: false, position: false };
+        this.gscChartSummary = { clicks: 0, impressions: 0, ctr: 0, position: 0, rangeLabel: '' };
         this.healthPageSpeed = this._createEmptyPageSpeedHealth('desktop');
         this.healthGa = this._createEmptyGaHealth();
         this.yearlySummaryMonths = [];
@@ -1302,6 +1337,340 @@ export class DashboardComponent implements OnInit, OnDestroy {
         };
     }
 
+    setGscChartRange(range: '7d' | '28d' | '3m' | 'year'): void {
+        if (this.gscChartRange === range) return;
+        this.gscChartRange = range;
+        this._rebuildGscChart();
+        this._changeDetectorRef.markForCheck();
+    }
+
+    setGscChartGranularity(granularity: 'day' | 'month'): void {
+        if (this.gscChartGranularity === granularity) return;
+        this.gscChartGranularity = granularity;
+        this._rebuildGscChart();
+        this._changeDetectorRef.markForCheck();
+    }
+
+    toggleGscChartMetric(metric: 'clicks' | 'impressions' | 'ctr' | 'position'): void {
+        const next = { ...this.gscChartMetrics, [metric]: !this.gscChartMetrics[metric] };
+        const enabledCount = Object.values(next).filter(Boolean).length;
+        if (enabledCount === 0) return;
+        this.gscChartMetrics = next;
+        this._rebuildGscChart();
+        this._changeDetectorRef.markForCheck();
+    }
+
+    formatGscCompact(value: number): string {
+        const n = Number(value) || 0;
+        if (n >= 1_000_000) {
+            return `${(n / 1_000_000).toFixed(n >= 10_000_000 ? 1 : 2).replace('.', ',')} Tr`;
+        }
+        if (n >= 1_000) {
+            return `${(n / 1_000).toFixed(n >= 100_000 ? 0 : n >= 10_000 ? 1 : 2).replace('.', ',')} N`;
+        }
+        return Math.round(n).toLocaleString('vi-VN');
+    }
+
+    private _formatGscAxisDate(isoDate: string): string {
+        const m = String(isoDate || '').match(/^(\d{4})-(\d{2})-(\d{2})$/);
+        if (!m) return isoDate;
+        return `${Number(m[3])}/${Number(m[2])}/${m[1].slice(2)}`;
+    }
+
+    private _formatGscTooltipDate(isoDate: string): string {
+        const m = String(isoDate || '').match(/^(\d{4})-(\d{2})-(\d{2})$/);
+        if (!m) return isoDate;
+        const dt = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+        const weekdays = ['Chủ Nhật', 'Thứ Hai', 'Thứ Ba', 'Thứ Tư', 'Thứ Năm', 'Thứ Sáu', 'Thứ Bảy'];
+        return `${weekdays[dt.getDay()]}, ${Number(m[3])} thg ${Number(m[2])}, ${m[1]}`;
+    }
+
+    private _toIsoDateLocal(dt: Date): string {
+        const y = dt.getFullYear();
+        const m = String(dt.getMonth() + 1).padStart(2, '0');
+        const d = String(dt.getDate()).padStart(2, '0');
+        return `${y}-${m}-${d}`;
+    }
+
+    private _rebuildGscChart(): void {
+        if (!this.healthGsc?.loaded || this.healthGsc?.error) {
+            this.gscChartOptions = null;
+            return;
+        }
+
+        const year = this.yearlySummaryYear;
+        const { startDate: yearStart, endDate: yearEnd } = this._getYearlyDateRange(year);
+        const dailyMap = new Map<
+            string,
+            { date: string; clicks: number; impressions: number; ctr: number; position: number }
+        >();
+        let latestDataDate = '';
+        for (const r of this.healthGsc.dailyRows || []) {
+            if (!r?.date) continue;
+            dailyMap.set(r.date, r);
+            if (!latestDataDate || r.date > latestDataDate) latestDataDate = r.date;
+        }
+
+        const endIso = latestDataDate && latestDataDate <= yearEnd ? latestDataDate : yearEnd;
+        const endMatch = endIso.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+        const endDt = endMatch
+            ? new Date(Number(endMatch[1]), Number(endMatch[2]) - 1, Number(endMatch[3]))
+            : new Date(year, 11, 31);
+
+        const startDt = new Date(endDt.getTime());
+        let rangeLabel = `Năm ${year}`;
+        if (this.gscChartRange === '7d') {
+            startDt.setDate(startDt.getDate() - 6);
+            rangeLabel = '7 ngày gần nhất';
+        } else if (this.gscChartRange === '28d') {
+            startDt.setDate(startDt.getDate() - 27);
+            rangeLabel = '28 ngày gần nhất';
+        } else if (this.gscChartRange === '3m') {
+            startDt.setDate(startDt.getDate() - 89);
+            rangeLabel = '3 tháng gần nhất';
+        } else {
+            const sm = yearStart.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+            if (sm) startDt.setFullYear(Number(sm[1]), Number(sm[2]) - 1, Number(sm[3]));
+        }
+
+        const clampedStartIso = this._toIsoDateLocal(startDt) < yearStart ? yearStart : this._toIsoDateLocal(startDt);
+        const sm2 = clampedStartIso.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+        const cursor = sm2
+            ? new Date(Number(sm2[1]), Number(sm2[2]) - 1, Number(sm2[3]))
+            : new Date(year, 0, 1);
+
+        const filledDays: Array<{ date: string; clicks: number; impressions: number; ctr: number; position: number }> = [];
+        while (cursor.getTime() <= endDt.getTime()) {
+            const iso = this._toIsoDateLocal(cursor);
+            const found = dailyMap.get(iso);
+            filledDays.push(
+                found || { date: iso, clicks: 0, impressions: 0, ctr: 0, position: 0 },
+            );
+            cursor.setDate(cursor.getDate() + 1);
+        }
+
+        let points: Array<{
+            key: string;
+            label: string;
+            tooltipLabel: string;
+            clicks: number;
+            impressions: number;
+            ctr: number;
+            position: number | null;
+        }> = [];
+
+        if (this.gscChartGranularity === 'month') {
+            const buckets = new Map<
+                string,
+                { clicks: number; impressions: number; posWeighted: number; posWeight: number }
+            >();
+            for (const d of filledDays) {
+                const mk = d.date.slice(0, 7);
+                const cur = buckets.get(mk) || { clicks: 0, impressions: 0, posWeighted: 0, posWeight: 0 };
+                cur.clicks += d.clicks;
+                cur.impressions += d.impressions;
+                if (d.impressions > 0 && d.position > 0) {
+                    cur.posWeighted += d.position * d.impressions;
+                    cur.posWeight += d.impressions;
+                }
+                buckets.set(mk, cur);
+            }
+            points = Array.from(buckets.entries())
+                .sort((a, b) => a[0].localeCompare(b[0]))
+                .map(([mk, b]) => {
+                    const monthNum = Number(mk.slice(5, 7));
+                    const yr = mk.slice(0, 4);
+                    return {
+                        key: mk,
+                        label: `T${monthNum}/${yr.slice(2)}`,
+                        tooltipLabel: `Tháng ${monthNum}/${yr}`,
+                        clicks: Math.round(b.clicks),
+                        impressions: Math.round(b.impressions),
+                        ctr: b.impressions > 0 ? Number(((b.clicks / b.impressions) * 100).toFixed(2)) : 0,
+                        position: b.posWeight > 0 ? Number((b.posWeighted / b.posWeight).toFixed(1)) : null,
+                    };
+                });
+        } else {
+            points = filledDays.map((d) => ({
+                key: d.date,
+                label: this._formatGscAxisDate(d.date),
+                tooltipLabel: this._formatGscTooltipDate(d.date),
+                clicks: Math.round(d.clicks),
+                impressions: Math.round(d.impressions),
+                ctr: Number((d.ctr * 100).toFixed(2)),
+                position: d.impressions > 0 && d.position > 0 ? Number(d.position.toFixed(1)) : null,
+            }));
+        }
+
+        // KPI tóm tắt theo khung thời gian đang chọn (dùng đúng totals từ GSC nếu chọn cả năm)
+        if (this.gscChartRange === 'year') {
+            this.gscChartSummary = {
+                clicks: this.healthGsc.clicks,
+                impressions: this.healthGsc.impressions,
+                ctr: this.healthGsc.ctr,
+                position: this.healthGsc.position,
+                rangeLabel,
+            };
+        } else {
+            let sumClicks = 0;
+            let sumImpr = 0;
+            let posWeighted = 0;
+            let posWeight = 0;
+            for (const d of filledDays) {
+                sumClicks += d.clicks;
+                sumImpr += d.impressions;
+                if (d.impressions > 0 && d.position > 0) {
+                    posWeighted += d.position * d.impressions;
+                    posWeight += d.impressions;
+                }
+            }
+            this.gscChartSummary = {
+                clicks: Math.round(sumClicks),
+                impressions: Math.round(sumImpr),
+                ctr: sumImpr > 0 ? Number(((sumClicks / sumImpr) * 100).toFixed(1)) : 0,
+                position: posWeight > 0 ? Number((posWeighted / posWeight).toFixed(1)) : 0,
+                rangeLabel,
+            };
+        }
+
+        const seriesDefs: Array<{
+            key: 'clicks' | 'impressions' | 'ctr' | 'position';
+            name: string;
+            color: string;
+            data: Array<number | null>;
+            axisTitle: string;
+            reversed?: boolean;
+            formatter: (v: number) => string;
+        }> = [];
+
+        if (this.gscChartMetrics.clicks) {
+            seriesDefs.push({
+                key: 'clicks',
+                name: 'Lượt nhấp',
+                color: '#1a73e8',
+                data: points.map((p) => p.clicks),
+                axisTitle: 'Lượt nhấp',
+                formatter: (v: number) => this.formatGscCompact(v),
+            });
+        }
+        if (this.gscChartMetrics.impressions) {
+            seriesDefs.push({
+                key: 'impressions',
+                name: 'Lượt hiển thị',
+                color: '#673ab7',
+                data: points.map((p) => p.impressions),
+                axisTitle: 'Lượt hiển thị',
+                formatter: (v: number) => this.formatGscCompact(v),
+            });
+        }
+        if (this.gscChartMetrics.ctr) {
+            seriesDefs.push({
+                key: 'ctr',
+                name: 'CTR trung bình',
+                color: '#00897b',
+                data: points.map((p) => p.ctr),
+                axisTitle: 'CTR (%)',
+                formatter: (v: number) => `${Number(v || 0).toFixed(1).replace('.', ',')}%`,
+            });
+        }
+        if (this.gscChartMetrics.position) {
+            seriesDefs.push({
+                key: 'position',
+                name: 'Vị trí trung bình',
+                color: '#e65100',
+                data: points.map((p) => p.position),
+                axisTitle: 'Vị trí TB',
+                reversed: true,
+                formatter: (v: number) => (v && v > 0 ? Number(v).toFixed(1).replace('.', ',') : '-'),
+            });
+        }
+
+        const yaxis = seriesDefs.map((s, idx) => ({
+            seriesName: s.name,
+            opposite: idx > 0,
+            show: idx < 2,
+            reversed: Boolean(s.reversed),
+            min: s.key === 'position' ? 1 : 0,
+            title: {
+                text: idx < 2 ? s.axisTitle : undefined,
+                style: { fontSize: '12px', fontWeight: 500, color: '#64748b' },
+            },
+            labels: {
+                style: { fontSize: '11px', colors: '#64748b' },
+                formatter: (val: number) => (val === null || val === undefined || isNaN(val) ? '' : s.formatter(val)),
+            },
+        }));
+
+        const maxTickAmount = points.length <= 12 ? points.length : 10;
+
+        this.gscChartOptions = {
+            series: seriesDefs.map((s) => ({
+                name: s.name,
+                type: 'line',
+                data: s.data,
+            })),
+            colors: seriesDefs.map((s) => s.color),
+            chart: {
+                type: 'line',
+                height: 280,
+                fontFamily: 'inherit',
+                toolbar: { show: false },
+                zoom: { enabled: false },
+                animations: { enabled: false },
+            },
+            stroke: {
+                width: 2,
+                curve: 'straight',
+            },
+            markers: {
+                size: points.length <= 15 ? 3 : 0,
+                hover: { size: 5 },
+            },
+            dataLabels: { enabled: false },
+            xaxis: {
+                categories: points.map((p) => p.label),
+                tickAmount: maxTickAmount,
+                tooltip: { enabled: false },
+                axisBorder: { show: true, color: '#e2e8f0' },
+                axisTicks: { show: false },
+                labels: {
+                    rotate: 0,
+                    hideOverlappingLabels: true,
+                    style: { fontSize: '11px', colors: '#64748b' },
+                },
+            },
+            yaxis,
+            grid: {
+                borderColor: '#e2e8f0',
+                strokeDashArray: 0,
+                yaxis: { lines: { show: true } },
+                xaxis: { lines: { show: false } },
+            },
+            legend: { show: false },
+            tooltip: {
+                shared: true,
+                intersect: false,
+                x: {
+                    formatter: (_val: any, opts: any) =>
+                        points[opts?.dataPointIndex]?.tooltipLabel || String(_val || ''),
+                },
+                y: {
+                    formatter: (val: any, opts: any) => {
+                        const s = seriesDefs[opts?.seriesIndex];
+                        if (val === null || val === undefined || isNaN(Number(val))) return '-';
+                        const num = Number(val);
+                        if (!s) return String(num);
+                        if (s.key === 'clicks' || s.key === 'impressions') {
+                            return Math.round(num).toLocaleString('vi-VN');
+                        }
+                        if (s.key === 'ctr') return `${num.toFixed(2).replace('.', ',')}%`;
+                        return num.toFixed(1).replace('.', ',');
+                    },
+                },
+            },
+        };
+    }
+
     private async _loadHealthGsc(reqId: number, force: boolean): Promise<void> {
         const domain = this.yearlySummaryDomain;
         const year = this.yearlySummaryYear;
@@ -1309,6 +1678,7 @@ export class DashboardComponent implements OnInit, OnDestroy {
 
         if (!force && this._healthCache.has(cacheKey)) {
             this.healthGsc = { ...this._healthCache.get(cacheKey) };
+            this._rebuildGscChart();
             this._changeDetectorRef.markForCheck();
             return;
         }
@@ -1322,31 +1692,38 @@ export class DashboardComponent implements OnInit, OnDestroy {
                 statusLabel: 'Chưa hỗ trợ',
                 statusClass: 'bg-slate-100 text-slate-600',
             };
+            this.gscChartOptions = null;
             this._changeDetectorRef.markForCheck();
             return;
         }
 
         this.healthGsc = { ...this._createEmptyGscHealth(), loading: true };
+        this.gscChartOptions = null;
         this._changeDetectorRef.markForCheck();
 
         const { startDate, endDate } = this._getYearlyDateRange(year);
         try {
+            let activeSiteUrl = `https://${domain}/`;
             let res = await electron.gscQuery({
                 startDate,
                 endDate,
-                siteUrl: `https://${domain}/`,
+                siteUrl: activeSiteUrl,
                 mode: 'totals',
             });
 
             // Thử thêm dạng Domain Property sc-domain: nếu URL-prefix thiếu quyền
             if (!res?.success && /sufficient permission|not found|403/i.test(String(res?.error || ''))) {
+                const domainProp = `sc-domain:${domain}`;
                 const retry = await electron.gscQuery({
                     startDate,
                     endDate,
-                    siteUrl: `sc-domain:${domain}`,
+                    siteUrl: domainProp,
                     mode: 'totals',
                 });
-                if (retry?.success) res = retry;
+                if (retry?.success) {
+                    res = retry;
+                    activeSiteUrl = domainProp;
+                }
             }
 
             if (reqId !== this._yearlySummaryReqId) return;
@@ -1354,6 +1731,29 @@ export class DashboardComponent implements OnInit, OnDestroy {
             if (!res?.success) {
                 throw new Error(res?.error || 'Chưa kết nối hoặc tài khoản Google chưa có quyền truy cập domain này trên GSC.');
             }
+
+            const dailyRes = await electron
+                .gscQuery({
+                    startDate,
+                    endDate,
+                    siteUrl: activeSiteUrl,
+                    dimensions: ['date'],
+                    rowLimit: 1000,
+                })
+                .catch(() => null);
+
+            if (reqId !== this._yearlySummaryReqId) return;
+
+            const dailyRows = (Array.isArray(dailyRes?.rows) ? dailyRes.rows : [])
+                .map((r: any) => ({
+                    date: String(Array.isArray(r?.keys) ? r.keys[0] : '').trim(),
+                    clicks: Math.round(Number(r?.clicks) || 0),
+                    impressions: Math.round(Number(r?.impressions) || 0),
+                    ctr: Number(r?.ctr) || 0,
+                    position: Number(r?.position) || 0,
+                }))
+                .filter((r: any) => /^\d{4}-\d{2}-\d{2}$/.test(r.date))
+                .sort((a: any, b: any) => a.date.localeCompare(b.date));
 
             const row = Array.isArray(res.rows) && res.rows.length > 0 ? res.rows[0] : null;
             const clicks = Math.round(Number(row?.clicks) || 0);
@@ -1384,9 +1784,11 @@ export class DashboardComponent implements OnInit, OnDestroy {
                 position,
                 statusLabel,
                 statusClass,
+                dailyRows,
             };
             this._healthCache.set(cacheKey, result);
             this.healthGsc = result;
+            this._rebuildGscChart();
         } catch (err: any) {
             if (reqId !== this._yearlySummaryReqId) return;
             this.healthGsc = {
@@ -1396,6 +1798,7 @@ export class DashboardComponent implements OnInit, OnDestroy {
                 statusLabel: 'Chưa kết nối',
                 statusClass: 'bg-amber-50 text-amber-700',
             };
+            this.gscChartOptions = null;
         } finally {
             if (reqId === this._yearlySummaryReqId) {
                 this._changeDetectorRef.markForCheck();

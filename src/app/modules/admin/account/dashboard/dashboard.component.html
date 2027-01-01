@@ -973,6 +973,199 @@
                 </div>
             </div>
 
+            <!-- Biểu đồ hiệu suất Google Search Console theo thời gian -->
+            @if (yearlySummaryIsWebDomain) {
+                <div class="rounded-xl border border-gray-200 dark:border-gray-700 bg-card overflow-hidden">
+                    <div class="px-5 py-3.5 border-b border-gray-100 dark:border-gray-700 flex flex-wrap items-center justify-between gap-3">
+                        <div class="flex flex-wrap items-center gap-2 min-w-0">
+                            <span class="text-lg font-semibold tracking-tight">
+                                Hiệu suất Google Search Console theo thời gian
+                            </span>
+                            @if (gscChartSummary.rangeLabel && !healthGsc.loading && !healthGsc.error) {
+                                <span class="text-sm text-secondary">
+                                    · {{ gscChartSummary.rangeLabel }}
+                                </span>
+                            }
+                        </div>
+
+                        <div class="flex flex-wrap items-center gap-2 shrink-0">
+                            <div class="inline-flex rounded-lg border border-gray-200 dark:border-gray-700 overflow-hidden text-sm">
+                                <button
+                                    type="button"
+                                    class="px-2.5 py-1 transition-colors"
+                                    [ngClass]="gscChartRange === '7d' ? 'bg-blue-50 text-blue-700 dark:bg-blue-900/40 dark:text-blue-200 font-semibold' : 'text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-800'"
+                                    (click)="setGscChartRange('7d')"
+                                >
+                                    7 ngày
+                                </button>
+                                <button
+                                    type="button"
+                                    class="px-2.5 py-1 border-l border-gray-200 dark:border-gray-700 transition-colors"
+                                    [ngClass]="gscChartRange === '28d' ? 'bg-blue-50 text-blue-700 dark:bg-blue-900/40 dark:text-blue-200 font-semibold' : 'text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-800'"
+                                    (click)="setGscChartRange('28d')"
+                                >
+                                    28 ngày
+                                </button>
+                                <button
+                                    type="button"
+                                    class="px-2.5 py-1 border-l border-gray-200 dark:border-gray-700 transition-colors"
+                                    [ngClass]="gscChartRange === '3m' ? 'bg-blue-50 text-blue-700 dark:bg-blue-900/40 dark:text-blue-200 font-semibold' : 'text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-800'"
+                                    (click)="setGscChartRange('3m')"
+                                >
+                                    3 tháng
+                                </button>
+                                <button
+                                    type="button"
+                                    class="px-2.5 py-1 border-l border-gray-200 dark:border-gray-700 transition-colors"
+                                    [ngClass]="gscChartRange === 'year' ? 'bg-blue-50 text-blue-700 dark:bg-blue-900/40 dark:text-blue-200 font-semibold' : 'text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-800'"
+                                    (click)="setGscChartRange('year')"
+                                >
+                                    Cả năm
+                                </button>
+                            </div>
+
+                            <div class="inline-flex rounded-lg border border-gray-200 dark:border-gray-700 overflow-hidden text-sm">
+                                <button
+                                    type="button"
+                                    class="px-2.5 py-1 transition-colors"
+                                    [ngClass]="gscChartGranularity === 'day' ? 'bg-gray-900 text-white dark:bg-gray-100 dark:text-gray-900 font-medium' : 'text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-800'"
+                                    (click)="setGscChartGranularity('day')"
+                                >
+                                    Theo ngày
+                                </button>
+                                <button
+                                    type="button"
+                                    class="px-2.5 py-1 border-l border-gray-200 dark:border-gray-700 transition-colors"
+                                    [ngClass]="gscChartGranularity === 'month' ? 'bg-gray-900 text-white dark:bg-gray-100 dark:text-gray-900 font-medium' : 'text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-800'"
+                                    (click)="setGscChartGranularity('month')"
+                                >
+                                    Theo tháng
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+
+                    @if (healthGsc.loading) {
+                        <div class="py-10 flex items-center justify-center gap-2 text-base text-secondary">
+                            <mat-icon class="icon-size-4 animate-spin text-blue-600" [svgIcon]="'feather:refresh-cw'"></mat-icon>
+                            <span>Đang tải biểu đồ Google Search Console năm {{ yearlySummaryYear }}...</span>
+                        </div>
+                    } @else if (healthGsc.error) {
+                        <div class="p-5 text-base text-amber-700 bg-amber-50/70 dark:bg-amber-950/30 dark:text-amber-200">
+                            {{ healthGsc.error }}
+                        </div>
+                    } @else if (gscChartOptions) {
+                        <!-- 4 thẻ bật/tắt chỉ số kiểu Google Search Console -->
+                        <div class="grid grid-cols-2 md:grid-cols-4 border-b border-gray-200 dark:border-gray-700">
+                            <button
+                                type="button"
+                                class="text-left p-4 transition-colors border-r border-b md:border-b-0 border-gray-200 dark:border-gray-700 focus:outline-none"
+                                [ngClass]="gscChartMetrics.clicks ? 'bg-[#1a73e8] text-white' : 'bg-card hover:bg-slate-50 dark:hover:bg-gray-800/60 text-gray-800 dark:text-gray-100'"
+                                (click)="toggleGscChartMetric('clicks')"
+                            >
+                                <div class="flex items-center gap-2 text-sm font-medium" [ngClass]="gscChartMetrics.clicks ? 'text-white/95' : 'text-secondary'">
+                                    <span
+                                        class="inline-flex w-3.5 h-3.5 rounded-[3px] items-center justify-center border"
+                                        [ngClass]="gscChartMetrics.clicks ? 'border-white/80 bg-white/20' : 'border-gray-400'"
+                                    >
+                                        @if (gscChartMetrics.clicks) {
+                                            <span class="w-2 h-2 rounded-[1px] bg-white"></span>
+                                        }
+                                    </span>
+                                    <span class="truncate">Tổng số lượt nhấp</span>
+                                </div>
+                                <div class="text-3xl font-normal mt-2 tracking-tight">
+                                    {{ formatGscCompact(gscChartSummary.clicks) }}
+                                </div>
+                            </button>
+
+                            <button
+                                type="button"
+                                class="text-left p-4 transition-colors md:border-r border-b md:border-b-0 border-gray-200 dark:border-gray-700 focus:outline-none"
+                                [ngClass]="gscChartMetrics.impressions ? 'bg-[#673ab7] text-white' : 'bg-card hover:bg-slate-50 dark:hover:bg-gray-800/60 text-gray-800 dark:text-gray-100'"
+                                (click)="toggleGscChartMetric('impressions')"
+                            >
+                                <div class="flex items-center gap-2 text-sm font-medium" [ngClass]="gscChartMetrics.impressions ? 'text-white/95' : 'text-secondary'">
+                                    <span
+                                        class="inline-flex w-3.5 h-3.5 rounded-[3px] items-center justify-center border"
+                                        [ngClass]="gscChartMetrics.impressions ? 'border-white/80 bg-white/20' : 'border-gray-400'"
+                                    >
+                                        @if (gscChartMetrics.impressions) {
+                                            <span class="w-2 h-2 rounded-[1px] bg-white"></span>
+                                        }
+                                    </span>
+                                    <span class="truncate">Tổng số lượt hiển thị</span>
+                                </div>
+                                <div class="text-3xl font-normal mt-2 tracking-tight">
+                                    {{ formatGscCompact(gscChartSummary.impressions) }}
+                                </div>
+                            </button>
+
+                            <button
+                                type="button"
+                                class="text-left p-4 transition-colors border-r border-gray-200 dark:border-gray-700 focus:outline-none"
+                                [ngClass]="gscChartMetrics.ctr ? 'bg-[#00897b] text-white' : 'bg-card hover:bg-slate-50 dark:hover:bg-gray-800/60 text-gray-800 dark:text-gray-100'"
+                                (click)="toggleGscChartMetric('ctr')"
+                            >
+                                <div class="flex items-center gap-2 text-sm font-medium" [ngClass]="gscChartMetrics.ctr ? 'text-white/95' : 'text-secondary'">
+                                    <span
+                                        class="inline-flex w-3.5 h-3.5 rounded-[3px] items-center justify-center border"
+                                        [ngClass]="gscChartMetrics.ctr ? 'border-white/80 bg-white/20' : 'border-gray-400'"
+                                    >
+                                        @if (gscChartMetrics.ctr) {
+                                            <span class="w-2 h-2 rounded-[1px] bg-white"></span>
+                                        }
+                                    </span>
+                                    <span class="truncate">CTR trung bình</span>
+                                </div>
+                                <div class="text-3xl font-normal mt-2 tracking-tight">
+                                    {{ gscChartSummary.ctr.toString().replace('.', ',') }}%
+                                </div>
+                            </button>
+
+                            <button
+                                type="button"
+                                class="text-left p-4 transition-colors focus:outline-none"
+                                [ngClass]="gscChartMetrics.position ? 'bg-[#e65100] text-white' : 'bg-card hover:bg-slate-50 dark:hover:bg-gray-800/60 text-gray-800 dark:text-gray-100'"
+                                (click)="toggleGscChartMetric('position')"
+                            >
+                                <div class="flex items-center gap-2 text-sm font-medium" [ngClass]="gscChartMetrics.position ? 'text-white/95' : 'text-secondary'">
+                                    <span
+                                        class="inline-flex w-3.5 h-3.5 rounded-[3px] items-center justify-center border"
+                                        [ngClass]="gscChartMetrics.position ? 'border-white/80 bg-white/20' : 'border-gray-400'"
+                                    >
+                                        @if (gscChartMetrics.position) {
+                                            <span class="w-2 h-2 rounded-[1px] bg-white"></span>
+                                        }
+                                    </span>
+                                    <span class="truncate">Vị trí trung bình</span>
+                                </div>
+                                <div class="text-3xl font-normal mt-2 tracking-tight">
+                                    {{ gscChartSummary.position > 0 ? gscChartSummary.position.toString().replace('.', ',') : '-' }}
+                                </div>
+                            </button>
+                        </div>
+
+                        <div class="p-4 pt-3">
+                            <apx-chart
+                                [series]="gscChartOptions.series"
+                                [chart]="gscChartOptions.chart"
+                                [colors]="gscChartOptions.colors"
+                                [stroke]="gscChartOptions.stroke"
+                                [markers]="gscChartOptions.markers"
+                                [dataLabels]="gscChartOptions.dataLabels"
+                                [xaxis]="gscChartOptions.xaxis"
+                                [yaxis]="gscChartOptions.yaxis"
+                                [grid]="gscChartOptions.grid"
+                                [tooltip]="gscChartOptions.tooltip"
+                                [legend]="gscChartOptions.legend"
+                            >
+                            </apx-chart>
+                        </div>
+                    }
+                </div>
+            }
+
             <!-- Biểu đồ Tổng kết làm việc Tháng 1 -> Tháng 12 -->
             <div class="rounded-xl border border-gray-200 bg-card p-5">
                 <div class="flex items-center justify-between gap-2 mb-3">

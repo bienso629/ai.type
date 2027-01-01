@@ -301,6 +301,14 @@ export function isNativeElectronEnv(): boolean {
     );
 }
 
+/**
+ * Kiểm tra ứng dụng đang chạy trên Electron Desktop thực (kể cả khi đang bật chế độ client nối tới app chính).
+ */
+export function hasNativeElectronRuntime(): boolean {
+    if (typeof window === 'undefined') return false;
+    return Boolean((window as any).__aiTypeNativeElectron?.invoke || isNativeElectronEnv());
+}
+
 export function normalizeBridgeUrl(rawUrl: string): string {
     return String(rawUrl || '').trim().replace(/\/+$/, '');
 }
@@ -881,19 +889,28 @@ function installShim(cfg: RemoteBridgeConfig): void {
 }
 
 /**
- * Khoi tao shim truoc khi bootstrap Angular (chi bat khi khong phai Electron that va da ghep noi).
+ * Khoi tao shim truoc khi bootstrap Angular.
+ * Hỗ trợ kết nối Remote Bridge trên cả Mobile/Web lẫn Desktop Electron phụ khi người dùng chủ động bật "Kết nối với app chính".
  */
 export function bootstrapRemoteBridgeShim(): void {
     if (typeof window === 'undefined') return;
-    if (typeof (window as any).electron?.invoke === 'function' && !(window as any).__aiTypeRemoteShim) {
-        isNativeElectron = true;
-        remoteBridgeStatus$.next({ mode: 'native-electron', url: 'ipc://local' });
-        return;
+    const hasLocalElectron =
+        typeof (window as any).electron?.invoke === 'function' &&
+        !(window as any).__aiTypeRemoteShim;
+    const cfg = loadRemoteBridgeConfig();
+
+    if (hasLocalElectron) {
+        (window as any).__aiTypeNativeElectron = (window as any).electron;
+        (window as any).__aiTypeNativeElectronAPI = (window as any).electronAPI;
     }
 
-    const cfg = loadRemoteBridgeConfig();
     if (!cfg || !cfg.enabled) {
-        remoteBridgeStatus$.next({ mode: 'standalone', url: '' });
+        if (hasLocalElectron) {
+            isNativeElectron = true;
+            remoteBridgeStatus$.next({ mode: 'native-electron', url: 'ipc://local' });
+        } else {
+            remoteBridgeStatus$.next({ mode: 'standalone', url: '' });
+        }
         return;
     }
 

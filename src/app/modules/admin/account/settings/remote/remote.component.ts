@@ -7,7 +7,7 @@ const decodeQr = (typeof jsQR === 'function' ? jsQR : (jsQR as any)?.default) as
 import {
     RemoteBridgeStatus,
     clearRemoteBridgeConfig,
-    isNativeElectronEnv,
+    hasNativeElectronRuntime,
     isTailscaleUrl,
     loadRemoteBridgeConfig,
     normalizeBridgeUrl,
@@ -24,6 +24,7 @@ import {
 })
 export class SettingsRemoteComponent implements OnInit, OnDestroy {
     isDesktopElectron: boolean = false;
+    selectedTabIndex: number = 0;
     status: RemoteBridgeStatus = { mode: 'standalone', url: '' };
 
     // Desktop server state
@@ -59,8 +60,13 @@ export class SettingsRemoteComponent implements OnInit, OnDestroy {
         private _toastr: ToastrService,
     ) {}
 
+    private _getNativeElectronAPI(): any {
+        const w = window as any;
+        return w.__aiTypeNativeElectronAPI || (!w.__aiTypeRemoteShim ? w.electronAPI : null);
+    }
+
     ngOnInit(): void {
-        this.isDesktopElectron = isNativeElectronEnv();
+        this.isDesktopElectron = hasNativeElectronRuntime();
 
         remoteBridgeStatus$
             .pipe(takeUntil(this._unsubscribeAll))
@@ -69,14 +75,17 @@ export class SettingsRemoteComponent implements OnInit, OnDestroy {
                 this._cd.markForCheck();
             });
 
+        const saved = loadRemoteBridgeConfig();
+        if (saved) {
+            this.clientUrl = saved.url;
+            this.clientToken = saved.token;
+        }
+
         if (this.isDesktopElectron) {
-            this.loadDesktopInfo();
-        } else {
-            const saved = loadRemoteBridgeConfig();
-            if (saved) {
-                this.clientUrl = saved.url;
-                this.clientToken = saved.token;
+            if (saved?.enabled) {
+                this.selectedTabIndex = 1;
             }
+            this.loadDesktopInfo();
         }
     }
 
@@ -87,7 +96,7 @@ export class SettingsRemoteComponent implements OnInit, OnDestroy {
     }
 
     async loadDesktopInfo(): Promise<void> {
-        const api = (window as any).electronAPI;
+        const api = this._getNativeElectronAPI();
         if (!api?.getRemoteBridgeInfo) return;
         this.isBusy = true;
         this._cd.markForCheck();
@@ -103,7 +112,7 @@ export class SettingsRemoteComponent implements OnInit, OnDestroy {
     }
 
     async toggleServerEnabled(enabled: boolean): Promise<void> {
-        const api = (window as any).electronAPI;
+        const api = this._getNativeElectronAPI();
         if (!api?.setRemoteBridgeEnabled) return;
         this.isBusy = true;
         this._cd.markForCheck();
@@ -120,7 +129,7 @@ export class SettingsRemoteComponent implements OnInit, OnDestroy {
     }
 
     async rotateToken(): Promise<void> {
-        const api = (window as any).electronAPI;
+        const api = this._getNativeElectronAPI();
         if (!api?.rotateRemoteBridgeToken) return;
         this.isBusy = true;
         this._cd.markForCheck();
@@ -137,7 +146,7 @@ export class SettingsRemoteComponent implements OnInit, OnDestroy {
     }
 
     async saveCustomToken(): Promise<void> {
-        const api = (window as any).electronAPI;
+        const api = this._getNativeElectronAPI();
         if (!api?.setRemoteBridgeToken) return;
         const token = String(this.customToken || '').trim();
         if (token.length < 8) {

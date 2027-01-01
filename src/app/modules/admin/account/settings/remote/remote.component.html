@@ -1,6 +1,15 @@
 <div class="w-full max-w-3xl">
     @if (isDesktopElectron) {
-        <div class="p-6 rounded-2xl border border-slate-200 dark:border-slate-700 bg-card space-y-5">
+        <mat-tab-group
+            class="desktop-bridge-tabs"
+            animationDuration="0ms"
+            mat-stretch-tabs="false"
+            mat-align-tabs="start"
+            [(selectedIndex)]="selectedTabIndex"
+        >
+            <mat-tab label="Desktop Bridge">
+                <div class="pt-4">
+                    <div class="p-6 rounded-2xl border border-slate-200 dark:border-slate-700 bg-card space-y-5">
             <div class="flex items-center justify-between gap-3">
                 <div class="text-[18px] font-bold text-slate-900 dark:text-slate-100 leading-tight">
                     Desktop Bridge
@@ -100,12 +109,25 @@
                     </div>
                 </div>
             }
-        </div>
+                    </div>
+                </div>
+            </mat-tab>
+
+            <mat-tab label="Kết nối với app chính">
+                <div class="pt-4">
+                    <ng-container *ngTemplateOutlet="clientConnectCard"></ng-container>
+                </div>
+            </mat-tab>
+        </mat-tab-group>
     } @else {
+        <ng-container *ngTemplateOutlet="clientConnectCard"></ng-container>
+    }
+
+    <ng-template #clientConnectCard>
         <div class="p-6 rounded-2xl border border-slate-200 dark:border-slate-700 bg-card space-y-5">
             <div class="flex items-center justify-between gap-3">
                 <div class="text-[18px] font-bold text-slate-900 dark:text-slate-100 leading-tight">
-                    Kết nối Desktop
+                    Kết nối với app chính
                 </div>
                 <span
                     class="px-3 py-1 rounded-full text-[12px] font-semibold shrink-0"
@@ -283,5 +305,5 @@
                 </button>
             </div>
         </div>
-    }
+    </ng-template>
 </div>
