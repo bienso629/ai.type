@@ -84,39 +84,78 @@ function getCanvasConfig(aspectRatio) {
     }
 }
 
+function readCustomDraftPathFromGlobalSetting() {
+    const configCandidates = [];
+    if (process.platform === 'win32') {
+        const localAppData = process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local');
+        configCandidates.push(path.join(localAppData, 'CapCut', 'User Data', 'Config', 'globalSetting'));
+        configCandidates.push(path.join(os.homedir(), 'AppData', 'Local', 'CapCut', 'User Data', 'Config', 'globalSetting'));
+    } else if (process.platform === 'darwin') {
+        configCandidates.push(path.join(os.homedir(), 'Movies', 'CapCut', 'User Data', 'Config', 'globalSetting'));
+    }
+    for (const cfgPath of configCandidates) {
+        if (!cfgPath || !fs.existsSync(cfgPath)) continue;
+        try {
+            const raw = fs.readFileSync(cfgPath, 'utf8');
+            const m = raw.match(/currentCustomDraftPath\s*=\s*(.+)/i) || raw.match(/customDraftPath\s*=\s*(.+)/i);
+            if (!m) continue;
+            let val = m[1].trim().replace(/^["']|["']$/g, '').replace(/\\\\/g, '\\');
+            if (!val) continue;
+            // Mot so ban CapCut luu thu muc cha thay vi truc tiep com.lveditor.draft
+            const normalized = path.resolve(val);
+            if (fs.existsSync(normalized)) return normalized;
+        } catch (_) {}
+    }
+    return '';
+}
+
 function detectCapCutDraftRoot(customDraftRoot) {
     const candidates = [];
     if (customDraftRoot && typeof customDraftRoot === 'string') {
-        candidates.push(path.resolve(customDraftRoot));
+        candidates.push({ dir: path.resolve(customDraftRoot), source: 'custom-arg' });
+    }
+    const globalCustom = readCustomDraftPathFromGlobalSetting();
+    if (globalCustom) {
+        const nested = path.join(globalCustom, 'com.lveditor.draft');
+        if (fs.existsSync(nested)) {
+            candidates.push({ dir: nested, source: 'globalSetting-nested' });
+        }
+        candidates.push({ dir: globalCustom, source: 'globalSetting' });
     }
     if (process.platform === 'win32') {
         const localAppData = process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local');
-        candidates.push(path.join(localAppData, 'CapCut', 'User Data', 'Projects', 'com.lveditor.draft'));
-        candidates.push(path.join(os.homedir(), 'AppData', 'Local', 'CapCut', 'User Data', 'Projects', 'com.lveditor.draft'));
+        candidates.push({
+            dir: path.join(localAppData, 'CapCut', 'User Data', 'Projects', 'com.lveditor.draft'),
+            source: 'default-localappdata',
+        });
+        candidates.push({
+            dir: path.join(os.homedir(), 'AppData', 'Local', 'CapCut', 'User Data', 'Projects', 'com.lveditor.draft'),
+            source: 'default-userprofile',
+        });
     } else if (process.platform === 'darwin') {
-        candidates.push(path.join(os.homedir(), 'Movies', 'CapCut', 'User Data', 'Projects', 'com.lveditor.draft'));
+        candidates.push({
+            dir: path.join(os.homedir(), 'Movies', 'CapCut', 'User Data', 'Projects', 'com.lveditor.draft'),
+            source: 'default-macos',
+        });
     }
-    for (const dir of candidates) {
-        if (dir && fs.existsSync(dir)) {
-            return { draftRoot: dir, isCapCutInstalledRoot: true };
+    for (const item of candidates) {
+        if (item.dir && fs.existsSync(item.dir)) {
+            return { draftRoot: item.dir, isCapCutInstalledRoot: true, draftRootSource: item.source };
         }
     }
-    // Neu la Windows/macOS va co thu muc cha CapCut thi tao luon com.lveditor.draft
-    if (process.platform === 'win32' || process.platform === 'darwin') {
-        const preferred = candidates[candidates.length > 1 && customDraftRoot ? 0 : 0];
-        if (preferred) {
-            const parentCapCut = path.resolve(preferred, '..', '..', '..');
-            if (fs.existsSync(parentCapCut)) {
-                try {
-                    fs.mkdirSync(preferred, { recursive: true });
-                    return { draftRoot: preferred, isCapCutInstalledRoot: true };
-                } catch (_) {}
-            }
+    if ((process.platform === 'win32' || process.platform === 'darwin') && candidates.length > 0) {
+        const preferred = candidates[0].dir;
+        const parentCapCut = path.resolve(preferred, '..', '..', '..');
+        if (fs.existsSync(parentCapCut)) {
+            try {
+                fs.mkdirSync(preferred, { recursive: true });
+                return { draftRoot: preferred, isCapCutInstalledRoot: true, draftRootSource: 'created-default' };
+            } catch (_) {}
         }
     }
     const fallbackRoot = path.join(os.homedir(), 'Documents', 'ai.type', 'capcut-exports');
     fs.mkdirSync(fallbackRoot, { recursive: true });
-    return { draftRoot: fallbackRoot, isCapCutInstalledRoot: false };
+    return { draftRoot: fallbackRoot, isCapCutInstalledRoot: false, draftRootSource: 'fallback-documents' };
 }
 
 function inspectInstalledDraftSchema(draftRoot) {
@@ -126,6 +165,10 @@ function inspectInstalledDraftSchema(draftRoot) {
         new_version: DEFAULT_NEW_VERSION,
         app_version: DEFAULT_CAPCUT_VERSION,
         matchedFromExisting: false,
+        existingDraftFound: false,
+        existingDraftEncrypted: false,
+        existingDraftKeys: [],
+        existingHasTimelinesDir: false,
         platform: {
             app_id: 359289,
             app_source: 'cc',
@@ -143,21 +186,41 @@ function inspectInstalledDraftSchema(draftRoot) {
             .filter((e) => e.isDirectory())
             .map((e) => {
                 const folder = path.join(draftRoot, e.name);
+                const timelinesProject = path.join(folder, 'Timelines', 'project.json');
+                let timelineContent = '';
+                if (fs.existsSync(timelinesProject)) {
+                    try {
+                        const proj = JSON.parse(fs.readFileSync(timelinesProject, 'utf8'));
+                        const mainId = proj?.main_timeline_id;
+                        if (mainId) {
+                            const tc = path.join(folder, 'Timelines', String(mainId), 'draft_content.json');
+                            const ti = path.join(folder, 'Timelines', String(mainId), 'draft_info.json');
+                            timelineContent = fs.existsSync(tc) ? tc : (fs.existsSync(ti) ? ti : '');
+                        }
+                    } catch (_) {}
+                }
                 const contentFile = path.join(folder, 'draft_content.json');
                 const infoFile = path.join(folder, 'draft_info.json');
-                const candidate = fs.existsSync(contentFile) ? contentFile : (fs.existsSync(infoFile) ? infoFile : '');
+                const candidate = timelineContent || (fs.existsSync(contentFile) ? contentFile : (fs.existsSync(infoFile) ? infoFile : ''));
                 if (!candidate) return null;
                 let mtimeMs = 0;
                 try { mtimeMs = fs.statSync(candidate).mtimeMs; } catch (_) {}
-                return { candidate, mtimeMs };
+                return { candidate, mtimeMs, hasTimelinesDir: fs.existsSync(timelinesProject) };
             })
             .filter(Boolean)
             .sort((a, b) => b.mtimeMs - a.mtimeMs);
 
+        if (entries.length > 0) {
+            fallback.existingDraftFound = true;
+            fallback.existingHasTimelinesDir = entries[0].hasTimelinesDir;
+        }
         for (const entry of entries.slice(0, 8)) {
             try {
                 const raw = fs.readFileSync(entry.candidate, 'utf8').trim();
-                if (!raw.startsWith('{')) continue;
+                if (!raw.startsWith('{')) {
+                    fallback.existingDraftEncrypted = true;
+                    continue;
+                }
                 const parsed = JSON.parse(raw);
                 if (!parsed || typeof parsed !== 'object') continue;
                 const matchedPlatform = parsed.platform && typeof parsed.platform === 'object'
@@ -172,12 +235,40 @@ function inspectInstalledDraftSchema(draftRoot) {
                         ? matchedPlatform.app_version.trim()
                         : fallback.app_version,
                     matchedFromExisting: true,
+                    existingDraftFound: true,
+                    existingDraftEncrypted: false,
+                    existingDraftKeys: Object.keys(parsed).slice(0, 50),
+                    existingHasTimelinesDir: entry.hasTimelinesDir,
                     platform: matchedPlatform,
                 };
-            } catch (_) {}
+            } catch (_) {
+                fallback.existingDraftEncrypted = true;
+            }
         }
     } catch (_) {}
     return fallback;
+}
+
+function isCapCutRunning() {
+    try {
+        if (process.platform === 'win32') {
+            const out = execFileSync('tasklist', ['/FI', 'IMAGENAME eq CapCut.exe', '/NH'], {
+                encoding: 'utf8',
+                timeout: 4000,
+                stdio: ['ignore', 'pipe', 'ignore'],
+            });
+            return /capcut\.exe/i.test(String(out || ''));
+        }
+        if (process.platform === 'darwin') {
+            const out = execFileSync('pgrep', ['-x', 'CapCut'], {
+                encoding: 'utf8',
+                timeout: 3000,
+                stdio: ['ignore', 'pipe', 'ignore'],
+            });
+            return String(out || '').trim().length > 0;
+        }
+    } catch (_) {}
+    return false;
 }
 
 function guessExtFromUrlOrMime(rawUrl, contentType, fallbackExt) {
@@ -757,10 +848,12 @@ function makeMetaMaterialEntry({ id, filePath, metetype, durationUs, width, heig
     };
 }
 
-function registerInRootMetaInfo(draftRoot, entry) {
+function registerInRootMetaInfo(draftRoot, defaultEntry) {
     const rootMetaPath = path.join(draftRoot, 'root_meta_info.json');
     let rootMeta = { all_draft_store: [], draft_ids: 0, root_path: toForwardSlashes(draftRoot) };
+    let rootMetaExisted = false;
     if (fs.existsSync(rootMetaPath)) {
+        rootMetaExisted = true;
         try {
             const bakPath = `${rootMetaPath}.bak_aitype`;
             if (!fs.existsSync(bakPath)) {
@@ -771,21 +864,52 @@ function registerInRootMetaInfo(draftRoot, entry) {
                 rootMeta = parsed;
             }
         } catch (err) {
-            return { ok: false, error: `Khong doc duoc root_meta_info.json: ${err.message}` };
+            return { ok: false, error: `Khong doc duoc root_meta_info.json: ${err.message}`, rootMetaExisted };
         }
     }
     if (!Array.isArray(rootMeta.all_draft_store)) {
         rootMeta.all_draft_store = [];
     }
+
+    // Clone chinh xac cau truc va kieu dau gach cheo (\ hay /) tu muc draft moi nhat do chinh CapCut tao
+    const templateEntry = rootMeta.all_draft_store.find((d) => d && typeof d === 'object' && d.draft_fold_path);
+    const useBackslash = !!(templateEntry && String(templateEntry.draft_fold_path).includes('\\') && !String(templateEntry.draft_fold_path).includes('/'));
+    const fmtPath = (p) => (useBackslash ? path.normalize(p) : toForwardSlashes(p));
+    const entry = templateEntry
+        ? {
+              ...templateEntry,
+              ...defaultEntry,
+              draft_cover: fmtPath(defaultEntry.draft_cover),
+              draft_fold_path: fmtPath(defaultEntry.draft_fold_path),
+              draft_json_file: fmtPath(defaultEntry.draft_json_file),
+              draft_root_path: fmtPath(defaultEntry.draft_root_path),
+              draft_is_invisible: false,
+              tm_draft_removed: 0,
+              draft_is_cloud_temp_draft: false,
+              cloud_draft_sync: false,
+          }
+        : defaultEntry;
+
+    if (templateEntry && templateEntry.draft_json_file && /draft_info\.json$/i.test(String(templateEntry.draft_json_file))) {
+        const infoCandidate = path.join(path.normalize(defaultEntry.draft_fold_path), 'draft_info.json');
+        entry.draft_json_file = fmtPath(infoCandidate);
+    }
+
     rootMeta.all_draft_store = rootMeta.all_draft_store.filter((d) => d?.draft_id !== entry.draft_id && d?.draft_fold_path !== entry.draft_fold_path);
     rootMeta.all_draft_store.unshift(entry);
     rootMeta.draft_ids = Math.max(Number(rootMeta.draft_ids) || 0, rootMeta.all_draft_store.length);
-    if (!rootMeta.root_path) rootMeta.root_path = toForwardSlashes(draftRoot);
+    if (!rootMeta.root_path) rootMeta.root_path = fmtPath(draftRoot);
 
     const tmpPath = `${rootMetaPath}.tmp_${Date.now()}`;
     fs.writeFileSync(tmpPath, JSON.stringify(rootMeta, null, 2), 'utf8');
     fs.renameSync(tmpPath, rootMetaPath);
-    return { ok: true };
+    return {
+        ok: true,
+        rootMetaExisted,
+        totalDrafts: rootMeta.all_draft_store.length,
+        usedTemplateKeys: templateEntry ? Object.keys(templateEntry) : [],
+        usedBackslash: useBackslash,
+    };
 }
 
 function findCapCutExecutable() {
@@ -840,8 +964,9 @@ async function exportCapCutDraft(payload = {}, options = {}) {
     const projectNameRaw = String(payload.projectName || 'AI.Type Video').trim() || 'AI.Type Video';
     const safeBase = sanitizeFileSegment(projectNameRaw, 'AI_Type_Video');
     const folderName = `${safeBase}_${formatTimestampTag()}`;
-    const { draftRoot, isCapCutInstalledRoot } = detectCapCutDraftRoot(payload.customDraftRoot);
+    const { draftRoot, isCapCutInstalledRoot, draftRootSource } = detectCapCutDraftRoot(payload.customDraftRoot);
     const schema = inspectInstalledDraftSchema(isCapCutInstalledRoot ? draftRoot : '');
+    const capcutAlreadyRunning = isCapCutInstalledRoot ? isCapCutRunning() : false;
     const draftDir = path.join(draftRoot, folderName);
     const assetsDir = path.join(draftDir, 'assets');
     const imagesDir = path.join(assetsDir, 'images');
@@ -1308,16 +1433,52 @@ async function exportCapCutDraft(payload = {}, options = {}) {
     const readmePath = path.join(draftDir, 'HUONG_DAN_CAPCUT.txt');
 
     const serializedDraft = JSON.stringify(draftContent, null, 2);
+    // Ghi ca draft_content.json va draft_info.json de tuong thich nhieu ban CapCut Desktop (8/9/10.x)
     fs.writeFileSync(draftContentPath, serializedDraft, 'utf8');
-    if (process.platform === 'darwin') {
-        fs.writeFileSync(draftInfoPath, serializedDraft, 'utf8');
-    }
+    fs.writeFileSync(draftInfoPath, serializedDraft, 'utf8');
     fs.writeFileSync(draftMetaPath, JSON.stringify(draftMetaInfo, null, 2), 'utf8');
     fs.writeFileSync(
         path.join(draftDir, 'draft_virtual_store.json'),
         JSON.stringify({ draft_materials: [], draft_virtual_store: [] }),
         'utf8',
     );
+    fs.writeFileSync(path.join(draftDir, 'draft_agency_config.json'), JSON.stringify({}), 'utf8');
+    fs.writeFileSync(path.join(draftDir, 'draft_biz_config.json'), '', 'utf8');
+    fs.writeFileSync(path.join(draftDir, 'attachment_pc_common.json'), JSON.stringify({}), 'utf8');
+    fs.writeFileSync(
+        path.join(draftDir, 'draft_settings'),
+        [
+            '[General]',
+            `cloud_last_modify_platform=${process.platform === 'darwin' ? 'mac' : 'windows'}`,
+            `draft_create_time=${nowSec}`,
+            `draft_last_edit_time=${nowSec}`,
+            'real_edit_keys=0',
+            'real_edit_seconds=0',
+            '',
+        ].join('\n'),
+        'utf8',
+    );
+
+    // Cau truc Timelines/ cho CapCut Desktop 7.x - 10.x
+    const mainTimelineId = upperUuid();
+    const timelinesRoot = path.join(draftDir, 'Timelines');
+    const mainTimelineDir = path.join(timelinesRoot, mainTimelineId);
+    fs.mkdirSync(mainTimelineDir, { recursive: true });
+    fs.writeFileSync(
+        path.join(timelinesRoot, 'project.json'),
+        JSON.stringify(
+            {
+                id: draftId,
+                main_timeline_id: mainTimelineId,
+                timelines: [{ id: mainTimelineId, name: projectNameRaw }],
+            },
+            null,
+            2,
+        ),
+        'utf8',
+    );
+    fs.writeFileSync(path.join(mainTimelineDir, 'draft_content.json'), serializedDraft, 'utf8');
+    fs.writeFileSync(path.join(mainTimelineDir, 'draft_info.json'), serializedDraft, 'utf8');
 
     const srtContent = buildSrtContent(srtEntries);
     if (srtContent) {
@@ -1340,6 +1501,7 @@ async function exportCapCutDraft(payload = {}, options = {}) {
     );
 
     let registeredInRootMeta = false;
+    let rootMetaDiag = null;
     if (isCapCutInstalledRoot) {
         const reg = registerInRootMetaInfo(draftRoot, {
             cloud_draft_cover: false,
@@ -1349,7 +1511,7 @@ async function exportCapCutDraft(payload = {}, options = {}) {
             draft_cloud_template_id: '',
             draft_cloud_tutorial_info: '',
             draft_cloud_videocut_purchase_info: '',
-            draft_cover: toForwardSlashes(path.join(draftDir, 'draft_cover.jpg')),
+            draft_cover: '',
             draft_fold_path: toForwardSlashes(draftDir),
             draft_id: draftId,
             draft_is_ai_shorts: false,
@@ -1375,15 +1537,47 @@ async function exportCapCutDraft(payload = {}, options = {}) {
             tm_duration: totalDurationUs,
         });
         registeredInRootMeta = !!reg.ok;
+        rootMetaDiag = reg;
         if (!reg.ok && reg.error) warnings.push(reg.error);
     }
 
+    const diagPath = path.join(draftDir, 'capcut_export_diag.json');
+    try {
+        fs.writeFileSync(
+            diagPath,
+            JSON.stringify(
+                {
+                    exportedAt: new Date().toISOString(),
+                    draftId,
+                    draftRoot,
+                    draftRootSource,
+                    draftDir,
+                    isCapCutInstalledRoot,
+                    registeredInRootMeta,
+                    capcutAlreadyRunning,
+                    schemaMatched: schema.matchedFromExisting,
+                    schemaAppVersion: schema.app_version,
+                    schemaNewVersion: schema.new_version,
+                    existingDraftFound: schema.existingDraftFound,
+                    existingDraftEncrypted: schema.existingDraftEncrypted,
+                    existingHasTimelinesDir: schema.existingHasTimelinesDir,
+                    rootMetaDiag,
+                    counts,
+                    warnings,
+                },
+                null,
+                2,
+            ),
+            'utf8',
+        );
+    } catch (_) {}
+
     const capcutExe = findCapCutExecutable();
     let capcutLaunched = false;
-    if (payload.openCapCut !== false && capcutExe && isCapCutInstalledRoot) {
+    if (payload.openCapCut !== false && capcutExe && isCapCutInstalledRoot && !capcutAlreadyRunning) {
         capcutLaunched = launchCapCutExecutable(capcutExe);
     }
-    if (!capcutLaunched && options.shell && typeof options.shell.openPath === 'function' && payload.openFolderFallback !== false) {
+    if ((capcutAlreadyRunning || !capcutLaunched || !registeredInRootMeta) && options.shell && typeof options.shell.openPath === 'function' && payload.openFolderFallback !== false) {
         try { options.shell.openPath(draftDir); } catch (_) {}
     }
 
@@ -1392,14 +1586,19 @@ async function exportCapCutDraft(payload = {}, options = {}) {
         draftId,
         draftName: projectNameRaw,
         draftDir,
+        draftRoot,
+        draftRootSource,
         assetsDir,
         imagesDir,
         srtPath: srtContent ? srtPath : '',
         draftContentPath,
+        diagPath,
         isCapCutInstalledRoot,
         registeredInRootMeta,
+        capcutAlreadyRunning,
         capcutFound: !!capcutExe,
         capcutLaunched,
+        existingDraftEncrypted: schema.existingDraftEncrypted,
         matchedSchemaVersion: schema.matchedFromExisting ? `${schema.app_version} (schema ${schema.new_version})` : `${DEFAULT_CAPCUT_VERSION} (mac dinh)`,
         counts,
         warnings,
@@ -1426,6 +1625,7 @@ module.exports = {
     getCanvasConfig,
     buildSrtContent,
     inspectInstalledDraftSchema,
+    readCustomDraftPathFromGlobalSetting,
     resolveRemoteBridgeAssetUrl,
     makeTextMaterial,
 };

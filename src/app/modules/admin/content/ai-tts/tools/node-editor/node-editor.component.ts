@@ -2855,9 +2855,17 @@ export class NodeEditorComponent
             const c = res.counts || {};
             const summary = `${c.videos || 0} video, ${c.images || 0} ảnh, ${c.audios || 0} audio, ${c.texts || 0} text`;
             const where = res.isCapCutInstalledRoot
-                ? (res.capcutLaunched ? 'đã mở CapCut Pro' : 'đã ghi vào thư mục CapCut')
+                ? (res.capcutLaunched ? 'đã mở CapCut Pro' : `đã ghi tại ${res.draftDir}`)
                 : `đã lưu tại ${res.draftDir}`;
-            if (Array.isArray(res.warnings) && res.warnings.length > 0) {
+            if (res.capcutAlreadyRunning) {
+                this.toastr.warning(
+                    `Đã tạo project (${summary}) tại ${res.draftDir}. CapCut đang mở sẵn — hãy đóng hẳn CapCut rồi mở lại để thấy project mới.`,
+                );
+            } else if (res.existingDraftEncrypted) {
+                this.toastr.warning(
+                    `Đã xuất gói media + SRT (${summary}) tại ${res.draftDir}. Bản CapCut trên máy đang mã hóa file draft nên có thể cần kéo thả tệp từ thư mục assets/.`,
+                );
+            } else if (Array.isArray(res.warnings) && res.warnings.length > 0) {
                 this.toastr.warning(
                     `Đã xuất sang CapCut (${summary}, lỗi ${c.failed || res.warnings.length} tệp) — ${where}.`,
                 );
