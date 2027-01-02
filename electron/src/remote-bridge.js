@@ -19,6 +19,7 @@ const DENY_REMOTE_CHANNELS = new Set([
     'remote-bridge:set-token',
     'remote-bridge:set-enabled',
     'remote-bridge:set-public-url',
+    'capcut:export-draft',
     'remote-flow:report-progress',
     'remote-flow:report-result',
     'app:install-update',

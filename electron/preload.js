@@ -8,6 +8,7 @@ const LOCAL_ONLY_INVOKE_CHANNELS = new Set([
     'remote-bridge:set-token',
     'remote-bridge:set-enabled',
     'remote-bridge:set-public-url',
+    'capcut:export-draft',
 ]);
 
 function readActiveRemoteBridgeConfig() {
@@ -96,7 +97,7 @@ const ALLOWED_INVOKE_CHANNELS = new Set([
     'ai:fetch-html', 'analyze-video-local', 'animations:delete', 'animations:list', 'animations:update',
     'animations:upload', 'app:cancel-update', 'app:check-for-updates', 'app:get-update-state', 'app:install-update', 'app:open-download-drive', 'app:start-update', 'apply-rvc',
     'asset:read-glb', 'avatar:get', 'avatar:save', 'build-local-vector-index', 'cancel-pdf-analysis',
-    'cancel-tts', 'capture-app', 'character:save', 'character:upload-glb', 'check-colab-gpu-status',
+    'cancel-tts', 'capture-app', 'capcut:export-draft', 'character:save', 'character:upload-glb', 'check-colab-gpu-status',
     'check-file-exists', 'check-local-file-exists', 'check-local-together', 'check-mineru-model', 'check-shopee-products-availability',
     'clear-all-cookies', 'clear-all-local-chatbot-threads', 'clear-google-cookies', 'clear-webview-auth',
     'close-livestream-window', 'clothing:delete', 'clothing:list', 'clothing:upload', 'compose-avatar-video', 'convert-local-wp2md',
@@ -334,6 +335,7 @@ if (isInternalAppOrigin) contextBridge.exposeInMainWorld('electron', {
         return () => ipcRenderer.removeListener('pdf-analysis-progress', listener);
     },
     exportProject: (payload) => ipcRenderer.invoke('export-project', payload),
+    exportToCapCut: (payload) => ipcRenderer.invoke('capcut:export-draft', payload),
     importProject: (uuid) => ipcRenderer.invoke('import-project', uuid),
     setActiveLocalUser: (payload) => ipcRenderer.invoke('set-active-local-user', payload),
 

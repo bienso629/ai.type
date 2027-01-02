@@ -22,7 +22,7 @@ import { map, startWith, takeUntil } from 'rxjs/operators';
 import { MultiAccountService } from 'app/_services/multi-account.service';
 import { UserSettingsService, getSettings, saveSettingsPartial } from 'app/_services/user-settings.service';
 import { UserService } from 'app/core/user/user.service';
-import { isNativeElectronEnv } from 'app/core/services/remote-bridge.client';
+import { hasNativeElectronRuntime, isNativeElectronEnv } from 'app/core/services/remote-bridge.client';
 import { MatDialog, MatDialogRef } from '@angular/material/dialog';
 import { CdkDragDrop, moveItemInArray } from '@angular/cdk/drag-drop';
 
@@ -213,10 +213,12 @@ export class QuickChatComponent implements OnInit, AfterViewInit, OnDestroy {
     }
 
     ngOnInit(): void {
-        this.isDesktopElectron = isNativeElectronEnv();
-        if (this.isDesktopElectron) {
+        this.isDesktopElectron = hasNativeElectronRuntime();
+        // Chỉ app chính (không bật Remote Shim) mới nhận tác vụ Google Flow từ xa
+        if (isNativeElectronEnv()) {
             this._googleFlowService.initDesktopRemoteFlowBridge();
-        } else {
+        }
+        if (!this.isDesktopElectron) {
             this.activeTab = 'tasks';
         }
         this.loadTools();

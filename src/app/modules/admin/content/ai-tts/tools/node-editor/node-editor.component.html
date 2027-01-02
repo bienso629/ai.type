@@ -33,6 +33,18 @@
             >
                 <mat-icon class="icon-size-5">folder_open</mat-icon>
             </button>
+            @if (canExportCapCut) {
+                <div class="w-px h-5 bg-gray-200 mx-2"></div>
+                <button
+                    type="button"
+                    (click)="exportToCapCut()"
+                    [disabled]="isExportingCapCut"
+                    class="w-9 h-9 rounded-full flex items-center justify-center text-gray-700 hover:text-teal-600 hover:bg-teal-50 transition-all disabled:opacity-50"
+                    matTooltip="Đưa sang CapCut Pro (video, audio, text, image)"
+                >
+                    <mat-icon class="icon-size-5">{{ isExportingCapCut ? 'hourglass_top' : 'content_cut' }}</mat-icon>
+                </button>
+            }
         </div>
     </div>
 

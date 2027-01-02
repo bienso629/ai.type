@@ -42,6 +42,10 @@ import { FuseConfirmationService } from '@fuse/services/confirmation';
 import { MODEL_HINTS } from './model-hints.constant';
 import { UserClientService } from 'app/_services/user';
 import { Subject, takeUntil } from 'rxjs';
+import {
+    hasNativeElectronRuntime,
+    loadRemoteBridgeConfig,
+} from 'app/core/services/remote-bridge.client';
 
 interface NodeItem {
     id: string;
@@ -130,6 +134,7 @@ export class NodeEditorComponent
     hoveredInput: { node: NodeItem; port: string } | null = null;
 
     activeDurationNode: NodeItem | null = null;
+    isExportingCapCut: boolean = false;
     private activeDurationMenuTrigger: MatMenuTrigger | null = null;
     sceneDurationInput: number = 5;
     private sceneDurationDirty: boolean = false;
@@ -2581,6 +2586,289 @@ export class NodeEditorComponent
         const res = await this.projectStore.openProjectFolder(this.name || null, this.uuid);
         if (!res?.success) {
             this.toastr.warning(res?.error || 'Không thể mở thư mục gốc dự án.');
+        }
+    }
+
+    get canExportCapCut(): boolean {
+        return hasNativeElectronRuntime();
+    }
+
+    private _parseDurationSeconds(raw: any, fallback = 5): number {
+        if (typeof raw === 'number' && Number.isFinite(raw) && raw > 0) return raw;
+        const s = String(raw || '').trim();
+        if (!s) return fallback;
+        const mmss = s.match(/^(\d{1,2}):(\d{2})(?:\.(\d+))?$/);
+        if (mmss) {
+            const total = Number(mmss[1]) * 60 + Number(mmss[2]) + (mmss[3] ? Number(`0.${mmss[3]}`) : 0);
+            return total > 0 ? total : fallback;
+        }
+        const secMatch = s.match(/(\d+(?:\.\d+)?)/);
+        if (secMatch) {
+            const val = Number(secMatch[1]);
+            if (Number.isFinite(val) && val > 0) return val;
+        }
+        return fallback;
+    }
+
+    private _getOrderedSceneVideoNodes(): NodeItem[] {
+        const videoNodes = (this.nodes || []).filter((n) => n && n.type === 'video');
+        if (videoNodes.length <= 1) return videoNodes;
+
+        const byId = new Map<string, NodeItem>(videoNodes.map((n) => [n.id, n]));
+        const nextMap = new Map<string, string>();
+        const hasPrev = new Set<string>();
+
+        for (const c of this.connections || []) {
+            if (!c || !byId.has(c.fromNode) || !byId.has(c.toNode)) continue;
+            if (!nextMap.has(c.fromNode)) nextMap.set(c.fromNode, c.toNode);
+            hasPrev.add(c.toNode);
+        }
+
+        const ordered: NodeItem[] = [];
+        const visited = new Set<string>();
+        const sortFallback = (a: NodeItem, b: NodeItem) => {
+            const ai = a.data?.sceneIndex ?? Number.MAX_SAFE_INTEGER;
+            const bi = b.data?.sceneIndex ?? Number.MAX_SAFE_INTEGER;
+            if (ai !== bi) return ai - bi;
+            return (a.x || 0) - (b.x || 0);
+        };
+
+        const roots = videoNodes.filter((n) => !hasPrev.has(n.id)).sort(sortFallback);
+        const walk = (start: NodeItem) => {
+            let cur: NodeItem | undefined = start;
+            while (cur && !visited.has(cur.id)) {
+                visited.add(cur.id);
+                ordered.push(cur);
+                const nextId = nextMap.get(cur.id);
+                cur = nextId ? byId.get(nextId) : undefined;
+            }
+        };
+
+        roots.forEach(walk);
+        videoNodes.filter((n) => !visited.has(n.id)).sort(sortFallback).forEach(walk);
+        return ordered;
+    }
+
+    async exportToCapCut(): Promise<void> {
+        if (this.isExportingCapCut) return;
+        const w = window as any;
+        const nativeElectron =
+            w.__aiTypeNativeElectron || (!w.__aiTypeRemoteShim ? w.electron : null);
+        if (!nativeElectron?.exportToCapCut) {
+            this.toastr.error('Cần cập nhật và chạy ứng dụng Desktop AI.Type để xuất sang CapCut Pro.');
+            return;
+        }
+
+        const projectMeta = this.getFlowProjectMeta();
+        const projectName =
+            String(
+                this.projectData?.title ||
+                    this.projectData?.projectName ||
+                    projectMeta.projectName ||
+                    'AI.Type Video',
+            ).trim() || 'AI.Type Video';
+        const aspectRatio =
+            this.projectData?.ratio ||
+            this.projectData?.aspectRatio ||
+            this.projectData?.settings?.aspectRatio ||
+            this.nodes.find((n) => n.type === 'video' && n.data?.aspectRatio)?.data?.aspectRatio ||
+            '16:9';
+
+        const orderedScenes = this._getOrderedSceneVideoNodes();
+        const ttsNodes = (this.nodes || []).filter((n) => n && n.type === 'tts');
+        const usedTtsIds = new Set<string>();
+        const seenImageUrls = new Set<string>();
+
+        const scenesPayload: any[] = [];
+        const audiosPayload: any[] = [];
+        const textsPayload: any[] = [];
+        const imagesPayload: any[] = [];
+
+        const addExtraImage = (url: any, label: string) => {
+            const clean = String(url || '').trim();
+            if (!clean || seenImageUrls.has(clean)) return;
+            seenImageUrls.add(clean);
+            imagesPayload.push({ url: clean, label });
+        };
+
+        // Anh tham chieu phong cach / nhan vat / storyboard -> dua vao Media Pool CapCut
+        if (Array.isArray(this.projectData?.styleReferenceImages)) {
+            this.projectData.styleReferenceImages.forEach((img: any, idx: number) => {
+                addExtraImage(typeof img === 'string' ? img : img?.url || img?.imageUrl, `style_${idx + 1}`);
+            });
+        }
+        if (Array.isArray(this.projectData?.characters)) {
+            this.projectData.characters.forEach((ch: any, idx: number) => {
+                addExtraImage(ch?.imageUrl || ch?.avatar || ch?.refImage, ch?.name || `char_${idx + 1}`);
+            });
+        }
+        (this.nodes || [])
+            .filter((n) => n && n.type === 'storyboard')
+            .forEach((n, idx) => {
+                addExtraImage(n.data?.imageUrl || n.data?.sceneData?.imageUrl, n.title || `storyboard_${idx + 1}`);
+            });
+
+        let cursorSec = 0;
+        let lastAudioEndSec = 0;
+
+        orderedScenes.forEach((node, idx) => {
+            const scData = node.data?.sceneData || {};
+            const connectedTts = (this.connections || [])
+                .filter((c) => c && c.toNode === node.id && String(c.toPort || '').startsWith('tts_in'))
+                .map((c) => ttsNodes.find((t) => t.id === c.fromNode))
+                .filter((t): t is NodeItem => !!t);
+
+            const videoUrl = String(node.data?.videoUrl || scData?.videos?.[0]?.videoUrl || '').trim();
+            const imageUrl = String(
+                node.data?.imageUrl ||
+                    scData?.imageUrl ||
+                    scData?.videos?.[0]?.imageUrl ||
+                    scData?.videos?.[0]?.controlImageUrl ||
+                    '',
+            ).trim();
+            const ctrlImg = String(scData?.videos?.[0]?.controlImageUrl || '').trim();
+            if (videoUrl && imageUrl) {
+                addExtraImage(imageUrl, `scene_${idx + 1}_thumb`);
+            }
+            if (ctrlImg && ctrlImg !== imageUrl) {
+                addExtraImage(ctrlImg, `scene_${idx + 1}_ref`);
+            }
+
+            let ttsTotalDur = 0;
+            connectedTts.forEach((t) => {
+                usedTtsIds.add(t.id);
+                const d = this._parseDurationSeconds(
+                    t.data?.sceneData?.subtitles?.[0]?.duration || t.data?.duration || t.subtitle,
+                    5,
+                );
+                const auUrl = String(t.data?.audioUrl || t.data?.sceneData?.subtitles?.[0]?.audioUrl || '').trim();
+                const auStart = cursorSec + ttsTotalDur;
+                if (auUrl) {
+                    audiosPayload.push({
+                        url: auUrl,
+                        label: `scene_${idx + 1}`,
+                        startSec: auStart,
+                        durationSec: d,
+                    });
+                    lastAudioEndSec = Math.max(lastAudioEndSec, auStart + d);
+                }
+                const tx = String(t.data?.text || t.data?.sceneData?.subtitles?.[0]?.text || '').trim();
+                if (tx) {
+                    textsPayload.push({
+                        text: tx,
+                        startSec: auStart,
+                        durationSec: d,
+                    });
+                }
+                ttsTotalDur += d;
+            });
+
+            const sceneDur = this._parseDurationSeconds(
+                scData?.forcedDuration || scData?.duration || node.subtitle,
+                ttsTotalDur > 0 ? ttsTotalDur : 5,
+            );
+            const effectiveDur = Math.max(sceneDur, ttsTotalDur || 0);
+
+            if (connectedTts.length === 0) {
+                const fallbackText = String(scData?.subtitles?.[0]?.text || node.data?.text || scData?.script || '').trim();
+                if (fallbackText) {
+                    textsPayload.push({
+                        text: fallbackText,
+                        startSec: cursorSec,
+                        durationSec: effectiveDur,
+                    });
+                }
+            }
+
+            if (videoUrl || imageUrl) {
+                scenesPayload.push({
+                    title: node.title || `Scene_${idx + 1}`,
+                    videoUrl,
+                    imageUrl,
+                    startSec: cursorSec,
+                    durationSec: effectiveDur,
+                });
+            }
+            cursorSec += effectiveDur;
+        });
+
+        // Cac node audio (tts) chua noi vao scene nao -> xep tiep noi tren track audio & text
+        let floatingCursor = lastAudioEndSec;
+        ttsNodes
+            .filter((t) => !usedTtsIds.has(t.id))
+            .sort((a, b) => (a.x || 0) - (b.x || 0))
+            .forEach((t, idx) => {
+                const d = this._parseDurationSeconds(t.data?.duration || t.subtitle, 5);
+                const auUrl = String(t.data?.audioUrl || '').trim();
+                if (auUrl) {
+                    audiosPayload.push({
+                        url: auUrl,
+                        label: `voice_${idx + 1}`,
+                        startSec: floatingCursor,
+                        durationSec: d,
+                    });
+                }
+                const tx = String(t.data?.text || t.title || '').trim();
+                if (tx && tx !== 'Text to Speech') {
+                    textsPayload.push({
+                        text: tx,
+                        startSec: floatingCursor,
+                        durationSec: d,
+                    });
+                }
+                floatingCursor += d;
+            });
+
+        if (
+            scenesPayload.length === 0 &&
+            audiosPayload.length === 0 &&
+            imagesPayload.length === 0 &&
+            textsPayload.length === 0
+        ) {
+            this.toastr.warning('Chưa có video, audio, ảnh hoặc thoại nào để xuất sang CapCut Pro.');
+            return;
+        }
+
+        const bridgeCfg = loadRemoteBridgeConfig();
+        const remoteEnabled = !!(bridgeCfg && bridgeCfg.enabled && bridgeCfg.url && bridgeCfg.token);
+
+        this.isExportingCapCut = true;
+        this.cdr.markForCheck();
+        try {
+            const res = await nativeElectron.exportToCapCut({
+                projectName,
+                aspectRatio,
+                fps: 30,
+                scenes: scenesPayload,
+                audios: audiosPayload,
+                texts: textsPayload,
+                images: imagesPayload,
+                bridgeUrl: remoteEnabled ? bridgeCfg.url : '',
+                bridgeToken: remoteEnabled ? bridgeCfg.token : '',
+                openCapCut: true,
+                openFolderFallback: true,
+            });
+            if (!res?.success) {
+                this.toastr.error(res?.error || 'Xuất dự án CapCut Pro thất bại.');
+                return;
+            }
+            const c = res.counts || {};
+            const summary = `${c.videos || 0} video, ${c.images || 0} ảnh, ${c.audios || 0} audio, ${c.texts || 0} text`;
+            const where = res.isCapCutInstalledRoot
+                ? (res.capcutLaunched ? 'đã mở CapCut Pro' : 'đã ghi vào thư mục CapCut')
+                : `đã lưu tại ${res.draftDir}`;
+            if (Array.isArray(res.warnings) && res.warnings.length > 0) {
+                this.toastr.warning(
+                    `Đã xuất sang CapCut (${summary}, lỗi ${c.failed || res.warnings.length} tệp) — ${where}.`,
+                );
+            } else {
+                this.toastr.success(`Đã xuất sang CapCut Pro (${summary}) — ${where}.`);
+            }
+        } catch (err: any) {
+            this.toastr.error(err?.message || 'Xuất dự án CapCut Pro thất bại.');
+        } finally {
+            this.isExportingCapCut = false;
+            this.cdr.markForCheck();
         }
     }
 

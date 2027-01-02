@@ -34,6 +34,7 @@ if (app.isPackaged && !checkNativeSecurity()) {
     app.exit(1);
 }
 const { registerExportImportHandlers } = require("./export-import-project");
+const { registerCapCutExportHandlers } = require("./capcut-export");
 const { registerLocalArticlesHandlers, getArticlesDatabase } = require("./local-articles");
 const { registerProjectStoreHandlers } = require("./project-store");
 const { registerProfileHandlers } = require("./local-profiles");
@@ -12175,6 +12176,11 @@ app.whenReady().then(async () => {
     });
 
     registerExportImportHandlers();
+    registerCapCutExportHandlers(ipcMain, {
+        resolveMediaPath,
+        ffprobePath: binaries?.ffprobe || '',
+        shell,
+    });
     registerProjectStoreHandlers();
     registerLocalArticlesHandlers();
     registerProfileHandlers(binaries);

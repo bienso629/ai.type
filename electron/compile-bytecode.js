@@ -51,7 +51,8 @@ const MAIN_MODULES = [
     'edge-tts-v2.js',
     'extract_frame.js',
     'gdrive-updater.js',
-    'remote-bridge.js'
+    'remote-bridge.js',
+    'capcut-export.js'
 ];
 
 const MIME_MAP = {
