@@ -27,7 +27,7 @@ import {
     BackgroundTaskMetric,
     BackgroundTaskRegistryService,
 } from 'app/_services/background-task-registry.service';
-import { Router } from '@angular/router';
+import { ActivatedRoute, Router } from '@angular/router';
 
 import { UserSettingsService, getSettings, updateUserSettingsCache, isAutoSaveLocalEnabled } from 'app/_services/user-settings.service';
 import { StorefrontSyncService, StorefrontSyncStatus } from 'app/_services/storefront-sync.service';
@@ -733,6 +733,7 @@ export class SettingsDomainComponent implements OnInit, OnDestroy {
                             _dbDomainType: normalizeDomainType(r.domainType) || ''
                         }));
                         this.applySettingsToRows();
+                        this._tryOpenPendingEditDialog();
                     } else {
                         this.rows = [];
                         this.filteredRows = [];
@@ -1195,9 +1196,35 @@ export class SettingsDomainComponent implements OnInit, OnDestroy {
         private _genaiService: GenaiService,
         private _dialog: MatDialog,
         private _router: Router,
+        private _activatedRoute: ActivatedRoute,
         private _taskRegistry: BackgroundTaskRegistryService,
         private cd: ChangeDetectorRef) {
         this.titleService.setTitle(`quản lý tên miền | ai.type - công cụ tạo content`);
+    }
+
+    private _pendingEditDomain: string = '';
+
+    private _tryOpenPendingEditDialog(): void {
+        const target = this._pendingEditDomain;
+        if (!target || !Array.isArray(this.rows) || this.rows.length === 0) return;
+        const idx = this.rows.findIndex((r: any) => {
+            const normDom = this.normalizeDomain(r?.domain || '');
+            const normName = this.normalizeDomain(r?.name || '');
+            return normDom === target || normName === target;
+        });
+        if (idx < 0) return;
+        const matchedRow = this.rows[idx];
+        this._pendingEditDomain = '';
+        void this._router.navigate([], {
+            relativeTo: this._activatedRoute,
+            queryParams: { edit: null },
+            queryParamsHandling: 'merge',
+            replaceUrl: true,
+        });
+        setTimeout(() => {
+            this.openEditDialog(matchedRow, idx, false);
+            this.cd.markForCheck();
+        }, 0);
     }
 
     private async fetchWebsiteMetadata(rawDomain: string): Promise<{ title: string; description: string; keywords: string; sampleText: string; isLive: boolean }> {
@@ -1422,6 +1449,15 @@ Trả về ĐÚNG định dạng JSON mảng các object:
             .pipe(takeUntil(this._unsubscribeAll))
             .subscribe(() => {
                 this.cd.markForCheck();
+            });
+
+        this._activatedRoute.queryParams
+            .pipe(takeUntil(this._unsubscribeAll))
+            .subscribe((params) => {
+                const rawEdit = String(params?.['edit'] || '').trim();
+                if (!rawEdit) return;
+                this._pendingEditDomain = this.normalizeDomain(rawEdit);
+                this._tryOpenPendingEditDialog();
             });
 
         const initialSettings = getSettings() || {};

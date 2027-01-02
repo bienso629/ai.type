@@ -1,4 +1,4 @@
-<div class="w-full max-w-3xl">
+<div class="w-full max-w-5xl">
     @if (isDesktopElectron) {
         <mat-tab-group
             class="desktop-bridge-tabs"
@@ -50,6 +50,35 @@
                             class="w-full fuse-mat-dense fuse-mat-emphasized-affix"
                             [subscriptSizing]="'dynamic'"
                         >
+                            <mat-label>Địa chỉ kết nối (Tailscale)</mat-label>
+                            <mat-icon
+                                class="icon-size-4"
+                                [svgIcon]="'feather:link'"
+                                matPrefix
+                            ></mat-icon>
+                            <input
+                                matInput
+                                type="text"
+                                readonly
+                                [value]="tailscaleUrl || ''"
+                                placeholder="Chưa có địa chỉ Tailscale"
+                            />
+                            <button
+                                mat-icon-button
+                                type="button"
+                                matSuffix
+                                [disabled]="!tailscaleUrl"
+                                (click)="copyText(tailscaleUrl, 'Địa chỉ kết nối')"
+                                matTooltip="Sao chép địa chỉ kết nối"
+                            >
+                                <mat-icon class="icon-size-4">content_copy</mat-icon>
+                            </button>
+                        </mat-form-field>
+
+                        <mat-form-field
+                            class="w-full fuse-mat-dense fuse-mat-emphasized-affix"
+                            [subscriptSizing]="'dynamic'"
+                        >
                             <mat-label>Token kết nối</mat-label>
                             <mat-icon
                                 class="icon-size-4"
@@ -85,11 +114,12 @@
                             </div>
                         </mat-form-field>
 
-                        <div class="flex flex-wrap gap-2.5">
+                        <div class="flex flex-wrap sm:flex-nowrap gap-2.5">
                             <button
                                 type="button"
                                 mat-flat-button
                                 color="primary"
+                                class="whitespace-nowrap shrink-0"
                                 [disabled]="isBusy"
                                 (click)="saveCustomToken()"
                             >
@@ -99,11 +129,23 @@
                             <button
                                 type="button"
                                 mat-flat-button
+                                class="whitespace-nowrap shrink-0"
                                 [disabled]="isBusy"
                                 (click)="rotateToken()"
                             >
                                 <mat-icon class="icon-size-4">autorenew</mat-icon>
                                 <mat-label class="ml-2">Đổi token</mat-label>
+                            </button>
+                            <button
+                                type="button"
+                                mat-flat-button
+                                class="whitespace-nowrap shrink-0"
+                                [disabled]="!pairingJson"
+                                (click)="copyText(pairingJson, 'mã ghép nối')"
+                                matTooltip="Sao chép cả địa chỉ + token để dán vào ô Token hoặc dữ liệu quét QR trên máy phụ"
+                            >
+                                <mat-icon class="icon-size-4">qr_code_2</mat-icon>
+                                <mat-label class="ml-2">Copy mã ghép nối</mat-label>
                             </button>
                         </div>
                     </div>

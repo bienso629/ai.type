@@ -185,6 +185,14 @@ export class DashboardComponent implements OnInit, OnDestroy {
         rangeLabel: '',
     };
     gscChartOptions: any = null;
+    gscBreakdownTab: 'queries' | 'pages' = 'queries';
+    gscBreakdownLoading = false;
+    gscTopQueries: Array<{ key: string; clicks: number; impressions: number; ctr: number; position: number }> = [];
+    gscTopPages: Array<{ key: string; clicks: number; impressions: number; ctr: number; position: number }> = [];
+    private _gscActiveSiteUrl = '';
+    private _gscRangeStart = '';
+    private _gscRangeEnd = '';
+    private _gscBreakdownReqId = 0;
 
     healthGsc: {
         loading: boolean;
@@ -900,10 +908,21 @@ export class DashboardComponent implements OnInit, OnDestroy {
             });
         }
 
-        // Sắp xếp: ưu tiên domain có công việc / tiến độ cao lên trước
+        // Sắp xếp: ưu tiên domain đang làm việc (có việc hoặc có chỉ tiêu chưa hoàn thành) lên trước,
+        // tiếp theo là domain đã hoàn thành, cuối cùng mới đến domain chưa có việc.
+        const getActivityRank = (c: (typeof cards)[number]): number => {
+            const isWorking = c.totalTasks > 0 || c.monthlyTarget > 0;
+            if (isWorking && c.progressPercent < 100) return 0;
+            if (isWorking) return 1;
+            return 2;
+        };
         cards.sort((a, b) => {
+            const rankDiff = getActivityRank(a) - getActivityRank(b);
+            if (rankDiff !== 0) return rankDiff;
+            if (b.overdueTasks !== a.overdueTasks) return b.overdueTasks - a.overdueTasks;
             if (b.totalTasks !== a.totalTasks) return b.totalTasks - a.totalTasks;
             if (b.articlesCount !== a.articlesCount) return b.articlesCount - a.articlesCount;
+            if (b.monthlyTarget !== a.monthlyTarget) return b.monthlyTarget - a.monthlyTarget;
             return a.domain.localeCompare(b.domain);
         });
 
@@ -919,13 +938,16 @@ export class DashboardComponent implements OnInit, OnDestroy {
         this.router.navigate(['/schedule'], domain ? { queryParams: { domain } } : undefined);
     }
 
-    openDomainSettings(event?: MouseEvent): void {
+    openDomainSettings(event?: MouseEvent, domain?: string): void {
         if (event) event.stopPropagation();
         if (this._yearlySummaryDialogRef) {
             this._yearlySummaryDialogRef.close();
             this._yearlySummaryDialogRef = null;
         }
-        this.router.navigate(['/settings'], { queryParams: { tab: 'domain' } });
+        const target = this.normalizeDomain(domain || '');
+        this.router.navigate(['/settings'], {
+            queryParams: target ? { tab: 'domain', edit: target } : { tab: 'domain' },
+        });
     }
 
     openSeoReportPage(): void {
@@ -1041,6 +1063,13 @@ export class DashboardComponent implements OnInit, OnDestroy {
         this.gscChartGranularity = 'day';
         this.gscChartMetrics = { clicks: true, impressions: true, ctr: false, position: false };
         this.gscChartSummary = { clicks: 0, impressions: 0, ctr: 0, position: 0, rangeLabel: '' };
+        this.gscBreakdownTab = 'queries';
+        this.gscBreakdownLoading = false;
+        this.gscTopQueries = [];
+        this.gscTopPages = [];
+        this._gscActiveSiteUrl = '';
+        this._gscRangeStart = '';
+        this._gscRangeEnd = '';
         this.healthPageSpeed = this._createEmptyPageSpeedHealth('desktop');
         this.healthGa = this._createEmptyGaHealth();
         this.yearlySummaryMonths = [];
@@ -1341,7 +1370,36 @@ export class DashboardComponent implements OnInit, OnDestroy {
         if (this.gscChartRange === range) return;
         this.gscChartRange = range;
         this._rebuildGscChart();
+        void this._loadGscBreakdown(this._yearlySummaryReqId, false);
         this._changeDetectorRef.markForCheck();
+    }
+
+    setGscBreakdownTab(tab: 'queries' | 'pages'): void {
+        if (this.gscBreakdownTab === tab) return;
+        this.gscBreakdownTab = tab;
+        this._changeDetectorRef.markForCheck();
+    }
+
+    openGscPageUrl(url: string): void {
+        const target = String(url || '').trim();
+        if (!target || !/^https?:\/\//i.test(target)) return;
+        const electron: any = (window as any).electron;
+        if (electron?.openExternal) {
+            electron.openExternal(target);
+        } else {
+            window.open(target, '_blank', 'noopener,noreferrer');
+        }
+    }
+
+    formatGscPageLabel(url: string): string {
+        const raw = String(url || '').trim();
+        if (!raw) return '-';
+        try {
+            const u = new URL(raw);
+            return (u.pathname || '/') + (u.search || '');
+        } catch {
+            return raw;
+        }
     }
 
     setGscChartGranularity(granularity: 'day' | 'month'): void {
@@ -1434,6 +1492,8 @@ export class DashboardComponent implements OnInit, OnDestroy {
         }
 
         const clampedStartIso = this._toIsoDateLocal(startDt) < yearStart ? yearStart : this._toIsoDateLocal(startDt);
+        this._gscRangeStart = clampedStartIso;
+        this._gscRangeEnd = endIso;
         const sm2 = clampedStartIso.match(/^(\d{4})-(\d{2})-(\d{2})$/);
         const cursor = sm2
             ? new Date(Number(sm2[1]), Number(sm2[2]) - 1, Number(sm2[3]))
@@ -1677,8 +1737,11 @@ export class DashboardComponent implements OnInit, OnDestroy {
         const cacheKey = `gsc:${domain}:${year}`;
 
         if (!force && this._healthCache.has(cacheKey)) {
-            this.healthGsc = { ...this._healthCache.get(cacheKey) };
+            const cached = this._healthCache.get(cacheKey);
+            this.healthGsc = { ...cached };
+            this._gscActiveSiteUrl = cached._activeSiteUrl || `https://${domain}/`;
             this._rebuildGscChart();
+            void this._loadGscBreakdown(reqId, false);
             this._changeDetectorRef.markForCheck();
             return;
         }
@@ -1786,9 +1849,11 @@ export class DashboardComponent implements OnInit, OnDestroy {
                 statusClass,
                 dailyRows,
             };
-            this._healthCache.set(cacheKey, result);
+            this._gscActiveSiteUrl = activeSiteUrl;
+            this._healthCache.set(cacheKey, { ...result, _activeSiteUrl: activeSiteUrl });
             this.healthGsc = result;
             this._rebuildGscChart();
+            void this._loadGscBreakdown(reqId, force);
         } catch (err: any) {
             if (reqId !== this._yearlySummaryReqId) return;
             this.healthGsc = {
@@ -1799,8 +1864,91 @@ export class DashboardComponent implements OnInit, OnDestroy {
                 statusClass: 'bg-amber-50 text-amber-700',
             };
             this.gscChartOptions = null;
+            this.gscTopQueries = [];
+            this.gscTopPages = [];
+            this.gscBreakdownLoading = false;
         } finally {
             if (reqId === this._yearlySummaryReqId) {
+                this._changeDetectorRef.markForCheck();
+            }
+        }
+    }
+
+    private async _loadGscBreakdown(reqId: number, force: boolean): Promise<void> {
+        const electron: any = (window as any).electron;
+        if (!electron?.gscQuery || !this.healthGsc?.loaded || this.healthGsc?.error) {
+            this.gscTopQueries = [];
+            this.gscTopPages = [];
+            this.gscBreakdownLoading = false;
+            return;
+        }
+
+        const domain = this.yearlySummaryDomain;
+        const year = this.yearlySummaryYear;
+        const { startDate: yearStart, endDate: yearEnd } = this._getYearlyDateRange(year);
+        const startDate = this._gscRangeStart || yearStart;
+        const endDate = this._gscRangeEnd || yearEnd;
+        const siteUrl = this._gscActiveSiteUrl || `https://${domain}/`;
+        const cacheKey = `gsc_breakdown:${domain}:${year}:${startDate}:${endDate}`;
+
+        if (!force && this._healthCache.has(cacheKey)) {
+            const cached = this._healthCache.get(cacheKey);
+            this.gscTopQueries = Array.isArray(cached?.queries) ? cached.queries : [];
+            this.gscTopPages = Array.isArray(cached?.pages) ? cached.pages : [];
+            this.gscBreakdownLoading = false;
+            this._changeDetectorRef.markForCheck();
+            return;
+        }
+
+        const bReqId = ++this._gscBreakdownReqId;
+        this.gscBreakdownLoading = true;
+        this._changeDetectorRef.markForCheck();
+
+        const mapAndSort = (rows: any[]) =>
+            (Array.isArray(rows) ? rows : [])
+                .map((r: any) => ({
+                    key: String(Array.isArray(r?.keys) ? r.keys[0] : '').trim(),
+                    clicks: Math.round(Number(r?.clicks) || 0),
+                    impressions: Math.round(Number(r?.impressions) || 0),
+                    ctr: Number(((Number(r?.ctr) || 0) * 100).toFixed(1)),
+                    position: Number((Number(r?.position) || 0).toFixed(1)),
+                }))
+                .filter((r) => Boolean(r.key))
+                .sort((a, b) => (b.clicks - a.clicks) || (b.impressions - a.impressions))
+                .slice(0, 20);
+
+        try {
+            const [qRes, pRes] = await Promise.all([
+                electron
+                    .gscQuery({
+                        startDate,
+                        endDate,
+                        siteUrl,
+                        dimensions: ['query'],
+                        rowLimit: 25,
+                    })
+                    .catch(() => null),
+                electron
+                    .gscQuery({
+                        startDate,
+                        endDate,
+                        siteUrl,
+                        dimensions: ['page'],
+                        rowLimit: 25,
+                    })
+                    .catch(() => null),
+            ]);
+
+            if (reqId !== this._yearlySummaryReqId || bReqId !== this._gscBreakdownReqId) return;
+
+            const queries = mapAndSort(qRes?.rows);
+            const pages = mapAndSort(pRes?.rows);
+            this._healthCache.set(cacheKey, { queries, pages });
+            this.gscTopQueries = queries;
+            this.gscTopPages = pages;
+        } finally {
+            if (reqId === this._yearlySummaryReqId && bReqId === this._gscBreakdownReqId) {
+                this.gscBreakdownLoading = false;
                 this._changeDetectorRef.markForCheck();
             }
         }

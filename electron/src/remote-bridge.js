@@ -271,14 +271,19 @@ function extractToken(req) {
 }
 
 function isOriginAllowed(origin) {
-    if (!origin) return true;
+    if (!origin || origin === 'null') return true;
     if (
         origin === 'https://localhost' ||
         origin === 'http://localhost' ||
         origin === 'capacitor://localhost' ||
         origin === 'ionic://localhost' ||
-        origin === 'file://'
+        origin === 'file://' ||
+        /^app:\/\//i.test(origin)
     ) {
+        return true;
+    }
+    // Cho phép mọi ứng dụng Electron/Web chạy cục bộ (kể cả có port như http://localhost:4200 hoặc http://127.0.0.1:...)
+    if (/^https?:\/\/(localhost|127\.0\.0\.1|\[\:\:1\])(:\d+)?$/i.test(origin)) {
         return true;
     }
     if (/^https?:\/\/(100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d+\.\d+|[a-z0-9.-]+\.ts\.net)(:\d+)?$/i.test(origin)) {

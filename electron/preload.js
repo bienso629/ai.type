@@ -1,5 +1,79 @@
 // preload.js
-const { contextBridge, ipcRenderer, webUtils } = require('electron');
+const { contextBridge, ipcRenderer: rawIpcRenderer, webUtils } = require('electron');
+
+const REMOTE_BRIDGE_STORAGE_KEY = 'ai_type_remote_bridge';
+const LOCAL_ONLY_INVOKE_CHANNELS = new Set([
+    'remote-bridge:get-info',
+    'remote-bridge:rotate-token',
+    'remote-bridge:set-token',
+    'remote-bridge:set-enabled',
+]);
+
+function readActiveRemoteBridgeConfig() {
+    try {
+        const raw = globalThis.localStorage && globalThis.localStorage.getItem(REMOTE_BRIDGE_STORAGE_KEY);
+        if (!raw) return null;
+        const parsed = JSON.parse(raw);
+        if (!parsed || parsed.enabled === false) return null;
+        const url = String(parsed.url || '').trim().replace(/\/+$/, '');
+        const token = String(parsed.token || '').trim();
+        if (!url || !token) return null;
+        return { url, token };
+    } catch (_) {
+        return null;
+    }
+}
+
+function serializeRemoteBinary(value) {
+    if (value instanceof ArrayBuffer) {
+        return { __aiTypeBinary: 'base64', data: Buffer.from(new Uint8Array(value)).toString('base64') };
+    }
+    if (ArrayBuffer.isView(value)) {
+        return {
+            __aiTypeBinary: 'base64',
+            data: Buffer.from(value.buffer, value.byteOffset, value.byteLength).toString('base64'),
+        };
+    }
+    return value;
+}
+
+function deserializeRemoteBinary(value) {
+    if (value && typeof value === 'object' && value.__aiTypeBinary === 'base64' && typeof value.data === 'string') {
+        return new Uint8Array(Buffer.from(value.data, 'base64'));
+    }
+    return value;
+}
+
+async function remoteBridgeAwareInvoke(channel, ...args) {
+    const ch = String(channel || '');
+    if (!LOCAL_ONLY_INVOKE_CHANNELS.has(ch)) {
+        const cfg = readActiveRemoteBridgeConfig();
+        if (cfg) {
+            const resp = await fetch(`${cfg.url}/rpc/${encodeURIComponent(ch)}`, {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    Authorization: `Bearer ${cfg.token}`,
+                },
+                body: JSON.stringify({ args: args.map(serializeRemoteBinary) }),
+            });
+            const payload = await resp.json().catch(() => null);
+            if (!resp.ok || !payload || payload.ok === false) {
+                throw new Error(payload?.error || `Remote RPC ${ch} failed (HTTP ${resp.status})`);
+            }
+            return deserializeRemoteBinary(payload.result);
+        }
+    }
+    return rawIpcRenderer.invoke(channel, ...args);
+}
+
+const ipcRenderer = new Proxy(rawIpcRenderer, {
+    get(target, prop) {
+        if (prop === 'invoke') return remoteBridgeAwareInvoke;
+        const val = target[prop];
+        return typeof val === 'function' ? val.bind(target) : val;
+    },
+});
 
 // Chỉ phơi bày window.electron trên ứng dụng nội bộ (file://, localhost, 127.0.0.1).
 // Tránh lộ window.electron trên các trang web ngoài trong <webview> (như accounts.google.com, meshy.ai)

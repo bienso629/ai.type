@@ -880,9 +880,20 @@ function installShim(cfg: RemoteBridgeConfig): void {
         __isRemoteBridge: true,
     };
 
+    const canAssignWindowProp = (prop: string): boolean => {
+        const desc = Object.getOwnPropertyDescriptor(window, prop);
+        return !desc || Boolean(desc.writable || desc.configurable);
+    };
+
     (window as any).__aiTypeRemoteShim = true;
-    (window as any).electron = createBridgeProxy(baseElectron);
-    (window as any).electronAPI = createBridgeProxy(baseElectronAPI);
+    // Trên Electron Desktop có contextIsolation: true, window.electron và window.electronAPI là read-only (không được gán đè);
+    // preload.js sẽ tự động định tuyến ipcRenderer.invoke sang Remote Bridge khi đã lưu cấu hình.
+    if (canAssignWindowProp('electron')) {
+        (window as any).electron = createBridgeProxy(baseElectron);
+    }
+    if (canAssignWindowProp('electronAPI')) {
+        (window as any).electronAPI = createBridgeProxy(baseElectronAPI);
+    }
 
     installRemoteMediaInterceptors();
     ensureWebSocket();
