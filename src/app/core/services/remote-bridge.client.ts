@@ -806,14 +806,33 @@ export function isTailscaleUrl(rawUrl: string): boolean {
     );
 }
 
+export function isHttpsBridgeUrl(rawUrl: string): boolean {
+    const normalized = normalizeBridgeUrl(rawUrl);
+    if (!normalized) return false;
+    try {
+        const parsed = new URL(normalized);
+        if (parsed.protocol !== 'https:') return false;
+        if (!parsed.hostname) return false;
+        if (parsed.username || parsed.password) return false;
+        if ((parsed.pathname && parsed.pathname !== '/') || parsed.search || parsed.hash) return false;
+        return true;
+    } catch (_) {
+        return false;
+    }
+}
+
+export function isAllowedBridgeUrl(rawUrl: string): boolean {
+    return isTailscaleUrl(rawUrl) || isHttpsBridgeUrl(rawUrl);
+}
+
 export async function testRemoteBridgeConnection(url: string, token: string): Promise<any> {
     const cleanUrl = normalizeBridgeUrl(url);
     const cleanToken = String(token || '').trim();
     if (!cleanUrl || !cleanToken) {
-        throw new Error('Vui lòng nhập đầy đủ địa chỉ Tailscale và mã token ghép nối.');
+        throw new Error('Vui lòng nhập đầy đủ địa chỉ kết nối (HTTPS hoặc Tailscale) và mã token ghép nối.');
     }
-    if (!isTailscaleUrl(cleanUrl)) {
-        throw new Error('Chỉ hỗ trợ kết nối qua Tailscale (dạng http://100.x.x.x:cổng hoặc http://*.ts.net:cổng).');
+    if (!isAllowedBridgeUrl(cleanUrl)) {
+        throw new Error('Chỉ hỗ trợ địa chỉ HTTPS công khai (dạng https://ten-mien) hoặc Tailscale (dạng http://100.x.x.x:cổng hoặc http://*.ts.net:cổng).');
     }
     const resp = await fetch(`${cleanUrl}/bridge-info`, {
         method: 'GET',

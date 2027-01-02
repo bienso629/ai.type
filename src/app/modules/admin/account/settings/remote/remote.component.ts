@@ -8,6 +8,7 @@ import {
     RemoteBridgeStatus,
     clearRemoteBridgeConfig,
     hasNativeElectronRuntime,
+    isHttpsBridgeUrl,
     isTailscaleUrl,
     loadRemoteBridgeConfig,
     normalizeBridgeUrl,
@@ -29,7 +30,10 @@ export class SettingsRemoteComponent implements OnInit, OnDestroy {
 
     // Desktop server state
     serverInfo: any = null;
+    publicUrl: string = '';
+    publicUrlInput: string = '';
     tailscaleUrl: string = '';
+    preferredUrl: string = '';
     pairingJson: string = '';
     customToken: string = '';
     showDesktopToken: boolean = false;
@@ -119,7 +123,7 @@ export class SettingsRemoteComponent implements OnInit, OnDestroy {
         try {
             const info = await api.setRemoteBridgeEnabled({ enabled });
             this._applyServerInfo(info);
-            this._toastr.success(enabled ? 'Đã bật Desktop Bridge (Tailscale).' : 'Đã tắt Desktop Bridge.');
+            this._toastr.success(enabled ? 'Đã bật Desktop Bridge.' : 'Đã tắt Desktop Bridge.');
         } catch (err: any) {
             this._toastr.error(err?.message || 'Cập nhật trạng thái thất bại.');
         } finally {
@@ -175,18 +179,49 @@ export class SettingsRemoteComponent implements OnInit, OnDestroy {
         }
     }
 
+    async savePublicUrl(): Promise<void> {
+        const api = this._getNativeElectronAPI();
+        if (!api?.setRemoteBridgePublicUrl) return;
+        const raw = normalizeBridgeUrl(this.publicUrlInput);
+        if (raw && !isHttpsBridgeUrl(raw)) {
+            this._toastr.error('Địa chỉ công khai phải dùng HTTPS hợp lệ (VD: https://bridge.type.vn), không kèm đường dẫn con.');
+            return;
+        }
+        this.isBusy = true;
+        this._cd.markForCheck();
+        try {
+            const info = await api.setRemoteBridgePublicUrl({ publicUrl: raw });
+            if (!info || info.ok === false) {
+                this._toastr.error(info?.error || 'Không lưu được địa chỉ công khai.');
+                return;
+            }
+            this._applyServerInfo(info);
+            this._toastr.success(raw ? 'Đã lưu địa chỉ kết nối công khai (HTTPS).' : 'Đã xóa địa chỉ công khai, quay về Tailscale.');
+        } catch (err: any) {
+            this._toastr.error(err?.message || 'Không lưu được địa chỉ công khai.');
+        } finally {
+            this.isBusy = false;
+            this._cd.markForCheck();
+        }
+    }
+
     private _applyServerInfo(info: any): void {
         this.serverInfo = info;
         this.customToken = String(info?.token || '');
+        const rawPublicUrl = info?.publicUrl ? normalizeBridgeUrl(info.publicUrl) : '';
+        this.publicUrl = isHttpsBridgeUrl(rawPublicUrl) ? rawPublicUrl : '';
+        this.publicUrlInput = this.publicUrl;
         const candidateList: string[] = [
+            info?.tailscaleUrl,
             info?.url,
             info?.preferredUrl,
             ...(Array.isArray(info?.urls) ? info.urls : []),
         ].filter(Boolean);
         this.tailscaleUrl = candidateList.find((u) => isTailscaleUrl(u)) || '';
-        this.pairingJson = this.serverInfo?.token && this.tailscaleUrl
+        this.preferredUrl = this.publicUrl || this.tailscaleUrl || '';
+        this.pairingJson = this.serverInfo?.token && this.preferredUrl
             ? JSON.stringify({
-                  url: this.tailscaleUrl,
+                  url: this.preferredUrl,
                   token: this.serverInfo.token,
               })
             : '';
@@ -224,7 +259,7 @@ export class SettingsRemoteComponent implements OnInit, OnDestroy {
         const token = String(this.clientToken || '').trim();
         if (!url) {
             this.showTailscaleInput = true;
-            this._toastr.error('Chưa có địa chỉ Desktop. Quét/dán chuỗi từ mã QR hoặc nhập địa chỉ Tailscale.');
+            this._toastr.error('Chưa có địa chỉ app chính. Quét/dán chuỗi từ mã QR hoặc nhập địa chỉ HTTPS / Tailscale.');
             this._cd.markForCheck();
             return;
         }
@@ -245,7 +280,7 @@ export class SettingsRemoteComponent implements OnInit, OnDestroy {
             this._toastr.success(`Kết nối thành công tới ${info.hostname || 'Desktop'}. Đang tải lại...`);
             setTimeout(() => window.location.reload(), 500);
         } catch (err: any) {
-            this._toastr.error(err?.message || 'Không kết nối được tới Desktop qua Tailscale.');
+            this._toastr.error(err?.message || 'Không kết nối được tới app chính.');
         } finally {
             this.isBusy = false;
             this._cd.markForCheck();
@@ -463,7 +498,7 @@ export class SettingsRemoteComponent implements OnInit, OnDestroy {
         if (this.clientUrl && this.clientToken) {
             this.connectToDesktop();
         } else {
-            this._toastr.info('Đã đọc mã QR. Hãy nhập thêm địa chỉ Tailscale nếu thiếu.');
+            this._toastr.info('Đã đọc mã QR. Hãy nhập thêm địa chỉ HTTPS hoặc Tailscale nếu thiếu.');
             this._cd.markForCheck();
         }
     }

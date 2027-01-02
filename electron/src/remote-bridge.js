@@ -18,6 +18,7 @@ const DENY_REMOTE_CHANNELS = new Set([
     'remote-bridge:rotate-token',
     'remote-bridge:set-token',
     'remote-bridge:set-enabled',
+    'remote-bridge:set-public-url',
     'remote-flow:report-progress',
     'remote-flow:report-result',
     'app:install-update',
@@ -53,8 +54,9 @@ const DENY_REMOTE_CHANNELS = new Set([
 const handlerRegistry = new Map();
 let registryInstalled = false;
 
-let serverInstance = null;
+let serverInstances = [];
 let wssInstance = null;
+let wsPingInterval = null;
 let activeConfig = null;
 let activeConfigPath = '';
 let activeMeta = { version: '0.0.0', dataDir: '', isDevInstance: false, resolveMediaPath: null, getMainWindow: null };
@@ -62,6 +64,10 @@ let activePort = null;
 let allowedInvokeChannels = new Set();
 let allowedOnChannels = new Set();
 const wsClients = new Set();
+
+const AUTH_WINDOW_MS = 60 * 1000;
+const AUTH_MAX_FAILURES = 20;
+const authFailures = new Map();
 
 const MAX_FLOW_JOBS = 50;
 const flowJobs = new Map();
@@ -206,15 +212,74 @@ function generateToken() {
     return crypto.randomBytes(24).toString('hex');
 }
 
+function normalizePublicUrl(rawUrl) {
+    const trimmed = String(rawUrl || '').trim().replace(/\/+$/, '');
+    if (!trimmed) return '';
+    let parsed;
+    try {
+        parsed = new URL(trimmed);
+    } catch (_) {
+        return null;
+    }
+    if (parsed.protocol !== 'https:') return null;
+    if (!parsed.hostname) return null;
+    if (parsed.username || parsed.password) return null;
+    if ((parsed.pathname && parsed.pathname !== '/') || parsed.search || parsed.hash) return null;
+    return parsed.origin.toLowerCase();
+}
+
+function getClientIp(req) {
+    const cfIp = req && req.headers ? req.headers['cf-connecting-ip'] : '';
+    if (typeof cfIp === 'string' && cfIp.trim()) return cfIp.trim();
+    const xff = req && req.headers ? req.headers['x-forwarded-for'] : '';
+    if (typeof xff === 'string' && xff.trim()) return xff.split(',')[0].trim();
+    return String(req?.socket?.remoteAddress || 'unknown');
+}
+
+function isAuthRateLimited(req) {
+    const ip = getClientIp(req);
+    const rec = authFailures.get(ip);
+    if (!rec) return false;
+    if (Date.now() - rec.windowStart > AUTH_WINDOW_MS) {
+        authFailures.delete(ip);
+        return false;
+    }
+    return rec.count >= AUTH_MAX_FAILURES;
+}
+
+function recordAuthFailure(req) {
+    const ip = getClientIp(req);
+    const now = Date.now();
+    const rec = authFailures.get(ip);
+    if (!rec || now - rec.windowStart > AUTH_WINDOW_MS) {
+        if (authFailures.size > 5000) {
+            for (const [k, v] of authFailures.entries()) {
+                if (now - v.windowStart > AUTH_WINDOW_MS) authFailures.delete(k);
+            }
+        }
+        authFailures.set(ip, { count: 1, windowStart: now });
+        return;
+    }
+    rec.count += 1;
+}
+
+function clearAuthFailures(req) {
+    authFailures.delete(getClientIp(req));
+}
+
 function readOrCreateConfig(configPath, defaultPort) {
     try {
         if (fs.existsSync(configPath)) {
             const parsed = JSON.parse(fs.readFileSync(configPath, 'utf-8'));
             if (parsed && typeof parsed === 'object' && typeof parsed.token === 'string' && parsed.token.length >= 8) {
+                const publicUrl = typeof parsed.publicUrl === 'string'
+                    ? (normalizePublicUrl(parsed.publicUrl) || '')
+                    : '';
                 return {
                     enabled: parsed.enabled !== false,
                     port: Number.isInteger(parsed.port) && parsed.port > 0 ? parsed.port : defaultPort,
                     token: parsed.token,
+                    publicUrl,
                 };
             }
         }
@@ -224,6 +289,7 @@ function readOrCreateConfig(configPath, defaultPort) {
         enabled: true,
         port: defaultPort,
         token: generateToken(),
+        publicUrl: '',
     };
     saveConfig(configPath, cfg);
     return cfg;
@@ -289,6 +355,9 @@ function isOriginAllowed(origin) {
     if (/^https?:\/\/(100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d+\.\d+|[a-z0-9.-]+\.ts\.net)(:\d+)?$/i.test(origin)) {
         return true;
     }
+    if (activeConfig?.publicUrl && String(origin).toLowerCase() === activeConfig.publicUrl.toLowerCase()) {
+        return true;
+    }
     return false;
 }
 
@@ -331,9 +400,13 @@ function getBridgeInfo() {
     const port = activePort || (activeConfig ? activeConfig.port : DEFAULT_PROD_PORT);
     const tailscaleIp = getTailscaleIp();
     const tailscaleDns = tailscaleIp ? getTailscaleDnsName() : '';
-    const url = tailscaleIp ? `http://${tailscaleIp}:${port}` : '';
-    const wsUrl = url ? `${url.replace(/^http/, 'ws')}/events` : '';
-    const dataBaseUrl = url ? `${url}/data` : '';
+    const tailscaleUrl = tailscaleIp ? `http://${tailscaleIp}:${port}` : '';
+    const publicUrl = activeConfig?.publicUrl || '';
+    const preferredUrl = publicUrl || tailscaleUrl || '';
+    const localUrl = serverInstances.length > 0 ? `http://127.0.0.1:${port}` : '';
+    const urls = [publicUrl, tailscaleUrl].filter(Boolean);
+    const wsUrl = preferredUrl ? `${preferredUrl.replace(/^http/i, 'ws')}/events` : '';
+    const dataBaseUrl = preferredUrl ? `${preferredUrl}/data` : '';
 
     const remoteAllowedCount = Array.from(allowedInvokeChannels).filter(
         (ch) => !DENY_REMOTE_CHANNELS.has(ch)
@@ -345,7 +418,7 @@ function getBridgeInfo() {
         version: activeMeta.version,
         hostname: os.hostname(),
         enabled: !!(activeConfig && activeConfig.enabled),
-        running: !!serverInstance,
+        running: serverInstances.length > 0,
         port,
         token: activeConfig ? activeConfig.token : '',
         channelsCount: remoteAllowedCount,
@@ -354,10 +427,17 @@ function getBridgeInfo() {
         connectedClients: wsClients.size,
         tailscaleIp,
         tailscaleDns,
-        url,
+        tailscaleUrl,
+        publicUrl,
+        localUrl,
+        preferredUrl,
+        urls,
+        url: preferredUrl,
         wsUrl,
         dataBaseUrl,
-        error: tailscaleIp ? '' : 'Chưa phát hiện Tailscale (100.64.0.0/10) trên máy tính.',
+        error: preferredUrl
+            ? ''
+            : 'Chưa phát hiện Tailscale (100.64.0.0/10) và chưa cấu hình địa chỉ HTTPS công khai.',
     };
 }
 
@@ -438,15 +518,10 @@ function listenWithFallback(server, bindHost, startPort, maxTries = 5) {
 }
 
 async function startRemoteBridgeServer() {
-    if (serverInstance) return getBridgeInfo();
+    if (serverInstances.length > 0) return getBridgeInfo();
     if (!activeConfig || !activeConfig.enabled) return getBridgeInfo();
 
     const tailscaleIp = getTailscaleIp();
-    if (!tailscaleIp) {
-        console.warn('[RemoteBridge] Chua phat hien Tailscale IP (100.64.0.0/10), tam dung khoi dong.');
-        return getBridgeInfo();
-    }
-
     const expressApp = express();
     expressApp.use((req, res, next) => {
         const origin = req.headers.origin;
@@ -480,10 +555,15 @@ async function startRemoteBridgeServer() {
     });
 
     const requireAuth = (req, res, next) => {
+        if (isAuthRateLimited(req)) {
+            return res.status(429).json({ ok: false, error: 'Too many failed authentication attempts. Please retry later.' });
+        }
         const token = extractToken(req);
         if (!safeTokenEquals(token, activeConfig.token)) {
+            recordAuthFailure(req);
             return res.status(401).json({ ok: false, error: 'Unauthorized: invalid or missing pairing token' });
         }
+        clearAuthFailures(req);
         return next();
     };
 
@@ -617,29 +697,36 @@ async function startRemoteBridgeServer() {
         }
     });
 
-    const server = http.createServer(expressApp);
     const wss = new WebSocket.Server({ noServer: true });
-
-    server.on('upgrade', (req, socket, head) => {
-        let pathname = '/';
-        try {
-            pathname = new URL(req.url || '/', 'http://127.0.0.1').pathname;
-        } catch (_) {}
-        if (pathname !== '/events') {
-            socket.write('HTTP/1.1 404 Not Found\r\n\r\n');
-            socket.destroy();
-            return;
-        }
-        const token = extractToken(req);
-        if (!safeTokenEquals(token, activeConfig.token)) {
-            socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n');
-            socket.destroy();
-            return;
-        }
-        wss.handleUpgrade(req, socket, head, (ws) => {
-            wss.emit('connection', ws, req);
+    const attachUpgradeHandler = (srv) => {
+        srv.on('upgrade', (req, socket, head) => {
+            let pathname = '/';
+            try {
+                pathname = new URL(req.url || '/', 'http://127.0.0.1').pathname;
+            } catch (_) {}
+            if (pathname !== '/events') {
+                socket.write('HTTP/1.1 404 Not Found\r\n\r\n');
+                socket.destroy();
+                return;
+            }
+            if (isAuthRateLimited(req)) {
+                socket.write('HTTP/1.1 429 Too Many Requests\r\n\r\n');
+                socket.destroy();
+                return;
+            }
+            const token = extractToken(req);
+            if (!safeTokenEquals(token, activeConfig.token)) {
+                recordAuthFailure(req);
+                socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n');
+                socket.destroy();
+                return;
+            }
+            clearAuthFailures(req);
+            wss.handleUpgrade(req, socket, head, (ws) => {
+                wss.emit('connection', ws, req);
+            });
         });
-    });
+    };
 
     wss.on('connection', (ws) => {
         wsClients.add(ws);
@@ -659,15 +746,51 @@ async function startRemoteBridgeServer() {
         ws.on('error', () => wsClients.delete(ws));
     });
 
-    const boundPort = await listenWithFallback(server, tailscaleIp, activeConfig.port);
-    serverInstance = server;
+    const loopbackServer = http.createServer(expressApp);
+    attachUpgradeHandler(loopbackServer);
+    const boundPort = await listenWithFallback(loopbackServer, '127.0.0.1', activeConfig.port);
+    serverInstances.push(loopbackServer);
+
+    let boundTailscale = false;
+    if (tailscaleIp && tailscaleIp !== '127.0.0.1') {
+        const tsServer = http.createServer(expressApp);
+        attachUpgradeHandler(tsServer);
+        try {
+            await listenWithFallback(tsServer, tailscaleIp, boundPort, 1);
+            serverInstances.push(tsServer);
+            boundTailscale = true;
+        } catch (err) {
+            console.warn(`[RemoteBridge] Khong bind duoc Tailscale ${tailscaleIp}:${boundPort}:`, err.message);
+            try { tsServer.close(); } catch (_) {}
+        }
+    }
+
+    wsPingInterval = setInterval(() => {
+        for (const ws of wsClients) {
+            if (ws.readyState === WebSocket.OPEN) {
+                try {
+                    ws.ping();
+                } catch (_) {}
+            }
+        }
+    }, 30000);
+    if (typeof wsPingInterval.unref === 'function') {
+        wsPingInterval.unref();
+    }
+
     wssInstance = wss;
     activePort = boundPort;
-    console.log(`[RemoteBridge] Running on http://${tailscaleIp}:${boundPort} (Tailscale only, ${handlerRegistry.size} handlers registered)`);
+    const binds = [`http://127.0.0.1:${boundPort}`];
+    if (boundTailscale) binds.push(`http://${tailscaleIp}:${boundPort}`);
+    console.log(`[RemoteBridge] Running on ${binds.join(', ')}${activeConfig.publicUrl ? ` (publicUrl=${activeConfig.publicUrl})` : ''} (${handlerRegistry.size} handlers registered)`);
     return getBridgeInfo();
 }
 
 function stopRemoteBridge() {
+    if (wsPingInterval) {
+        clearInterval(wsPingInterval);
+        wsPingInterval = null;
+    }
     for (const ws of wsClients) {
         try {
             ws.close();
@@ -680,12 +803,12 @@ function stopRemoteBridge() {
         } catch (_) {}
         wssInstance = null;
     }
-    if (serverInstance) {
+    for (const srv of serverInstances) {
         try {
-            serverInstance.close();
+            srv.close();
         } catch (_) {}
-        serverInstance = null;
     }
+    serverInstances = [];
     activePort = null;
 }
 
@@ -733,6 +856,23 @@ function registerRemoteBridgeIpcHandlers(ipcMain) {
         return getBridgeInfo();
     });
 
+    ipcMain.handle('remote-bridge:set-public-url', async (_event, payload) => {
+        if (!activeConfig) {
+            return { ok: false, error: 'Remote bridge not initialized' };
+        }
+        const rawUrl = typeof payload === 'string' ? payload : String(payload?.publicUrl ?? payload?.url ?? '');
+        const normalized = normalizePublicUrl(rawUrl);
+        if (normalized === null) {
+            return {
+                ok: false,
+                error: 'Địa chỉ công khai phải dùng HTTPS hợp lệ (VD: https://bridge.type.vn), không kèm đường dẫn con.',
+            };
+        }
+        activeConfig.publicUrl = normalized;
+        saveConfig(activeConfigPath, activeConfig);
+        return getBridgeInfo();
+    });
+
     ipcMain.handle('remote-bridge:set-enabled', async (_event, payload) => {
         if (!activeConfig) {
             return { ok: false, error: 'Remote bridge not initialized' };
@@ -741,6 +881,16 @@ function registerRemoteBridgeIpcHandlers(ipcMain) {
         activeConfig.enabled = enabled;
         if (payload && Number.isInteger(payload.port) && payload.port > 1024 && payload.port < 65535) {
             activeConfig.port = payload.port;
+        }
+        if (payload && Object.prototype.hasOwnProperty.call(payload, 'publicUrl')) {
+            const normalized = normalizePublicUrl(payload.publicUrl);
+            if (normalized === null) {
+                return {
+                    ok: false,
+                    error: 'Địa chỉ công khai phải dùng HTTPS hợp lệ (VD: https://bridge.type.vn), không kèm đường dẫn con.',
+                };
+            }
+            activeConfig.publicUrl = normalized;
         }
         saveConfig(activeConfigPath, activeConfig);
         stopRemoteBridge();
@@ -901,5 +1051,7 @@ module.exports = {
     getBridgeInfo,
     getPublicBridgeInfo,
     registerRemoteBridgeIpcHandlers,
+    normalizePublicUrl,
+    isOriginAllowed,
     DENY_REMOTE_CHANNELS,
 };

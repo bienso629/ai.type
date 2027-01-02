@@ -7,6 +7,7 @@ const LOCAL_ONLY_INVOKE_CHANNELS = new Set([
     'remote-bridge:rotate-token',
     'remote-bridge:set-token',
     'remote-bridge:set-enabled',
+    'remote-bridge:set-public-url',
 ]);
 
 function readActiveRemoteBridgeConfig() {
@@ -134,7 +135,7 @@ const ALLOWED_INVOKE_CHANNELS = new Set([
     'project-store:list-created-videos', 'project-store:load', 'project-store:migrate',
     'project-store:open-dir', 'project-store:save', 'props:cancel-3d', 'props:delete', 'props:generate-3d', 'props:list', 'props:read-texture', 'props:save',
     'props:save-texture', 'props:upload', 'read-file-base64', 'read-file-buffer', 'read-local-article',
-    'read-text-file', 'register-license', 'remote-bridge:get-info', 'remote-bridge:rotate-token', 'remote-bridge:set-token', 'remote-bridge:set-enabled',
+    'read-text-file', 'register-license', 'remote-bridge:get-info', 'remote-bridge:rotate-token', 'remote-bridge:set-token', 'remote-bridge:set-enabled', 'remote-bridge:set-public-url',
     'remote-flow:cancel', 'remote-flow:enqueue', 'remote-flow:get-job', 'remote-flow:report-progress', 'remote-flow:report-result', 'remove-colab-account',
     'remove-from-local-collection', 'render-custom-video', 'render-final-composition', 'resolve-lazada-affiliate-link', 'resolve-shopee-affiliate-link', 'resolve-tiktok-affiliate-link',
     'render-video-with-frame', 'render-video-with-subtitles', 'room:get', 'room:save',
@@ -660,6 +661,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
     rotateRemoteBridgeToken: () => ipcRenderer.invoke('remote-bridge:rotate-token'),
     setRemoteBridgeToken: (payload) => ipcRenderer.invoke('remote-bridge:set-token', payload),
     setRemoteBridgeEnabled: (payload) => ipcRenderer.invoke('remote-bridge:set-enabled', payload),
+    setRemoteBridgePublicUrl: (payload) => ipcRenderer.invoke('remote-bridge:set-public-url', payload),
 });
 
 // Tìm đoạn IIFE Dreamina trong preload.js và thay thế bằng logic này:

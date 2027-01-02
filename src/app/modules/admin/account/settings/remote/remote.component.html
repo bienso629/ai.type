@@ -27,9 +27,9 @@
             </div>
 
             @if (serverInfo) {
-                @if (!tailscaleUrl) {
+                @if (!preferredUrl) {
                     <div class="px-3.5 py-2.5 rounded-xl bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 text-[13px] text-amber-800 dark:text-amber-200">
-                        {{ serverInfo.error || 'Chưa phát hiện Tailscale (100.64.0.0/10). Hãy bật Tailscale rồi mở lại.' }}
+                        {{ serverInfo.error || 'Chưa phát hiện Tailscale (100.64.0.0/10) và chưa cấu hình địa chỉ HTTPS công khai.' }}
                     </div>
                 }
 
@@ -46,6 +46,44 @@
                     }
 
                     <div class="flex-1 min-w-0 w-full space-y-3">
+                        <mat-form-field
+                            class="w-full fuse-mat-dense fuse-mat-emphasized-affix"
+                            [subscriptSizing]="'dynamic'"
+                        >
+                            <mat-label>Địa chỉ công khai (HTTPS, khác mạng)</mat-label>
+                            <mat-icon
+                                class="icon-size-4"
+                                [svgIcon]="'heroicons_outline:globe-alt'"
+                                matPrefix
+                            ></mat-icon>
+                            <input
+                                matInput
+                                type="text"
+                                [(ngModel)]="publicUrlInput"
+                                placeholder="VD: https://bridge.type.vn"
+                            />
+                            <div matSuffix class="flex items-center">
+                                <button
+                                    mat-icon-button
+                                    type="button"
+                                    [disabled]="isBusy"
+                                    (click)="savePublicUrl()"
+                                    matTooltip="Lưu địa chỉ công khai"
+                                >
+                                    <mat-icon class="icon-size-4">save</mat-icon>
+                                </button>
+                                <button
+                                    mat-icon-button
+                                    type="button"
+                                    [disabled]="!publicUrl"
+                                    (click)="copyText(publicUrl, 'Địa chỉ công khai')"
+                                    matTooltip="Sao chép địa chỉ công khai"
+                                >
+                                    <mat-icon class="icon-size-4">content_copy</mat-icon>
+                                </button>
+                            </div>
+                        </mat-form-field>
+
                         <mat-form-field
                             class="w-full fuse-mat-dense fuse-mat-emphasized-affix"
                             [subscriptSizing]="'dynamic'"
@@ -234,7 +272,7 @@
                     class="w-full fuse-mat-dense fuse-mat-emphasized-affix"
                     [subscriptSizing]="'dynamic'"
                 >
-                    <mat-label>Địa chỉ Tailscale</mat-label>
+                    <mat-label>Địa chỉ app chính (HTTPS hoặc Tailscale)</mat-label>
                     <mat-icon
                         class="icon-size-4"
                         [svgIcon]="'feather:link'"
@@ -244,7 +282,7 @@
                         matInput
                         type="text"
                         [(ngModel)]="clientUrl"
-                        placeholder="VD: http://100.x.y.z:17980"
+                        placeholder="VD: https://bridge.type.vn hoặc http://100.x.y.z:17980"
                     />
                 </mat-form-field>
             }
@@ -283,7 +321,7 @@
                         </div>
                     }
                     <div class="text-center text-[12px] text-slate-500 dark:text-slate-400">
-                        Cần bật Tailscale cùng tài khoản với Desktop trên iPad.
+                        Hỗ trợ kết nối khác mạng qua địa chỉ HTTPS (Cloudflare Tunnel) hoặc cùng mạng Tailscale.
                     </div>
 
                     <div class="flex flex-wrap items-center justify-center gap-2.5">
